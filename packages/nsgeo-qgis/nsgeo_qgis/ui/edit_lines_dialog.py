@@ -126,9 +126,9 @@ MEASURE_TIP = (
     "Nothing changes until OK."
 )
 GAP_TIP = (
-    "On a GPS line, a step between two traces longer than this is drawn as a gap, "
-    "and traces with a gap on both sides (lifted over an obstacle) are left out of "
-    "the profile. Empty means automatic: 6× the line's usual step."
+    "On a GPS line, a stretch of steps each longer than this, 0.5 m or more in all, "
+    "is drawn as a gap, and traces with a gap on both sides (lifted over an obstacle) "
+    "are left out of the profile. Empty means automatic: 6× the line's usual step."
 )
 TAPE_SKIP = "Left {n} tape line(s) alone: Gap over applies to GPS lines only."
 GPS_TIP = "A GPS line is placed by its track: Offset, Dir, Start and Scale do not apply."

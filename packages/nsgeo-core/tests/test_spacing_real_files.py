@@ -31,15 +31,35 @@ def _named(lines, stem):
     return found
 
 
-@pytest.mark.skipif(not (GPS_LINES and GRID2_LINES), reason="no real GPS surveys")
+@pytest.mark.skipif(not GPS_LINES, reason="no real GPS surveys")
 def test_the_gps_surveys_lifts_are_gaps_and_their_slips_are_not():
     d28 = _distance(_named(GPS_LINES, "FILE__028"))
-    assert gap_steps(d28)[841]  # trace 841 -> 842
+    g28 = gap_steps(d28)
+    assert g28[841]  # trace 841 -> 842
+    assert not g28[1359]  # 0.14 m: under the 0.5 m minimum
+    assert g28[1267:1276].all()
 
     out = left_out(_distance(_named(GPS_LINES, "FILE__016")))
     assert out[355:363].all()
     assert not out[354] and not out[363]
 
-    with_gap = sum(bool(gap_steps(_distance(dzt)).any()) for dzt in [*GPS_LINES, *GRID2_LINES])
-    # Measured: 19 of the 120 lines have a gap (the same 19 as §17's fix-to-fix count).
-    assert with_gap == 19
+
+@pytest.mark.skipif(not GPS_LINES, reason="no real GPS surveys")
+def test_a_stretch_under_half_a_metre_is_not_a_gap():
+    d11 = _distance(_named(GPS_LINES, "FILE__011"))
+    assert np.flatnonzero(gap_steps(d11)).tolist() == [651, 652, 653]
+    assert np.flatnonzero(left_out(d11)).tolist() == [652, 653]  # not 29
+
+
+@pytest.mark.skipif(not GPS_LINES, reason="no real GPS surveys")
+def test_the_gps_lines_with_a_gap_count():
+    with_gap = sum(bool(gap_steps(_distance(dzt)).any()) for dzt in GPS_LINES)
+    assert with_gap == 8
+
+
+@pytest.mark.skipif(not GRID2_LINES, reason="no grid2 survey")
+def test_the_grid2_lines_with_a_gap_count():
+    with_gap = sum(bool(gap_steps(_distance(dzt)).any()) for dzt in GRID2_LINES)
+    # Old rule: 9 (19 across both sets, 10 of them in GPS_LINES). The new rule can only
+    # lower it; 9 is the upper bound, not a measurement.
+    assert with_gap == 9  # re-measure on the desktop

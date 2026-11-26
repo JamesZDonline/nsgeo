@@ -6,6 +6,7 @@ from nsgeo.geometry.fit import GridFit, fit_grid_from_corners
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement, Placement
 from nsgeo.geometry.spacing import (
+    MIN_GAP_M,
     check_gap_m,
     gap_steps,
     gap_threshold,
@@ -37,6 +38,7 @@ __all__ = [
     "Grid",
     "GridFit",
     "GridPlacement",
+    "MIN_GAP_M",
     "MIN_VOTE_M",
     "Placement",
     "ToXY",

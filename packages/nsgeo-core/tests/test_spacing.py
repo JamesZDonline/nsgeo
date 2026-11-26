@@ -22,21 +22,21 @@ def test_the_usual_step_is_the_median_step():
 
 
 def test_a_step_over_six_usual_steps_is_a_gap():
-    d = np.concatenate([np.arange(10) * 0.02, 0.18 + 0.5 + np.arange(10) * 0.02])
+    d = np.concatenate([np.arange(10) * 0.02, 0.18 + 0.6 + np.arange(10) * 0.02])
     assert gap_steps(d).tolist() == [False] * 9 + [True] + [False] * 9
 
 
 def test_the_threshold_is_strictly_longer_than_six_usual_steps():
-    base = np.arange(20) * 0.02
-    assert not gap_steps(np.append(base, base[-1] + 0.119)).any()
-    assert gap_steps(np.append(base, base[-1] + 0.121))[-1]
+    base = np.arange(20) * 0.1  # usual step 0.1 m, so Gap over 0.6 m
+    assert not gap_steps(np.append(base, base[-1] + 0.599)).any()
+    assert gap_steps(np.append(base, base[-1] + 0.601))[-1]
     assert not gap_steps(np.array([0.0, 0.5]), gap_m=0.5).any()
 
 
 def test_a_typed_gap_over_replaces_the_automatic_threshold():
-    d = np.array([0.0, 0.02, 0.04, 0.10, 0.12, 0.62, 0.64])
-    assert gap_steps(d, gap_m=0.05).tolist() == [False, False, True, False, True, False]
-    assert not gap_steps(d, gap_m=1.0).any()
+    d = np.array([0.0, 0.2, 0.4, 1.0, 1.2, 6.2, 6.4])
+    assert gap_steps(d, gap_m=0.5).tolist() == [False, False, True, False, True, False]
+    assert not gap_steps(d, gap_m=10.0).any()
     assert gap_threshold(d, 0.3) == 0.3
 
 
@@ -81,7 +81,7 @@ def test_a_lift_at_either_end_leaves_the_end_trace_drawn():
 
 
 def test_a_tiny_gap_over_leaves_out_everything_but_the_ends():
-    d = np.arange(12) * 0.02
+    d = np.arange(12) * 0.2  # 2.2 m of steps, each over the tiny Gap over
     out = left_out(d, gap_m=0.001)
     assert out[1:-1].all() and not out[0] and not out[-1]
 
@@ -174,3 +174,56 @@ def test_a_line_ending_in_a_near_zero_step_does_not_blow_up():
     even, _, _ = resample_even(more, longer)
     assert even.max() <= 1.8
     assert even.min() >= 0.9
+
+
+def _line_with_run(steps_m: list[float]) -> np.ndarray:
+    """A line of 2 cm steps with a run of the given long steps in the middle."""
+    steps = [0.02] * 10 + steps_m + [0.02] * 10
+    return np.concatenate([[0.0], np.cumsum(steps)])
+
+
+def test_a_run_of_long_steps_under_half_a_metre_is_no_gap():
+    d = _line_with_run([0.245, 0.245])  # 0.49 m
+    assert not gap_steps(d).any()
+    assert not left_out(d).any()
+
+
+def test_a_run_of_exactly_half_a_metre_is_a_gap():
+    d = _line_with_run([0.25, 0.25])
+    assert gap_steps(d)[10:12].all() and gap_steps(d).sum() == 2
+    assert left_out(d)[11]
+
+
+def test_one_long_step_of_0_6_m_is_a_gap():
+    d = _line_with_run([0.6])
+    assert gap_steps(d)[10]
+
+
+def test_two_short_runs_apart_stay_two_non_gaps():
+    d = np.concatenate([[0.0], np.cumsum([0.02] * 10 + [0.3] + [0.02] * 10 + [0.3] + [0.02] * 10)])
+    assert not gap_steps(d).any()  # 0.6 m of long steps in all, but never 0.5 m together
+
+
+def test_a_typed_gap_over_obeys_the_same_minimum():
+    d = _line_with_run([0.1, 0.1])  # 0.2 m
+    assert not gap_steps(d, gap_m=0.05).any()
+    assert gap_steps(_line_with_run([0.3, 0.3]), gap_m=0.05)[10:12].all()
+
+
+def test_a_falling_distance_gives_the_same_minimum_result():
+    for run in ([0.245, 0.245], [0.25, 0.25]):
+        d = _line_with_run(run)
+        assert gap_steps(-d).tolist() == gap_steps(d).tolist()
+        assert left_out(-d).tolist() == left_out(d).tolist()
+
+
+def test_resample_even_treats_a_short_run_as_ordinary_steps():
+    d = _line_with_run([0.2, 0.2])  # 0.4 m: no gap
+    data = np.ones((4, d.size))
+    even, _x0, _step = resample_even(data, d)
+    assert (even == 1.0).all()  # nothing zeroed
+
+
+def test_a_half_metre_step_that_floats_a_hair_short_is_still_a_gap():
+    d = np.concatenate([np.arange(10) * 0.02, 0.18 + 0.5 + np.arange(10) * 0.02])
+    assert gap_steps(d)[9]

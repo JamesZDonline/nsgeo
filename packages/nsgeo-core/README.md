@@ -78,7 +78,8 @@ Coordinate frames and trace placement.
 | `measure_spacing` | The median gap between neighbouring along lines, or `None` with fewer than two or no main direction. |
 | `metres_outside` | Metres of trace-to-trace steps whose midpoint lies outside a `Grid`, and whether any trace lies inside. |
 | `check_gap_m` | Raise `ValueError` unless Gap over is `None` (automatic) or a finite length above 0. |
-| `gap_steps` | Per step along a GPS line: is it longer than Gap over (6 usual steps when automatic). |
+| `MIN_GAP_M` | 0.5 m: a gap is a stretch of steps each longer than Gap over that adds up to at least this. |
+| `gap_steps` | Per step along a GPS line: is it part of a gap (a stretch of steps each longer than Gap over, 6 usual steps when automatic, adding up to `MIN_GAP_M` or more). |
 | `gap_threshold` | Gap over in metres: the typed value, or 6 usual steps when automatic (`inf` with no spacing). |
 | `left_out` | Per trace: gaps on both sides (lifted over an obstacle); never the first or last trace. |
 | `usual_step` | The median step between neighbouring traces along a line. |

@@ -3,8 +3,10 @@
 In plain words:
 
 - The usual step is the median step between neighbouring traces along the line.
-- A gap is a step longer than Gap over. Gap over is typed per line, or, when
-  automatic, 6 times the usual step.
+- A gap is a stretch of steps, each longer than Gap over, that add up to 0.5 m
+  or more. Gap over is typed per line, or, when automatic, 6 times the usual
+  step. A shorter stretch is not a gap: its steps are ordinary steps and
+  nothing in it is left out.
 - A trace is left out when the steps on both of its sides are gaps (a lift over
   an obstacle). The first and last traces are never left out.
 
@@ -20,6 +22,9 @@ import numpy as np
 
 GAP_FACTOR: float = 6.0
 """Automatic Gap over, in usual steps."""
+
+MIN_GAP_M: float = 0.5
+"""A gap adds up to at least this many metres of long steps."""
 
 
 def _steps(distance: np.ndarray) -> np.ndarray:
@@ -52,11 +57,28 @@ def gap_threshold(distance: np.ndarray, gap_m: float | None = None) -> float:
 
 
 def gap_steps(distance: np.ndarray, gap_m: float | None = None) -> np.ndarray:
-    """Bool per step (length n - 1): the step is longer than Gap over."""
+    """Bool per step (length n - 1): the step is part of a gap.
+
+    A gap is a run of consecutive steps each longer than Gap over whose lengths
+    add up to at least `MIN_GAP_M`.
+    """
     threshold = gap_threshold(distance, gap_m)
     steps = _steps(distance)
     with np.errstate(invalid="ignore"):
-        return np.asarray(steps > threshold, dtype=bool)
+        long = np.asarray(steps > threshold, dtype=bool)
+    out = np.zeros(long.size, dtype=bool)
+    i = 0
+    while i < long.size:
+        if not long[i]:
+            i += 1
+            continue
+        j = i
+        while j < long.size and long[j]:
+            j += 1
+        if float(np.sum(steps[i:j])) >= MIN_GAP_M - 1e-9:  # a hair of float slack
+            out[i:j] = True
+        i = j
+    return out
 
 
 def left_out(distance: np.ndarray, gap_m: float | None = None) -> np.ndarray:
@@ -88,9 +110,16 @@ def resample_even(
     step = usual_step(x)
     if not (math.isfinite(step) and step > 0):
         raise ValueError("a line with no usual step cannot be put on an even grid")
-    threshold = gap_threshold(x, gap_m)
+    gaps = gap_steps(x, gap_m)
     drawn = np.flatnonzero(~left_out(x, gap_m))
-    order = drawn[np.argsort(x[drawn], kind="stable")]
+    # Per pair of neighbouring drawn traces: does a gap lie between them?
+    # (The pair across a left-out trace always does.)
+    ahead = np.concatenate([[0], np.cumsum(gaps)])
+    pair_gap = ahead[drawn[1:]] - ahead[drawn[:-1]] > 0
+    falling = x[-1] < x[0]
+    order = drawn[::-1] if falling else drawn
+    pair_gap = pair_gap[::-1] if falling else pair_gap
+    order = order[np.argsort(x[order], kind="stable")]
     xs = x[order]
     if xs.size < 2:
         raise ValueError("fewer than 2 drawn traces cannot be put on an even grid")
@@ -106,11 +135,12 @@ def resample_even(
     # Past the last trace the column carries on the last pair's slope (one
     # column at most), unless that pair straddles a gap or is under half a
     # usual step apart (the slope would blow up): then it holds the end trace.
-    beyond = (g > xs[-1]) & (span <= threshold) & (span >= 0.5 * step)
+    in_gap = pair_gap[hi - 1] if pair_gap.size else np.zeros(g.size, dtype=bool)
+    beyond = (g > xs[-1]) & ~in_gap & (span >= 0.5 * step)
     w = np.where(beyond, w, np.clip(w, 0.0, 1.0))
     even = ds[:, hi - 1] * (1.0 - w) + ds[:, hi] * w
     nearest = np.minimum(np.abs(g - xl), np.abs(g - xr))
-    empty = (span > threshold) & (nearest >= step * (1.0 - 1e-9))
+    empty = in_gap & (nearest >= step * (1.0 - 1e-9))
     even[:, empty] = 0.0
     return even, x0, step
 
