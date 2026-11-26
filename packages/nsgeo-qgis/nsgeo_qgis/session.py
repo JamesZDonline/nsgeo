@@ -120,9 +120,10 @@ COLOUR_SCOPES = ("grid", "site")
 
 def source_radargram(line: Line, profile: Profile) -> Radargram:
     """The record a stack runs on. A GPS line carries its walked distance and
-    Gap over, so migration runs at its true spacing; a tape line is as before."""
+    Gap over, so migration runs at its true spacing, unless the line is set to
+    Even spacing; a tape line is as before."""
     placement = line.placement
-    if isinstance(placement, TrackPlacement):
+    if isinstance(placement, TrackPlacement) and not placement.even:
         return Radargram.from_profile(
             profile, trace_x_m=line.distance_along(), gap_m=placement.gap_m
         )
@@ -981,7 +982,7 @@ class SiteSession(QObject):
         reattached: list[str] = []
         if applied or reordered:
             self._set_dirty(True)
-            # Only a changed destagger or Gap over changes what the record is;
+            # Only a changed destagger, Gap over or Spacing changes what the record is;
             # re-attach before the signal (see `set_travel_shift`).
             reattached = self._reattach_gps_sources(
                 [
@@ -989,7 +990,11 @@ class SiteSession(QObject):
                     for key, old, new in applied
                     if isinstance(old, TrackPlacement)
                     and isinstance(new, TrackPlacement)
-                    and (old.travel_shift != new.travel_shift or old.gap_m != new.gap_m)
+                    and (
+                        old.travel_shift != new.travel_shift
+                        or old.gap_m != new.gap_m
+                        or old.even != new.even
+                    )
                 ]
             )
             self.lines_changed.emit()

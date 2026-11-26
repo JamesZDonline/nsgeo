@@ -731,10 +731,13 @@ class ProfileDock(QgsDockWidget):
 
     def _trace_axis_for(self, line: Any, distance: Any) -> TraceAxis | None:
         """The trace axis `line` is drawn on: a GPS line's walked distance with
-        its Gap over. None for a tape line, a cut, a line with no distance and
-        any distance that cannot make one (logged); those draw as before."""
+        its Gap over. None for a tape line, a cut, a line set to Even spacing, a
+        line with no distance and any distance that cannot make one (logged); those
+        draw as before."""
         if distance is None or not isinstance(line.placement, TrackPlacement):
             return None
+        if line.placement.even:
+            return None  # Even spacing: one column per trace, as before M17c
         try:
             return TraceAxis.from_distance(distance, line.placement.gap_m)
         except ValueError as exc:
@@ -1555,7 +1558,7 @@ class ProfileDock(QgsDockWidget):
         data = rg.data
         keep = None
         line = self.session.line_for_key(self._working_key)  # type: ignore[arg-type]
-        if isinstance(line.placement, TrackPlacement):
+        if isinstance(line.placement, TrackPlacement) and not line.placement.even:
             # A lift's air traces are left out of the profile (the axis's own
             # rule), so the tracer never sees them; each trace keeps its distance.
             out = left_out(np.asarray(distance, dtype=float), line.placement.gap_m)

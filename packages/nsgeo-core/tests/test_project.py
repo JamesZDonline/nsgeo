@@ -1426,3 +1426,17 @@ def test_gap_over_round_trips_and_is_saved_only_when_typed(tmp_path):
     doc = json.loads(out.read_text())["lines"][0]["placement"]
     assert doc["gap_m"] == 0.25
     assert load_site(out).lines[0].placement.gap_m == 0.25
+
+
+def test_even_spacing_round_trips_and_is_saved_only_when_set(tmp_path):
+    site, _ = _gps_site(tmp_path)
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    assert "even" not in json.loads(out.read_text())["lines"][0]["placement"]
+    assert load_site(out).lines[0].placement.even is False
+
+    placement = dataclasses.replace(site.lines[0].placement, even=True)
+    site.lines = [dataclasses.replace(site.lines[0], placement=placement)]
+    save_site(site, out)
+    assert json.loads(out.read_text())["lines"][0]["placement"]["even"] is True
+    assert load_site(out).lines[0].placement.even is True

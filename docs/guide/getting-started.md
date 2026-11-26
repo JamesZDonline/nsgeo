@@ -369,12 +369,26 @@ edge. The message bar tells you how many moved.
 
 A GPS line can be in the table too. It is placed by its track, so its **Offset**,
 **Dir**, **Start** and **Scale** read **—** and cannot change; only its **Label**,
-**Destagger**, **Gap over (m)** and **Grid** can. Type a length in **Gap over (m)**
-to set it, or clear the cell to go back to automatic (shown as **auto** and the
-value); a tape line shows **—** there. A change to a whole selection and **Measure**
-leave GPS rows alone and say so: "Left 3 GPS line(s) alone: Offset applies to tape
-lines only." The **Gap over (m)** box under **Destagger** works the other way: **Set**
-and **Automatic** act on the selected GPS rows, leave tape rows alone and say so.
+**Destagger**, **Gap over (m)**, **Spacing** and **Grid** can. Type a length in
+**Gap over (m)** to set it, or clear the cell to go back to automatic (shown as
+**auto** and the value); a tape line shows **—** there. A stretch only counts as a
+gap when its long steps add up to 0.5 m or more, so a short jump in the GPS is
+drawn as ordinary traces and nothing in it is left out. A change to a whole
+selection and **Measure** leave GPS rows alone and say so: "Left 3 GPS line(s)
+alone: Offset applies to tape lines only." The **Gap over (m)** box under
+**Destagger** works the other way: **Set** and **Automatic** act on the selected
+GPS rows, leave tape rows alone and say so.
+
+Sometimes the GPS barely moves while the wheel keeps turning, for example just
+after the cart is set down. Those traces are drawn in a sliver of the profile,
+and a green marker along the top edge shows where. Point at it and the read-out
+says how many traces are squeezed into how many centimetres. To see them one per
+column, set the line's **Spacing** to **Even**: **True distance** draws each trace
+at its distance along the GPS track, with gaps where the cart was lifted, and
+**Even** draws one column per trace, with no gaps and no marker. The **Gap over
+(m)** cell of an **Even** line is greyed, and keeps its value for when you switch
+back. The **Spacing** row under **Gap over (m)** has a **True distance** and an
+**Even** button that act on the selected GPS rows and leave tape rows alone.
 
 A wheel on rough ground, or one that is slightly out of calibration, makes a
 line read longer or shorter than the grid. **Scale** is the number that corrects

@@ -20,12 +20,15 @@ from nsgeo_qgis.ui.edit_lines_dialog import (
     COL_OFFSET,
     COL_PICKS,
     COL_SCALE,
+    COL_SPACING,
     COL_START,
     COL_TRACES,
     GAP_TIP,
     GPS_SKIP,
     GPS_TIP,
     MEASURE_NO_TARGETS,
+    SPACING_SKIP,
+    SPACING_TIP,
     TAPE_SKIP,
     EditLinesDialog,
 )
@@ -513,3 +516,126 @@ def test_a_gps_line_with_no_usual_step_shows_auto_dash(fine, monkeypatch):
         d._measurer.shutdown()
         d.hide()
         d.deleteLater()
+
+
+# ---- Spacing (W4): True distance or Even, per GPS line ----
+
+
+def _spacing_text(d, key):
+    return d.table.cellWidget(d.keys().index(key), COL_SPACING).currentText()
+
+
+def test_the_spacing_column_follows_gap_over_with_a_tooltip(fine):
+    s, d = fine
+    assert COL_SPACING == COL_GAP + 1
+    head = d.table.horizontalHeaderItem(COL_SPACING)
+    assert head.text() == "Spacing" and head.toolTip() == SPACING_TIP
+    assert _spacing_text(d, _k("G1")) == "True distance"
+    r = d.keys().index(_k("T1"))
+    item = d.table.item(r, COL_SPACING)
+    assert item.text() == "—" and item.toolTip() == SPACING_TIP
+    assert not item.flags() & Qt.ItemFlag.ItemIsEditable
+    assert d.table.cellWidget(r, COL_SPACING) is None
+
+
+def test_picking_even_marks_the_cell_greys_gap_over_and_saves(fine):
+    s, d = fine
+    key = _k("G1")
+    r = d.keys().index(key)
+    d.table.cellWidget(r, COL_SPACING).setCurrentText("Even")
+    assert d.edit_for(key).even is True
+    assert CHANGED.name() in d.table.cellWidget(r, COL_SPACING).styleSheet()
+    gap = d.table.item(r, COL_GAP)
+    assert not gap.flags() & Qt.ItemFlag.ItemIsEditable
+    assert gap.text() == "auto 0.10"  # keeps its value
+    d.accept()
+    assert s.line_for_key(key).placement.even is True
+    d2 = EditLinesDialog(s, "A")
+    try:
+        assert _spacing_text(d2, key) == "Even"
+        d2.table.cellWidget(d2.keys().index(key), COL_SPACING).setCurrentText("True distance")
+        d2.accept()
+    finally:
+        d2._measurer.shutdown()
+        d2.hide()
+        d2.deleteLater()
+    assert s.line_for_key(key).placement.even is False
+
+
+def test_bulk_spacing_acts_on_gps_rows_and_skips_tape_rows(mixed):
+    s, d = mixed
+    tape_before = {k: d.edit_for(_k(k)) for k in ("T1", "T2")}
+    _select(d, ["T1", "G1", "G2", "T2"])
+    d.even_spacing_button.click()
+    assert d.status.text() == SPACING_SKIP.format(n=2)
+    assert SPACING_SKIP == "Left {n} tape line(s) alone: Spacing applies to GPS lines only."
+    assert [d.edit_for(_k(n)).even for n in GPSES] == [True, True]
+    assert {k: d.edit_for(_k(k)) for k in tape_before} == tape_before
+    assert [_spacing_text(d, _k(n)) for n in GPSES] == ["Even", "Even"]
+    d.true_spacing_button.click()
+    assert [_spacing_text(d, _k(n)) for n in GPSES] == ["True distance"] * 2
+    _select(d, ["G1", "G2"])
+    d.even_spacing_button.click()
+    assert "tape" not in d.status.text()
+
+
+def test_even_spacing_reaches_the_profile_and_migration_and_back(qgis_app, tmp_path):
+    from nsgeo_qgis.ui.profile_dock import ProfileDock
+
+    s = SiteSession()
+    dock = ProfileDock(s)
+    dock.resize(900, 360)
+    dock.show()
+    s.new_site(tmp_path)
+    s.set_site_crs(CRS)
+    s.add_grid(GA)
+    metres = {0: 0.0, 99: 9.9, 100: 11.0, 199: 20.9}
+    track = [(t, LAT0 + m / M_PER_DEG, LON0, 4) for t, m in metres.items()]
+    path = synthetic_gps_dzt(tmp_path / "raw", "G1.DZT", track, n_traces=200, traces_per_metre=10.0)
+    line = open_gps(path, grid_id="A")
+    s.add_lines([line])
+    key = s.keys()[0]
+    s.open_line(key)
+    s.set_profiles(key, line.load())
+    assert dock.view.transform.axis is not None
+    assert s.stack_for(key).source.trace_x_m is not None
+    d = EditLinesDialog(s, "A")
+    try:
+        d.table.cellWidget(d.keys().index(key), COL_SPACING).setCurrentText("Even")
+        d.accept()
+        assert dock.view.transform.axis is None
+        assert s.stack_for(key).source.trace_x_m is None  # migration at the even dx
+    finally:
+        d._measurer.shutdown()
+        d.hide()
+        d.deleteLater()
+    d = EditLinesDialog(s, "A")
+    try:
+        d.table.cellWidget(d.keys().index(key), COL_SPACING).setCurrentText("True distance")
+        d.accept()
+        assert dock.view.transform.axis is not None
+        assert s.stack_for(key).source.trace_x_m is not None
+    finally:
+        d._measurer.shutdown()
+        d.hide()
+        d.deleteLater()
+        dock.hide()
+        dock.deleteLater()
+
+
+def test_even_spacing_survives_save_and_reopen(fine):
+    s, d = fine
+    key = _k("G1")
+    d.table.cellWidget(d.keys().index(key), COL_SPACING).setCurrentText("Even")
+    d.accept()
+    s.save()
+    again = SiteSession()
+    again.open_site(s.json_path)
+    assert again.line_for_key(key).placement.even is True
+    d3 = EditLinesDialog(again, "A")
+    try:
+        assert _spacing_text(d3, key) == "Even"
+    finally:
+        d3._measurer.shutdown()
+        d3.hide()
+        d3.deleteLater()

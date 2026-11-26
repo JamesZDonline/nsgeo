@@ -94,7 +94,8 @@ class TrackPlacement:
     non-RTK fix between two anchors is what marks a bridge. `travel_shift` is
     metres, positive moving every trace forward along the way the line was
     walked. `gap_m` is the line's typed Gap over in metres (None: automatic, see
-    `nsgeo.geometry.spacing`).
+    `nsgeo.geometry.spacing`). `even` draws and processes the line one column per
+    trace, as before true-distance spacing: no gaps, nothing left out.
     """
 
     fixes: tuple[TrackFix, ...]
@@ -103,6 +104,7 @@ class TrackPlacement:
     label: str | None = None
     travel_shift: float = 0.0
     gap_m: float | None = None
+    even: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "fixes", tuple(self.fixes))

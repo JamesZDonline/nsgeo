@@ -1,7 +1,7 @@
 """Edit a grid's lines in one table, with a panel for changing many at once
 (line editing spec §4.1).
 
-Label, Offset, Dir, Start, Scale, Destagger, Gap over (GPS lines) and Grid are editable;
+Label, Offset, Dir, Start, Scale, Destagger, Gap over and Spacing (GPS lines) and Grid are editable;
 Traces, Length, Along, Picks and Note come from the line. Scale and Destagger (m) are the placement
 corrections (placement corrections plan, call 9): a bulk row sets either on
 the selection, and "Fit to grid edges" puts each selected line's first and
@@ -84,13 +84,14 @@ from nsgeo_qgis.ui.wheel_guard import guard_wheel
     COL_SCALE,
     COL_DESTAGGER,
     COL_GAP,
+    COL_SPACING,
     COL_GRID,
     COL_ALONG,
     COL_TRACES,
     COL_LENGTH,
     COL_PICKS,
     COL_NOTE,
-) = range(13)
+) = range(14)
 HEADERS = [
     "Label",
     "Offset (m)",
@@ -99,6 +100,7 @@ HEADERS = [
     "Scale",
     "Destagger (m)",
     "Gap over (m)",
+    "Spacing",
     "Grid",
     "Along",
     "Traces",
@@ -130,6 +132,13 @@ GAP_TIP = (
     "is drawn as a gap, and traces with a gap on both sides (lifted over an obstacle) "
     "are left out of the profile. Empty means automatic: 6× the line's usual step."
 )
+SPACING_TIP = (
+    "True distance draws each trace at its distance along the GPS track, with gaps where "
+    "the cart was lifted. Even draws one column per trace, as before, so every trace can "
+    "be seen."
+)
+SPACING_CHOICES = ("True distance", "Even")
+SPACING_SKIP = "Left {n} tape line(s) alone: Spacing applies to GPS lines only."
 TAPE_SKIP = "Left {n} tape line(s) alone: Gap over applies to GPS lines only."
 GPS_TIP = "A GPS line is placed by its track: Offset, Dir, Start and Scale do not apply."
 GPS_SKIP = "Left {n} GPS line(s) alone: {what} applies to tape lines only."
@@ -268,6 +277,7 @@ class EditLinesDialog(QDialog):
         self.table.horizontalHeaderItem(COL_SCALE).setToolTip(SCALE_TIP)
         self.table.horizontalHeaderItem(COL_DESTAGGER).setToolTip(DESTAGGER_TIP)
         self.table.horizontalHeaderItem(COL_GAP).setToolTip(GAP_TIP)
+        self.table.horizontalHeaderItem(COL_SPACING).setToolTip(SPACING_TIP)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._combos: list[QComboBox] = []
@@ -279,6 +289,17 @@ class EditLinesDialog(QDialog):
             combo.activated.connect(self._focus_table)
             self.table.setCellWidget(r, COL_GRID, combo)
             self._combos.append(combo)
+        self._spacing_combos: dict[int, QComboBox] = {}
+        for r, key in enumerate(self._order):
+            if isinstance(self._edits[key], TrackEdit):
+                pick = _PopupFocusCombo(self._focus_table)
+                pick.addItems(SPACING_CHOICES)
+                pick.setToolTip(SPACING_TIP)
+                pick.currentTextChanged.connect(lambda text, r=r: self._on_spacing_picked(r, text))
+                guard_wheel(pick, self.table)
+                pick.activated.connect(self._focus_table)
+                self.table.setCellWidget(r, COL_SPACING, pick)
+                self._spacing_combos[r] = pick
         self.table.itemChanged.connect(self._on_item_changed)
         self.table.itemSelectionChanged.connect(self._selection_changed)
         layout.addWidget(self.table, 1)
@@ -360,6 +381,19 @@ class EditLinesDialog(QDialog):
         gap_row.addWidget(self.auto_gap_button)
         gap_row.addStretch(1)
         bulk.addLayout(gap_row)
+        spacing_row = QHBoxLayout()
+        self.true_spacing_button = QPushButton("True distance")
+        self.true_spacing_button.clicked.connect(lambda: self.set_spacing(False))
+        self.even_spacing_button = QPushButton("Even")
+        self.even_spacing_button.clicked.connect(lambda: self.set_spacing(True))
+        spacing_label = QLabel("Spacing")
+        for w in (spacing_label, self.true_spacing_button, self.even_spacing_button):
+            w.setToolTip(SPACING_TIP)
+        spacing_row.addWidget(spacing_label)
+        spacing_row.addWidget(self.true_spacing_button)
+        spacing_row.addWidget(self.even_spacing_button)
+        spacing_row.addStretch(1)
+        bulk.addLayout(spacing_row)
         offset_row = QHBoxLayout()
         self.offset_spin = QDoubleSpinBox()
         self.offset_spin.setRange(-1e4, 1e4)
@@ -509,6 +543,7 @@ class EditLinesDialog(QDialog):
         *,
         tape_only: str | None = None,
         gps_only: bool = False,
+        skip_note: str = TAPE_SKIP,
     ) -> None:
         """Apply `change` to every selected row. With `tape_only` (what the change
         is called on the status line), GPS rows are counted and left alone; with
@@ -532,7 +567,7 @@ class EditLinesDialog(QDialog):
             if tape_only is not None and gps:
                 dropped.append(GPS_SKIP.format(n=gps, what=tape_only))
             if tape:
-                dropped.append(TAPE_SKIP.format(n=tape))
+                dropped.append(skip_note.format(n=tape))
         except (KeyError, ProjectError) as exc:
             self._say(self._unavailable(exc))
             return
@@ -563,6 +598,24 @@ class EditLinesDialog(QDialog):
 
     def automatic_gap(self) -> None:
         self._apply(lambda e, f: dataclasses.replace(e, gap_m=None, gap_auto=True), gps_only=True)
+
+    def set_spacing(self, even: bool) -> None:
+        self._apply(
+            lambda e, f: dataclasses.replace(e, even=even), gps_only=True, skip_note=SPACING_SKIP
+        )
+
+    def _on_spacing_picked(self, row: int, text: str) -> None:
+        if self._updating or not 0 <= row < len(self._order):
+            return
+        key = self._order[row]
+        try:
+            edit = self._edits[key]
+            if isinstance(edit, TrackEdit):
+                self._edits[key] = dataclasses.replace(edit, even=text == "Even")
+        except Exception as exc:  # noqa: BLE001 -- a Qt slot must not raise
+            self._failed(exc)
+            return
+        self._refresh()
 
     def fit_to_edges(self) -> None:
         """Fit every selected line that has a recorded length; name and leave
@@ -877,6 +930,7 @@ class EditLinesDialog(QDialog):
                         COL_LABEL: p.label != seen.label,
                         COL_DESTAGGER: abs(p.travel_shift - seen.travel_shift) > SAME_M,
                         COL_GAP: p.gap_m != seen.gap_m,
+                        COL_SPACING: p.even != seen.even,
                         COL_GRID: gone or p.grid_id != seen.grid_id,
                     }
                     auto = self._auto_gap[key]
@@ -889,6 +943,7 @@ class EditLinesDialog(QDialog):
                             if p.gap_m is not None
                             else (f"auto {auto:.2f}" if math.isfinite(auto) else "auto —")
                         ),
+                        COL_SPACING: SPACING_CHOICES[1 if p.even else 0],
                         COL_GRID: edit.grid_id if gone else p.grid_id,
                         COL_ALONG: "GPS",
                         COL_TRACES: str(self._traces[key]),
@@ -917,6 +972,7 @@ class EditLinesDialog(QDialog):
                         COL_SCALE: f"{p.scale:.4f}",
                         COL_DESTAGGER: f"{p.travel_shift:.2f}",
                         COL_GAP: "—",
+                        COL_SPACING: "—",
                         COL_GRID: edit.grid_id if gone else p.grid_id,
                         COL_ALONG: p.axis,
                         COL_TRACES: str(self._traces[key]),
@@ -930,16 +986,30 @@ class EditLinesDialog(QDialog):
                     if (
                         col not in EDITABLE
                         or (is_gps and col in GPS_BLANK)
-                        or (not is_gps and col == COL_GAP)
+                        or (not is_gps and col in (COL_GAP, COL_SPACING))
+                        or col == COL_SPACING
+                        or (is_gps and col == COL_GAP and p.even)
                     ):
                         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     if is_gps and col in GPS_BLANK:
                         item.setToolTip(GPS_TIP)
                     if not is_gps and col == COL_GAP:
                         item.setToolTip(GAP_TIP)
+                    if col == COL_SPACING:
+                        item.setToolTip(SPACING_TIP)
+                    if is_gps and col == COL_GAP and p.even:
+                        item.setForeground(Qt.GlobalColor.gray)
                     if differs.get(col):
                         item.setBackground(CHANGED)
                     self.table.setItem(r, col, item)
+                pick = self._spacing_combos.get(r)
+                if pick is not None and isinstance(p, TrackPlacement):
+                    pick.blockSignals(True)
+                    pick.setCurrentText(SPACING_CHOICES[1 if p.even else 0])
+                    pick.blockSignals(False)
+                    pick.setStyleSheet(
+                        f"background-color: {CHANGED.name()};" if differs[COL_SPACING] else ""
+                    )
                 combo = self._combos[r]
                 combo.blockSignals(True)
                 combo.setCurrentText(edit.grid_id if gone else p.grid_id)
