@@ -7,10 +7,13 @@ from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement, Placement
 from nsgeo.geometry.spacing import (
     MIN_GAP_M,
+    SQUEEZE_FACTOR,
+    SQUEEZE_MIN_TRACES,
     check_gap_m,
     gap_steps,
     gap_threshold,
     left_out,
+    squeezed,
     usual_step,
 )
 from nsgeo.geometry.track import (
@@ -42,6 +45,8 @@ __all__ = [
     "MIN_VOTE_M",
     "Placement",
     "ToXY",
+    "SQUEEZE_FACTOR",
+    "SQUEEZE_MIN_TRACES",
     "TrackFix",
     "TrackFrame",
     "TrackPlacement",
@@ -54,6 +59,7 @@ __all__ = [
     "main_direction",
     "measure_spacing",
     "metres_outside",
+    "squeezed",
     "track_from_log",
     "usual_step",
 ]

@@ -96,6 +96,13 @@ SLICE_BAND_COLOUR = QColor(80, 200, 255, 48)
 SLICE_BAND_EDGE = QColor(80, 200, 255, 170)
 MIN_BAND_PX = 2.0
 
+# A stretch where the GPS barely moved while the wheel turned (squeezed): a green
+# band along the top edge, apart from the grey hatch, the cyan slice band, the
+# magenta cutoff and the orange cursor, and dark enough to read on both themes.
+SQUEEZE_COLOUR = QColor(24, 150, 90)
+SQUEEZE_BAND_PX = 5
+SQUEEZE_MIN_PX = 8.0
+
 # The time-cutoff line (late-time clip). Magenta, so it reads as neither the
 # cyan slice band, the blue selection nor the orange cursor; the dim veil
 # over everything below it says "this part is hidden", not just "a line".
@@ -675,6 +682,7 @@ class ProfileView(QWidget):
                 painter.setPen(AXIS_COLOUR)
                 painter.drawText(r, int(Qt.AlignmentFlag.AlignCenter), self._message)
             painter.setClipRect(r)
+            self._paint_squeezed(painter, r, t)
             self._paint_slice_band(painter, r, t)
             self._paint_cutoff(painter, r, t)
             self._paint_selection(painter, r, t)
@@ -706,6 +714,39 @@ class ProfileView(QWidget):
                 p.restore()
             else:
                 p.drawImage(target, self._image, src)
+
+    def _squeeze_bands(self, t: ViewTransform) -> list[tuple[float, float, int, float]]:
+        """Each squeezed stretch as `(x0, x1, n_traces, length_m)`: its marker band in
+        local pixels, at least `SQUEEZE_MIN_PX` wide, centred on the stretch."""
+        if t.axis is None:
+            return []
+        bands = []
+        for _a, _b, lo, hi, n, length in t.axis.squeezed():
+            xa, xb = sorted((t.x_of_walk(lo), t.x_of_walk(hi)))
+            if xb - xa < SQUEEZE_MIN_PX:
+                mid = 0.5 * (xa + xb)
+                xa, xb = mid - SQUEEZE_MIN_PX / 2, mid + SQUEEZE_MIN_PX / 2
+            bands.append((xa, xb, n, length))
+        return bands
+
+    def _paint_squeezed(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
+        for xa, xb, _n, _length in self._squeeze_bands(t):
+            p.fillRect(QRectF(r.left() + xa, r.top(), xb - xa, SQUEEZE_BAND_PX), SQUEEZE_COLOUR)
+
+    def _squeeze_note(self, t: ViewTransform, x: float, y: float) -> str:
+        """` · squeezed: ...` when the pointer is over a squeezed stretch's drawn
+        columns or its marker band; else ''."""
+        if t.axis is None:
+            return ""
+        w = t.walk_of_x(x)
+        for (xa, xb, n, length), (_a, _b, lo, hi, _n, _l) in zip(
+            self._squeeze_bands(t), t.axis.squeezed(), strict=True
+        ):
+            on_columns = lo <= w < hi
+            on_band = xa <= x < xb and y < SQUEEZE_BAND_PX
+            if on_columns or on_band:
+                return f" \u00b7 squeezed: {n} traces in {length * 100:.0f} cm"
+        return ""
 
     def readout_text(self) -> str:
         """What is under the pointer, in the axes' units; "" off the image, over
@@ -752,7 +793,7 @@ class ProfileView(QWidget):
             elif self._velocity is not None and time_ns >= 0:
                 depth = float(self._velocity.depth_at(np.array(time_ns)))
                 parts.append(f"{depth:.2f} m deep")
-        return " \u00b7 ".join(parts)
+        return " \u00b7 ".join(parts) + self._squeeze_note(t, x, y)
 
     def _paint_readout(self, p: QPainter, r: QRect) -> None:
         text = self.readout_text()

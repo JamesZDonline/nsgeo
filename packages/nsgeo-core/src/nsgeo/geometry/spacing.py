@@ -7,6 +7,9 @@ In plain words:
   or more. Gap over is typed per line, or, when automatic, 6 times the usual
   step. A shorter stretch is not a gap: its steps are ordinary steps and
   nothing in it is left out.
+- A stretch of at least 10 traces whose steps are each under a quarter of the
+  usual step is squeezed: the GPS barely moved while the wheel turned. It is
+  only reported (`squeezed`); nothing is left out for it.
 - A trace is left out when the steps on both of its sides are gaps (a lift over
   an obstacle). The first and last traces are never left out.
 
@@ -25,6 +28,12 @@ GAP_FACTOR: float = 6.0
 
 MIN_GAP_M: float = 0.5
 """A gap adds up to at least this many metres of long steps."""
+
+SQUEEZE_FACTOR: float = 0.25
+"""A squeezed step is shorter than this many usual steps."""
+
+SQUEEZE_MIN_TRACES: int = 10
+"""A squeezed stretch holds at least this many traces."""
 
 
 def _steps(distance: np.ndarray) -> np.ndarray:
@@ -79,6 +88,35 @@ def gap_steps(distance: np.ndarray, gap_m: float | None = None) -> np.ndarray:
             out[i:j] = True
         i = j
     return out
+
+
+def squeezed(distance: np.ndarray) -> list[tuple[int, int]]:
+    """Stretches where the GPS barely moved while the wheel turned.
+
+    Each `(first, last)` (trace indices, inclusive) is a run of consecutive
+    steps each shorter than `SQUEEZE_FACTOR` usual steps that holds at least
+    `SQUEEZE_MIN_TRACES` traces. Independent of Gap over. Empty for a line with
+    no usual step.
+    """
+    steps = _steps(distance)
+    usual = usual_step(distance)
+    if not (math.isfinite(usual) and usual > 0):
+        return []
+    with np.errstate(invalid="ignore"):
+        short = steps < SQUEEZE_FACTOR * usual
+    runs: list[tuple[int, int]] = []
+    i = 0
+    while i < short.size:
+        if not short[i]:
+            i += 1
+            continue
+        j = i
+        while j < short.size and short[j]:
+            j += 1
+        if j - i + 1 >= SQUEEZE_MIN_TRACES:
+            runs.append((i, j))
+        i = j
+    return runs
 
 
 def left_out(distance: np.ndarray, gap_m: float | None = None) -> np.ndarray:

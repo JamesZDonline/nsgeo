@@ -120,3 +120,18 @@ def test_a_distance_that_turns_back_is_refused():
         TraceAxis.from_distance([0.0])
     with pytest.raises(ValueError):
         TraceAxis.from_distance([0.0, float("nan"), 0.2])
+
+
+def test_a_squeezed_stretch_has_its_extent_count_and_length():
+    steps = [0.02] * 30 + [0.002] * 14 + [0.02] * 30
+    d = np.concatenate([[0.0], np.cumsum(steps)])
+    ax = TraceAxis.from_distance(d)
+    ((a, b, lo_m, hi_m, n, length),) = ax.squeezed()
+    lo, hi = ax.drawn()
+    assert (a, b, n) == (30, 44, 15)
+    assert lo_m == lo[30] and hi_m == hi[44]
+    assert length == pytest.approx(0.028)
+
+
+def test_an_even_line_has_no_squeezed_stretch():
+    assert TraceAxis.from_distance(np.arange(40) * 0.02).squeezed() == []

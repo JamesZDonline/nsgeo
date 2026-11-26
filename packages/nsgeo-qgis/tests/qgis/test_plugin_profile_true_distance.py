@@ -104,3 +104,20 @@ def test_file016_migrates_at_true_spacing(shown):
     right = np.mean(rms[364:369])  # five drawn traces after it
     for edge, neighbours in ((354, left), (363, right)):
         assert neighbours / 2 <= rms[edge] <= neighbours * 2, edge
+
+
+@needs_gps
+def test_file016_opens_with_one_squeezed_stretch_next_to_its_lift(shown):
+    session, dock, show = shown
+    t = show(_gps_line("FILE__016"))
+    stretches = t.axis.squeezed()
+    assert len(stretches) == 1
+    first, last, lo, hi, n, length = stretches[0]
+    assert first == 363 and n >= 50 and length < 0.1
+    # the band is painted: its pixel columns on the top edge are the marker colour
+    view = dock.view
+    shot = view.grab_image()
+    r = view.image_rect()
+    xa, xb, *_ = view._squeeze_bands(t)[0]
+    c = shot.pixel(int(r.left() + (xa + xb) / 2), r.top() + 2)
+    assert (c >> 8) & 0xFF > (c >> 16) & 0xFF  # green over red

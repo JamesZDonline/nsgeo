@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from nsgeo.geometry.spacing import gap_steps, left_out
+from nsgeo.geometry.spacing import gap_steps, left_out, squeezed
 from nsgeo.geometry.track import track_from_log
 from nsgeo.io import dzg_for, read_dzg, read_header, trace_count
 
@@ -63,3 +63,12 @@ def test_the_grid2_lines_with_a_gap_count():
     # Old rule: 9 (19 across both sets, 10 of them in GPS_LINES). The new rule can only
     # lower it; 9 is the upper bound, not a measurement.
     assert with_gap == 9  # re-measure on the desktop
+
+
+@pytest.mark.skipif(not GPS_LINES, reason="no real GPS surveys")
+def test_squeezed_stretches_on_the_real_lines():
+    assert squeezed(_distance(_named(GPS_LINES, "FILE__011"))) == []
+    s16 = squeezed(_distance(_named(GPS_LINES, "FILE__016")))
+    assert len(s16) == 1 and s16[0][0] == 363 and s16[0][1] - s16[0][0] + 1 >= 50
+    s28 = squeezed(_distance(_named(GPS_LINES, "FILE__028")))
+    assert 856 in [a for a, _ in s28]

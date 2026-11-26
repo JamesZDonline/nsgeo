@@ -12,6 +12,7 @@ from nsgeo.geometry.spacing import (
     left_out,
     resample_even,
     sample_back,
+    squeezed,
     usual_step,
 )
 from nsgeo.geometry.track import TrackFix, TrackPlacement
@@ -227,3 +228,35 @@ def test_resample_even_treats_a_short_run_as_ordinary_steps():
 def test_a_half_metre_step_that_floats_a_hair_short_is_still_a_gap():
     d = np.concatenate([np.arange(10) * 0.02, 0.18 + 0.5 + np.arange(10) * 0.02])
     assert gap_steps(d)[9]
+
+
+def _squeezed_line(n_short: int, short_step: float = 0.004) -> np.ndarray:
+    """2 cm steps, then `n_short` steps of `short_step`, then 2 cm steps again."""
+    steps = [0.02] * 30 + [short_step] * n_short + [0.02] * 30
+    return np.concatenate([[0.0], np.cumsum(steps)])
+
+
+def test_nine_squeezed_traces_are_not_a_stretch_ten_are():
+    assert squeezed(_squeezed_line(8)) == []  # 9 traces
+    assert squeezed(_squeezed_line(9)) == [(30, 39)]  # 10 traces
+
+
+def test_a_step_of_exactly_a_quarter_of_the_usual_step_is_not_squeezed():
+    assert squeezed(_squeezed_line(20, short_step=0.005)) == []
+    assert squeezed(_squeezed_line(20, short_step=0.0049)) == [(30, 50)]
+
+
+def test_squeezed_does_not_depend_on_gap_over_and_reads_a_falling_line():
+    d = _squeezed_line(12)
+    assert squeezed(-d) == squeezed(d) == [(30, 42)]
+
+
+def test_a_line_with_no_usual_step_has_no_squeezed_stretch():
+    assert squeezed(np.zeros(30)) == []
+    assert squeezed(np.array([0.0])) == []
+
+
+def test_two_squeezed_runs_apart_are_two_stretches():
+    steps = [0.02] * 30 + [0.001] * 12 + [0.02] * 30 + [0.001] * 12 + [0.02] * 30
+    d = np.concatenate([[0.0], np.cumsum(steps)])
+    assert squeezed(d) == [(30, 42), (72, 84)]

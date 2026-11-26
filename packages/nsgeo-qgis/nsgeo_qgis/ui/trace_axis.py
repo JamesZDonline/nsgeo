@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
-from nsgeo.geometry import check_gap_m, gap_steps, left_out, usual_step
+from nsgeo.geometry import check_gap_m, gap_steps, left_out, squeezed, usual_step
 
 from nsgeo_qgis.ui.ruler import metres_at, trace_units_at
 
@@ -31,6 +31,9 @@ class TraceAxis:
     _runs: tuple[tuple[int, int, float, float], ...] = field(init=False, repr=False)
     _shown: np.ndarray = field(init=False, repr=False)
     _sign: float = field(init=False, repr=False, default=1.0)
+    _squeezed: tuple[tuple[int, int, float, float, int, float], ...] = field(
+        init=False, repr=False, default=()
+    )
 
     @classmethod
     def from_distance(cls, distance: Any, gap_m: float | None = None) -> TraceAxis:
@@ -71,6 +74,14 @@ class TraceAxis:
         object.__setattr__(self, "_shown", np.flatnonzero(shown))
         self._shown.flags.writeable = False
         object.__setattr__(self, "_runs", self._group(lo, hi, shown, usual))
+        object.__setattr__(
+            self,
+            "_squeezed",
+            tuple(
+                (a, b, float(lo[a]), float(hi[b]), b - a + 1, float(abs(d[b] - d[a])))
+                for a, b in squeezed(d)
+            ),
+        )
 
     @staticmethod
     def _group(
@@ -146,3 +157,9 @@ class TraceAxis:
     def runs(self) -> list[tuple[int, int, float, float]]:
         """`(first, last, lo, hi)`: adjoining drawn traces of equal width."""
         return list(self._runs)
+
+    def squeezed(self) -> list[tuple[int, int, float, float, int, float]]:
+        """Squeezed stretches (the GPS barely moved while the wheel turned), each
+        `(first, last, lo, hi, n_traces, length_m)`: `lo`/`hi` the stretch's drawn
+        extent in walk metres, `length_m` the distance it covers."""
+        return list(self._squeezed)
