@@ -260,3 +260,12 @@ def test_two_squeezed_runs_apart_are_two_stretches():
     steps = [0.02] * 30 + [0.001] * 12 + [0.02] * 30 + [0.001] * 12 + [0.02] * 30
     d = np.concatenate([[0.0], np.cumsum(steps)])
     assert squeezed(d) == [(30, 42), (72, 84)]
+
+
+def test_resample_even_refuses_a_distance_that_turns_back():
+    d = _line_with_run([0.6])
+    d[5] = d[3]  # a step backwards
+    with pytest.raises(ValueError, match="turns back"):
+        resample_even(np.ones((2, d.size)), d)
+    # a falling line is fine
+    resample_even(np.ones((2, d.size)), -_line_with_run([0.6]))

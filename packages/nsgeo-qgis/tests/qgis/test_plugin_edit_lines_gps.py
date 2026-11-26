@@ -8,6 +8,7 @@ import pytest
 from nsgeo.destagger import AxisResult, DestaggerResult, LineResult, LineStatus
 from nsgeo.geometry import Grid, GridPlacement
 from nsgeo.model.survey import Line
+from nsgeo_qgis.line_edit import TrackEdit
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.edit_lines_dialog import (
     CHANGED,
@@ -639,3 +640,33 @@ def test_even_spacing_survives_save_and_reopen(fine):
         d3._measurer.shutdown()
         d3.hide()
         d3.deleteLater()
+
+
+def _spacing_rows(d):
+    return {
+        _k_name: d.table.cellWidget(r, COL_SPACING) is not None
+        for r, _k_name in enumerate(n.split("/")[-1].split(".")[0] for n in list(d.keys()))
+    }
+
+
+def test_spacing_boxes_follow_their_rows_when_a_row_moves(mixed):
+    s, d = mixed
+    assert _spacing_rows(d) == {"T1": False, "G1": True, "T2": False, "G2": True, "T3": False}
+    _select(d, ["G1"])
+    d.up_button.click()
+    assert d.keys()[0] == _k("G1")
+    assert _spacing_rows(d) == {"G1": True, "T1": False, "T2": False, "G2": True, "T3": False}
+    # setting Spacing on the moved GPS row changes that line, not a tape row
+    d.table.cellWidget(0, COL_SPACING).setCurrentText("Even")
+    assert d.edit_for(_k("G1")).even is True
+    assert d.edit_for(_k("G2")).even is None
+    assert all(not isinstance(d.edit_for(_k(n)), TrackEdit) for n in TAPES)
+    assert d.table.cellWidget(1, COL_SPACING) is None  # T1 now sits where G1 was
+    assert _spacing_text(d, _k("G1")) == "Even"
+    # and the other way, to the bottom
+    _select(d, ["G1"])
+    for _ in range(4):
+        d.down_button.click()
+    assert d.keys()[-1] == _k("G1")
+    assert _spacing_rows(d)["G1"] is True and sum(_spacing_rows(d).values()) == 2
+    assert _spacing_text(d, _k("G1")) == "Even"

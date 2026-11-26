@@ -1267,8 +1267,6 @@ class SliceEngine(QObject):
         """A placement as geometry only: the label names a line and never
         moves it, so a label-only edit must not re-prepare (line editing spec §4.5)."""
         if isinstance(placement, (GridPlacement, TrackPlacement)):
-            if isinstance(placement, TrackPlacement):  # Spacing never moves a trace
-                return dataclasses.replace(placement, label=None, even=False)
             return dataclasses.replace(placement, label=None)
         return placement
 

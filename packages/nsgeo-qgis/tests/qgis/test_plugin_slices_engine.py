@@ -2184,3 +2184,48 @@ def test_slices_build_a_gps_lines_record_with_its_walked_distance(qgis_app, tmp_
     finally:
         engine.dispose()
     assert calls == [session.line_for_key(key)]
+
+
+def test_a_spacing_only_edit_to_a_gps_line_re_prepares(qgis_app, tmp_path):
+    """Spacing changes what a migrating preset reads (true distance or the
+    even step), so it re-prepares exactly as a Gap over change does."""
+    session = SiteSession()
+    session.new_site(tmp_path)
+    session.set_site_crs(CRS)
+    session.add_grid(Grid("G", (0.0, 0.0), 0.0, 10.0, 15.0, CRS, 0.5))
+    paths = [
+        synthetic_gps_dzt(
+            tmp_path / "raw",
+            f"FILE__00{i + 1}.DZT",
+            [(t, LAT0 + t * 0.1 / M_PER_DEG, LON0 + i * 0.5 / M_PER_DEG, 4) for t in (25, 175)],
+            n_traces=200,
+            traces_per_metre=10.0,
+        )
+        for i in range(2)
+    ]
+    session.add_lines([open_gps(p, grid_id="G") for p in paths])
+    session.site.presets["p"] = list(PRESET)
+    errors: list[str] = []
+    prepared: list[int] = []
+    engine = SliceEngine(
+        session, on_prepared=lambda: prepared.append(1), on_error=lambda m: errors.append(m)
+    )
+    try:
+        engine.set_source(
+            SourceChoice(
+                grid_id="G",
+                preset="p",
+                transform="amp_envelope",
+                line_keys=tuple(session.keys()),
+            )
+        )
+        assert engine.wait_for_preparation(20_000)
+        count = len(prepared)
+        key = session.keys()[0]
+        session.edit_lines([TrackEdit(key, session.line_for_key(key).placement, even=True)])
+        assert session.line_for_key(key).placement.even is True
+        assert engine.wait_for_preparation(20_000)
+        assert len(prepared) == count + 1
+        assert errors == []
+    finally:
+        engine.dispose()

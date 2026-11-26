@@ -43,3 +43,12 @@ Commits (branch nsgeo-m17c, not pushed):
 - The grid2 count (9) is unverified and probably wrong; re-measure on the desktop.
 - Commit 1 and 2 were committed before a full run; commit 2 left `test_public_api` red until commit 3.
 - `progress.md` in this folder had an uncommitted change before I started; I did not commit it.
+
+## Fix round 1
+
+- **I1 (ruling R15):** `SliceEngine._without_label` no longer resets `even`, so a Spacing change re-prepares slices exactly as a Gap over change does (no special-casing on migrate_fk). This reverses my part 3 choice; the brief was wrong there, because slices read each line through `source_radargram`, which depends on `even`. Test `test_a_spacing_only_edit_to_a_gps_line_re_prepares` in `test_plugin_slices_engine.py` (fails with the old override, passes now).
+- **I2:** Spacing combos are no longer created once per row at start. `_render` makes one on each GPS row (`_new_spacing_combo`) and removes it from a tape row, so rows moved with the arrows carry their combo with them; a pick reads `self._order[row]` at pick time. Test `test_spacing_boxes_follow_their_rows_when_a_row_moves` (the `mixed` fixture, moving G1 up then to the bottom, setting Spacing on the moved row, checking the tape rows have no box).
+- **M4:** `resample_even` raises `ValueError("a line whose distance turns back cannot be put on an even grid")` for a distance that turns back (a falling line is fine). Test `test_resample_even_refuses_a_distance_that_turns_back`.
+- **M5:** `test_a_velocity_box_on_an_even_line_traces_every_trace` in `test_plugin_profile_dock.py` (all 200 traces reach the tracer, none left out, across a lift).
+- **Kept, by ruling:** M3 (bulk Gap over still sets Even rows; the value applies when the line goes back to True distance); M6 (grid2 count stays parked for the desktop, still unverified); M7 (history and the Co-Authored-By line unchanged).
+- **Results:** core + pure full run: 2206 passed, 14 skipped, 3 xfailed, 10 failed, 9 errors; the only difference from the baseline list is the grid2 count test replacing the old combined test (both grid2 data). Core spacing/project/public_api/migration files: 219 passed, 2 skipped. QGIS files touched: edit_lines_gps + edit_lines_dialog 93 passed; slices_engine + profile_dock 283 passed. ruff check and format clean; mypy clean (57 files). No whole-tier QGIS run; no test process of mine left running.

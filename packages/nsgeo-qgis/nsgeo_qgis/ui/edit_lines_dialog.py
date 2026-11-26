@@ -289,17 +289,7 @@ class EditLinesDialog(QDialog):
             combo.activated.connect(self._focus_table)
             self.table.setCellWidget(r, COL_GRID, combo)
             self._combos.append(combo)
-        self._spacing_combos: dict[int, QComboBox] = {}
-        for r, key in enumerate(self._order):
-            if isinstance(self._edits[key], TrackEdit):
-                pick = _PopupFocusCombo(self._focus_table)
-                pick.addItems(SPACING_CHOICES)
-                pick.setToolTip(SPACING_TIP)
-                pick.currentTextChanged.connect(lambda text, r=r: self._on_spacing_picked(r, text))
-                guard_wheel(pick, self.table)
-                pick.activated.connect(self._focus_table)
-                self.table.setCellWidget(r, COL_SPACING, pick)
-                self._spacing_combos[r] = pick
+        self._spacing_combos: dict[int, QComboBox] = {}  # by row; `_render` keeps them
         self.table.itemChanged.connect(self._on_item_changed)
         self.table.itemSelectionChanged.connect(self._selection_changed)
         layout.addWidget(self.table, 1)
@@ -603,6 +593,18 @@ class EditLinesDialog(QDialog):
         self._apply(
             lambda e, f: dataclasses.replace(e, even=even), gps_only=True, skip_note=SPACING_SKIP
         )
+
+    def _new_spacing_combo(self, row: int) -> QComboBox:
+        pick = _PopupFocusCombo(self._focus_table)
+        pick.addItems(SPACING_CHOICES)
+        pick.setToolTip(SPACING_TIP)
+        # The row is read at pick time (`self._order[row]`), never captured as a key.
+        pick.currentTextChanged.connect(lambda text, r=row: self._on_spacing_picked(r, text))
+        guard_wheel(pick, self.table)
+        pick.activated.connect(self._focus_table)
+        self.table.setCellWidget(row, COL_SPACING, pick)
+        self._spacing_combos[row] = pick
+        return pick
 
     def _on_spacing_picked(self, row: int, text: str) -> None:
         if self._updating or not 0 <= row < len(self._order):
@@ -1003,13 +1005,19 @@ class EditLinesDialog(QDialog):
                         item.setBackground(CHANGED)
                     self.table.setItem(r, col, item)
                 pick = self._spacing_combos.get(r)
-                if pick is not None and isinstance(p, TrackPlacement):
+                if isinstance(p, TrackPlacement):
+                    if pick is None:
+                        pick = self._new_spacing_combo(r)
                     pick.blockSignals(True)
                     pick.setCurrentText(SPACING_CHOICES[1 if p.even else 0])
                     pick.blockSignals(False)
                     pick.setStyleSheet(
                         f"background-color: {CHANGED.name()};" if differs[COL_SPACING] else ""
                     )
+                elif pick is not None:  # a row moved: a tape row has no Spacing box
+                    self.table.removeCellWidget(r, COL_SPACING)
+                    pick.deleteLater()
+                    del self._spacing_combos[r]
                 combo = self._combos[r]
                 combo.blockSignals(True)
                 combo.setCurrentText(edit.grid_id if gone else p.grid_id)

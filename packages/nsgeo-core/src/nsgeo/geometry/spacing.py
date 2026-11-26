@@ -140,14 +140,16 @@ def resample_even(
     linearly interpolated from the two nearest drawn traces; left-out traces
     never feed it. A column at least one usual step from the nearest drawn
     trace, inside a gap, is 0: nothing is invented there. A falling distance
-    gives the same columns as its reverse. `ValueError` when the line has no
-    usual step or fewer than 2 drawn traces.
+    gives the same columns as its reverse. `ValueError` when the distance turns
+    back, the line has no usual step or fewer than 2 drawn traces.
     """
     d = np.asarray(data, dtype=float)
     x = np.asarray(x_m, dtype=float)
     step = usual_step(x)
     if not (math.isfinite(step) and step > 0):
         raise ValueError("a line with no usual step cannot be put on an even grid")
+    if np.any(np.diff(x) * (1.0 if x[-1] >= x[0] else -1.0) < 0):
+        raise ValueError("a line whose distance turns back cannot be put on an even grid")
     gaps = gap_steps(x, gap_m)
     drawn = np.flatnonzero(~left_out(x, gap_m))
     # Per pair of neighbouring drawn traces: does a gap lie between them?
