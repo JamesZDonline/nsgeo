@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from nsgeo.geometry.spacing import usual_step
 from nsgeo.io.dzt import read_header, read_samples
 from nsgeo.processing.base import Radargram, build_step
 from nsgeo.processing.migration import migrate_fk
@@ -581,3 +582,108 @@ def test_a_real_diffraction_collapses_at_its_measured_velocity(name, apex_trace,
     assert focus >= 2 * before
     assert focus > slow
     assert focus > fast
+
+
+def _ramp_axis():
+    """Steps rising from 0.01 m to 0.03 m across the record: ignoring the
+    axis puts the apex at the wrong trace."""
+    steps = np.linspace(0.01, 0.03, 200)
+    return np.concatenate([[0.0], np.cumsum(steps)])
+
+
+def test_an_even_trace_axis_migrates_exactly_as_dx():
+    n = 120
+    data = _diffraction(256, n, DT_NS, 0.02, V, 60, 20.0)
+    a = build_step("migrate_fk", velocity_m_ns=V).apply(
+        Radargram(data=data, dt_ns=DT_NS, t0_ns=0.0, dx_m=0.02)
+    )
+    b = build_step("migrate_fk", velocity_m_ns=V).apply(
+        Radargram(data=data, dt_ns=DT_NS, t0_ns=0.0, dx_m=0.02, trace_x_m=np.arange(n) * 0.02)
+    )
+    np.testing.assert_allclose(a.data, b.data, atol=1e-9 * np.abs(a.data).max())
+
+
+def test_a_huge_jump_takes_the_plain_path_not_a_giant_even_grid():
+    x = np.concatenate([np.arange(60) * 0.02, 500.0 + np.arange(60) * 0.02])
+    data = _diffraction(128, x.size, DT_NS, 0.02, V, 30, 15.0)
+    rg = Radargram(data=data, dt_ns=DT_NS, t0_ns=0.0, dx_m=0.02, trace_x_m=x)
+    out = build_step("migrate_fk", velocity_m_ns=V).apply(rg).data
+    plain = migrate_fk(data, dt_ns=DT_NS, dx_m=0.02, velocity_m_ns=V)
+    np.testing.assert_array_equal(out, plain)
+
+
+def _diffraction_on(x, apex_x, v=V, apex_t_ns=20.0):
+    times = np.arange(256) * DT_NS
+    data = np.zeros((256, x.size))
+    for i, xi in enumerate(x):
+        t = np.sqrt(apex_t_ns**2 + (2 * (xi - apex_x) / v) ** 2)
+        if t <= times[-1]:
+            arg = (np.pi * FC_GHZ * (times - t)) ** 2
+            data[:, i] = (apex_t_ns / t) ** 1.5 * (1 - 2 * arg) * np.exp(-arg)
+    return data
+
+
+def test_an_uneven_line_focuses_a_diffraction_where_an_even_one_does():
+    x = _ramp_axis()
+    usual = usual_step(x)
+    apex_k = 180  # off-centre, where the steps have grown to ~0.029 m
+    apex_x = x[apex_k]
+    data = _diffraction_on(x, apex_x)
+    rg = Radargram(data=data, dt_ns=DT_NS, t0_ns=0.0, dx_m=usual, trace_x_m=x)
+    out = build_step("migrate_fk", velocity_m_ns=V).apply(rg).data
+    near = int(np.argmin(np.abs(x - apex_x)))
+    peak_col = int(np.argmax(np.abs(out).max(axis=0)))
+    assert abs(x[peak_col] - apex_x) <= usual
+    # The same diffractor sampled evenly at the usual step.
+    even_x = np.arange(x.size) * usual
+    even = _diffraction_on(even_x, even_x[apex_k])
+    ref = migrate_fk(even, dt_ns=DT_NS, dx_m=usual, velocity_m_ns=V)
+    assert np.abs(out).max() >= 0.8 * np.abs(ref).max()
+    # Ignoring the trace axis (every trace at the usual step) does measurably
+    # worse: the hyperbola is mis-sized, so its peak is clearly lower (the
+    # column is no discriminator: it keeps each trace's index either way).
+    plain = migrate_fk(data, dt_ns=DT_NS, dx_m=usual, velocity_m_ns=V)
+    assert np.abs(plain).max() < 0.7 * np.abs(out).max()
+    assert near == apex_k
+
+
+def test_a_line_ending_in_a_near_zero_step_migrates_without_blowing_up():
+    x = np.arange(120) * 0.02
+    data = _diffraction_on(x, x[60])
+    base = Radargram(data=data, dt_ns=DT_NS, t0_ns=0.0, dx_m=0.02, trace_x_m=x)
+    step = build_step("migrate_fk", velocity_m_ns=V)
+    # Uneven enough to resample: one trace added 1e-5 m past the end.
+    x2 = np.append(x, x[-1] + 1e-5)
+    d2 = np.append(data, 5.0 * data[:, -2:-1], axis=1)  # a different last trace
+    longer = Radargram(data=d2, dt_ns=DT_NS, t0_ns=0.0, dx_m=0.02, trace_x_m=x2)
+    out = step.apply(longer).data
+    ref = step.apply(base).data
+    assert np.abs(out).max() <= 2.0 * np.abs(ref).max()
+
+
+def test_migration_keeps_the_trace_axis():
+    x = _ramp_axis()[:80]
+    rg = Radargram(
+        data=np.random.default_rng(1).normal(size=(64, x.size)),
+        dt_ns=DT_NS,
+        t0_ns=0.0,
+        dx_m=0.02,
+        trace_x_m=x,
+        gap_m=0.5,
+    )
+    result = build_step("migrate_fk", velocity_m_ns=V).apply(rg)
+    assert result.trace_x_m is rg.trace_x_m
+    assert result.gap_m == rg.gap_m
+
+
+def test_a_trace_axis_of_the_wrong_length_is_refused():
+    with pytest.raises(ValueError, match="one distance per trace"):
+        Radargram(data=np.zeros((8, 5)), dt_ns=DT_NS, t0_ns=0.0, trace_x_m=np.arange(4.0))
+
+
+def test_a_constant_distance_migrates_as_without_a_trace_axis():
+    data = _diffraction(128, 40, DT_NS, 0.02, V, 20, 15.0)
+    plain = Radargram(data=data, dt_ns=DT_NS, t0_ns=0.0, dx_m=0.02)
+    same = plain.replace(trace_x_m=np.full(40, 3.0))
+    step = build_step("migrate_fk", velocity_m_ns=V)
+    np.testing.assert_array_equal(step.apply(plain).data, step.apply(same).data)
