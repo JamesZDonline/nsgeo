@@ -75,14 +75,15 @@ them live here:
   0.25 m cell) with no exception and no change in total coverage. A
   velocity-only edit is deliberately excluded from the fingerprint,
   since that relabels depths without rebinning -- but an edit to the
-  chosen grid's velocity still drops any resident `_cube` (never the
-  lines or the plans), because `cube()` freezes a `Provenance` snapshot
-  at build time and `provenance()` reads velocity live; without this, an
-  export's recorded velocity would depend on whether a cube happened to
-  be resident. Only the chosen grid's own edit does (M12 final review
-  I2): `grids_changed` fires for every grid, and a site holds one engine
-  per grid, so dropping on any edit threw away every resident cube in
-  the site for one grid's velocity.
+  chosen grid's velocity relabels any resident `_cube`'s provenance in
+  place (its blocks shared; never the lines or the plans), because
+  `cube()` freezes a `Provenance` snapshot at build time and
+  `provenance()` reads velocity live; without this, an export's recorded
+  velocity would depend on whether a cube happened to be resident. Until
+  #171 §1 the cube was dropped instead and rebuilt on the GUI thread.
+  Only the chosen grid's own edit does (M12 final review I2):
+  `grids_changed` fires for every grid, and a site holds one engine per
+  grid.
 * **Two real preparations must never run at once.** `_generation` decides
   whose RESULT is kept, never whether a superseded task is still actually
   executing -- and two of them reading the same lines on two worker
@@ -617,9 +618,12 @@ class SliceEngine(QObject):
         it keeps its solve. Dropping it instead left two cubes alive while a cut still
         held the old one, stalled the Whole-site view on its next band move, and paid
         the rebuild on the GUI thread."""
-        if self._cube_held is None:
+        cube = self._cube_held
+        if cube is None:
             return
-        self._cube_held = dataclasses.replace(self._cube_held, provenance=self.provenance())
+        # Only the velocity: the cube was still built when it was, from what it was.
+        provenance = dataclasses.replace(cube.provenance, velocity=self.provenance().velocity)
+        self._cube_held = dataclasses.replace(cube, provenance=provenance)
 
     @property
     def cube_generation(self) -> int:

@@ -152,6 +152,8 @@ class CutSection:
     solved: tuple[int, int]  # (depths done, depths in all) of the real minimum-curvature solve
     source: CutSource
     provenance_json: str
+    #: The solve failed and waits for the cut to be reopened or its inputs to change (#171 §5).
+    stopped: bool = False
 
 
 def _solved_provenance(provenance_json: str) -> str:
@@ -445,10 +447,9 @@ class CutSections(QObject):
         else:
             self._relabel(entry, cut, source, shown)
             self._sync_count(entry)
-        section = entry.section
-        if build_cube and section.standing_in:
-            self._arm(key, stamp)
-        return section
+        if build_cube and entry.section.standing_in:
+            self._arm(key, stamp)  # may clear `stopped`, so the section is read after it
+        return entry.section
 
     @staticmethod
     def _too_big(source: CutSource) -> bool:
@@ -649,31 +650,36 @@ class CutSections(QObject):
             return
         if self._solve_failed == (key, stamp, self.session.open_serial):
             return
+        # Armed for anything else: a failure no longer blocks (going back to the failed
+        # inputs later solves them again), and the section no longer says it stopped.
+        self._solve_failed = None
         self._cancel()
         self._working = key
         self._stamp = stamp
+        entry = self._cache.get(key)
+        if entry is not None and entry.section.stopped:
+            entry.section = dataclasses.replace(entry.section, stopped=False)
         self._rest.start(CUT_SOLVE_REST_MS)
 
-    def _cancel(self, *, still_shown: bool = False) -> None:
+    def _cancel(self, *, failed: bool = False) -> None:
         """Stop the solve and the rest; nothing more lands. Safe at any time.
 
-        `still_shown` is for a stop that leaves the cut on screen (a failed solve): its
-        count is brought up to the rows that landed since the last redraw, and the profile
-        told so its title says it. Any other stop is for a cut leaving the screen, or one
-        whose section is dropped, and tells nobody (#171 §5)."""
+        `failed` is for a stop that leaves the cut on screen: its count is brought up to
+        the rows that landed since the last redraw, the section is marked stopped, and the
+        profile is told so its title says both. Any other stop is for a cut leaving the
+        screen, or one whose section is dropped, and tells nobody (#171 §5)."""
         self._rest.stop()
         self._redraw.stop()
         self._refiner.cancel()
         key = self._working
         entry = None if key is None else self._cache.get(key)
-        counted = None if entry is None else entry.section.solved
         if entry is not None:
             self._sync_count(entry)  # rows that landed since the last redraw count
         self._working = None
         self._stamp = None
         self._ordered_centre = None
-        moved = entry is not None and entry.section.solved != counted
-        if still_shown and moved and key is not None:
+        if failed and key is not None and entry is not None and entry.section.standing_in:
+            entry.section = dataclasses.replace(entry.section, stopped=True)
             self.section_changed.emit(key)
 
     def _fail_solve(self) -> None:
@@ -681,7 +687,7 @@ class CutSections(QObject):
         profile, and any later one, does not arm it again, then stop it."""
         if self._working is not None and self._stamp is not None:
             self._solve_failed = (self._working, self._stamp, self.session.open_serial)
-        self._cancel(still_shown=True)
+        self._cancel(failed=True)
 
     def _on_window_changed(self, lo_ns: float, hi_ns: float) -> None:
         """Remember the slice band: the next solve starts at its centre. A solve

@@ -229,6 +229,10 @@ PREVIEW_STEPS_REFUSED_TEXT = (
 PALETTE_ON_CUT_TIP = "A cut uses the Slices panel's palette."
 KRIGING_PREVIEW_ON_PREVIEW = "Kriging preview (minimum curvature when opened)"
 KRIGING_PREVIEW_SOLVING = "Kriging preview · minimum curvature {done} of {total} depths"
+KRIGING_PREVIEW_STOPPED = (
+    "Kriging preview · minimum curvature stopped at {done} of {total} depths"
+    " (open the cut again to retry)"
+)
 SITE_VIEW_SUFFIX = " · site view, not normalised"
 OTHER_CLOCK_SUFFIX = " · {n} picks on another clock"
 NO_DISTANCE_CALIBRATION = (
@@ -1348,6 +1352,8 @@ class ProfileDock(QgsDockWidget):
         done, total = section.solved
         if done >= total:
             return METHOD_LABELS["min_curvature"]
+        if section.stopped:
+            return KRIGING_PREVIEW_STOPPED.format(done=done, total=total)
         return KRIGING_PREVIEW_SOLVING.format(done=done, total=total)
 
     def _show_cut(self, key: str, *, is_preview: bool) -> None:

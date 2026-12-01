@@ -1097,6 +1097,7 @@ def test_a_velocity_edit_relabels_a_resident_cube_rather_than_serving_stale_prov
     generation = engine.cube_generation
     line_count = engine.line_count
     count = len(prepared)
+    time.sleep(1.1)  # `built_utc` is to the second: a relabel must not move it
 
     session.set_grid_velocity("A", VelocityModel.constant(0.09))
     assert engine.wait_for_preparation(2_000)
@@ -1107,6 +1108,10 @@ def test_a_velocity_edit_relabels_a_resident_cube_rather_than_serving_stale_prov
     assert relabelled.provenance.velocity == VelocityModel.constant(0.09).to_dict()
     assert old.provenance.velocity != relabelled.provenance.velocity
     assert relabelled.blocks is old.blocks, "the values were copied or rebuilt"
+    # Only the label moves: the cube was still built when it was, of what it was.
+    assert dataclasses.replace(relabelled.provenance, velocity=old.provenance.velocity) == (
+        old.provenance
+    )
     assert (relabelled.frame, relabelled.z) == (old.frame, old.z)
     assert engine.cube_generation == generation, "a relabel passed for new values"
 

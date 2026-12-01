@@ -30,6 +30,7 @@ from nsgeo_qgis.cut_sections import (
     CutLevelJob,
 )
 from nsgeo_qgis.refine import Refiner
+from nsgeo_qgis.ui.profile_dock import KRIGING_PREVIEW_STOPPED
 from plugin_testing import spin_until
 from qgis.PyQt.QtCore import QCoreApplication
 from test_plugin_cut_sections import H, shown, site  # noqa: F401 -- fixtures
@@ -560,13 +561,16 @@ def _failed_midway(working, monkeypatch):
     return landed, nz
 
 
-def test_a_failed_solve_shows_the_true_count(working, monkeypatch, message_log):
+def test_a_failed_solve_shows_the_true_count_and_that_it_stopped(working, monkeypatch, message_log):
     """#171 §5, `_cancel`: a failure mid-solve tells the profile, whose title then counts
-    the depths that really landed. Before, it kept the last throttled count."""
+    the depths that really landed and says the solve stopped, since nothing retries it
+    until the cut is reopened. Before, it kept the last throttled count."""
     pd, _, _, _, _, _ = working
     landed, nz = _failed_midway(working, monkeypatch)
     assert [m for m in message_log if "minimum curvature failed" in m]
-    assert pd.windowTitle().endswith(f"minimum curvature {landed} of {nz} depths")
+    assert pd.windowTitle().endswith(KRIGING_PREVIEW_STOPPED.format(done=landed, total=nz)), (
+        pd.windowTitle()
+    )
 
 
 def test_a_failed_solve_is_not_retried_by_a_redraw(working, monkeypatch):
@@ -594,6 +598,8 @@ def test_a_failed_solve_is_tried_again_when_the_cut_is_reopened(working, monkeyp
     session.set_profiles(line, session.line_for_key(line).load())
     session.open_line(line)
     session.open_line(key)
+    assert spin_until(lambda: sections._working == key)
+    assert "stopped" not in pd.windowTitle(), "a retried solve still says it stopped"
     assert spin_until(lambda: _done(sections, key), timeout_ms=60_000)
 
 
@@ -603,6 +609,23 @@ def test_a_failed_solve_is_tried_again_when_its_inputs_change(working, monkeypat
     state = _fail_after(ran, monkeypatch, 3)
     assert spin_until(lambda: state["failed"] and sections._working is None)
     dock.grid_finish.set_value(dataclasses.replace(dock.grid_finish.value(), smooth_x_m=0.5))
+    dock.refresh_slice()
+    assert spin_until(lambda: _done(sections, key), timeout_ms=60_000)
+
+
+def test_a_failed_stamp_left_and_come_back_to_is_solved(working, monkeypatch):
+    """A failure blocks only its own section until something changes: a solve armed for
+    another section forgets it, so going back to the failed inputs solves again."""
+    pd, dock, session, sections, key, ran = working
+    dock.engine.set_always_resident(True)
+    ran.pause = 0.005
+    state = _fail_after(ran, monkeypatch, 3)
+    assert spin_until(lambda: state["failed"] and sections._working is None)
+    finish = dock.grid_finish.value()
+    dock.grid_finish.set_value(dataclasses.replace(finish, smooth_x_m=0.5))
+    dock.refresh_slice()
+    assert spin_until(lambda: sections._working == key)
+    dock.grid_finish.set_value(finish)
     dock.refresh_slice()
     assert spin_until(lambda: _done(sections, key), timeout_ms=60_000)
 
