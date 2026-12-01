@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from nsgeo.model.cut import CUT_KEY_PREFIX, Cut, cut_key, is_cut_key
 from nsgeo.model.survey import Line, Profile, Site, clear_profile_cache
+from nsgeo.model.trim import TRIM_KINDS, Trim
 
 __all__ = [
     "CUT_KEY_PREFIX",
@@ -11,6 +12,8 @@ __all__ = [
     "Line",
     "Profile",
     "Site",
+    "TRIM_KINDS",
+    "Trim",
     "clear_profile_cache",
     "cut_key",
     "is_cut_key",

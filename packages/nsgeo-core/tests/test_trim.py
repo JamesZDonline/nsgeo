@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+import dataclasses
+
+import numpy as np
+import pytest
+from nsgeo.geometry.placement import GridPlacement
+from nsgeo.model.survey import Line
+from nsgeo.model.trim import (
+    Trim,
+    add_trim,
+    clip_trims,
+    kept_index,
+    mostly_covered,
+    move_trim,
+)
+
+from tests.synthetic import write_dzt
+
+
+def test_add_trim_clips_an_overlap_off_the_new_row():
+    assert add_trim((Trim(10, 20),), Trim(15, 30)) == (Trim(10, 20), Trim(21, 30))
+
+
+def test_add_trim_wholly_inside_changes_nothing():
+    existing = (Trim(10, 20),)
+    assert add_trim(existing, Trim(12, 18)) == existing
+
+
+def test_add_trim_split_keeps_the_longer_part():
+    assert add_trim((Trim(10, 12),), Trim(0, 40)) == (Trim(10, 12), Trim(13, 40))
+
+
+def test_move_trim_stops_at_a_neighbour():
+    out = move_trim((Trim(0, 5), Trim(10, 20)), 1, 3, 20)
+    assert out[1] == Trim(6, 20)
+
+
+def test_kept_index_skips_trimmed():
+    assert kept_index(10, (Trim(2, 4),)).tolist() == [0, 1, 5, 6, 7, 8, 9]
+    assert kept_index(3, (Trim(0, 2),)).size == 0
+
+
+def test_clip_trims_to_a_shorter_file():
+    assert clip_trims((Trim(5, 15), Trim(20, 30)), 12) == ((Trim(5, 11),), 1)
+
+
+def test_mostly_covered():
+    assert mostly_covered(10, 19, (Trim(10, 15),)) is True
+    assert mostly_covered(10, 19, (Trim(10, 14),)) is False
+
+
+def test_trim_rejects_bad_ranges():
+    for args, kwargs in [((5, 4), {}), ((-1, 2), {}), ((0, 1), {"kind": "x"})]:
+        with pytest.raises(ValueError):
+            Trim(*args, **kwargs)
+
+
+def test_trim_dict_round_trip_and_reason_only_when_set():
+    assert Trim(1, 2).to_dict() == {"first": 1, "last": 2, "kind": "yours"}
+    t = Trim(1, 2, "spin", "filler")
+    assert Trim.from_dict(t.to_dict()) == t
+    assert t.n == 2
+
+
+def test_line_replace_keeps_trims(tmp_path):
+    p = tmp_path / "L0.DZT"
+    write_dzt(p, np.zeros((512, 30), dtype=np.int32))
+    placement = GridPlacement(grid_id="G1", axis="y", offset=0.0, start_along=0.0)
+    line = dataclasses.replace(
+        Line.open(p, placement), trims=(Trim(2, 4),), kept=(Trim(8, 9, "spin"),)
+    )
+    moved = dataclasses.replace(line, placement=dataclasses.replace(placement, offset=1.0))
+    assert moved.trims == (Trim(2, 4),)
+    assert moved.kept == (Trim(8, 9, "spin"),)
+    idx = moved.kept_index()
+    assert idx.size == 27
+    assert moved.distance_along_kept().shape == idx.shape

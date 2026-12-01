@@ -20,6 +20,7 @@ from nsgeo.geometry.placement import Placement
 from nsgeo.geometry.track import TrackPlacement
 from nsgeo.io.dzt import DztHeader, read_header, read_samples, trace_count
 from nsgeo.model.cut import Cut
+from nsgeo.model.trim import Trim, kept_index
 from nsgeo.velocity import VelocityModel
 from nsgeo.velocity_fit import StoredFit
 from nsgeo.velocity_source import METHOD_FIT, VelocitySource
@@ -89,6 +90,10 @@ class Line:
     #: The highest fit number this line has ever handed out, so a fit id is
     #: never reused across deletes, saves and loads (spec §8).
     fit_serial: int = 0
+    #: Rows of traces taken out of this line, and suggested rows the user kept
+    #: (trim spec §5.1). Original 0-based trace numbers, sorted, no overlap.
+    trims: tuple[Trim, ...] = ()
+    kept: tuple[Trim, ...] = ()
 
     @property
     def velocity_from_fit(self) -> str | None:
@@ -130,6 +135,16 @@ class Line:
 
     def trace_coords(self, frames: Mapping[str, Grid]) -> np.ndarray:
         return self.placement.trace_coords(self.n_traces, self.header, frames)
+
+    def kept_index(self) -> np.ndarray:
+        """Original numbers of the traces that are not trimmed, ascending."""
+        return kept_index(self.n_traces, self.trims)
+
+    def distance_along_kept(self) -> np.ndarray:
+        return self.distance_along()[self.kept_index()]
+
+    def trace_coords_kept(self, frames: Mapping[str, Grid]) -> np.ndarray:
+        return self.trace_coords(frames)[self.kept_index()]
 
 
 @dataclass
