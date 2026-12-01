@@ -349,9 +349,12 @@ def _no_unhandled_modals(monkeypatch):
     manager to click a button, so a test that triggers one by accident
     would hang the whole suite rather than fail fast. A test that means to
     trigger one must use the `answer_modal` fixture
-    (QMessageBox/QFileDialog/QInputDialog) or `drive_dialog` fixture
-    (QDialog.exec, QMenu.exec) below, which override this guard for
-    exactly the call they are told to expect.
+    (QMessageBox/QFileDialog/QInputDialog, and QMenu.exec, which it answers
+    with the chosen QAction or None) or the `drive_dialog` fixture
+    (QDialog.exec only) below, which override this guard for exactly the
+    call they are told to expect. `drive_dialog` cannot stand in for
+    QMenu.exec: it returns the instance's `result()`, which only QDialog
+    has.
 
     `QFileDialog.getSaveFileName` joined the forbidden list below in
     Task 6 (M11), which is the first caller of it anywhere in this
@@ -535,7 +538,7 @@ def answer_modal(monkeypatch):
 
 @pytest.fixture
 def drive_dialog(monkeypatch):
-    """Opt-in override of `_no_unhandled_modals` for `QDialog.exec()`.
+    """Opt-in override of `_no_unhandled_modals` for `QDialog.exec()` only.
 
     Unlike `answer_modal`'s targets, `QDialog.exec()` is an *instance*
     method, and a real dialog needs its fields set and its buttons
@@ -550,6 +553,10 @@ def drive_dialog(monkeypatch):
     whichever `driver` chose) instead of blocking in a real modal event
     loop. Each call's dialog instance is appended to the returned list,
     so a test can still assert on which dialog was shown.
+
+    Not for `QMenu.exec()`: a QMenu has no `result()`, so this would
+    raise. A menu is answered with `answer_modal(QMenu, "exec", action)`
+    instead, as the survey tree's context-menu tests do.
     """
 
     def _install(cls: type, name: str, driver: Any) -> list[object]:

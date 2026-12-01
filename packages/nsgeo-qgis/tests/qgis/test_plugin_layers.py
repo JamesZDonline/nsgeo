@@ -969,6 +969,66 @@ def test_a_short_migration_refuses_the_swap_rather_than_losing_picks(
     assert not backup.isValid()
 
 
+def test_a_failed_rebuild_leaves_no_table_that_stops_the_next_one(
+    populated, monkeypatch, message_log
+):
+    """A rebuild that fails after `_create_table` has made `_PICKS_REBUILD`
+    leaves that half-built table on disk (#25 item 7): nothing drops it on
+    the way out. That is harmless only because `_create_table` opens the
+    package with `CreateOrOverwriteLayer`, so the next rebuild replaces the
+    leftover instead of appending to it or refusing. This pins that: the
+    rebuild after a short migration must still go through, with every
+    pick and none of the leftover's rows. Under an append, the leftover's
+    row would join the migrated two and the row-count check would refuse
+    every rebuild from then on.
+    """
+    session, layers, _ = populated
+    picks = layers.layers["picks"]
+    feats = []
+    for i, time_ns in enumerate((11.0, 12.0)):
+        f = QgsFeature(picks.fields())
+        f.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(500.0 + i, 700.0 + i)))
+        f["line_key"] = f"raw/FILE__00{i + 1}.DZT"
+        f["time_ns"] = time_ns
+        feats.append(f)
+    assert picks.dataProvider().addFeatures(feats)[0]
+
+    real_layer_class = layers_module.QgsVectorLayer
+
+    def only_the_rebuild_table_writes_short(uri, name, provider):
+        layer = real_layer_class(uri, name, provider)
+        return ShortWritingLayer(layer) if name == _PICKS_REBUILD else layer
+
+    monkeypatch.setattr(layers_module, "QgsVectorLayer", only_the_rebuild_table_writes_short)
+    session.replace_grid(Grid("A", (-86.8, 36.4), 0.0, 0.001, 0.001, "EPSG:4326", 0.5))
+    # Only this patch is put back: `monkeypatch.undo()` would also lift the
+    # autouse guards (no real modals, no swallowed slot exceptions, settings
+    # in tmp) for the refresh below, which runs a whole rebuild.
+    monkeypatch.setattr(layers_module, "QgsVectorLayer", real_layer_class)
+    assert any("picks migration wrote 1 of 2 rows" in m for m in message_log), message_log
+    leftover = QgsVectorLayer(
+        f"{session.gpkg_path}|layername={_PICKS_REBUILD}", _PICKS_REBUILD, "ogr"
+    )
+    assert leftover.isValid()  # the precondition: the failed rebuild left it
+    assert sum(1 for _ in leftover.getFeatures()) == 1
+    del leftover
+    message_log.clear()
+
+    layers.refresh()  # picks is still in the old CRS, so this retries the rebuild
+
+    assert not [m for m in message_log if "picks migration" in m], message_log
+    on_disk = QgsVectorLayer(f"{session.gpkg_path}|layername=picks", "picks", "ogr")
+    assert on_disk.crs().authid() == "EPSG:4326"  # the retry really rebuilt it
+    rows = sorted((f["line_key"], f["time_ns"]) for f in on_disk.getFeatures())
+    assert rows == [
+        ("raw/FILE__001.DZT", pytest.approx(11.0)),
+        ("raw/FILE__002.DZT", pytest.approx(12.0)),
+    ]
+    # The retry's own working table was renamed into place, not left over.
+    gone = QgsVectorLayer(f"{session.gpkg_path}|layername={_PICKS_REBUILD}", _PICKS_REBUILD, "ogr")
+    assert not gone.isValid()
+
+
 # --- final review, Important 1: two related holes in the migration's
 # safety net, both found on the whole-branch review rather than any
 # per-task review, and both of which silently destroy every authored
@@ -1536,7 +1596,9 @@ def test_detach_saves_buffered_pick_edits_rather_than_destroying_them(populated,
     rows = list(on_disk.getFeatures())
     assert len(rows) == 1
     assert rows[0]["note"] == "an hour of depth picks"
-    assert any("picks" in m for m in message_log)
+    assert any(
+        "saved 1 unsaved edit(s) to 'picks' while closing the site" in m for m in message_log
+    ), message_log
 
 
 def test_closing_the_site_saves_buffered_pick_edits(populated):
@@ -1841,7 +1903,10 @@ def test_detach_does_not_emit_picks_changed_from_its_own_commit(populated, messa
     layers.detach()
 
     assert seen == []
-    assert any("picks" in m for m in message_log)  # the edit was still saved, just quietly
+    # The edit was still saved, just quietly.
+    assert any(
+        "saved 1 unsaved edit(s) to 'picks' while closing the site" in m for m in message_log
+    ), message_log
 
 
 def test_the_picks_binding_survives_a_site_close_and_reopen(populated, tmp_path):

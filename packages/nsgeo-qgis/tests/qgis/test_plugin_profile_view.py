@@ -413,21 +413,53 @@ def test_set_axes_rejects_a_mismatched_distance_along_and_logs_it(make_view, mes
     assert any("distance_along" in m for m in message_log)
 
 
-def test_set_axes_rejects_a_non_positive_dt_ns_and_logs_it(make_view, message_log):
+@pytest.mark.parametrize(
+    ("t0_ns", "dt_ns"),
+    [
+        (0.0, 0.0),
+        (0.0, -0.5),
+        (0.0, -1e-9),
+        (0.0, math.nan),
+        (0.0, math.inf),
+        (math.nan, 0.5),
+        (-math.inf, 0.5),
+    ],
+)
+def test_set_axes_rejects_a_non_positive_dt_ns_and_logs_it(make_view, message_log, t0_ns, dt_ns):
     """C1c: `dt_ns == 0` is finite (`ViewTransform.__post_init__` checks
     finiteness only, not positivity) and only explodes later, inside
     `source_rect()` (`(time_lo - t0_ns) / dt_ns`) -- unreachable from real
     data today (`parse_header`/`Radargram.__post_init__` both already
     reject `dt_ns <= 0`), but `set_axes` is a public entry point with no
     caller between it and a header value, so it enforces its own contract.
+
+    The contract is "finite t0_ns and positive finite dt_ns", so every way
+    of breaking it is tried, not only `== 0` (#20): a guard written as
+    `dt_ns != 0` passed the zero-only version of this test while letting a
+    negative `dt_ns` through to flip the time axis.
     """
     v = make_view()
     v.resize(VIEW_W, 300)
+    v.set_axes(200, 128, -4.0, 0.5)
     before = v.transform
-    v.set_axes(200, 128, 0.0, 0.0)
+    assert before is not None  # so "unchanged" below cannot be None is None
+    message_log.clear()
+    v.set_axes(200, 128, t0_ns, dt_ns)
     assert v.transform is before  # rejected outright; nothing was changed
     v.grab_image()  # must not raise
-    assert any("dt_ns" in m for m in message_log)
+    assert any("set_axes" in m and "dt_ns" in m for m in message_log), message_log
+
+
+def test_set_axes_accepts_a_small_positive_dt_ns(make_view, message_log):
+    """The other side of the rejection test above: a guard that refused
+    everything below some threshold, or every `dt_ns` at all, would pass
+    it. A tiny but positive, finite step is a valid axis."""
+    v = make_view()
+    v.resize(VIEW_W, 300)
+    v.set_axes(200, 128, -4.0, 1e-6)
+    assert v.transform is not None
+    assert v.transform.dt_ns == 1e-6
+    assert not [m for m in message_log if "set_axes" in m]
 
 
 def test_paint_event_survives_an_empty_trace_axis_with_a_matching_empty_distance_array(make_view):
@@ -943,18 +975,51 @@ def test_selection_bounds_use_the_trace_after_b_for_the_right_edge(view):
 
 
 def test_selection_is_actually_rendered(view):
-    """Lightweight consumption check alongside the bounds unit test above:
-    proves `_paint_selection` actually uses `_selection_bounds` to draw
-    something, rather than the bounds being correct but unused (or the
-    whole render call removed)."""
+    """Consumption check alongside the bounds unit test above: proves
+    `_paint_selection` draws the band `_selection_bounds` describes, and
+    only that band (#20).
+
+    A bare "some pixel changed" probe would also pass a band painted over
+    the whole image, one starting at the image's left edge, one drawn
+    without its fill, or one without its dashed edges; each assertion
+    below rules out one of those. The
+    edges are found within +/-1 px of `_selection_bounds`, since how Qt
+    rasterises a fractional x is not something this test pins.
+    """
     v, rg = view
     v.clear_selection()
     cleared = v.grab_image()
     v.set_selection(20, 40)
     selected = v.grab_image()
     r = v.image_rect()
-    x0 = int(round(r.left() + v.transform.x_of_trace(20))) + 2
-    assert cleared.pixel(x0, r.top() + 30) != selected.pixel(x0, r.top() + 30)
+    x0, x1 = v._selection_bounds(v.transform)
+    left, right = r.left() + x0, r.left() + x1
+    rows = range(r.top() + 10, r.bottom() - 10, 23)
+
+    def unchanged(x: int) -> bool:
+        return all(cleared.pixel(x, y) == selected.pixel(x, y) for y in rows)
+
+    # The fill: well inside the band, every sampled row is tinted.
+    middle = int((left + right) / 2)
+    assert all(cleared.pixel(middle, y) != selected.pixel(middle, y) for y in rows)
+
+    # Both dashed edges, each within a pixel of where the bounds put it.
+    # Told apart from the fill by colour: the opaque SELECTION_EDGE is far
+    # bluer than red (198 vs 48), which the alpha-60 fill over the grey
+    # radargram never gets near (at most ~35), so the fill's own pixels
+    # inside the window cannot satisfy this.
+    def edge_coloured(x: int) -> bool:
+        colours = (QColor(selected.pixel(x, y)) for y in range(r.top(), r.bottom()))
+        return any(c.blue() - c.red() > 100 for c in colours)
+
+    assert any(edge_coloured(int(left) + dx) for dx in (-1, 0, 1))
+    assert any(edge_coloured(int(right) + dx) for dx in (-1, 0, 1))
+    # Nothing outside the band: not from the image's left edge, not past
+    # its right edge.
+    assert unchanged(r.left() + 2)
+    assert unchanged(int(left) - 4)
+    assert unchanged(int(right) + 4)
+    assert unchanged(r.right() - 2)
 
 
 def test_pick_positions_use_the_trace_centre_and_the_time(view):
@@ -1247,13 +1312,23 @@ def test_distance_ticks_are_actually_rendered_at_the_bottom(view):
     r = v.image_rect()
     ticks = v._distance_ticks(v.transform)
     assert ticks  # non-empty: distance_along was provided by the fixture
-    _, x = ticks[1]  # skip the first, which can sit right at the left edge
-    # Qt's non-antialiased line rasteriser maps a float pen position by
-    # truncation, not rounding (measured directly: a tick at local x=208.8
-    # draws its full-strength column at pixel 264, not round(264.8) = 265,
-    # which only catches a 1px antialiasing bleed at the line's very top).
+    (_, x), (_, x_next) = ticks[1], ticks[2]  # skip the first, at the left edge
+    y = r.bottom() + 2  # inside the 4-px tick mark, below the axis line
+
+    def inked(px: int) -> bool:
+        return QColor(shot.pixel(px, y)).red() < 150
+
+    # Which pixel a fractional x lands on is Qt's choice, not this test's
+    # (measured on one build: a tick at local x=208.8 drew at pixel 264,
+    # truncating rather than rounding to 265), so the mark is looked for
+    # within +/-1 px of `r.left() + x` (#20). Midway to the next tick there
+    # must be no mark, so a mark drawn everywhere along the axis fails too.
+    # The window does let through a tick misplaced by under a pixel (half
+    # a trace here); placement itself is pinned by the `_distance_ticks`
+    # value tests, so this one only proves the ticks are drawn there.
     tick_x = int(r.left() + x)
-    assert QColor(shot.pixel(tick_x, r.bottom() + 2)).red() < 150
+    assert any(inked(tick_x + dx) for dx in (-1, 0, 1))
+    assert not inked(int(r.left() + (x + x_next) / 2))
 
 
 def test_distance_ticks_fall_back_to_trace_ticks_without_distance_along(make_view):

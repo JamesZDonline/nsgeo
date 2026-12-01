@@ -657,6 +657,12 @@ class SiteLayers(QObject):
         Only ever used in a message, so it must not be the thing that
         raises: a provider with no edit buffer reports 0 rather than
         breaking the report it exists to fill in.
+
+        It counts the edit buffer before the commit, not what the commit
+        wrote. That is the same number only because `commitChanges()`
+        returning True means every buffered edit landed; if a path that
+        commits part of a buffer is ever added, its "saved N" message
+        needs its own count (#25).
         """
         buf = layer.editBuffer()
         if buf is None:

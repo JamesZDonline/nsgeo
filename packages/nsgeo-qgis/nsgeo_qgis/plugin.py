@@ -2841,6 +2841,9 @@ class NsgeoPlugin:
                 "Save the site before continuing?",
                 buttons,
             )
+            # `allow_cancel` is redundant here (Cancel is only in the button
+            # set when it is True, so it cannot be the answer otherwise); kept
+            # so the condition reads as the rule it enforces (#25).
             if allow_cancel and answer == QMessageBox.StandardButton.Cancel:
                 return False
             if answer == QMessageBox.StandardButton.Discard:
