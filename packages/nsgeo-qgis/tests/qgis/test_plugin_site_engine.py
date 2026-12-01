@@ -1245,6 +1245,7 @@ def test_a_velocity_edit_does_not_re_prepare_or_change_the_slice(site3, make_sit
     site, errors = prepared(make_site, site3)
     before = site.slice_at(20.0, 5.0, **TICK)
     calls = counter.calls
+    cubes = {g: site.engine_for(g).cube() for g in "ABC"}
 
     site3.session.set_grid_velocity("B", VelocityModel.constant(0.09))
     wait_for_site(site, 5_000)
@@ -1260,8 +1261,10 @@ def test_a_velocity_edit_keeps_every_other_grids_cube_and_every_cache(
     """Final review I2. `grids_changed` fires for any grid's edit and says
     not which. A velocity edit to B used to drop every resident cube in the
     site, every gather and the seams, so the next tick rebuilt them all on
-    the UI thread. Only B's own cube goes now (Ruling Q: a cube freezes the
-    velocity it was built under); the slice is unchanged."""
+    the UI thread. Only B's own cube changes now, relabelled with B's new
+    velocity rather than dropped (Ruling Q as changed by #171 §1: a cube
+    freezes the velocity it was built under, but velocity moves no value);
+    the slice is unchanged."""
     counter = LoadCounter(monkeypatch)
     site, errors = prepared(make_site, site3)
     for g in "ABC":
@@ -1273,17 +1276,20 @@ def test_a_velocity_edit_keeps_every_other_grids_cube_and_every_cache(
     seams = site._seams
     assert set(gathers) == {"A", "B", "C"} and seams
     calls = counter.calls
+    cubes = {g: site.engine_for(g).cube() for g in "ABC"}
 
     site3.session.set_grid_velocity("B", VelocityModel.constant(0.09))
     wait_for_site(site, 5_000)
     assert counter.calls == calls, "a velocity edit re-prepared"
-    assert site.engine_for("A").has_cube and site.engine_for("C").has_cube
-    assert not site.engine_for("B").has_cube, "Ruling Q: B's cube froze B's old velocity"
+    assert all(site.engine_for(g).has_cube for g in "ABC"), "a cube was dropped"
+    assert site.engine_for("A").cube() is cubes["A"] and site.engine_for("C").cube() is cubes["C"]
+    b = site.engine_for("B").cube()
+    assert b.provenance.velocity == VelocityModel.constant(0.09).to_dict(), "B's cube kept B's old velocity"
+    assert b.blocks is cubes["B"].blocks, "B's values were rebuilt for a relabel"
     assert all(site._gathers.get(g) is gathers[g] for g in "ABC"), "a gather was dropped"
     assert site._seams is seams, "the seams were dropped"
     after = site.slice_at(20.0, 5.0, **tick)
     assert np.array_equal(after.array, before.array, equal_nan=True)
-    assert site.engine_for("B").has_cube, "B's cube is built again on use"
     assert errors == [], errors
 
 

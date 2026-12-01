@@ -837,9 +837,9 @@ class CutSections(QObject):
         lines, cell: the engine and its cube's values), the method, max distance,
         smoothing and scope, and the cut's path on the grid. The palette, the
         cut's name and the grid's velocity are not on it, so a recolour, a rename
-        or a velocity edit leaves a solved section, and a solve under way, alone.
-        The engine's `values_generation`, not its `cube_generation`, is why: a
-        velocity edit drops the cube only for its provenance (Ruling Q, #171 §1).
+        or a velocity edit leaves a solved section, and a solve under way, alone:
+        a velocity edit relabels the engine's cube without moving its
+        `cube_generation` (Ruling Q, #171 §1).
         """
         engine = source.engine
         grid = self.session.grid(cut.grid_id)
@@ -848,7 +848,7 @@ class CutSections(QObject):
             engine.choice,
             engine.frame,
             engine.z,
-            engine.values_generation,
+            engine.cube_generation,
             source.settings,
             source.scope,
             tuple(tuple(v) for v in cut.vertices),
@@ -902,8 +902,8 @@ class CutSections(QObject):
         """What a reader needs to trust the section (cut spec call 2).
 
         The velocity is the grid's as it is now, the one `shown` records, never a
-        cube's frozen copy: a cube built just before a velocity edit is dropped
-        has the same values and an older label (#171 §1)."""
+        cube's frozen copy: whichever of the engine and this cache hears a velocity
+        edit first, the section is labelled with the new velocity (#171 §1)."""
         settings = source.settings
         cube_doc = cube_provenance.to_dict()
         cube_doc["velocity"] = velocity

@@ -400,11 +400,6 @@ class SliceEngine(QObject):
         #: moved nothing was to THIS grid -- its velocity -- or to another.
         self._grid_seen: Any = None
         self._cube_generation = 0
-        #: `cube_generation` less the velocity-only drops (#171 §1): see `values_generation`.
-        self._values_generation = 0
-        #: True from a velocity-only drop until the next assignment of `_cube`: a cube
-        #: built then has the dropped one's values; anything else moves them.
-        self._values_kept = False
         self._cube_held: SliceCube | None = None
         #: The interpolation weights for the current frame and settings, built
         #: on first use and kept: applying them is cheap per slice, building
@@ -611,41 +606,29 @@ class SliceEngine(QObject):
         # moves exactly when the cube held does (see `cube_generation`).
         if cube is not self._cube_held:
             self._cube_generation += 1
-        if self._values_kept:
-            # After a velocity-only drop: a build makes the same values again; any other
-            # assignment (a drop, a re-source, a resolution, `clear`, even with no cube
-            # held) means the next build may not.
-            self._values_kept = False
-            if cube is None:
-                self._values_generation += 1
-        elif cube is not self._cube_held:
-            self._values_generation += 1
         self._cube_held = cube
 
-    def _drop_cube_for_velocity(self) -> None:
-        """Ruling Q's drop: the cube goes for its frozen provenance, but its values stay
-        true, so `values_generation` holds and the next build keeps it too."""
+    def _relabel_cube_for_velocity(self) -> None:
+        """Ruling Q, as changed by #171 §1: the held cube takes the live provenance.
+
+        Velocity relabels depths and the provenance, never a value, so the cube is
+        replaced by a copy sharing its blocks (`dataclasses.replace`, nothing copied)
+        and NOT through the `_cube` setter: `cube_generation` holds, so a cut keyed on
+        it keeps its solve. Dropping it instead left two cubes alive while a cut still
+        held the old one, stalled the Whole-site view on its next band move, and paid
+        the rebuild on the GUI thread."""
         if self._cube_held is None:
             return
-        self._cube_held = None
-        self._cube_generation += 1
-        self._values_kept = True
+        self._cube_held = dataclasses.replace(self._cube_held, provenance=self.provenance())
 
     @property
     def cube_generation(self) -> int:
-        """Counts every change of the resident cube: a build, `drop_cube`, a
-        re-source, a resolution or velocity change, `clear`. What a cut's
-        section is fingerprinted by: a rebuild with the same source, frame and
-        axis is a new cube, and `id()` of one nothing holds could repeat."""
+        """Counts every change of the resident cube's values: a build, `drop_cube`,
+        a re-source, a resolution change, `clear`. A velocity edit relabels the cube
+        in place and moves it not (Ruling Q, #171 §1). What a cut's section is
+        fingerprinted by: a rebuild with the same source, frame and axis is a new
+        cube, and `id()` of one nothing holds could repeat."""
         return self._cube_generation
-
-    @property
-    def values_generation(self) -> int:
-        """`cube_generation`, except that a velocity-only edit (Ruling Q) moves it
-        neither when it drops the cube nor when the cube is next built: velocity
-        relabels depths and the provenance, never a cube's values. What a cut's rows
-        are fingerprinted by, so a velocity edit keeps its solve (#171 §1)."""
-        return self._values_generation
 
     @property
     def preparation_generation(self) -> int:
@@ -1269,14 +1252,14 @@ class SliceEngine(QObject):
         `cube()` freezes a `Provenance` snapshot into the `SliceCube` the
         moment it is built; a resident cube built before a velocity edit
         would otherwise export the STALE velocity forever, while a
-        streaming source (no cube held) always reads the fresh one. Only
-        `self._cube` is dropped -- the prepared lines and the plans do not
-        depend on velocity at all, so dropping them would pay 0.9 s for
-        nothing -- and only when the chosen grid itself changed
-        (`_grid_seen`, M12 final review I2). An edit to another grid
-        leaves this cube's provenance true; a site's `SiteEngine` holds
-        one engine per grid, and dropping every cube for one grid's
-        velocity rebuilt them all on the UI thread on the next tick.
+        streaming source (no cube held) always reads the fresh one. So the
+        held cube is relabelled with the live provenance, its blocks shared
+        (`_relabel_cube_for_velocity`; until #171 §1 it was dropped and
+        rebuilt). Nothing else is touched -- the prepared lines, the plans
+        and the cube's values do not depend on velocity at all -- and only
+        when the chosen grid itself changed (`_grid_seen`, M12 final review
+        I2). An edit to another grid leaves this cube's provenance true; a
+        site's `SiteEngine` holds one engine per grid.
         """
         if self._choice is None:
             return
@@ -1299,7 +1282,7 @@ class SliceEngine(QObject):
                 self._report(f"could not re-prepare after the grid changed: {exc}")
             return
         if grid != self._grid_seen:
-            self._drop_cube_for_velocity()  # Ruling Q: this grid's velocity changed
+            self._relabel_cube_for_velocity()  # Ruling Q: this grid's velocity changed
         self._grid_seen = grid
 
     @classmethod
