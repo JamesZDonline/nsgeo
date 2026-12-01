@@ -3102,6 +3102,58 @@ def test_a_grid_leaving_the_site_cancels_a_stretch_list(plugin, monkeypatch):
     assert list(site.ready_grids) == ["A", "B"]
 
 
+def _site_limit_settled(dock) -> float:
+    """The site's display limit once the fills and the stretch it asks for have landed."""
+    dock.display_limit()
+    _pump_until(lambda: not dock.fill_flow.working and not dock.fill_flow.stretching, 60.0)
+    _events()
+    return dock.display_limit()
+
+
+def test_a_rescaling_change_shows_the_sites_own_limit_until_the_shared_one_lands(plugin):
+    """#236, the captain's ruling (b), on Whole site: on the shared stretch, a
+    thickness change rescales the values, so the last shared limit (measured
+    over other values) is not kept. The map shows the shown slice's own limit
+    until the new shared stretch lands: per-slice, then shared."""
+    from nsgeo.slices import limit_over_slices
+
+    dock = plugin.slices_dock
+    dock.stretch_combo.setCurrentIndex(0)  # shared across the site
+    dock = whole_site(plugin)
+    scope = dock._site
+    old_shared = _site_limit_settled(dock)
+    clip = UnipolarClip() if scope.unipolar() else PercentileClip()
+    drawn: list[tuple[float, float]] = []
+    dock.slice_changed.connect(
+        lambda: drawn.append((dock.display_limit(), limit_over_slices((scope.slice.array,), clip)))
+    )
+    dock.thickness_spin.setValue(dock.thickness_spin.value() + 6 * dock.dz_spin.value())
+    _pump_until(lambda: bool(drawn))
+    shown, own = drawn[0]
+    assert own != pytest.approx(old_shared), "the fixture must move the limit"
+    assert shown != pytest.approx(old_shared), "the old shared limit was kept"
+    assert shown == pytest.approx(own)
+    new_shared = _site_limit_settled(dock)
+    assert drawn[-1][0] == pytest.approx(new_shared), "redrawn with the new shared stretch"
+    assert new_shared != pytest.approx(own)
+
+
+def test_a_site_cell_change_keeps_the_shared_limit_until_the_new_one_lands(plugin):
+    """The other side of ruling (b): a cell change lays the same values out on
+    another lattice, so the last shared limit stands until the new one lands."""
+    dock = plugin.slices_dock
+    dock.stretch_combo.setCurrentIndex(0)  # shared across the site
+    dock = whole_site(plugin)
+    old_shared = _site_limit_settled(dock)
+    drawn: list[float] = []
+    dock.slice_changed.connect(lambda: drawn.append(dock.display_limit()))
+    dock.cell_spin.setValue(dock.cell_spin.value() * 2)
+    dock.flush_debounce()
+    _pump_until(lambda: bool(drawn), 60.0)
+    assert drawn[0] == pytest.approx(old_shared)
+    _site_limit_settled(dock)
+
+
 def test_the_site_stretch_with_minimum_curvature_uses_twelve_windows(plugin, monkeypatch):
     """Plan call 7 and Ruling R3: minimum curvature's site stretch finishes
     at most the twelve `limit_windows` per grid. Until each grid's window of

@@ -1324,6 +1324,52 @@ def test_the_shared_stretch_follows_a_finish_change(docked):
     assert _limit(dock) == pytest.approx(first)
 
 
+def test_a_rescaling_change_shows_the_slices_own_limit_until_the_shared_one_lands(docked):
+    """#236, the captain's ruling (b): on the shared stretch, a change that
+    rescales the values (here the thickness, which averages more levels) must
+    not keep the last shared limit, which was measured over other values. The
+    map shows the slice's own limit until the new shared stretch lands: two
+    colour changes, per-slice then shared."""
+    from nsgeo.slices import limit_over_slices
+
+    dock, _ = docked
+    dock.stretch_combo.setCurrentIndex(0)  # shared across the cube
+    _ready(dock)
+    old_shared = _limit(dock)
+    clip = UnipolarClip() if dock.engine.output_unipolar else PercentileClip()
+    drawn: list[tuple[float, float]] = []
+    dock.slice_changed.connect(
+        lambda: drawn.append(
+            (dock.display_limit(), limit_over_slices((dock.current_values(),), clip))
+        )
+    )
+    dock.thickness_spin.setValue(dock.thickness_spin.value() + 6 * dock.dz_spin.value())
+    assert drawn, "the thickness change drew"
+    shown, own = drawn[0]
+    assert own != pytest.approx(old_shared), "the fixture must move the limit"
+    assert shown != pytest.approx(old_shared), "the old shared limit was kept"
+    assert shown == pytest.approx(own)
+    new_shared = _limit(dock)
+    assert drawn[-1][0] == pytest.approx(new_shared), "redrawn with the new shared stretch"
+    assert new_shared != pytest.approx(own)
+
+
+def test_a_cell_change_keeps_the_shared_limit_until_the_new_one_lands(docked):
+    """The other side of #236's ruling (b): a cell change interpolates the same
+    values at another cell, so the last shared limit stands until the new one
+    lands (#193), with no per-slice step between."""
+    dock, _ = docked
+    dock.stretch_combo.setCurrentIndex(0)  # shared across the cube
+    _ready(dock)
+    old_shared = _limit(dock)
+    drawn: list[float] = []
+    dock.slice_changed.connect(lambda: drawn.append(dock.display_limit()))
+    dock.cell_spin.setValue(0.2)
+    dock.flush_debounce()
+    _drawn(dock)
+    assert drawn and drawn[0] == pytest.approx(old_shared)
+
+
 def test_the_coverage_toggle_shows_trace_counts_not_amplitudes(docked):
     """Spec 3: a zero that means 'no data' reading as 'no reflection' is
     the defect a count array exists to fix, and the coverage view is where

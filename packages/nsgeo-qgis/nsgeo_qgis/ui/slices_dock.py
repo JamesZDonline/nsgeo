@@ -267,6 +267,14 @@ class _OpensWideScrollArea(QScrollArea):
             return QSize(0, 0)
 
 
+def _values_scale(key: tuple[Any, ...]) -> tuple[Any, ...]:
+    """What in This grid's stretch key (`SlicesDock._stretch_key`) sets the
+    values' scale: the thickness, the source and the finish. Not the engine's
+    mode, which only says how the cube is held (#236)."""
+    n_levels, choice, _mode, finish_m = key
+    return (n_levels, choice, finish_m)
+
+
 class SlicesDock(QgsDockWidget):
     #: Ask the plugin to open `LineChoiceDialog` (spec 9.1's one dialog).
     #: A request, not the dialog itself -- the dock owns no dialogs, the
@@ -344,8 +352,10 @@ class SlicesDock(QgsDockWidget):
         #: cell is still being worked out and the engine's frame has moved on.
         self._shown_frame: CubeFrame | None = None
         #: The limit the map layer has now (the last one `display_limit` gave),
-        #: kept until the stretch for the new picture lands.
+        #: kept until the stretch for the new picture lands, and the scale of
+        #: the values it was measured over (`_values_scale`, #236).
         self._limit_shown: float | None = None
+        self._limit_shown_scale: tuple[Any, ...] | None = None
         #: The previewed slice's `(values, coverage)` and solve key, for the
         #: refine the rest timer starts.
         self._refine_slice: tuple[np.ndarray, np.ndarray] | None = None
@@ -3189,6 +3199,11 @@ class SlicesDock(QgsDockWidget):
             and not self.coverage_check.isChecked()
         )
 
+    def _show_limit(self, limit: float, key: tuple[Any, ...]) -> None:
+        """`limit`, the shared stretch for `key`, is what the map layer has now."""
+        self._limit_shown = limit
+        self._limit_shown_scale = _values_scale(key)
+
     def _stretch_clip(self) -> Any:
         return UnipolarClip() if self.engine.output_unipolar else PercentileClip()
 
@@ -3424,7 +3439,7 @@ class SlicesDock(QgsDockWidget):
             if key != self._stretch_key(window, self.grid_finish.value()):
                 return
             self._grid_refine.land_stretch(key, limit, final)
-            self._limit_shown = limit
+            self._show_limit(limit, key)
             self._update_legend_label()
             self.show_refine()
             self.slice_changed.emit()
@@ -3646,8 +3661,9 @@ class SlicesDock(QgsDockWidget):
 
         The shared limit is measured on the fill worker (#193), never here: a
         miss asks `FillFlow.request_stretch` and returns the limit the layer has
-        (`_limit_shown`), or the shown slice's own limit with nothing drawn; the
-        landing re-emits `slice_changed`.
+        (`_limit_shown`) while the values are on the scale it was measured over,
+        otherwise the shown slice's own limit (#236); the landing re-emits
+        `slice_changed`.
         """
         if self._scope == "site":
             return self._site.display_limit()
@@ -3668,7 +3684,7 @@ class SlicesDock(QgsDockWidget):
         key = self._stretch_key(window, finish)
         held = self._grid_refine.held_stretch(key)
         if held is not None:
-            self._limit_shown = held
+            self._show_limit(held, key)
             return held
         # Measured on the worker (#193): the map keeps the limit it has until the
         # stretch lands, and the dock then re-emits `slice_changed`. Not before
@@ -3677,7 +3693,12 @@ class SlicesDock(QgsDockWidget):
             self.fill_flow.request_stretch(
                 key, lambda: self.engine.stretch_job(window.n_levels, clip, finish)
             )
-        if self._limit_shown is not None:
+        # Kept only while the values are on the scale it was measured over: a
+        # new cell or a re-preparation lays out the same values again, but a
+        # new thickness, source or finish rescales them, and the old limit
+        # would wash the slice out or clip it. Until the new stretch lands the
+        # slice then shows its own limit (#236, the captain's ruling (b)).
+        if self._limit_shown is not None and self._limit_shown_scale == _values_scale(key):
             return self._limit_shown
         if self._values is None:
             return 1.0

@@ -611,6 +611,15 @@ def site_dt_floor(session: Any, included: Iterable[str]) -> float | None:
 SITE_OWNER = ("site",)
 
 
+def values_scale(key: tuple[Any, ...]) -> tuple[Any, ...]:
+    """What in the site's stretch key (`SiteScope.stretch_key`) sets the values'
+    scale: the thickness, the source, the normalisation and gains, the finish and
+    the polarity. Not the cell, which grids are ready, nor each grid's placement
+    and spacing: those lay the same values out again (#236)."""
+    thickness, source, _cell, _ready, method, gains, finish, unipolar, _placed = key
+    return (thickness, source, method, gains, finish, unipolar)
+
+
 class SiteScope:
     """The dock's Whole-site half: its state, and what its widgets do in it.
 
@@ -647,8 +656,10 @@ class SiteScope:
         #: The site's Resolution values when the dock last left it.
         self.spins: Spins | None = None
         #: The limit the map layer has now (the last one `display_limit` gave),
-        #: kept until the stretch for the new picture lands (#193).
+        #: kept until the stretch for the new picture lands (#193), and the
+        #: scale of the values it was measured over (`values_scale`, #236).
         self.limit_shown: float | None = None
+        self.limit_shown_scale: tuple[Any, ...] | None = None
         #: Ruling T3-g: at most one tick per event-loop pass, latest values.
         self.tick = QTimer(dock)
         self.tick.setSingleShot(True)
@@ -1369,7 +1380,7 @@ class SiteScope:
         if key != self.stretch_key(z):
             return
         self.refine.land_stretch(key, limit, final)
-        self.limit_shown = limit
+        self.show_limit(limit, key)
         self.update_legend()
         dock.show_refine()
         dock.slice_changed.emit()
@@ -1599,7 +1610,7 @@ class SiteScope:
         key = self.stretch_key(z)
         held = self.refine.held_stretch(key)
         if held is not None:
-            self.limit_shown = held
+            self.show_limit(held, key)
             return held
         # Measured on the fill worker (#193): the map keeps the limit it has
         # until the stretch lands, and `on_stretch_landed` then re-emits
@@ -1614,9 +1625,19 @@ class SiteScope:
             # leave the stretch stale.
             top, span = self.drawn_at
             self._request_fills(top, span, finish, z)
-        if self.limit_shown is not None:
+        # Kept only while the values are on the scale it was measured over: a
+        # new cell or another grid coming ready lays out the same values again,
+        # but a new thickness, source, normalisation, gain or finish rescales
+        # them, and the old limit would wash the slice out or clip it. Until the
+        # new stretch lands the slice then shows its own limit (#236, ruling (b)).
+        if self.limit_shown is not None and self.limit_shown_scale == values_scale(key):
             return self.limit_shown
         return limit_over_slices((shown.array,), clip)
+
+    def show_limit(self, limit: float, key: tuple[Any, ...]) -> None:
+        """`limit`, the shared stretch for `key`, is what the map layer has now."""
+        self.limit_shown = limit
+        self.limit_shown_scale = values_scale(key)
 
     def dispose(self) -> None:
         self.tick.stop()
