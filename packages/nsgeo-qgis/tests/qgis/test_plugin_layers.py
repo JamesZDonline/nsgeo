@@ -1001,7 +1001,10 @@ def test_a_failed_rebuild_leaves_no_table_that_stops_the_next_one(
 
     monkeypatch.setattr(layers_module, "QgsVectorLayer", only_the_rebuild_table_writes_short)
     session.replace_grid(Grid("A", (-86.8, 36.4), 0.0, 0.001, 0.001, "EPSG:4326", 0.5))
-    monkeypatch.undo()
+    # Only this patch is put back: `monkeypatch.undo()` would also lift the
+    # autouse guards (no real modals, no swallowed slot exceptions, settings
+    # in tmp) for the refresh below, which runs a whole rebuild.
+    monkeypatch.setattr(layers_module, "QgsVectorLayer", real_layer_class)
     assert any("picks migration wrote 1 of 2 rows" in m for m in message_log), message_log
     leftover = QgsVectorLayer(
         f"{session.gpkg_path}|layername={_PICKS_REBUILD}", _PICKS_REBUILD, "ogr"

@@ -440,7 +440,10 @@ def test_set_axes_rejects_a_non_positive_dt_ns_and_logs_it(make_view, message_lo
     """
     v = make_view()
     v.resize(VIEW_W, 300)
+    v.set_axes(200, 128, -4.0, 0.5)
     before = v.transform
+    assert before is not None  # so "unchanged" below cannot be None is None
+    message_log.clear()
     v.set_axes(200, 128, t0_ns, dt_ns)
     assert v.transform is before  # rejected outright; nothing was changed
     v.grab_image()  # must not raise
@@ -977,8 +980,9 @@ def test_selection_is_actually_rendered(view):
     only that band (#20).
 
     A bare "some pixel changed" probe would also pass a band painted over
-    the whole image, one starting at the image's left edge, or one drawn
-    without its fill; each assertion below rules out one of those. The
+    the whole image, one starting at the image's left edge, one drawn
+    without its fill, or one without its dashed edges; each assertion
+    below rules out one of those. The
     edges are found within +/-1 px of `_selection_bounds`, since how Qt
     rasterises a fractional x is not something this test pins.
     """
@@ -992,18 +996,24 @@ def test_selection_is_actually_rendered(view):
     left, right = r.left() + x0, r.left() + x1
     rows = range(r.top() + 10, r.bottom() - 10, 23)
 
-    def changed(x: int) -> bool:
-        return any(cleared.pixel(x, y) != selected.pixel(x, y) for y in rows)
-
     def unchanged(x: int) -> bool:
         return all(cleared.pixel(x, y) == selected.pixel(x, y) for y in rows)
 
     # The fill: well inside the band, every sampled row is tinted.
     middle = int((left + right) / 2)
     assert all(cleared.pixel(middle, y) != selected.pixel(middle, y) for y in rows)
+
     # Both dashed edges, each within a pixel of where the bounds put it.
-    assert any(changed(int(left) + dx) for dx in (-1, 0, 1))
-    assert any(changed(int(right) + dx) for dx in (-1, 0, 1))
+    # Told apart from the fill by colour: the opaque SELECTION_EDGE is far
+    # bluer than red (198 vs 48), which the alpha-60 fill over the grey
+    # radargram never gets near (at most ~35), so the fill's own pixels
+    # inside the window cannot satisfy this.
+    def edge_coloured(x: int) -> bool:
+        colours = (QColor(selected.pixel(x, y)) for y in range(r.top(), r.bottom()))
+        return any(c.blue() - c.red() > 100 for c in colours)
+
+    assert any(edge_coloured(int(left) + dx) for dx in (-1, 0, 1))
+    assert any(edge_coloured(int(right) + dx) for dx in (-1, 0, 1))
     # Nothing outside the band: not from the image's left edge, not past
     # its right edge.
     assert unchanged(r.left() + 2)
@@ -1313,6 +1323,9 @@ def test_distance_ticks_are_actually_rendered_at_the_bottom(view):
     # truncating rather than rounding to 265), so the mark is looked for
     # within +/-1 px of `r.left() + x` (#20). Midway to the next tick there
     # must be no mark, so a mark drawn everywhere along the axis fails too.
+    # The window does let through a tick misplaced by under a pixel (half
+    # a trace here); placement itself is pinned by the `_distance_ticks`
+    # value tests, so this one only proves the ticks are drawn there.
     tick_x = int(r.left() + x)
     assert any(inked(tick_x + dx) for dx in (-1, 0, 1))
     assert not inked(int(r.left() + (x + x_next) / 2))
