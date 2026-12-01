@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import threading
 
 import numpy as np
@@ -88,6 +89,49 @@ def test_a_fill_job_lands_nowhere_after_its_engine_moved_on(sourced, move):  # n
     move(engine, session, cov, finish)
     assert job.land() is False
     assert engine._weights is None
+
+
+def _only_disposed(engine):
+    engine._disposed = True
+
+
+def _only_the_frame(engine):
+    import dataclasses
+
+    engine._frame = dataclasses.replace(engine._frame, nx=engine._frame.nx + 1)
+
+
+@pytest.mark.parametrize("guard", [_only_disposed, _only_the_frame])
+def test_each_landing_guard_refuses_on_its_own(sourced, guard):  # noqa: F811
+    """#236: the disposed and frame guards in `_land_fill` were never decisive,
+    because every way to reach them also moved the epoch. Here only the one
+    guard differs: without it the job would land."""
+    engine, session, _, _ = sourced
+    job, _, _ = _held_job(engine, session)
+    guard(engine)
+    assert job.epoch == engine._fill_epoch, "only the guard under test may differ"
+    assert job.land() is False
+    assert engine._weights is None
+
+
+def test_fill_key_is_the_key_a_fill_is_held_under(sourced):  # noqa: F811
+    """#236: `fill_key` directly. It is the held fill's key for these settings
+    at this frame, moves with the settings and the frame, and needs a frame."""
+    engine, session, _, _ = sourced
+    job, cov, finish = _held_job(engine, session)
+    assert engine.fill_key(finish) == job.key
+    assert job.land() is True
+    assert engine._weights[0] == engine.fill_key(finish)
+    assert engine.fill_key(SliceFinish(method="kriging")) != engine.fill_key(finish)
+    assert engine.fill_key(dataclasses.replace(finish, max_distance_spacings=1.5)) != (
+        engine.fill_key(finish)
+    )
+    before = engine.fill_key(finish)
+    engine.set_resolution(Resolution(cell=0.5, dz_ns=0.5, t0_ns=2.0, t1_ns=30.0))
+    assert engine.fill_key(finish) != before
+    engine.clear()
+    with pytest.raises(RuntimeError, match="no frame"):
+        engine.fill_key(finish)
 
 
 def test_a_dz_edit_keeps_a_running_job_landable(sourced):  # noqa: F811

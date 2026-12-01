@@ -73,6 +73,29 @@ GAP_LIMIT_S = 0.3
 
 _CALIBRATED: list[float] = []
 
+#: The developer machine's times the cells above were chosen from (the module
+#: docstring), and what this run measured for each, in seconds. Every run
+#: prints them in pytest's terminal summary (`conftest.pytest_terminal_summary`),
+#: so each CI run is another observation of the runner's speed against the
+#: floors, not only the one the margins were first chosen from (#236).
+REFERENCE_S = {"SLOW_CELL": 3.2, "MID_CELL": 1.6, "SITE_SLOW_CELL": 4.4}
+FLOORS_S = {
+    "SLOW_CELL": MIN_SLOW_S,
+    "MID_CELL": 2 * FILL_BUDGET_S,
+    "SITE_SLOW_CELL": MIN_SLOW_SITE_S,
+}
+MEASURED_S: dict[str, float] = {}
+
+
+def calibration_report() -> list[str]:
+    """One line per cell this run calibrated: its build time, the share of the
+    reference machine's, and the floor it must stay over."""
+    return [
+        f"{name}: {took:.2f} s ({took / REFERENCE_S[name]:.2f} x the reference "
+        f"{REFERENCE_S[name]:.1f} s), floor {FLOORS_S[name]:.2f} s"
+        for name, took in MEASURED_S.items()
+    ]
+
 
 def _flow(dock):
     return getattr(dock, "fill_flow", None)
@@ -120,6 +143,7 @@ def _assert_slow(dock) -> None:
             took[cell] = time.perf_counter() - started
     finally:
         engine.set_resolution(previous)
+    MEASURED_S["SLOW_CELL"], MEASURED_S["MID_CELL"] = took[SLOW_CELL], took[MID_CELL]
     assert took[SLOW_CELL] >= MIN_SLOW_S, f"the slow cell takes {took[SLOW_CELL]:.2f} s: shrunk"
     assert took[MID_CELL] >= 2 * FILL_BUDGET_S, (
         f"the mid cell takes {took[MID_CELL]:.2f} s: too fast"
@@ -1005,6 +1029,7 @@ def _assert_slow_site(dock) -> None:
             total += time.perf_counter() - started
     finally:
         engine.set_resolution(previous)
+    MEASURED_S["SITE_SLOW_CELL"] = total
     assert total >= MIN_SLOW_SITE_S, f"the site's fills take {total:.2f} s together: shrunk"
     _SITE_CALIBRATED.append(total)
 

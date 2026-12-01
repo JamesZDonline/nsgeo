@@ -892,3 +892,15 @@ def _fill_budget_from_env(monkeypatch):
         from nsgeo_qgis.ui import fill_flow
 
         monkeypatch.setattr(fill_flow, "FILL_BUDGET_S", float(budget))
+
+
+def pytest_terminal_summary(terminalreporter):
+    """The slow-fill fixtures' calibration, when this run made one (#236):
+    each run's build times against the reference machine's, so the fixtures'
+    margins rest on every CI run rather than one observation."""
+    fill_flow_tests = sys.modules.get("test_plugin_fill_flow")
+    lines = fill_flow_tests.calibration_report() if fill_flow_tests is not None else []
+    if lines:
+        terminalreporter.write_sep("-", "slow-fill calibration")
+        for line in lines:
+            terminalreporter.write_line(line)

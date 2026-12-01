@@ -155,8 +155,8 @@ def test_a_stretch_job_reads_its_fill_jobs_results(site3, make_site, monkeypatch
     site, _ = prepared(make_site, site3)
     clip = UnipolarClip()
     tick = {"finish": FINISH, "method": "background", "manual": {}}
-    for grid in site.ready_grids:  # every fill held, so only B's is the job's
-        site.engine_for(grid).stretch_parts(FINISH)
+    # The synchronous stretch holds every grid's fill; B's is dropped below,
+    # so only B's is the job's to read.
     site.stretch_limit(2.0, clip, **tick)
     engine_b = site.engine_for("B")
     cov = engine_b.slice_at(SliceWindow(0, 1))[1]
