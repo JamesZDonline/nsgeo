@@ -613,11 +613,13 @@ SITE_OWNER = ("site",)
 
 def values_scale(key: tuple[Any, ...]) -> tuple[Any, ...]:
     """What in the site's stretch key (`SiteScope.stretch_key`) sets the values'
-    scale: the thickness, the source, the normalisation and gains, the finish and
-    the polarity. Not the cell, which grids are ready, nor each grid's placement
-    and spacing: those lay the same values out again (#236)."""
-    thickness, source, _cell, _ready, method, gains, finish, unipolar, _placed = key
-    return (thickness, source, method, gains, finish, unipolar)
+    scale: the thickness, the source, the normalisation and gains, the finish, the
+    polarity, and each grid's placement and line spacing (`values_key`: the
+    spacing sets the reach in metres, as This grid's finish in metres does, and
+    the placement the seams the normalisation reads). Not the cell, nor which
+    grids are ready: those lay the same values out again (#236)."""
+    thickness, source, _cell, _ready, method, gains, finish, unipolar, placed = key
+    return (thickness, source, method, gains, finish, unipolar, placed)
 
 
 class SiteScope:
@@ -1627,8 +1629,8 @@ class SiteScope:
             self._request_fills(top, span, finish, z)
         # Kept only while the values are on the scale it was measured over: a
         # new cell or another grid coming ready lays out the same values again,
-        # but a new thickness, source, normalisation, gain or finish rescales
-        # them, and the old limit would wash the slice out or clip it. Until the
+        # but a new thickness, source, normalisation, gain, finish or grid edit
+        # rescales them, and the old limit would wash the slice out or clip it. Until the
         # new stretch lands the slice then shows its own limit (#236, ruling (b)).
         if self.limit_shown is not None and self.limit_shown_scale == values_scale(key):
             return self.limit_shown

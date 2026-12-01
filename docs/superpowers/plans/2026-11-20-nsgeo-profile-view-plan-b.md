@@ -87,19 +87,31 @@ def test_a_same_line_take_down_through_rule_1_does_not_set_the_header_flag(opene
     # (today it moves by the new zero: (39.35, 49.35) -> (41.25, 51.25)).
     ...
 
+
 def test_the_fit_button_keeps_its_widest_width_after_a_font_change(opened):
     session, dock, key, line = opened
-    f = dock.fit_button.font(); f.setPointSizeF(f.pointSizeF() * 1.25); dock.fit_button.setFont(f)
+    f = dock.fit_button.font()
+    f.setPointSizeF(f.pointSizeF() * 1.25)
+    dock.fit_button.setFont(f)
     QTest.qWait(50)
     xs = set()
     for action in (dock.fit_all_action, dock.fit_width_action, dock.fit_height_action):
-        action.trigger(); QTest.qWait(50); xs.add(dock.one_to_one_button.x())
+        action.trigger()
+        QTest.qWait(50)
+        xs.add(dock.one_to_one_button.x())
     assert len(xs) == 1
+
 
 def test_set_axes_refuses_a_non_finite_clock_and_changes_nothing(view):
     v, rg = view
     before = (v.transform, v._distance, v.ruler)
-    v.set_axes(rg.n_traces, rg.n_samples, float("nan"), rg.dt_ns, distance_along=np.arange(rg.n_traces) / 30.0)
+    v.set_axes(
+        rg.n_traces,
+        rg.n_samples,
+        float("nan"),
+        rg.dt_ns,
+        distance_along=np.arange(rg.n_traces) / 30.0,
+    )
     assert (v.transform, v._distance, v.ruler) == before
     v.set_axes(rg.n_traces, rg.n_samples, rg.t0_ns, float("inf"))
     assert (v.transform, v._distance, v.ruler) == before
@@ -175,16 +187,23 @@ def test_a_row_param_is_validated_like_an_int():
     assert param_problem(spec, True) == "must be a whole number"
     assert param_problem(spec, -1) is not None
 
+
 def test_param_visible_follows_its_mode():
     s = {spec.name: spec for spec in TimeZero.schema()}
-    assert param_visible(s["sample"], {"mode": "sample"}) and not param_visible(s["sample"], {"mode": "first_break"})
-    assert param_visible(s["threshold"], {"mode": "first_break"}) and not param_visible(s["threshold"], {"mode": "sample"})
+    assert param_visible(s["sample"], {"mode": "sample"}) and not param_visible(
+        s["sample"], {"mode": "first_break"}
+    )
+    assert param_visible(s["threshold"], {"mode": "first_break"}) and not param_visible(
+        s["threshold"], {"mode": "sample"}
+    )
     assert param_visible(s["mode"], {"mode": "sample"})
+
 
 def test_register_refuses_a_when_that_names_no_choice():
     # a throwaway class whose ParamSpec says when=("nope", ("x",)) -> ValueError naming it;
     # and one naming a real choice but an unknown value -> ValueError
     ...
+
 
 def test_a_saved_time_zero_and_gain_load_unchanged():
     tz = build_step("time_zero", mode="sample", sample=44, threshold=0.3)

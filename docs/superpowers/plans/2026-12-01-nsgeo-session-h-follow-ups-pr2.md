@@ -13,7 +13,7 @@ item or group.
 
 | Decision | From | What |
 |---|---|---|
-| `limit_shown` after a rescaling stretch-key change | captain, option (b) | Both scopes fall back to the shown slice's own limit until the new shared stretch lands (two colour changes). A change that only lays the same values out again (a new cell, a grid coming ready, a grid's placement or spacing) keeps the last limit, as #193 intended |
+| `limit_shown` after a rescaling stretch-key change | captain, option (b) | Both scopes fall back to the shown slice's own limit until the new shared stretch lands (two colour changes). A change that only lays the same values out again (a new cell; on Whole site, a grid coming ready) keeps the last limit, as #193 intended. A line-spacing edit rescales in both scopes (the reach in metres), as does a grid's placement on Whole site (the seams) |
 | The display stretch's default | captain | "this slice" for the Slices panel and Whole site (one combo, read by index). A saved cube keeps the stretch it was saved with |
 | Sites with no saved stretch | firstmate, (a) | The stretch was never saved per site, so such a site opens on "this slice". Noted in the guide and the PR; no per-site persistence |
 | `draw_window` re-expressing the engines' draws | firstmate, (a) | One shared `solved_draw` for the solved draw (`draw_window`, `SliceEngine.finish`, `SliceEngine.stretch_limit`); `draw_window`'s docstring names the engine draws it equals and the `==` tests that pin them |

@@ -23,15 +23,18 @@
 def _w():
     return ViewTransform.fit(200, 128, 0.0, 0.25, 696, 264).with_window(50.0, 100.0, 4.0, 12.0)
 
+
 def test_fit_width_shows_every_trace_and_keeps_the_time_window():
     t = _w().fit_width()
     assert (t.trace_lo, t.trace_hi) == (0.0, 200.0)
     assert (t.time_lo, t.time_hi) == pytest.approx((4.0, 12.0))
 
+
 def test_fit_height_shows_the_whole_record_and_keeps_the_trace_window():
     t = _w().fit_height()
     assert (t.trace_lo, t.trace_hi) == pytest.approx((50.0, 100.0))
     assert (t.time_lo, t.time_hi) == pytest.approx((0.0, 32.0))
+
 
 def test_fit_width_on_a_mirrored_ruler_shows_the_ruler():
     w = ViewTransform.fit(200, 128, 0.0, 0.25, 696, 264, bounds=(-20.0, 260.0), mirrored=True)
@@ -67,6 +70,7 @@ def test_fit_width_and_fit_height_from_the_menu(opened):
     assert (t.trace_lo, t.trace_hi) == pytest.approx((z.trace_lo, z.trace_hi))
     assert (t.time_lo, t.time_hi) == pytest.approx((t.t0_ns, t.t_end))
 
+
 def test_the_fit_button_repeats_the_last_pick(opened):
     session, dock, key, line = opened
     dock.fit_width_action.trigger()
@@ -79,6 +83,7 @@ def test_the_fit_button_repeats_the_last_pick(opened):
     assert (t.trace_lo, t.trace_hi) == pytest.approx(t.trace_bounds)
     assert (t.time_lo, t.time_hi) == pytest.approx((z.time_lo, z.time_hi))
 
+
 def test_a_new_dock_starts_with_fit(opened):
     session, dock, key, line = opened
     dock.fit_height_action.trigger()
@@ -87,6 +92,7 @@ def test_a_new_dock_starts_with_fit(opened):
         assert other.fit_button.text() == "Fit"
     finally:
         other.deleteLater()
+
 
 def test_the_toolbar_fits_the_users_panel_in_the_worst_case(opened):
     # 1361 px wide, a long Difference label and a velocity label naming its fits.
@@ -98,7 +104,9 @@ def test_the_toolbar_fits_the_users_panel_in_the_worst_case(opened):
     assert dock.widget().minimumSizeHint().width() <= 1361
     for b in (dock.fit_button, dock.one_to_one_button, dock.slice_band_button):
         assert b.geometry().right() < dock.widget().width()
-    assert dock.velocity_label.text() == "v = 0.100 m/ns (Grid A, average of 6 fits)"   # full text kept
+    assert (
+        dock.velocity_label.text() == "v = 0.100 m/ns (Grid A, average of 6 fits)"
+    )  # full text kept
 ```
 
 Add a view-level test as well: `ProfileView.fit_width()` emits `view_changed` once. Use the `view` fixture and connect a counter.

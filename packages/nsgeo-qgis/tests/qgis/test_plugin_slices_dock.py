@@ -1400,7 +1400,7 @@ def test_the_coverage_toggle_shows_trace_counts_not_amplitudes(docked):
 
 def test_the_coverage_toggle_pins_ruling_ab_in_this_slice_mode_too(docked):
     """Cheap cluster (final review): the test above only ever exercises
-    the DEFAULT stretch ("shared across the cube") -- `display_limit()`
+    the shared stretch ("shared across the cube", the default until #236) -- `display_limit()`
     checks `coverage_check` first, before branching on the stretch combo
     at all, but nothing pinned that the coverage branch actually wins
     over "this slice" too."""
@@ -3560,7 +3560,7 @@ def test_a_draw_hashes_its_slice_once(docked, monkeypatch):
     """Finding 1: hashing a slice costs about 7 ms at a million cells, and a
     draw needs its key two or three times, so it is computed once and passed
     on, through the rest's job too."""
-    from nsgeo_qgis import slices_engine
+    from nsgeo_qgis import slices_engine, stretch_jobs
     from nsgeo_qgis.ui import slices_dock
 
     dock, _ = docked
@@ -3573,6 +3573,8 @@ def test_a_draw_hashes_its_slice_once(docked, monkeypatch):
 
     monkeypatch.setattr(slices_engine, "solve_key", counting)
     monkeypatch.setattr(slices_dock, "solve_key", counting)
+    # The stretch job hashes too (on its worker), since #236 through its own name.
+    monkeypatch.setattr(stretch_jobs, "solve_key", counting)
     dock.slice_slider.setValue(20)  # slow: the preview
     assert dock.provisional and len(hashes) == 1
     hashes.clear()

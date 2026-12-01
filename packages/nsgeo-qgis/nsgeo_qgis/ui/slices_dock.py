@@ -269,8 +269,9 @@ class _OpensWideScrollArea(QScrollArea):
 
 def _values_scale(key: tuple[Any, ...]) -> tuple[Any, ...]:
     """What in This grid's stretch key (`SlicesDock._stretch_key`) sets the
-    values' scale: the thickness, the source and the finish. Not the engine's
-    mode, which only says how the cube is held (#236)."""
+    values' scale: the thickness, the source and the finish (in metres, so a
+    line-spacing edit too). Not the engine's mode, which only says how the cube
+    is held (#236)."""
     n_levels, choice, _mode, finish_m = key
     return (n_levels, choice, finish_m)
 

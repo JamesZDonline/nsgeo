@@ -826,7 +826,8 @@ Open the **nsgeo Slices** tab, next to **nsgeo Processing**.
      from slice to slice; it is worked out in the background and the slice
      is recoloured when it is ready. When you change something that rescales
      the values (the thickness, the transform, the preset or lines, the
-     normalisation, a gain or the interpolation), the slice first uses its
+     normalisation, a gain, the interpolation or a grid's line spacing), the
+     slice first uses its
      own stretch, then the shared one once it is measured, so it changes
      colour twice. A new cell keeps the shared stretch it has until the new
      one is ready. A saved cube remembers the stretch it was saved with.

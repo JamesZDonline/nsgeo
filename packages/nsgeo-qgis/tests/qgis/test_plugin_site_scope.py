@@ -24,7 +24,7 @@ from nsgeo.slices import (
     window_times_ns,
 )
 from nsgeo.velocity import VelocityModel
-from nsgeo_qgis import fill_jobs, slices_engine
+from nsgeo_qgis import fill_jobs, slices_engine, stretch_jobs
 from nsgeo_qgis import site_engine as site_engine_module
 from nsgeo_qgis.export_task import running_export
 from nsgeo_qgis.line_edit import LineEdit
@@ -2918,6 +2918,8 @@ def test_a_site_tick_hashes_each_grids_slice_once(plugin, monkeypatch, solved):
 
     monkeypatch.setattr(slices_engine, "solve_key", counting)
     monkeypatch.setattr(site_engine_module, "solve_key", counting)
+    # The stretch job hashes too (on its worker), since #236 through its own name.
+    monkeypatch.setattr(stretch_jobs, "solve_key", counting)
     real = site.slice_at
     ticks: list[int] = []
 
