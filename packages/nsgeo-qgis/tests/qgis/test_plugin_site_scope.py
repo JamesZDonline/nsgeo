@@ -138,6 +138,12 @@ def whole_site(plugin):
     return dock
 
 
+def whole_site_shared(plugin):
+    """Whole site on the shared stretch, which the panel no longer starts on (#236)."""
+    plugin.slices_dock.stretch_combo.setCurrentIndex(0)
+    return whole_site(plugin)
+
+
 def export_via_dialog(plugin, drive_dialog, target, **options):
     """Press Export, answer the export dialog as a user would, wait for the task."""
     shown = drive_export_dialog(drive_dialog, path=target, **options)
@@ -1073,7 +1079,7 @@ def test_the_profile_band_follows_the_site_window(plugin):
 def test_the_shared_stretch_is_measured_once_not_on_every_slider_move(plugin, monkeypatch):
     """Task 3 measured `shared_limit` at ~3 s on a large streaming site: it
     is cached by what it measures over, never by the slider."""
-    dock = whole_site(plugin)
+    dock = whole_site_shared(plugin)
     site = dock.site_engine
     real = site.stretch_job
     calls: list[str] = []
@@ -1104,7 +1110,7 @@ def test_a_velocity_edit_keeps_the_site_stretch_and_a_spacing_edit_re_measures_i
     """Final review I2: the cached stretch goes only on a change to the
     values drawn. A velocity edit relabels depths; a spacing edit changes
     each grid's max distance in metres and the seams."""
-    dock = whole_site(plugin)
+    dock = whole_site_shared(plugin)
     session = plugin.session
     site = dock.site_engine
     real = site.stretch_job
@@ -3160,7 +3166,7 @@ def test_the_site_stretch_with_minimum_curvature_uses_twelve_windows(plugin, mon
     at most the twelve `limit_windows` per grid. Until each grid's window of
     each is solved it is provisional, the same measurement over their kriging
     previews, and the slice is redrawn with the final one once they are."""
-    dock = whole_site(plugin)
+    dock = whole_site_shared(plugin)
     site, scope = dock.site_engine, dock._site
     dock.thickness_spin.setValue(2.0)
     settle(dock)

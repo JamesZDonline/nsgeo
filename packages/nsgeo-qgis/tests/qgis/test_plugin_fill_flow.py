@@ -45,7 +45,7 @@ from plugin_testing import (
 )
 from qgis.PyQt.QtCore import QCoreApplication, Qt, QTimer
 from qgis.PyQt.QtWidgets import QMessageBox
-from test_plugin_site_scope import _close, _open, _wait_for_refine, whole_site
+from test_plugin_site_scope import _close, _open, _wait_for_refine, whole_site, whole_site_shared
 from test_plugin_slices_dock import (  # noqa: F401 -- fixture
     PRESET,
     _docked_with,
@@ -209,6 +209,16 @@ class Gaps:
 
     def stop(self) -> None:
         self._timer.stop()
+
+
+def _shared(dock) -> None:
+    """The shared stretch, which a panel no longer starts on (#236), measured
+    and drawn. Whole site redraws from its tick, so the event loop runs first."""
+    dock.stretch_combo.setCurrentIndex(0)
+    spin_until(lambda: False, 100)
+    _wait_idle(dock)
+    spin_until(lambda: False, 100)
+    _wait_idle(dock)
 
 
 def _edit_cell(dock, cell: float) -> None:
@@ -393,7 +403,7 @@ def test_the_stretch_lands_after_the_picture_and_redraws(fake_iface, site3, answ
     plugin = _open(fake_iface, site3, answer_modal)
     try:
         dock, layer = plugin.slices_dock, plugin.slice_layer
-        _wait_idle(dock)
+        _shared(dock)
         spin_until(lambda: layer._renderer_key is not None, 20_000)
         previous = layer._renderer_key[2]
         new_cell = 0.25 if abs(dock.cell_spin.value() - 0.25) > 1e-9 else 0.2
@@ -415,6 +425,7 @@ def test_a_stretch_request_never_cancels_the_fill_work(slow, monkeypatch):
     from nsgeo_qgis.ui.fill_flow import FillFlow
 
     dock, _ = slow
+    _shared(dock)
     lands: list[tuple[float, bool]] = []
     real_land = FillJob.land
 
@@ -570,6 +581,7 @@ def test_cancel_never_writes_back_a_seeded_cell_after_a_draw_in_the_debounce(slo
 
 def test_a_z_edit_mid_stretch_never_lands_a_stale_stretch(quick, monkeypatch):
     dock, _ = quick
+    _shared(dock)
     slow_jobs(monkeypatch, dock.engine, ("stretch_job",), pause=0.6)
     _edit_cell(dock, 0.2)
     assert spin_until(lambda: dock.fill_flow.stretching, 10_000)
@@ -587,6 +599,7 @@ def test_this_grid_keeps_a_current_stretch_when_only_its_fill_is_missing(quick, 
     out when the stretch held is for this very key: a final one would be
     measured again (and, for minimum curvature, replaced by a provisional one)."""
     dock, _ = quick
+    _shared(dock)
     dock.display_limit()
     _wait_idle(dock)
     window, finish = dock.current_window(), dock.slice_finish()
@@ -643,6 +656,7 @@ def test_a_scope_switch_applies_a_pending_change_before_it_stops_the_work(slow):
 
 def test_clearing_the_map_forgets_the_limit_and_the_picture(quick):
     dock, _ = quick
+    _shared(dock)
     dock.display_limit()
     _wait_idle(dock)
     dock.display_limit()
@@ -1490,6 +1504,7 @@ def test_a_quick_site_fill_draws_in_the_same_tick(site_quick, monkeypatch):
 
 def test_the_site_stretch_lands_after_the_picture_and_redraws(site_slow):
     plugin, dock = site_slow
+    _shared(dock)
     legends: list[str] = []
     dock.slice_changed.connect(lambda: legends.append(dock.legend_label.text()))
     previous = dock.legend_label.text()
@@ -1561,7 +1576,7 @@ def test_a_grid_above_the_shown_depth_gets_its_fill_and_the_stretch_follows(
     job, on the worker, not by the stretch job beside the old fill."""
     plugin = _open_short_c(fake_iface, site3_factory, answer_modal)
     try:
-        dock = whole_site(plugin)
+        dock = whole_site_shared(plugin)
         site, scope = dock.site_engine, dock._site
         _, outside = _slider_with_and_without_c(dock)
         dock.slice_slider.setValue(outside)
@@ -1662,7 +1677,7 @@ def test_the_rest_builds_nothing_on_the_gui_thread_for_a_grid_above_the_depth(
 ):
     plugin = _open_short_c(fake_iface, site3_factory, answer_modal)
     try:
-        dock = whole_site(plugin)
+        dock = whole_site_shared(plugin)
         _, outside = _slider_with_and_without_c(dock)
         dock.slice_slider.setValue(outside)
         spin_until(lambda: False, 100)
@@ -1702,6 +1717,7 @@ def test_the_flow_lets_go_of_landed_fills(site_slow):
 
 def test_a_held_stretch_is_not_replaced_when_only_a_fill_is_missing(site_quick, monkeypatch):
     _, dock = site_quick
+    _shared(dock)
     site, scope = dock.site_engine, dock._site
     dock.display_limit()
     _wait_idle(dock)
@@ -1732,7 +1748,7 @@ def test_a_slider_move_mid_fill_never_makes_the_rest_build_the_grid_still_fillin
     build C's plan on the GUI thread and refuse the worker's landing."""
     plugin = _open_short_c(fake_iface, site3_factory, answer_modal)
     try:
-        dock = whole_site(plugin)
+        dock = whole_site_shared(plugin)
         _assert_slow_site(dock)
         flow, engine = dock.fill_flow, dock.site_engine
         _, outside = _slider_with_and_without_c(dock)

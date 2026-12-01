@@ -1304,6 +1304,7 @@ def test_the_shared_stretch_follows_a_finish_change(docked):
     that changes them (smoothing flattens peaks) changes the limit: the cache
     is keyed on the finish in metres, not served stale."""
     dock, _ = docked
+    dock.stretch_combo.setCurrentIndex(0)  # shared, no longer the default (#236)
     _ready(dock)
     first = _limit(dock)
     assert first > 0.0
