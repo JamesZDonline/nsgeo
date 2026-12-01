@@ -454,6 +454,10 @@ class SiteLayers(QObject):
         self._refilling_lines = 0
         self._group: Any = None
         self._group_token = ""
+        # True from `detach` until the next site opens: the layer set is torn
+        # down, so a project read must not build it again. `unload()` calls
+        # `detach` with the session still holding the site (#78).
+        self._detached = False
         # Finding A: which `picks` QgsVectorLayer object `_on_picks_edited`
         # is currently connected to, tracked separately from
         # `self.layers.get("picks")` -- see `_bind_picks_signals` for why
@@ -489,8 +493,11 @@ class SiteLayers(QObject):
         # Clearing the project (closing it, or reading another in) takes the
         # site's group with it. A group read back from a saved project still
         # carries the token, but it is the file's snapshot, not the live
-        # group: the next refresh makes a new one rather than adopting it.
+        # group: the next `ensure_tables` takes it over instead (#78, see
+        # `_take_over_restored_copies`), and with a site open that happens
+        # on the read itself, so the file's stale copies never linger.
         self.project.cleared.connect(self._forget_group)
+        self.project.readProject.connect(self._on_project_read)
         # Registered here, in the constructor, for the same reason the
         # session signals above are: this must be in place before the
         # first site_opened could fire, not whenever someone remembers.
@@ -499,6 +506,7 @@ class SiteLayers(QObject):
     # ---- lifecycle --------------------------------------------------------
     def _on_site_opened(self) -> None:
         self.detach()
+        self._detached = False
         self._report_follow = True
         try:
             self.refresh()
@@ -507,6 +515,16 @@ class SiteLayers(QObject):
 
     def _forget_group(self) -> None:
         self._group = None
+
+    def _on_project_read(self, *_args: Any) -> None:
+        """#78: a QGIS project read with a site open. Its copies of the
+        site's tables are taken over now, not on the next site change."""
+        if self.session.site is None or self._detached:
+            return
+        try:
+            self.refresh()
+        except Exception as exc:  # noqa: BLE001 -- a Qt slot must never raise
+            _log(f"could not refresh the site's tables after reading the project: {exc}")
 
     def _on_layers_removed(self, ids: list[str]) -> None:
         gone = {
@@ -581,6 +599,7 @@ class SiteLayers(QObject):
             if parent is not None:
                 parent.removeChildNode(group)
         self._group = None
+        self._detached = True
 
     def _commit_pending_edits(self) -> None:
         """Save anything still sitting in a layer's edit buffer.
@@ -1046,6 +1065,10 @@ class SiteLayers(QObject):
         crs = self.crs()
         assert crs is not None
         gps = self._has_gps_lines()
+        if self.group is None:
+            # Before any table is prepared, so a picks rebuild never runs
+            # under a restored copy still holding the table open.
+            self._take_over_restored_copies(path)
         for name, (wkb, spec) in TABLES.items():
             if name == "rtk_gaps" and not gps:
                 continue  # only a site with GPS lines carries it
@@ -1103,6 +1126,79 @@ class SiteLayers(QObject):
         # when the bound object hasn't changed (unbind-then-rebind onto
         # the same layer nets one connection, same as before).
         self._bind_picks_signals()
+
+    def _take_over_restored_copies(self, path: str) -> None:
+        """#78: a QGIS project saved with the site open brings back the
+        site's group and its tables. Those copies are never refreshed or
+        styled, and opening the site beside them made a second group.
+
+        Every layer in the Layers panel showing one of this site's `TABLES`
+        that is not one of ours is dropped, wherever it sits. The group
+        holding the first of them, in tree order, becomes the site's group:
+        it keeps its name and place and gets a fresh `_GROUP_TOKEN`, and the
+        live tables open into it above anything else the user keeps there
+        (exported GeoTIFFs, their own layers), which is left alone.
+
+        A copy with unsaved edits is the same GeoPackage table, so its edits
+        are real: committed first, as `detach` does. One whose commit fails
+        stays where it is, reported at Critical, rather than being removed
+        with its edit buffer (`removeMapLayers` drops it without a word).
+        """
+        package = Path(path).resolve()
+        live = {lyr.id() for lyr in self.layers.values() if not sip.isdeleted(lyr)}
+        root = self.project.layerTreeRoot()
+        copies = []
+        for node in root.findLayers():  # tree order, at any depth
+            layer = node.layer()
+            if layer is None or layer.id() in live:
+                continue
+            name = self._site_table_name(layer, package)
+            if name is not None:
+                copies.append((name, layer, node.parent()))
+        taken = next((parent for _, _, parent in copies if parent is not root), None)
+        for name, layer, _ in copies:
+            try:
+                self._drop_restored_copy(name, layer)
+            except Exception as exc:  # noqa: BLE001 -- see rule 4 above
+                _log(
+                    f"could not remove the copy of {name!r} the QGIS project brought back: {exc}",
+                    Qgis.MessageLevel.Critical,
+                )
+        if taken is not None:
+            self._group_token = uuid.uuid4().hex
+            taken.setCustomProperty(_GROUP_TOKEN, self._group_token)
+            self._group = taken
+
+    @staticmethod
+    def _site_table_name(layer: QgsMapLayer, package: Path) -> str | None:
+        """The `TABLES` name `layer` shows from `package`, else None."""
+        if layer.providerType() != "ogr":
+            return None
+        parts = QgsProviderRegistry.instance().decodeUri("ogr", layer.source())
+        name = parts.get("layerName")
+        where = parts.get("path")
+        if name not in TABLES or not where or Path(where).resolve() != package:
+            return None
+        return name
+
+    def _drop_restored_copy(self, name: str, layer: QgsMapLayer) -> None:
+        if isinstance(layer, QgsVectorLayer) and layer.isEditable() and layer.isModified():
+            pending = self._pending_edit_count(layer)
+            if not layer.commitChanges():
+                errors = "; ".join(layer.commitErrors()) or "no reason given"
+                _log(
+                    f"a copy of {name!r} brought back by the QGIS project has {pending} "
+                    f"unsaved edit(s) that could not be saved ({errors}); it is left in "
+                    "the Layers panel beside the site's own table so they are not lost",
+                    Qgis.MessageLevel.Critical,
+                )
+                return
+            _log(
+                f"saved {pending} unsaved edit(s) to the copy of {name!r} brought back by "
+                "the QGIS project, before replacing it with the site's own",
+                Qgis.MessageLevel.Info,
+            )
+        self.project.removeMapLayer(layer.id())
 
     def _ensure_features_table(self, path: str) -> None:
         """Create `features` only when it is absent, add any field an older
