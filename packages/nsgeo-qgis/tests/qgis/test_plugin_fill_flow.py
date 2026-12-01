@@ -1330,6 +1330,91 @@ def test_crossing_a_grids_axis_end_mid_fill_never_restarts_the_work(
         _close(plugin, answer_modal)
 
 
+def test_a_thickness_change_mid_fill_never_restarts_the_work(
+    fake_iface, site3_factory, answer_modal
+):
+    """#236: the thickness shares the slider's exposure (`window_on` is given
+    both), and the review covered it by reasoning only. At C's last level, where
+    the window overhangs C's axis end, thicker and thinner windows keep the same
+    jobs: the key never depends on the window. (A thickness change alone cannot
+    move a window past a grid's bottom end: `window_on`'s test there is on the
+    window's top.)"""
+    plugin = _open_short_c(fake_iface, site3_factory, answer_modal)
+    try:
+        dock = whole_site(plugin)
+        _assert_slow_site(dock)
+        flow = dock.fill_flow
+        _, outside = _slider_with_and_without_c(dock)
+        dock.slice_slider.setValue(outside - 5)  # C's last level: the window overhangs
+        spin_until(lambda: False, 100)
+        _wait_idle(dock)
+        _site_cell(dock, SITE_SLOW_CELL)
+        assert spin_until(lambda: flow.working and flow._landed >= 1, 60_000)
+        assert flow._landed < len(flow._fills)
+        jobs = [id(job) for job in flow._fills]
+        start = dock.thickness_spin.value()
+        dz = dock.dz_spin.value()
+        for value in (start + 8 * dz, start, start + 20 * dz):
+            dock.thickness_spin.setValue(value)
+            dock._site.tick.stop()
+            dock._site.refresh_slice()
+            assert [id(job) for job in flow._fills] == jobs, f"restarted at thickness {value}"
+        texts: list[str] = []
+        assert spin_until(
+            lambda: texts.append(dock.refine_label.text()) or not flow.working, 120_000
+        )
+        assert not any("of 1" in t or "of 2" in t for t in texts), texts
+        _wait_idle(dock)
+    finally:
+        _close(plugin, answer_modal)
+
+
+def test_a_grid_losing_its_axis_mid_fill_restarts_the_work_without_it(
+    fake_iface, site3_factory, answer_modal, monkeypatch
+):
+    """#236: a grid that loses its time axis (z0 moved past its end) leaves the
+    grids the fills are worked out for, so the work restarts for the others: the
+    lost grid's fill never lands, and the picture is drawn from the rest."""
+    plugin = _open_short_c(fake_iface, site3_factory, answer_modal)
+    try:
+        dock = whole_site(plugin)
+        _assert_slow_site(dock)
+        flow, engine = dock.fill_flow, dock.site_engine
+        lands: list[tuple[str, bool]] = []
+        real = FillJob.land
+
+        def spy(self):
+            ok = real(self)
+            lands.append((self.grid_id, ok))
+            return ok
+
+        monkeypatch.setattr(FillJob, "land", spy)
+        _site_cell(dock, SITE_SLOW_CELL)
+        assert spin_until(lambda: flow.working and flow._landed >= 1, 60_000)
+        assert [job.grid_id for job in flow._fills][-1] == "C"
+        assert flow._landed < len(flow._fills), "C's fill is still to come"
+        before = [id(job) for job in flow._fills]
+        _, c_end = engine.engine_for("C").prepared_z_bounds()
+        dock.z0_spin.setValue(c_end + 2.0)
+        dock.flush_debounce()
+        dock._site.tick.stop()
+        dock._site.refresh_slice()
+        assert engine.fills_wanted() == ["A", "B"]
+        assert [id(job) for job in flow._fills] != before, "the work went on for C"
+        assert "C" not in [job.grid_id for job in flow._fills]
+        _wait_idle(dock)
+        spin_until(lambda: False, 100)
+        _wait_idle(dock)
+        assert ("C", True) not in lands, lands
+        assert _picture_cell(dock) == SITE_SLOW_CELL
+        z = engine.site_z
+        top = z.t0_ns + dock.slice_slider.value() * z.dz_ns
+        span = site_levels(z, dock.thickness_spin.value(), dock.step_spin.value())[0] * z.dz_ns
+        assert engine.fills_missing(top, span, dock.site_finish.value()) == []
+    finally:
+        _close(plugin, answer_modal)
+
+
 def test_a_grid_that_comes_into_range_gets_its_fill_on_the_next_request(
     fake_iface, site3_factory, answer_modal, monkeypatch
 ):
