@@ -1941,6 +1941,34 @@ def test_restore_cube_brings_every_control_back_ruling_al(docked):
     assert dock.view_settings() == dataclasses.replace(view, colours="nsgeo")
 
 
+def test_the_stretch_starts_on_this_slice(docked):
+    """The captain's call (#236): a panel with no saved choice stretches each
+    slice on its own, the shared stretch being one pick away."""
+    dock, _ = docked
+    names = [dock.stretch_combo.itemText(i) for i in range(dock.stretch_combo.count())]
+    assert names == ["shared across the cube", "this slice"]
+    assert dock.stretch_combo.currentText() == "this slice"
+
+
+def test_a_saved_cube_keeps_its_shared_stretch_over_the_default(docked):
+    """A saved view restores its own stretch, so a cube saved on the shared
+    stretch opens on it although the panel starts on "this slice" (#236)."""
+    dock, session = docked
+    assert dock.engine.wait_for_preparation(20_000)
+    dock.flush_debounce()
+    _drawn(dock)
+    view = ViewSettings(
+        1.0, 1.0, 0.0, dock.palette_combo.currentText(), "shared across the cube", False
+    )
+    _save_cube(dock, session, "A__shared", view)
+    assert dock.stretch_combo.currentText() == "this slice"
+    dock.restore_cube("A__shared")
+    assert dock.engine.wait_for_preparation(20_000)
+    _drawn(dock)
+    assert dock.stretch_combo.currentText() == "shared across the cube"
+    assert dock.view_settings().stretch == "shared across the cube"
+
+
 def test_restore_cube_refuses_a_missing_grid(docked):
     """Ruling AK: `grid_combo` is non-editable, so `setCurrentText` on a
     grid id no longer offered is a silent Qt no-op -- refused loudly

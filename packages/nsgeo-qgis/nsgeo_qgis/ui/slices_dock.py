@@ -835,6 +835,9 @@ class SlicesDock(QgsDockWidget):
 
         self.stretch_combo = QComboBox()
         self.stretch_combo.addItems(["shared across the cube", "this slice"])
+        # Each slice on its own until the user (or a saved cube's view) picks
+        # the shared stretch (#236). Whole site reads this combo too, by index.
+        self.stretch_combo.setCurrentIndex(1)
         display_form.addRow("Stretch", self.stretch_combo)
 
         self.palette_combo = QComboBox()

@@ -185,6 +185,7 @@ def test_the_scope_switch_swaps_the_source_controls(plugin):
     assert not dock.save_button.isHidden()
     assert dock.export_button.text() == "Export GeoTIFF…"
     assert dock.stretch_combo.itemText(0) == "shared across the cube"
+    assert dock.stretch_combo.currentText() == "this slice"  # the default (#236)
 
     whole_site(plugin)
     assert dock.site_scope_button.isChecked() and not dock.grid_scope_button.isChecked()
@@ -194,7 +195,7 @@ def test_the_scope_switch_swaps_the_source_controls(plugin):
     assert dock.save_button.isHidden()
     assert dock.export_button.text() == "Export site GeoTIFF…"
     assert dock.stretch_combo.itemText(0) == "shared across the site"
-    assert dock.stretch_combo.currentIndex() == 0
+    assert dock.stretch_combo.currentIndex() == 1  # "this slice", the default (#236)
     table = dock.site_panel.table
     headers = [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())]
     assert headers == ["✓", "Grid", "Preset", "Lines", "State"]

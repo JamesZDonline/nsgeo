@@ -1583,9 +1583,9 @@ class SiteScope:
         )
 
     def display_limit(self) -> float:
-        """Spec 4.5: shared across the site by default, measured after
-        normalisation and the manual gains (`SiteEngine.shared_limit`), and
-        held until `stretch_key` moves.
+        """Spec 4.5: "this slice" by default since #236, or shared across the
+        site, measured after normalisation and the manual gains
+        (`SiteEngine.shared_limit`) and held until `stretch_key` moves.
 
         Minimum curvature (plan call 7, Ruling R3): until each grid's window
         of the windows it is measured over is solved, the limit is the
