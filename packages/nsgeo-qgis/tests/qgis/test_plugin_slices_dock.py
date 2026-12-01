@@ -3266,7 +3266,7 @@ def test_a_refine_for_a_window_left_behind_never_draws(docked, monkeypatch):
     dock, _ = docked
     _minimum_curvature(dock, 500.0)
     engine = dock.engine
-    gate, finished_late = threading.Event(), threading.Event()
+    gate, started, finished_late = threading.Event(), threading.Event(), threading.Event()
     held: dict[str, bytes] = {}
     real = engine.pending_solve
 
@@ -3276,6 +3276,7 @@ def test_a_refine_for_a_window_left_behind_never_draws(docked, monkeypatch):
             run = job.run
 
             def run_late(should_stop):
+                started.set()
                 gate.wait(10)
                 run(lambda: False)  # deaf to the cancel
                 finished_late.set()
@@ -3287,7 +3288,10 @@ def test_a_refine_for_a_window_left_behind_never_draws(docked, monkeypatch):
     dock.slice_slider.setValue(20)
     a_values, a_coverage = engine.slice_at(dock.current_window())
     held["a"] = solve_key(a_values)
-    _pump_until(lambda: dock.refiner.busy)  # A rested and its solve began
+    # A rested and the worker is inside its solve. Not `refiner.busy`: that
+    # is set as the list is queued, and a worker slow to pick it up would see
+    # the move to B's cancel first and skip A's job, which never then runs.
+    _pump_until(started.is_set)
     drawn: list[np.ndarray] = []
     dock.slice_changed.connect(lambda: drawn.append(dock.current_values()))
     dock.slice_slider.setValue(30)
@@ -5845,3 +5849,35 @@ def test_an_import_into_the_shown_empty_grid_prepares_with_the_imports_preset_on
     # a Choose-lines change keeps P in the grid's remembered source
     dock.set_included(tuple(session.keys())[:1])
     assert session.slice_source("A")["preset"] == "p"
+
+
+def test_the_ramp_button_is_live_when_the_symbology_button_is(docked):
+    """#183: the live ramp edits the same style, under the same rules."""
+    dock, session = docked
+    requested = []
+    dock.ramp_requested.connect(lambda: requested.append(True))
+    assert not dock.ramp_button.isEnabled()
+    dock.colours_combo.setCurrentIndex(1)
+    assert dock.ramp_button.isEnabled()
+    dock.ramp_button.click()
+    assert requested == [True]
+    dock.coverage_check.setChecked(True)
+    assert not dock.ramp_button.isEnabled()
+    assert "Show coverage" in dock.ramp_button.toolTip()
+    dock.coverage_check.setChecked(False)
+    dock.colours_combo.setCurrentIndex(0)
+    assert not dock.ramp_button.isEnabled()
+
+
+def test_the_dock_has_everything_site_scope_reads_from_it(docked):
+    """#236: `SiteScope` is typed against `SlicesDockView` (checked by CI's
+    mypy), and the dock it is handed must have every member that Protocol names."""
+    from nsgeo_qgis.ui.site_scope import SlicesDockView
+
+    dock, _ = docked
+    names = set(SlicesDockView.__annotations__) | {
+        name for name in vars(SlicesDockView) if not name.startswith("_")
+    }
+    assert len(names) > 40
+    missing = sorted(name for name in names if not hasattr(dock, name))
+    assert missing == [], f"SlicesDock lacks {missing}"

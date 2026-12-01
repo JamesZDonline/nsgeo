@@ -344,6 +344,14 @@ class SiteSession(QObject):
         *now*. That is the whole reason the package cannot simply be
         renamed: the journals do not follow it, and everything committed
         since the last checkpoint lives in them.
+
+        The check for any code that copies, moves, renames, backs up or
+        syncs the package as a file (#23): call this first and refuse, or
+        move every journal with it. `_resolve_package` is the one such
+        place today. Table operations inside the database
+        (`SiteLayers._rebuild_picks`' renames and drops) are not file
+        operations and need no check: SQLite replays a hot journal on
+        open, as it does for every read.
         """
         found = []
         for suffix in _SQLITE_JOURNALS:
@@ -493,6 +501,21 @@ class SiteSession(QObject):
         if self._site is None:
             return
         had_current_line = self._current_key is not None
+        self._current_key = None
+        self._current_trace = -1
+        self._selection = (-1, -1)
+        self._preview_key = None
+        self._preview_trace = -1
+        if had_current_line:
+            # Same "no line is current" transition remove_line() reports;
+            # a widget bound only to line_opened must not keep a stale line.
+            # Emitted BEFORE the site goes (#12): no line is current or
+            # previewed any more, but the site is still open, so a slot that
+            # reads the session here sees a coherent one. site_closed below
+            # is the signal that says the site itself is gone. A slot must
+            # not open or preview a line here: the site is about to go and
+            # nothing below resets those fields a second time.
+            self.line_opened.emit("")
         self._site = None
         self._json_path = None
         self._root = None
@@ -500,17 +523,8 @@ class SiteSession(QObject):
         self._lines_by_key = {}
         self._profiles.clear()
         self._channel.clear()
-        self._current_key = None
-        self._current_trace = -1
-        self._selection = (-1, -1)
-        self._preview_key = None
-        self._preview_trace = -1
         self._allow_absolute = False
         self._set_dirty(False)
-        if had_current_line:
-            # Same "no line is current" transition remove_line() reports;
-            # a widget bound only to line_opened must not keep a stale line.
-            self.line_opened.emit("")
         self.site_closed.emit()
 
     # ---- keys and lookups -------------------------------------------------
