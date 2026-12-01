@@ -79,8 +79,8 @@ Coordinate frames and trace placement.
 | `metres_outside` | Metres of trace-to-trace steps whose midpoint lies outside a `Grid`, and whether any trace lies inside. |
 | `check_gap_m` | Raise `ValueError` unless Gap over is `None` (automatic) or a finite length above 0. |
 | `MIN_GAP_M` | 0.5 m: a gap is a stretch of steps each longer than Gap over that adds up to at least this. |
-| `gap_steps` | Per step along a GPS line: is it part of a gap (a stretch of steps each longer than Gap over, 6 usual steps when automatic, adding up to `MIN_GAP_M` or more). |
-| `gap_threshold` | Gap over in metres: the typed value, or 6 usual steps when automatic (`inf` with no spacing). |
+| `gap_steps` | Per step along a GPS line: is it part of a gap (a stretch of steps each longer than Gap over, 10 usual steps when automatic, adding up to `MIN_GAP_M` or more). |
+| `gap_threshold` | Gap over in metres: the typed value, or 10 usual steps when automatic (`inf` with no spacing). |
 | `left_out` | Per trace: gaps on both sides (lifted over an obstacle); never the first or last trace. |
 | `SQUEEZE_FACTOR`, `SQUEEZE_MIN_TRACES` | 0.25 usual steps and 10 traces: the size of a squeezed stretch. |
 | `squeezed` | Stretches `(first, last)` of at least 10 traces whose steps are each under a quarter of the usual step: the GPS barely moved while the wheel turned. Independent of Gap over. |

@@ -503,7 +503,7 @@ along the line, so a stretch walked fast or slow is not stretched or squeezed.
 When the cart is lifted over an obstacle, the traces recorded in the air are left
 out and the profile shows one hatched gap; pointing at it reads "(gap)". **Gap
 over (m)** in **Edit lines** sets how long a step between two traces must be to
-count as a gap. Left empty it is automatic: 6 times the line's usual step. A GPS
+count as a gap. Left empty it is automatic: 10 times the line's usual step. A GPS
 line, in a grid or not, has no ruler. A hyperbola fit measures along the walked
 distance at the points you click, so fit hyperbolae away from stretches without
 RTK; no ground was recorded inside a gap.

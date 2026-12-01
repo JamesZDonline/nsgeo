@@ -22,15 +22,15 @@ def test_the_usual_step_is_the_median_step():
     assert usual_step(np.array([0.0, 0.02, 0.04, 0.06, 1.0, 1.02])) == pytest.approx(0.02)
 
 
-def test_a_step_over_six_usual_steps_is_a_gap():
+def test_a_step_over_ten_usual_steps_is_a_gap():
     d = np.concatenate([np.arange(10) * 0.02, 0.18 + 0.6 + np.arange(10) * 0.02])
     assert gap_steps(d).tolist() == [False] * 9 + [True] + [False] * 9
 
 
-def test_the_threshold_is_strictly_longer_than_six_usual_steps():
-    base = np.arange(20) * 0.1  # usual step 0.1 m, so Gap over 0.6 m
-    assert not gap_steps(np.append(base, base[-1] + 0.599)).any()
-    assert gap_steps(np.append(base, base[-1] + 0.601))[-1]
+def test_the_threshold_is_strictly_longer_than_ten_usual_steps():
+    base = np.arange(20) * 0.1  # usual step 0.1 m, so Gap over 1.0 m
+    assert not gap_steps(np.append(base, base[-1] + 0.999)).any()
+    assert gap_steps(np.append(base, base[-1] + 1.001))[-1]
     assert not gap_steps(np.array([0.0, 0.5]), gap_m=0.5).any()
 
 

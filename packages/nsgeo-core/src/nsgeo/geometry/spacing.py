@@ -4,7 +4,7 @@ In plain words:
 
 - The usual step is the median step between neighbouring traces along the line.
 - A gap is a stretch of steps, each longer than Gap over, that add up to 0.5 m
-  or more. Gap over is typed per line, or, when automatic, 6 times the usual
+  or more. Gap over is typed per line, or, when automatic, 10 times the usual
   step. A shorter stretch is not a gap: its steps are ordinary steps and
   nothing in it is left out.
 - A stretch of at least 10 traces whose steps are each under a quarter of the
@@ -23,7 +23,7 @@ import math
 
 import numpy as np
 
-GAP_FACTOR: float = 6.0
+GAP_FACTOR: float = 10.0
 """Automatic Gap over, in usual steps."""
 
 MIN_GAP_M: float = 0.5
@@ -57,7 +57,7 @@ def check_gap_m(gap_m: float | None) -> None:
 
 
 def gap_threshold(distance: np.ndarray, gap_m: float | None = None) -> float:
-    """Gap over, in metres: `gap_m` when given, else 6 usual steps (inf if no spacing)."""
+    """Gap over, in metres: `gap_m` when given, else 10 usual steps (inf if no spacing)."""
     check_gap_m(gap_m)
     if gap_m is not None:
         return float(gap_m)

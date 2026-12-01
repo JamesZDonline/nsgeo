@@ -329,7 +329,7 @@ def test_measure_says_both_when_a_gps_row_and_a_moved_tape_row_are_selected(mixe
 
 # ---- M17c (#134): Gap over -------------------------------------------------
 def _fine_gps(folder, name, lon=LON0):
-    """A GPS line at 60 traces a metre: its usual step is 1/60 m, so automatic is 0.10 m."""
+    """A GPS line at 60 traces a metre: its usual step is 1/60 m, so automatic is 0.17 m."""
     path = synthetic_gps_dzt(
         folder,
         name,
@@ -358,7 +358,7 @@ def fine(qgis_app, tmp_path):
 def test_a_gps_row_shows_its_automatic_gap_over(fine):
     s, d = fine
     r = d.keys().index(_k("G1"))
-    assert _cell(d, r, COL_GAP) == "auto 0.10"
+    assert _cell(d, r, COL_GAP) == "auto 0.17"
     assert d.table.item(r, COL_GAP).flags() & Qt.ItemFlag.ItemIsEditable
     assert d.table.horizontalHeaderItem(COL_GAP).text() == "Gap over (m)"
     assert d.table.horizontalHeaderItem(COL_GAP).toolTip() == GAP_TIP
@@ -380,7 +380,7 @@ def test_typing_gap_over_sets_it_and_clearing_returns_to_automatic(fine):
         r2 = d2.keys().index(key)
         assert _cell(d2, r2, COL_GAP) == "0.50"
         d2.table.item(r2, COL_GAP).setText("")
-        assert _cell(d2, r2, COL_GAP) == "auto 0.10"
+        assert _cell(d2, r2, COL_GAP) == "auto 0.17"
         d2.accept()
     finally:
         d2._measurer.shutdown()
@@ -431,7 +431,7 @@ def test_bulk_set_and_automatic_act_on_gps_rows_and_skip_tape_rows(mixed):
         d2.auto_gap_button.click()
         assert d2.status.text() == TAPE_SKIP.format(n=1)
         assert d2.edit_for(_k("G1")).gap_auto
-        assert _cell(d2, d2.keys().index(_k("G1")), COL_GAP) == "auto 0.60"
+        assert _cell(d2, d2.keys().index(_k("G1")), COL_GAP) == "auto 1.00"
         d2.accept()
     finally:
         d2._measurer.shutdown()
@@ -548,7 +548,7 @@ def test_picking_even_marks_the_cell_greys_gap_over_and_saves(fine):
     assert CHANGED.name() in d.table.cellWidget(r, COL_SPACING).styleSheet()
     gap = d.table.item(r, COL_GAP)
     assert not gap.flags() & Qt.ItemFlag.ItemIsEditable
-    assert gap.text() == "auto 0.10"  # keeps its value
+    assert gap.text() == "auto 0.17"  # keeps its value
     d.accept()
     assert s.line_for_key(key).placement.even is True
     d2 = EditLinesDialog(s, "A")

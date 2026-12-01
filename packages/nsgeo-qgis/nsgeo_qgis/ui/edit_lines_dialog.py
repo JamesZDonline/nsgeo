@@ -130,7 +130,7 @@ MEASURE_TIP = (
 GAP_TIP = (
     "On a GPS line, a stretch of steps each longer than this, 0.5 m or more in all, "
     "is drawn as a gap, and traces with a gap on both sides (lifted over an obstacle) "
-    "are left out of the profile. Empty means automatic: 6× the line's usual step."
+    "are left out of the profile. Empty means automatic: 10× the line's usual step."
 )
 SPACING_TIP = (
     "True distance draws each trace at its distance along the GPS track, with gaps where "
