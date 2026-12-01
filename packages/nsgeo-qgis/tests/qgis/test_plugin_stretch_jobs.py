@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from nsgeo.render import PercentileClip, UnipolarClip
 from nsgeo.slices import SliceWindow, SolveStopped, plan_fill
-from nsgeo_qgis import site_engine, slices_engine, stretch_jobs
+from nsgeo_qgis import fill_jobs, site_engine, slices_engine, stretch_jobs
 from nsgeo_qgis.slices_plan import SliceFinish
 from test_plugin_site_engine import FINISH, MC, prepared
 from test_plugin_slices_engine import _prepare, sourced  # noqa: F401 -- fixture
@@ -18,10 +18,8 @@ from test_plugin_slices_engine import _prepare, sourced  # noqa: F401 -- fixture
 def _count_builds(monkeypatch) -> list[int]:
     """Count every `build_fill`, the one fill rule, from any thread."""
     calls: list[int] = []
-    real = slices_engine.build_fill
-    monkeypatch.setattr(
-        slices_engine, "build_fill", lambda *a, **k: calls.append(1) or real(*a, **k)
-    )
+    real = fill_jobs.build_fill
+    monkeypatch.setattr(fill_jobs, "build_fill", lambda *a, **k: calls.append(1) or real(*a, **k))
     return calls
 
 

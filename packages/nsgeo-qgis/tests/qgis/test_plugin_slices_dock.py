@@ -3597,7 +3597,7 @@ def test_a_redraw_keeps_its_own_solve_but_a_new_plan_cancels_it(docked, monkeypa
     rebuilds the plan but leaves the values, and so the solve key, as they
     were: that solve could never land, so it is cancelled before the new plan
     is built, and the rest restarts."""
-    from nsgeo_qgis import slices_engine
+    from nsgeo_qgis import fill_jobs
 
     dock, _ = docked
     _minimum_curvature(dock, 500.0)
@@ -3622,13 +3622,13 @@ def test_a_redraw_keeps_its_own_solve_but_a_new_plan_cancels_it(docked, monkeypa
 
     monkeypatch.setattr(engine, "pending_solve", gated)
     building: list[bool] = []
-    real_fill = slices_engine.plan_fill
+    real_fill = fill_jobs.plan_fill
 
     def watching(*args, **kwargs):
         building.append(dock.refiner.busy)
         return real_fill(*args, **kwargs)
 
-    monkeypatch.setattr(slices_engine, "plan_fill", watching)
+    monkeypatch.setattr(fill_jobs, "plan_fill", watching)
     try:
         dock.slice_slider.setValue(20)
         _pump_until(lambda: dock.refiner.busy)  # rested; the solve is held
@@ -3657,19 +3657,19 @@ def test_a_rest_during_a_finish_edits_pause_builds_nothing(docked, monkeypatch):
     inside that pause built the new plan and its preview itself, in the rest's
     slot, with no wait cursor (about 6 s at 0.05 m). Such a rest does nothing:
     the edit's redraw rebuilds under the cursor and arms the rest again."""
-    from nsgeo_qgis import slices_engine
+    from nsgeo_qgis import fill_jobs
 
     dock, _ = docked
     _minimum_curvature(dock, 500.0)
     starts = _starts(dock, monkeypatch)
     building: list[int] = []
-    real_fill = slices_engine.plan_fill
+    real_fill = fill_jobs.plan_fill
 
     def watching(*args, **kwargs):
         building.append(1)
         return real_fill(*args, **kwargs)
 
-    monkeypatch.setattr(slices_engine, "plan_fill", watching)
+    monkeypatch.setattr(fill_jobs, "plan_fill", watching)
     dock.slice_slider.setValue(20)
     assert dock.provisional and dock._grid_refine.rest.isActive()
     spin = dock.grid_finish.max_distance_spin

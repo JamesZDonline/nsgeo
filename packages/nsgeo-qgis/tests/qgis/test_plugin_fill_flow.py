@@ -96,7 +96,7 @@ def _assert_slow(dock) -> None:
     it in the same tick and pass vacuously."""
     if _CALIBRATED:
         return
-    from nsgeo_qgis.slices_engine import build_fill
+    from nsgeo_qgis.fill_jobs import build_fill
 
     engine = dock.engine
     previous = Resolution(
@@ -981,7 +981,7 @@ def _assert_slow_site(dock) -> None:
     loudly rather than pass vacuously."""
     if _SITE_CALIBRATED:
         return
-    from nsgeo_qgis.slices_engine import build_fill
+    from nsgeo_qgis.fill_jobs import build_fill
 
     engine = dock.site_engine
     previous = engine._resolution
@@ -1429,9 +1429,9 @@ def test_a_failed_calibration_leaves_no_worker_threads(docked, monkeypatch):  # 
 # ---- the final review's wave (#193) ---------------------------------------
 def _main_thread_builds(monkeypatch) -> tuple[list[bool], list[bool]]:
     """`build_fill`'s callers, as `(on the main thread, on a worker)` flags."""
-    from nsgeo_qgis import slices_engine
+    from nsgeo_qgis import fill_jobs
 
-    real = slices_engine.build_fill
+    real = fill_jobs.build_fill
     main: list[bool] = []
     worker: list[bool] = []
 
@@ -1439,7 +1439,7 @@ def _main_thread_builds(monkeypatch) -> tuple[list[bool], list[bool]]:
         (main if threading.current_thread() is threading.main_thread() else worker).append(True)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(slices_engine, "build_fill", spy)
+    monkeypatch.setattr(fill_jobs, "build_fill", spy)
     return main, worker
 
 

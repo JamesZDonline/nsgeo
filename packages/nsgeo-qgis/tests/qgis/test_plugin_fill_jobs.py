@@ -7,7 +7,7 @@ import threading
 import numpy as np
 import pytest
 from nsgeo.slices import SliceWindow, SolveStopped
-from nsgeo_qgis import slices_engine
+from nsgeo_qgis import fill_jobs
 from nsgeo_qgis.slices_plan import Resolution, SliceFinish, SourceChoice
 from plugin_testing import spin_until
 from test_plugin_slices_dock import _docked_with
@@ -36,10 +36,8 @@ def test_a_fill_job_builds_what_fill_for_builds(sourced, monkeypatch, method):  
     assert job.land() is True
     assert engine.fill_held(cov, finish)
     calls = []
-    real = slices_engine.plan_fill
-    monkeypatch.setattr(
-        slices_engine, "plan_fill", lambda *a, **k: calls.append(1) or real(*a, **k)
-    )
+    real = fill_jobs.plan_fill
+    monkeypatch.setattr(fill_jobs, "plan_fill", lambda *a, **k: calls.append(1) or real(*a, **k))
     assert np.array_equal(engine.finish(values, cov, finish), expected, equal_nan=True)
     assert calls == []
     if expected_preview is not None:
@@ -136,13 +134,13 @@ def test_the_fill_worker_names_its_threads(qgis_app, tmp_path):
         gen.close()
 
 
-def test_a_min_curvature_job_reports_the_plan_then_the_preview(sourced):  # noqa: F811
+def test_a_min_curvature_job_reports_the_plan_then_the_preview(sourced, monkeypatch):  # noqa: F811
     engine, session, _, _ = sourced
     _prepare(engine, session)
     _, cov = engine.slice_at(SliceWindow(4, 14))
     job = engine.fill_job(cov, _finish("min_curvature"))
     seen: list[tuple[str, float]] = []
-    original = slices_engine.plan_fill
+    original = fill_jobs.plan_fill
 
     def spy(populated, cell, method, md, sr, *, should_stop=None, progress=None):
         def tap(p):
@@ -151,11 +149,8 @@ def test_a_min_curvature_job_reports_the_plan_then_the_preview(sourced):  # noqa
 
         return original(populated, cell, method, md, sr, should_stop=should_stop, progress=tap)
 
-    slices_engine.plan_fill = spy
-    try:
-        job.run(lambda: False)
-    finally:
-        slices_engine.plan_fill = original
+    monkeypatch.setattr(fill_jobs, "plan_fill", spy)
+    job.run(lambda: False)
     plan = [f for m, f in seen if m == "min_curvature"]
     kriging = [f for m, f in seen if m == "kriging"]
     assert plan and kriging

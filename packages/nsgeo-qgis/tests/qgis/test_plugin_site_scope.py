@@ -24,8 +24,8 @@ from nsgeo.slices import (
     window_times_ns,
 )
 from nsgeo.velocity import VelocityModel
+from nsgeo_qgis import fill_jobs, slices_engine
 from nsgeo_qgis import site_engine as site_engine_module
-from nsgeo_qgis import slices_engine
 from nsgeo_qgis.export_task import running_export
 from nsgeo_qgis.line_edit import LineEdit
 from nsgeo_qgis.slice_layer import LAYER_NAME, SITE_LAYER_NAME
@@ -2972,13 +2972,13 @@ def test_a_max_distance_edit_cancels_the_site_list_before_rebuilding(plugin, mon
     gate = threading.Event()
     _held_first_list(site, gate, monkeypatch)
     building: list[bool] = []
-    real_fill = slices_engine.plan_fill
+    real_fill = fill_jobs.plan_fill
 
     def watching(*args, **kwargs):
         building.append(dock.refiner.busy)
         return real_fill(*args, **kwargs)
 
-    monkeypatch.setattr(slices_engine, "plan_fill", watching)
+    monkeypatch.setattr(fill_jobs, "plan_fill", watching)
     try:
         dock.slice_slider.setValue(30)
         _events()
@@ -3012,13 +3012,13 @@ def test_a_site_rest_during_a_finish_edits_pause_builds_nothing(plugin, monkeypa
     scope = dock._site
     starts = _starts(dock, monkeypatch)
     building: list[int] = []
-    real_fill = slices_engine.plan_fill
+    real_fill = fill_jobs.plan_fill
 
     def watching(*args, **kwargs):
         building.append(1)
         return real_fill(*args, **kwargs)
 
-    monkeypatch.setattr(slices_engine, "plan_fill", watching)
+    monkeypatch.setattr(fill_jobs, "plan_fill", watching)
     dock.slice_slider.setValue(30)
     _events()
     drawn(dock)

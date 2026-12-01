@@ -42,6 +42,8 @@ from nsgeo.slices import (
     stream_slice,
 )
 
+from nsgeo_qgis import fill_jobs
+from nsgeo_qgis.fill_jobs import solve_key
 from nsgeo_qgis.slices_plan import limit_windows
 
 if TYPE_CHECKING:
@@ -152,13 +154,10 @@ class _Fills:
             fill, preview = self._held
             assert fill is not None
             return fill, preview
-        # Lazy: the engine imports this module. The one fill rule lives there.
-        from nsgeo_qgis.slices_engine import build_fill
-
         populated = coverage > 0
         key = populated.tobytes()
         if key not in self._built:
-            self._built[key] = build_fill(
+            self._built[key] = fill_jobs.build_fill(
                 populated, self._cell, self._settings, should_stop=self._should_stop
             )
         return self._built[key]
@@ -182,6 +181,13 @@ class GridStretch:
     touch: Callable[[Sequence[bytes]], None] | None = None
 
 
+def solved_draw(solved: np.ndarray, cell: float, settings: FinishSettings) -> np.ndarray:
+    """A cached minimum-curvature solve as it is drawn: smoothed by the
+    settings. The one copy `draw_window`, `SliceEngine.finish` and
+    `SliceEngine.stretch_limit` share (#236)."""
+    return smooth(solved, cell, settings.smooth_x_m, settings.smooth_y_m)
+
+
 def draw_window(
     values: np.ndarray,
     coverage: np.ndarray,
@@ -195,10 +201,16 @@ def draw_window(
 ) -> np.ndarray:
     """One window as the stretch draws it. `mode` is `"fill"` (the fill),
     `"solved"` (a cached minimum-curvature solve, smoothed; `_Unsolved` when not
-    cached; its key appended to `used`) or `"preview"` (the kriging stand-in)."""
-    if mode == "solved":
-        from nsgeo_qgis.slices_engine import solve_key
+    cached; its key appended to `used`) or `"preview"` (the kriging stand-in).
 
+    Each is what an engine draws, re-expressed here because this runs on a
+    worker over captured state, never a live engine: `"fill"` is
+    `SliceEngine.finish` (`finish_slice` on the fill), `"preview"` is
+    `SliceEngine.preview`, and `"solved"` is `SliceEngine.finish` on a cached
+    solve (`solved_draw`, shared). The `==` tests that pin them equal are
+    `test_this_grids_stretch_job_equals_stretch_limit` and
+    `test_the_sites_stretch_job_equals_stretch_limit` (`test_plugin_stretch_jobs.py`)."""
+    if mode == "solved":
         if not fills.holds(coverage):
             raise _Unsolved
         key = solve_key(values)
@@ -207,7 +219,7 @@ def draw_window(
             raise _Unsolved
         if used is not None:
             used.append(key)
-        return smooth(hit, cell, settings.smooth_x_m, settings.smooth_y_m)
+        return solved_draw(hit, cell, settings)
     fill, preview = fills.get(coverage)
     if mode == "preview":
         assert preview is not None  # built with the plan

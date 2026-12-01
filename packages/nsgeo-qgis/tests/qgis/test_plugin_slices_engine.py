@@ -25,7 +25,7 @@ from nsgeo.slices import (
     smooth,
 )
 from nsgeo.velocity import VelocityModel
-from nsgeo_qgis import slices_engine
+from nsgeo_qgis import fill_jobs, slices_engine
 from nsgeo_qgis.line_edit import LineEdit, TrackEdit
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.slices_engine import PendingSolve, SliceEngine, solve_key
@@ -384,13 +384,13 @@ def test_weights_are_built_once_and_reused_across_windows(sourced, monkeypatch):
     engine, session, _, _ = sourced
     _prepare(engine, session)
     calls = []
-    real = slices_engine.plan_fill
+    real = fill_jobs.plan_fill
 
     def counting(*args, **kwargs):
         calls.append(args)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(slices_engine, "plan_fill", counting)
+    monkeypatch.setattr(fill_jobs, "plan_fill", counting)
     finish = SliceFinish()
     assert not engine.weights_cached(finish)
     for window in (SliceWindow(0, 6), SliceWindow(6, 12), SliceWindow(12, 18)):
@@ -403,10 +403,8 @@ def test_a_new_cell_or_setting_rebuilds_the_weights(sourced, monkeypatch):
     engine, session, _, _ = sourced
     _prepare(engine, session)
     calls = []
-    real = slices_engine.plan_fill
-    monkeypatch.setattr(
-        slices_engine, "plan_fill", lambda *a, **k: calls.append(a) or real(*a, **k)
-    )
+    real = fill_jobs.plan_fill
+    monkeypatch.setattr(fill_jobs, "plan_fill", lambda *a, **k: calls.append(a) or real(*a, **k))
     window = SliceWindow(4, 14)
     engine.finish(*engine.slice_at(window), SliceFinish())
     assert len(calls) == 1
@@ -439,10 +437,8 @@ def test_a_z_only_resolution_edit_keeps_the_weights(sourced, monkeypatch):
     engine, session, _, _ = sourced
     _prepare(engine, session)
     calls = []
-    real = slices_engine.plan_fill
-    monkeypatch.setattr(
-        slices_engine, "plan_fill", lambda *a, **k: calls.append(a) or real(*a, **k)
-    )
+    real = fill_jobs.plan_fill
+    monkeypatch.setattr(fill_jobs, "plan_fill", lambda *a, **k: calls.append(a) or real(*a, **k))
     finish = SliceFinish()
     engine.finish(*engine.slice_at(SliceWindow(4, 14)), finish)
     assert len(calls) == 1
@@ -794,13 +790,13 @@ def test_a_rebuild_drops_the_old_plan_before_building_the_new(sourced, monkeypat
     engine.finish(values, coverage, MC)
     assert engine.weights_nbytes > 0
     held_while_building: list[int] = []
-    real = slices_engine.plan_fill
+    real = fill_jobs.plan_fill
 
     def watching(*args, **kwargs):
         held_while_building.append(engine.weights_nbytes)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(slices_engine, "plan_fill", watching)
+    monkeypatch.setattr(fill_jobs, "plan_fill", watching)
     engine.finish(values, coverage, dataclasses.replace(MC, max_distance_spacings=1.0))
     assert held_while_building == [0, 0], "the plan, then its preview, built over nothing"
 
@@ -1895,13 +1891,13 @@ def test_section_fills_reuse_the_held_weights(sourced, monkeypatch):
     engine.finish(cube.level(3), cube.coverage(), krig)  # what the dock's draw does
     held = engine._weights[1]
     planned = []
-    real = slices_engine.plan_fill
+    real = fill_jobs.plan_fill
 
     def counting(*args, **kwargs):
         planned.append(args[2])
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(slices_engine, "plan_fill", counting)
+    monkeypatch.setattr(fill_jobs, "plan_fill", counting)
     fill, preview = engine.section_fills(krig)
     assert fill is held and preview is None
     assert planned == []
