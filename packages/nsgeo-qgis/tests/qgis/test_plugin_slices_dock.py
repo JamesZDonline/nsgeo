@@ -756,6 +756,17 @@ def _ready(dock):
     dock.dz_spin.setValue(0.5)
     dock.cell_spin.setValue(0.25)
     dock.flush_debounce()  # applies the pending Resolution change immediately
+    _drawn(dock)
+
+
+def _drawn(dock):
+    """Wait for the background draw (#193, #236): a fill over the budget is
+    drawn from the fill worker when it lands, not in the call that asked for it.
+    These tests check what the panel shows, not how quickly it shows it, so they
+    pass at any `FILL_BUDGET_S` (`NSGEO_FILL_BUDGET_S=0.0001` sends every fill
+    to the worker)."""
+    assert spin_until(lambda: not dock.fill_flow.working, 60_000), "the fill never landed"
+    QCoreApplication.processEvents()
 
 
 def _limit(dock):
@@ -783,6 +794,7 @@ def test_the_seeded_default_resolution_actually_slices(docked):
     dock.prepare()
     assert dock.engine.wait_for_preparation(20_000)
     dock.flush_debounce()  # apply the SEEDED default resolution, no overrides
+    _drawn(dock)
     header = session.line_for_key(session.keys()[0]).header
     assert dock.z0_spin.value() == pytest.approx(header.position_ns)
     assert dock.current_values() is not None
@@ -861,6 +873,7 @@ def test_the_readout_slice_count_agrees_with_the_export_band_count(docked):
     dock.z0_spin.setValue(header.position_ns)
     dock.z1_spin.setValue(header.position_ns + (header.n_samples - 1) * header.dt_ns)
     dock.flush_debounce()
+    _drawn(dock)
     z = dock.engine.z
 
     thickness_levels, step_levels = 23, 11
@@ -917,6 +930,7 @@ def _set_finish(dock, **fields):
         panel.smooth_y_spin.setValue(fields["smooth_y_m"])
     dock._finish_debounce.stop()
     dock._on_finish_timeout()
+    _drawn(dock)
 
 
 def _finished_by_the_core(dock, window, *, method, max_distance_m, search_radius_m=None):
@@ -970,6 +984,7 @@ def test_the_max_distance_is_a_distance_and_survives_a_cell_size_change(docked):
     assert dock.engine.finish_settings(dock.slice_finish()).max_distance_m == pytest.approx(0.375)
     dock.cell_spin.setValue(0.125)
     dock.flush_debounce()
+    _drawn(dock)
     assert dock.engine.frame.cell == pytest.approx(0.125)
     assert dock.grid_finish.max_distance_spin.value() == pytest.approx(0.75)
     assert dock.engine.finish_settings(dock.slice_finish()).max_distance_m == pytest.approx(0.375)
@@ -1007,6 +1022,7 @@ def test_max_distance_follows_a_line_spacing_edit(docked):
     dock.refresh_slice()
     before = dock.current_values().copy()
     session.replace_grid(dataclasses.replace(GRID, default_spacing=1.0))
+    _drawn(dock)  # the redraw the edit asked for, from the worker or at once
     assert dock.grid_finish.max_distance_spin.value() == pytest.approx(0.75)
     assert dock.grid_finish.max_distance_metres.text() == "= 0.75 m"
     assert dock.engine.finish_settings(dock.slice_finish()).max_distance_m == pytest.approx(0.75)
@@ -1092,6 +1108,7 @@ def test_a_finish_edit_redraws_and_is_remembered_for_the_grid(docked_two_grids):
     assert dock._finish_debounce.isActive()
     dock._finish_debounce.stop()
     dock._on_finish_timeout()  # the debounce, flushed
+    _drawn(dock)
     np.testing.assert_array_equal(
         dock.current_values(),
         dock.engine.finish(*dock.engine.slice_at(window), SliceFinish(method="idw")),
@@ -1329,6 +1346,7 @@ def test_the_coverage_toggle_shows_trace_counts_not_amplitudes(docked):
     assert limit == pytest.approx(float(np.nanmax(coverage)))
     assert dock.display_unipolar() is True, "a trace count is never negative"
     dock.coverage_check.setChecked(False)
+    _drawn(dock)
     assert not np.allclose(np.nan_to_num(dock.current_values()), np.nan_to_num(coverage))
     assert dock.display_limit() != pytest.approx(limit)
 
@@ -1416,6 +1434,7 @@ def test_a_resolution_change_is_debounced_into_one_rebuild(docked):
         dock.cell_spin.setValue(value)
     assert rebuilds == [], "nothing should have rebuilt while the value was still moving"
     dock.flush_debounce()
+    _drawn(dock)  # one draw, now or when the fill lands
     assert len(rebuilds) == 1
 
 
@@ -1428,12 +1447,14 @@ def test_a_preparation_triggers_exactly_one_rebuild_not_several(docked):
     dock, _ = docked
     assert dock.engine.wait_for_preparation(20_000)
     dock.flush_debounce()
+    _drawn(dock)
     seen: list[int] = []
     errors: list[str] = []
     dock.slice_changed.connect(lambda: seen.append(1))
     dock.error.connect(errors.append)
     dock.transform_combo.set_value("amp_abs")  # re-prepares on its own (spec 9.1)
     assert dock.engine.wait_for_preparation(20_000)
+    _drawn(dock)  # one draw, now or when the fill lands
     assert len(seen) == 1, "one preparation must mean exactly one rebuild, not several"
     assert not any("colormap" in e for e in errors), errors
 
@@ -1453,6 +1474,7 @@ def test_a_resolution_change_touching_dz_is_still_one_rebuild(docked):
     dock.z0_spin.setValue(0.0)
     dock.z1_spin.setValue(50.0)
     dock.flush_debounce()
+    _drawn(dock)  # one draw, now or when the fill lands
     assert len(rebuilds) == 1
 
 
@@ -2374,6 +2396,7 @@ def test_the_coverage_legend_says_what_a_blank_cell_means(docked):
     # And back: an amplitude legend still names its transform, and makes
     # no claim about blank cells, which the fill has covered over.
     dock.coverage_check.setChecked(False)
+    _drawn(dock)
     amplitude = dock.legend_label.text()
     assert "traces" not in amplitude, amplitude
     assert "blank" not in amplitude.lower(), amplitude
@@ -2827,6 +2850,7 @@ def _switch(dock, grid_id):
     dock.grid_combo.setCurrentText(grid_id)
     dock.flush_debounce()
     assert dock.engine.wait_for_preparation(20_000)
+    _drawn(dock)
 
 
 def _settle_sources(dock, session):
@@ -2938,6 +2962,7 @@ def test_reopening_a_survey_restores_a_remembered_resolution_without_dirtying_it
         assert dock2.grid_finish.max_distance_spin.value() == pytest.approx(1.5)
         dock2.flush_debounce()
         assert dock2.engine.wait_for_preparation(20_000)
+        _drawn(dock2)
         # The restored values reached the engine and drew a slice.
         assert dock2.engine.frame.cell == pytest.approx(0.15)
         assert dock2.engine.z.t0_ns == pytest.approx(2.0)
@@ -2970,6 +2995,7 @@ def test_a_remembered_z_range_is_clamped_to_the_prepared_lines_but_kept(docked_t
     assert (dock.z0_spin.value(), dock.z1_spin.value()) == _snapped_bounds(dock)
     assert session.slice_resolution("A") == wide
     assert not session.dirty
+    _drawn(dock)
     assert dock.current_values() is not None
 
 
@@ -2993,6 +3019,7 @@ def test_a_remembered_z_range_wholly_outside_the_data_falls_back_to_the_prepared
     assert dock.engine.wait_for_preparation(20_000)
     assert (dock.z0_spin.value(), dock.z1_spin.value()) == _snapped_bounds(dock)
     assert errors == []
+    _drawn(dock)
     assert dock.current_values() is not None
     # The remembered values stand, for a later crop that frees the range.
     assert session.slice_resolution("A") == beyond
@@ -3035,6 +3062,7 @@ def test_a_bound_set_after_the_empty_range_fallback_keeps_the_range_shown(docked
         assert reopened.slice_resolution("A") == {"t0_ns": shown_z0, "t1_ns": z1}
         assert (dock2.z0_spin.value(), dock2.z1_spin.value()) == (shown_z0, z1)
         assert dock2.engine.z.t0_ns == pytest.approx(shown_z0)
+        _drawn(dock2)
         assert dock2.current_values() is not None
         assert not reopened.dirty
     finally:
@@ -3083,6 +3111,7 @@ def test_a_hand_resolution_on_an_empty_grid_survives_its_lines_arriving(qgis_app
         dock.flush_debounce()
         assert dock.engine.z.dz_ns == pytest.approx(0.5)
         assert dock.engine.z.t_end_ns == pytest.approx(30.0, abs=0.5)
+        _drawn(dock)
         assert dock.current_values() is not None
         assert session.slice_resolution("A") == remembered
     finally:
@@ -4011,6 +4040,7 @@ def _assert_a_clean_old_restore(dock, errors):
     assert note not in errors, errors
     low, high = dock.engine.prepared_z_bounds()
     assert low - 1e-9 <= dock.engine.z.t0_ns < dock.engine.z.t_end_ns <= high + 1e-9
+    _drawn(dock)
     assert dock.current_values() is not None
 
 
