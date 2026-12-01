@@ -2,13 +2,22 @@
 
 The dock on a synthetic grid at a cell fine enough that the interpolation fill
 takes seconds. `SLOW_CELL` is calibrated once (`_assert_slow`) so the hazard
-cannot silently shrink. CI's runners build the same fill in 0.65 to 0.47 of this
-machine's time (QGIS 4.2 ran at 0.47 once), so the cells are chosen for 0.47.
-Measured here for one grid's fill: 0.022 m 0.85 s, 0.018 m 1.64 s, 0.016 m
-2.5 s, 0.015 m 3.2 s. `SLOW_CELL` 0.015 m: 3.2 s here, about 1.5 s on CI, over
-the 1.0 s floor (`MIN_SLOW_S`, 3.3 times the 0.3 s gap limit). `MID_CELL`
-0.018 m: 1.6 s here, about 0.77 s on CI, over twice the 0.2 s budget (0.4 s)
-with margin.
+cannot silently shrink. Measured on the reference machine for one grid's fill:
+0.022 m 0.85 s, 0.018 m 1.64 s, 0.016 m 2.5 s, 0.015 m 3.2 s.
+
+How fast CI's runners are against that machine (each run prints its own share
+in the terminal summary's "slow-fill calibration", #236):
+
+* session H (#193): 0.47 to 0.65 (QGIS 4.2 once at 0.47);
+* #236 part 2, run 46704785041: QGIS 3.44 0.60 to 0.62 (SLOW 1.99 s, MID
+  1.00 s, SITE 2.66 s), QGIS 4.2 0.90 (2.89 s, 1.46 s, 3.98 s).
+
+So the cells hold at the slowest share seen, 0.47, with margin, and the floors
+fail only on a runner far faster than any seen: `SLOW_CELL` 0.015 m is 1.5 s
+there against the 1.0 s floor (`MIN_SLOW_S`, 3.3 times the 0.3 s gap limit), and
+fails below 0.31 of the reference. `MID_CELL` 0.018 m is 0.75 s against twice the
+0.2 s budget (0.4 s), and fails below 0.25. `SITE_SLOW_CELL` (below) is 2.1 s
+against its 1.0 s floor, and fails below 0.23.
 """
 
 from __future__ import annotations
@@ -59,9 +68,9 @@ QUICK_CELL = 0.1
 MID_CELL = 0.018
 MIN_SLOW_S = 1.0
 #: Whole site: the cell at which the three grids' fills together take about
-#: 4.4 s here (CI at 0.47 of that, 2.1 s, about 0.7 s a grid against the 0.3 s
-#: gap limit). Measured per cell: 0.08 m 1.0 s, 0.06 m 2.5 s, 0.05 m 4.4 s, in
-#: the three grids' sum.
+#: 4.4 s on the reference machine (2.1 s at CI's slowest share seen, 0.47; about
+#: 0.7 s a grid against the 0.3 s gap limit). Measured per cell: 0.08 m 1.0 s,
+#: 0.06 m 2.5 s, 0.05 m 4.4 s, in the three grids' sum.
 SITE_SLOW_CELL = 0.05
 #: The floor: 3.3 times the gap limit, as MIN_SLOW_S.
 MIN_SLOW_SITE_S = 1.0
