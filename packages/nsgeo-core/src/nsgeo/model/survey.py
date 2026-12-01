@@ -91,7 +91,8 @@ class Line:
     #: never reused across deletes, saves and loads (spec §8).
     fit_serial: int = 0
     #: Rows of traces taken out of this line, and suggested rows the user kept
-    #: (trim spec §5.1). Original 0-based trace numbers, sorted, no overlap.
+    #: (trim spec §5.1). Original 0-based trace numbers, sorted. Trims never
+    #: overlap one another; kept rows may overlap anything.
     trims: tuple[Trim, ...] = ()
     kept: tuple[Trim, ...] = ()
 

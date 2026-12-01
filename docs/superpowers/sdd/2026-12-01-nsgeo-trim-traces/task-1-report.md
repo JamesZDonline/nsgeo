@@ -27,3 +27,12 @@ Modified `model/survey.py`, `model/__init__.py`, `project.py`, `tests/test_proje
 
 ## Concerns
 None.
+
+## Fix report (review round 1)
+- `mostly_covered` counted a trace inside two overlapping rows twice. It now builds a boolean mask
+  over `first..last` and counts the union. Added
+  `test_mostly_covered_counts_overlapping_rows_once` (RED first: 1 failed, 138 passed).
+- Corrected the overlap wording in the `trim.py` module docstring and the `Line.trims`/`kept`
+  comment: trims never overlap one another; kept rows may overlap anything.
+- Re-ran test_trim.py and test_project.py: `139 passed in 1.25s`. ruff check, ruff format and
+  mypy clean.

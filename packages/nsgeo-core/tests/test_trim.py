@@ -76,3 +76,9 @@ def test_line_replace_keeps_trims(tmp_path):
     idx = moved.kept_index()
     assert idx.size == 27
     assert moved.distance_along_kept().shape == idx.shape
+
+
+def test_mostly_covered_counts_overlapping_rows_once():
+    rows = (Trim(0, 5, "spin"), Trim(3, 8, "spin"))
+    assert mostly_covered(0, 19, rows) is False
+    assert mostly_covered(0, 15, rows) is True

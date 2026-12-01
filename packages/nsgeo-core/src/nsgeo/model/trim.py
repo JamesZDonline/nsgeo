@@ -2,8 +2,9 @@
 
 A trim is a closed range of ORIGINAL 0-based trace numbers. Trace numbers
 never change when a trim is added, so a trim, a pick and a mark all name the
-same trace. A line holds two sorted, non-overlapping tuples of trims: the
-rows the user has trimmed, and the suggested rows the user has kept.
+same trace. A line holds two sorted tuples of trims: the rows the user has
+trimmed, which never overlap one another, and the suggested rows the user has
+kept, which may overlap anything.
 """
 
 from __future__ import annotations
@@ -112,5 +113,9 @@ def clip_trims(trims: Sequence[Trim], n_traces: int) -> tuple[tuple[Trim, ...], 
 
 def mostly_covered(first: int, last: int, rows: Sequence[Trim]) -> bool:
     """More than half of `first..last` lies inside `rows`."""
-    covered = sum(max(0, min(last, r.last) - max(first, r.first) + 1) for r in rows)
-    return 2 * covered > last - first + 1
+    mask = np.zeros(last - first + 1, dtype=bool)
+    for r in rows:
+        lo, hi = max(first, r.first), min(last, r.last)
+        if lo <= hi:
+            mask[lo - first : hi - first + 1] = True
+    return 2 * int(mask.sum()) > mask.size
