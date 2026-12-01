@@ -95,11 +95,11 @@ DRAG_THRESHOLD_PX = 3
 SLICE_BAND_COLOUR = QColor(80, 200, 255, 48)
 SLICE_BAND_EDGE = QColor(80, 200, 255, 170)
 MIN_BAND_PX = 2.0
-
-# A stretch where the GPS barely moved while the wheel turned (squeezed): a green
-# band along the top edge, apart from the grey hatch, the cyan slice band, the
-# magenta cutoff and the orange cursor, and dark enough to read on both themes.
-SQUEEZE_COLOUR = QColor(24, 150, 90)
+# A stretch where the GPS barely moved while the wheel turned (squeezed): a crimson
+# band along the top edge, apart from the grey hatch, the cyan slice band, the magenta
+# cutoff, the orange cursor and the orange-red pick dots, and dark enough to read on
+# both themes.
+SQUEEZE_COLOUR = QColor(210, 20, 50)
 SQUEEZE_BAND_PX = 5
 SQUEEZE_MIN_PX = 8.0
 

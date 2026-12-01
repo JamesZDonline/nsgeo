@@ -999,7 +999,9 @@ class EditLinesDialog(QDialog):
                         item.setToolTip(GAP_TIP)
                     if col == COL_SPACING:
                         item.setToolTip(SPACING_TIP)
-                    if is_gps and col == COL_GAP and p.even:
+                    if (is_gps and col == COL_GAP and p.even) or (
+                        not is_gps and col in (COL_GAP, COL_SPACING)
+                    ):
                         item.setForeground(Qt.GlobalColor.gray)
                     if differs.get(col):
                         item.setBackground(CHANGED)

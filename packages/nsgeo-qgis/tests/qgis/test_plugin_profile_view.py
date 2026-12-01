@@ -2920,3 +2920,15 @@ def test_the_readout_over_a_squeezed_stretch_says_so(make_view):
     assert "squeezed:" in v.readout_text()
     send_hover(v, QPoint(r.left() + 5, r.top() + 30))  # elsewhere
     assert "squeezed" not in v.readout_text() and v.readout_text()
+
+
+def test_the_squeeze_band_is_red_and_apart_from_the_pick_and_cursor_colours():
+    c = SQUEEZE_COLOUR
+    assert c.red() >= 180 and c.green() < 60 and c.blue() < 90  # a clear red
+
+    def apart(o):
+        return (
+            (c.red() - o.red()) ** 2 + (c.green() - o.green()) ** 2 + (c.blue() - o.blue()) ** 2
+        ) ** 0.5
+
+    assert apart(PICK_COLOUR) > 40 and apart(CURSOR_COLOUR) > 100

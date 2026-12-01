@@ -44,6 +44,7 @@ from plugin_testing import (
     synthetic_gps_dzt,
 )
 from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtGui import QColor
 
 GA = Grid("A", (0.0, 0.0), 0.0, 10.0, 15.0, CRS, 0.5)
 GB = Grid("B", (50.0, 0.0), 0.0, 8.0, 9.0, CRS, 0.5)
@@ -670,3 +671,36 @@ def test_spacing_boxes_follow_their_rows_when_a_row_moves(mixed):
     assert d.keys()[-1] == _k("G1")
     assert _spacing_rows(d)["G1"] is True and sum(_spacing_rows(d).values()) == 2
     assert _spacing_text(d, _k("G1")) == "Even"
+
+
+def _is_greyed(item) -> bool:
+    return (
+        not item.flags() & Qt.ItemFlag.ItemIsEditable
+        and item.foreground().color() == QColor(Qt.GlobalColor.gray)
+        and item.toolTip() != ""
+    )
+
+
+def test_tape_rows_grey_gap_over_and_spacing_and_keep_it_when_rows_move(mixed):
+    s, d = mixed
+    for name in TAPES:
+        r = d.keys().index(_k(name))
+        for col in (COL_GAP, COL_SPACING):
+            item = d.table.item(r, col)
+            assert item.text() == "—" and _is_greyed(item)
+    # a GPS row's Gap over is live (greyed only when Even)
+    g = d.table.item(d.keys().index(_k("G1")), COL_GAP)
+    assert g.flags() & Qt.ItemFlag.ItemIsEditable and g.foreground().color() != QColor(
+        Qt.GlobalColor.gray
+    )
+    # move a GPS row to the top, then to the bottom: every tape row stays greyed, GPS rows live
+    _select(d, ["G1"])
+    d.up_button.click()
+    for _ in range(4):
+        d.down_button.click()
+    for name in TAPES:
+        r = d.keys().index(_k(name))
+        for col in (COL_GAP, COL_SPACING):
+            assert _is_greyed(d.table.item(r, col))
+    g = d.table.item(d.keys().index(_k("G1")), COL_GAP)
+    assert g.flags() & Qt.ItemFlag.ItemIsEditable
