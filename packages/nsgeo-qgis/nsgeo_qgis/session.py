@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from nsgeo.geometry import Grid, GridPlacement, TrackPlacement
-from nsgeo.model import Cut, Line, Profile, Site, is_cut_key
+from nsgeo.model import Cut, Line, Profile, Site, is_cut_key, line_record
 from nsgeo.processing import Radargram, StepStack, retime_ns
 from nsgeo.project import ProjectError, line_key, load_site, save_site
 from nsgeo.slices import NORMALISATION_METHODS
@@ -119,15 +119,8 @@ COLOUR_SCOPES = ("grid", "site")
 
 
 def source_radargram(line: Line, profile: Profile) -> Radargram:
-    """The record a stack runs on. A GPS line carries its walked distance and
-    Gap over, so migration runs at its true spacing, unless the line is set to
-    Even spacing; a tape line is as before."""
-    placement = line.placement
-    if isinstance(placement, TrackPlacement) and not placement.even:
-        return Radargram.from_profile(
-            profile, trace_x_m=line.distance_along(), gap_m=placement.gap_m
-        )
-    return Radargram.from_profile(profile)
+    """The record a stack runs on: the gate's `line_record`."""
+    return line_record(line, profile)
 
 
 def _check_colour_scope(scope: str) -> None:

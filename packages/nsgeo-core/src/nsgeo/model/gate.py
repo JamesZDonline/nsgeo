@@ -1,0 +1,49 @@
+"""The gate: the one place a line's record is built for a data product.
+
+A trimmed trace must reach no product (trim spec §5.2), so every consumer takes
+its `Radargram` from here. The record is compacted to the line's kept traces and
+carries each column's original trace number in `trace_index`. A line without
+trims comes out exactly as `Radargram.from_profile` builds it.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from nsgeo.geometry.track import TrackPlacement
+from nsgeo.model.survey import Line
+from nsgeo.processing.base import Radargram
+
+
+def kept_radargram(
+    line: Line,
+    profile: Any,
+    *,
+    trace_x_m: np.ndarray | None = None,
+    gap_m: float | None = None,
+) -> Radargram:
+    """`profile` as a record of the line's kept traces. A line with trims and no
+    `trace_x_m` gets the wheel's distance, so migration sees the trimmed
+    stretch as the metres it was."""
+    if line.trims and trace_x_m is None:
+        dx_m = Radargram.from_profile(profile).dx_m
+        if dx_m is not None:
+            trace_x_m = np.arange(profile.n_traces) * dx_m
+    rg = Radargram.from_profile(profile, trace_x_m=trace_x_m, gap_m=gap_m)
+    if not line.trims:
+        return rg
+    return rg.compact(line.kept_index())
+
+
+def line_record(line: Line, profile: Any | None = None, channel: int = 0) -> Radargram:
+    """The record a stack runs on. A GPS line carries its walked distance and
+    Gap over, so migration runs at its true spacing, unless the line is set to
+    Even spacing; a tape line is as before. Trimmed traces are left out."""
+    if profile is None:
+        profile = line.load()[channel]
+    placement = line.placement
+    if isinstance(placement, TrackPlacement) and not placement.even:
+        return kept_radargram(line, profile, trace_x_m=line.distance_along(), gap_m=placement.gap_m)
+    return kept_radargram(line, profile)

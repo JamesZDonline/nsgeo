@@ -51,9 +51,13 @@ The survey data model.
 | `Line` | One collected survey line; headers are eager, samples are lazy. |
 | `Profile` | One channel of one radargram; its data is raw and never mutated. |
 | `Site` | The grids, lines, step stacks, presets, saved cubes, slice sources and site view of a survey. |
+| `TRIM_KINDS` | The kinds of a trimmed row: `spin` for a suggested spin filler, `yours` for the user's own. |
+| `Trim` | A row of traces, by original trace number, taken out of a line or kept against a suggestion. |
 | `clear_profile_cache` | Drop the cached profiles. |
 | `cut_key` | A cut's key from its id. |
 | `is_cut_key` | Whether a key names a cut rather than a line. |
+| `kept_radargram` | A profile as a record of the line's kept traces, each column's original trace number in `trace_index`. |
+| `line_record` | The gate: the record a product runs on, with a line's placement rules applied and its trimmed traces left out. |
 
 ### `nsgeo.geometry`
 
