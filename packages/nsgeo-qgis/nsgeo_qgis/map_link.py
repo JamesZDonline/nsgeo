@@ -190,6 +190,9 @@ class MapLink(QObject):
             signal.connect(self._on_lines_changed)
         session.site_closed.connect(self._on_lines_changed)
         canvas.destinationCrsChanged.connect(self._on_lines_changed)
+        # #78: a QGIS project read reopens the site's tables with no session
+        # signal; without this the link stays bound to the layers it dropped.
+        layers.tables_reopened.connect(self._on_lines_changed)
 
         # Selecting a feature in any of these is a deliberate gesture that
         # navigates (spec §3.4). `lines` promotes; `picks` and `marks`

@@ -3152,7 +3152,7 @@ def test_a_restored_picks_copy_being_edited_is_saved_before_it_is_dropped(popula
 
 
 def test_a_restored_picks_copy_whose_edits_cannot_be_saved_is_left_in_place(
-    populated, tmp_path, monkeypatch
+    populated, tmp_path, monkeypatch, qgis_app
 ):
     session, layers, project = populated
     stale = _read_back_with_a_pick_in_the_buffer(populated, tmp_path, "unsaveable")
@@ -3169,7 +3169,32 @@ def test_a_restored_picks_copy_whose_edits_cannot_be_saved_is_left_in_place(
     assert stale.isModified()  # the buffered pick is still there to save
     critical = int(Qgis.MessageLevel.Critical)
     assert any("picks" in msg and level == critical for msg, level in seen), seen
+    # Its group is not the site's, so closing the site cannot take it (and
+    # its edits) away: removing a group drops its layers on a queued call.
+    session.close_site()
+    qgis_app.processEvents()
+    assert not sip.isdeleted(stale)
+    assert stale.id() in project.mapLayers()
+    assert project.layerTreeRoot().findLayer(stale.id()) is not None
     stale.rollBack()
+
+
+def test_a_restored_copy_at_the_root_is_dropped_and_a_group_is_made(populated, tmp_path):
+    """A table the user dragged out of the group onto the root: dropped, but
+    the root is no group to take over."""
+    session, layers, project = populated
+    root = project.layerTreeRoot()
+    lines = root.findLayer(layers.layers["lines"].id())
+    drag_in_layers_panel(project, lines, root, len(root.children()))
+    saved = tmp_path / "map.qgs"
+    assert project.write(str(saved))
+    assert project.read(str(saved))
+
+    name = f"nsgeo · {session.site_name}"
+    assert [g.name() for g in _site_groups(root)] == [name]
+    assert _site_tables_in_project(project, session) == sorted(_SITE_ORDER)
+    assert root.customProperty(layers_module._GROUP_TOKEN) is None
+    assert layers.group is not root and layers.group.name() == name
 
 
 def test_lines_and_marks_hide_beyond_1_800_per_metre_of_line_spacing(populated, tmp_path):

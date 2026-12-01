@@ -1,6 +1,7 @@
 # A saved QGIS project's copy of the site group (#78)
 
-**Size:** a small change (S). `layers.py` only, plus QGIS-tier tests.
+**Size:** a small change (S). `layers.py`, one connection in `map_link.py`,
+plus QGIS-tier tests.
 
 ## Why
 
@@ -30,12 +31,24 @@ adds a second group with a second set of tables. Two `lines` layers is what
    edits committed first (it is the same GeoPackage table, so they are real
    picks), then it is dropped. If the commit fails it is left in place and
    the failure is logged at Critical. Never removed with edits in its buffer.
+   Its group is then not taken over (the next copy's group is, else a new one
+   is made): `detach` removes the site's group, and the project drops a
+   removed group's layers on a queued call, edits and all.
 4. **Refresh on read (decided, Q2 a).** `SiteLayers` listens to
    `QgsProject.readProject`; with a site open it refreshes at once, so a
    project read mid-session is taken over on read, not on the next change.
+   No session signal fires on a read, so `SiteLayers.tables_reopened` tells
+   `MapLink` to rebind to the reopened tables (found in review: without it,
+   selecting a line on the map stopped opening it in the profile).
 5. **Everything else in a restored group is left alone**: exported GeoTIFFs,
    the user's own layers, other groups. `detach` removes the taken-over group
    as it removes the live one today.
+
+Out of scope, left for follow-ups (found in review): a restored slice preview
+or "Surfaces" subgroup inside the taken-over group is not adopted, so the
+plugin's own new one sits beside it; a project saved under the bug with two
+site groups keeps the emptied one; `refresh()`'s early returns (no grids and
+no lines, or no CRS) skip the takeover.
 
 ## Approaches considered
 
@@ -54,5 +67,8 @@ adds a second group with a second set of tables. Two `lines` layers is what
 - A GeoTIFF (any layer) in the restored group survives the takeover.
 - `detach` after a takeover: no nsgeo group left.
 - A restored `picks` copy in edit mode: its edits reach the GeoPackage and
-  the live `picks` layer; if the commit fails, the copy stays and a
-  Critical is logged.
+  the live `picks` layer; if the commit fails, the copy stays, a Critical is
+  logged, and it is still there after the site closes.
+- A copy on the root is dropped; the root is never taken over.
+- After a detach (as `unload()` does), a project read builds nothing.
+- Selecting a line on the map still opens it after a project read.

@@ -68,7 +68,7 @@ from qgis.core import (
     QgsWkbTypes,
 )
 from qgis.PyQt import sip
-from qgis.PyQt.QtCore import QMetaType, QObject, Qt
+from qgis.PyQt.QtCore import QMetaType, QObject, Qt, pyqtSignal
 from qgis.PyQt.QtGui import QColor
 
 from nsgeo_qgis.qtcompat import without_layer_flag
@@ -429,6 +429,10 @@ def _as_opt_str(value: Any) -> str | None:
 
 
 class SiteLayers(QObject):
+    # #78: the site's tables were reopened by a QGIS project read, with no
+    # session signal to say so. MapLink rebinds to the new layers on it.
+    tables_reopened = pyqtSignal()
+
     def __init__(
         self,
         session: SiteSession,
@@ -525,6 +529,7 @@ class SiteLayers(QObject):
             self.refresh()
         except Exception as exc:  # noqa: BLE001 -- a Qt slot must never raise
             _log(f"could not refresh the site's tables after reading the project: {exc}")
+        self.tables_reopened.emit()
 
     def _on_layers_removed(self, ids: list[str]) -> None:
         gone = {
@@ -1143,27 +1148,46 @@ class SiteLayers(QObject):
         are real: committed first, as `detach` does. One whose commit fails
         stays where it is, reported at Critical, rather than being removed
         with its edit buffer (`removeMapLayers` drops it without a word).
+        Its group is then not taken over: `detach` removes the site's group,
+        and the project drops a removed group's layers, edits and all.
         """
         package = Path(path).resolve()
         live = {lyr.id() for lyr in self.layers.values() if not sip.isdeleted(lyr)}
-        root = self.project.layerTreeRoot()
         copies = []
-        for node in root.findLayers():  # tree order, at any depth
+        for node in self.project.layerTreeRoot().findLayers():  # tree order, any depth
             layer = node.layer()
             if layer is None or layer.id() in live:
                 continue
             name = self._site_table_name(layer, package)
             if name is not None:
-                copies.append((name, layer, node.parent()))
-        taken = next((parent for _, _, parent in copies if parent is not root), None)
-        for name, layer, _ in copies:
+                parent = node.parent()
+                # The root is no group to take over. Compared by its having no
+                # parent, not by identity: the root's wrapper as a parent is a
+                # QgsLayerTreeGroup, not the QgsLayerTree `layerTreeRoot` gives.
+                group = parent if parent.parent() is not None else None
+                copies.append((name, layer, group))
+        kept = set()
+        for name, layer, group in copies:
             try:
-                self._drop_restored_copy(name, layer)
+                dropped = self._drop_restored_copy(name, layer)
             except Exception as exc:  # noqa: BLE001 -- see rule 4 above
+                dropped = False
                 _log(
                     f"could not remove the copy of {name!r} the QGIS project brought back: {exc}",
                     Qgis.MessageLevel.Critical,
                 )
+            if not dropped and group is not None:
+                kept.add(sip.unwrapinstance(group))
+        taken = next(
+            (
+                group
+                for _, _, group in copies
+                if group is not None
+                and not sip.isdeleted(group)
+                and sip.unwrapinstance(group) not in kept
+            ),
+            None,
+        )
         if taken is not None:
             self._group_token = uuid.uuid4().hex
             taken.setCustomProperty(_GROUP_TOKEN, self._group_token)
@@ -1181,7 +1205,8 @@ class SiteLayers(QObject):
             return None
         return name
 
-    def _drop_restored_copy(self, name: str, layer: QgsMapLayer) -> None:
+    def _drop_restored_copy(self, name: str, layer: QgsMapLayer) -> bool:
+        """Remove one restored copy: True if it is gone, False if kept."""
         if isinstance(layer, QgsVectorLayer) and layer.isEditable() and layer.isModified():
             pending = self._pending_edit_count(layer)
             if not layer.commitChanges():
@@ -1192,13 +1217,14 @@ class SiteLayers(QObject):
                     "the Layers panel beside the site's own table so they are not lost",
                     Qgis.MessageLevel.Critical,
                 )
-                return
+                return False
             _log(
                 f"saved {pending} unsaved edit(s) to the copy of {name!r} brought back by "
                 "the QGIS project, before replacing it with the site's own",
                 Qgis.MessageLevel.Info,
             )
         self.project.removeMapLayer(layer.id())
+        return True
 
     def _ensure_features_table(self, path: str) -> None:
         """Create `features` only when it is absent, add any field an older
