@@ -124,7 +124,9 @@ class Refiner:
         """Block the GUI thread up to `timeout_s` for the running list to end.
 
         Ended: the queue is drained now, so `on_landed` and `on_error` have run
-        before this returns, and the answer is True. Still running: False, and
+        before this returns, in the caller's own frame (synchronously, inside
+        this call, not from the event loop), and the answer is True. A
+        callback that drew would re-enter whatever called `settle`. Still running: False, and
         nothing has been delivered. With no list ever started: True. A caller
         that would rather not show a wait for a quick list uses a short budget.
         """

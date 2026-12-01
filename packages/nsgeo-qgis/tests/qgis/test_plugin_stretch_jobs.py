@@ -69,6 +69,29 @@ def test_this_grids_stretch_job_equals_stretch_limit(sourced, monkeypatch, metho
     assert warm.land() is True
 
 
+def test_a_window_source_is_frozen_and_reads_the_coverage_once(sourced, monkeypatch):  # noqa: F811
+    """#236: the snapshot a stretch job reads on the worker cannot be changed
+    after it is taken, and a resident cube's coverage, the same for every
+    window, is built once for the job rather than once a window."""
+    import dataclasses
+
+    from nsgeo.slices import SliceCube
+
+    engine, session, _, _ = sourced
+    _prepare(engine, session)
+    engine.set_always_resident(True)
+    source = engine.window_source()
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        source.frame = None
+    built: list[int] = []
+    real = SliceCube.coverage
+    monkeypatch.setattr(SliceCube, "coverage", lambda self: built.append(1) or real(self))
+    first = source.slice(SliceWindow(0, 2))[1]
+    second = source.slice(SliceWindow(4, 6))[1]
+    assert built == [1]
+    assert np.array_equal(first, second)
+
+
 NORMALISATIONS = ["none", "background", "edge"]
 
 

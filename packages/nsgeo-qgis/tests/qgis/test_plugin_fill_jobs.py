@@ -173,6 +173,7 @@ def test_an_installed_landing_keeps_the_fill_a_refused_one_lets_go(sourced):  # 
     assert job.land() is True
     assert job.fill is not None
     assert job.fill is engine._weights[1]
+    assert job._populated.size == 0, "an installed job keeps its mask (#236)"
     stale, _, _ = _held_job(engine, session)
     engine.clear()
     assert stale.land() is False

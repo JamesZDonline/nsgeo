@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 from itertools import chain
 from typing import TYPE_CHECKING, Any
 
@@ -50,6 +51,7 @@ if TYPE_CHECKING:
     from nsgeo_qgis.fill_jobs import FillJob
 
 
+@dataclass(frozen=True, init=False, eq=False)
 class WindowSource:
     """A frozen snapshot of what slices a grid: its frame, z axis and either the
     resident cube or the prepared lines and their plans.
@@ -58,8 +60,14 @@ class WindowSource:
     nor `stream_slice` writes what it reads (fancy indexing copies, results are
     fresh arrays), so nothing here is copied except the line and plan lists,
     which are held as tuples so a later in-place change of the engine's lists
-    cannot reach a running job.
+    cannot reach a running job. Frozen, so nothing rebinds them either (#236).
     """
+
+    frame: CubeFrame
+    z: ZAxis
+    cube: SliceCube | None
+    lines: tuple[PreparedLine, ...]
+    plans: tuple[LinePlan, ...]
 
     def __init__(
         self,
@@ -70,16 +78,26 @@ class WindowSource:
         lines: Sequence[PreparedLine],
         plans: Sequence[LinePlan],
     ) -> None:
-        self.frame = frame
-        self.z = z
-        self._cube = cube
-        self._lines = tuple(lines)
-        self._plans = tuple(plans)
+        object.__setattr__(self, "frame", frame)
+        object.__setattr__(self, "z", z)
+        object.__setattr__(self, "cube", cube)
+        object.__setattr__(self, "lines", tuple(lines))
+        object.__setattr__(self, "plans", tuple(plans))
+
+    @cached_property
+    def _coverage(self) -> np.ndarray:
+        """The resident cube's coverage, the same for every window: built once,
+        on the worker, at the first window (#236). Read-only, as every window
+        shares it."""
+        assert self.cube is not None
+        coverage = self.cube.coverage()
+        coverage.setflags(write=False)
+        return coverage
 
     def slice(self, window: SliceWindow) -> tuple[np.ndarray, np.ndarray]:
-        if self._cube is not None:
-            return self._cube.slice_levels(window.k0, window.k1), self._cube.coverage()
-        return stream_slice(self._lines, self._plans, self.frame, self.z, window.k0, window.k1)
+        if self.cube is not None:
+            return self.cube.slice_levels(window.k0, window.k1), self._coverage
+        return stream_slice(self.lines, self.plans, self.frame, self.z, window.k0, window.k1)
 
 
 # ---- the pure measurement ---------------------------------------------------

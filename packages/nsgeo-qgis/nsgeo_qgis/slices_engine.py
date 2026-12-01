@@ -1467,7 +1467,7 @@ class SliceEngine(QObject):
         self._drop_fill()
         return FillJob(
             self,
-            (coverage > 0).copy(),
+            coverage > 0,  # a new array already: the job's own
             frame,
             settings,
             self._choice.grid_id,
