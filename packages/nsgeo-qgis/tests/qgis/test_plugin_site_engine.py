@@ -1245,7 +1245,6 @@ def test_a_velocity_edit_does_not_re_prepare_or_change_the_slice(site3, make_sit
     site, errors = prepared(make_site, site3)
     before = site.slice_at(20.0, 5.0, **TICK)
     calls = counter.calls
-    cubes = {g: site.engine_for(g).cube() for g in "ABC"}
 
     site3.session.set_grid_velocity("B", VelocityModel.constant(0.09))
     wait_for_site(site, 5_000)
@@ -1282,9 +1281,10 @@ def test_a_velocity_edit_keeps_every_other_grids_cube_and_every_cache(
     wait_for_site(site, 5_000)
     assert counter.calls == calls, "a velocity edit re-prepared"
     assert all(site.engine_for(g).has_cube for g in "ABC"), "a cube was dropped"
-    assert site.engine_for("A").cube() is cubes["A"] and site.engine_for("C").cube() is cubes["C"]
+    assert site.engine_for("A").cube() is cubes["A"], "A's cube changed for B's velocity"
+    assert site.engine_for("C").cube() is cubes["C"], "C's cube changed for B's velocity"
     b = site.engine_for("B").cube()
-    assert b.provenance.velocity == VelocityModel.constant(0.09).to_dict(), "B's cube kept B's old velocity"
+    assert b.provenance.velocity == VelocityModel.constant(0.09).to_dict(), "B kept its old label"
     assert b.blocks is cubes["B"].blocks, "B's values were rebuilt for a relabel"
     assert all(site._gathers.get(g) is gathers[g] for g in "ABC"), "a gather was dropped"
     assert site._seams is seams, "the seams were dropped"

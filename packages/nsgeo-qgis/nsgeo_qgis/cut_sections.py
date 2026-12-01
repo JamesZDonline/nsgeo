@@ -303,6 +303,10 @@ class CutSections(QObject):
         #: section's values stamp it was armed for.
         self._working: str | None = None
         self._stamp: tuple[Any, ...] | None = None
+        #: The last solve that failed, as (key, values stamp, `open_serial`): it is not armed
+        #: again until the cut's rows change or it is opened again (#171 §5). `open_serial`
+        #: moves before `line_opened` is emitted, so a reopen retries whichever slot runs first.
+        self._solve_failed: tuple[str, tuple[Any, ...], int] | None = None
         self._band: tuple[float, float] | None = None
         #: The centre depth the running solve was ordered outward from, None until it starts.
         self._ordered_centre: int | None = None
@@ -639,25 +643,45 @@ class CutSections(QObject):
     def _arm(self, key: str, stamp: tuple[Any, ...]) -> None:
         """The working cut's section stands in for minimum curvature: solve it
         once it has rested. Already armed for this very section, nothing
-        moves, so a redraw of it never restarts the rest."""
+        moves, so a redraw of it never restarts the rest. A solve that failed for
+        this very section, in this very open, is not tried again (#171 §5)."""
         if self._working == key and self._stamp == stamp:
+            return
+        if self._solve_failed == (key, stamp, self.session.open_serial):
             return
         self._cancel()
         self._working = key
         self._stamp = stamp
         self._rest.start(CUT_SOLVE_REST_MS)
 
-    def _cancel(self) -> None:
-        """Stop the solve and the rest; nothing more lands. Safe at any time."""
+    def _cancel(self, *, still_shown: bool = False) -> None:
+        """Stop the solve and the rest; nothing more lands. Safe at any time.
+
+        `still_shown` is for a stop that leaves the cut on screen (a failed solve): its
+        count is brought up to the rows that landed since the last redraw, and the profile
+        told so its title says it. Any other stop is for a cut leaving the screen, or one
+        whose section is dropped, and tells nobody (#171 §5)."""
         self._rest.stop()
         self._redraw.stop()
         self._refiner.cancel()
-        entry = None if self._working is None else self._cache.get(self._working)
+        key = self._working
+        entry = None if key is None else self._cache.get(key)
+        counted = None if entry is None else entry.section.solved
         if entry is not None:
             self._sync_count(entry)  # rows that landed since the last redraw count
         self._working = None
         self._stamp = None
         self._ordered_centre = None
+        moved = entry is not None and entry.section.solved != counted
+        if still_shown and moved and key is not None:
+            self.section_changed.emit(key)
+
+    def _fail_solve(self) -> None:
+        """The working cut's solve cannot go on: remember it so the redraw that tells the
+        profile, and any later one, does not arm it again, then stop it."""
+        if self._working is not None and self._stamp is not None:
+            self._solve_failed = (self._working, self._stamp, self.session.open_serial)
+        self._cancel(still_shown=True)
 
     def _on_window_changed(self, lo_ns: float, hi_ns: float) -> None:
         """Remember the slice band: the next solve starts at its centre. A solve
@@ -764,7 +788,7 @@ class CutSections(QObject):
             self._refiner.start(jobs, self._on_landed, self._on_failed)
         except Exception as exc:  # noqa: BLE001 -- a slot on a timer
             _log(f"could not start a cut's minimum curvature: {exc}", Qgis.MessageLevel.Critical)
-            self._cancel()
+            self._fail_solve()
 
     def _on_landed(self, job: Any) -> None:
         """A depth is solved: its row replaces the kriging row, if the section
@@ -791,7 +815,7 @@ class CutSections(QObject):
     def _on_failed(self, message: str) -> None:
         try:
             _log(f"a cut's minimum curvature failed: {message}", Qgis.MessageLevel.Critical)
-            self._cancel()
+            self._fail_solve()
         except Exception as exc:  # noqa: BLE001 -- a refine callback
             _log(f"could not report a cut's failure: {exc}", Qgis.MessageLevel.Critical)
 
@@ -943,6 +967,7 @@ class CutSections(QObject):
         try:
             if not self.session.is_open:
                 self._cancel()
+                self._solve_failed = None
                 self._release_cubes()
                 self._cache.clear()
                 self._waiting.clear()
@@ -1012,6 +1037,7 @@ class CutSections(QObject):
                 signal.disconnect(slot)
         self._connections = []
         self._cancel()
+        self._solve_failed = None
         self._refiner.shutdown()
         self._release_cubes(only="")
         self._cache.clear()

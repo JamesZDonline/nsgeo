@@ -533,6 +533,97 @@ def test_a_cancelled_solve_leaves_the_true_count_for_the_reopened_cut(working):
     assert pd.windowTitle().endswith(f"minimum curvature {got.solved[0]} of {got.solved[1]} depths")
 
 
+def _fail_after(ran, monkeypatch, landed):
+    """The solve's job after `landed` landed depths raises, once."""
+    real = CutLevelJob.run  # the `ran` fixture's wrapper
+    state = {"failed": False}
+
+    def run(self, should_stop):
+        if not state["failed"] and len(ran.levels) >= landed:
+            state["failed"] = True
+            raise RuntimeError("a depth would not solve")
+        return real(self, should_stop)
+
+    monkeypatch.setattr(CutLevelJob, "run", run)
+    return state
+
+
+def _failed_midway(working, monkeypatch):
+    pd, dock, session, sections, key, ran = working
+    ran.pause = 0.01
+    state = _fail_after(ran, monkeypatch, 5)
+    assert spin_until(lambda: state["failed"] and ran.running == 0)
+    assert spin_until(lambda: sections._working is None)
+    landed = len(_entry(sections, key).levels)
+    nz = _held(sections, key).z.nz
+    assert 0 < landed < nz
+    return landed, nz
+
+
+def test_a_failed_solve_shows_the_true_count(working, monkeypatch, message_log):
+    """#171 §5, `_cancel`: a failure mid-solve tells the profile, whose title then counts
+    the depths that really landed. Before, it kept the last throttled count."""
+    pd, _, _, _, _, _ = working
+    landed, nz = _failed_midway(working, monkeypatch)
+    assert [m for m in message_log if "minimum curvature failed" in m]
+    assert pd.windowTitle().endswith(f"minimum curvature {landed} of {nz} depths")
+
+
+def test_a_failed_solve_is_not_retried_by_a_redraw(working, monkeypatch):
+    """The redraw that tells the profile, and any later one (a slider tick, a palette
+    change), does not arm the failed solve again: before, every redraw of the cut
+    restarted it, a retry loop when the failure is lasting (#171 §5)."""
+    _, _, _, sections, key, ran = working
+    landed, _ = _failed_midway(working, monkeypatch)
+    for _ in range(3):
+        sections.section(key, build_cube=True)
+        QCoreApplication.processEvents()
+        time.sleep(3 * cut_sections_module.CUT_SOLVE_REST_MS / 1000.0)
+        QCoreApplication.processEvents()
+    assert sections._working is None, "a redraw re-armed the failed solve"
+    assert len(ran.levels) == landed
+
+
+def test_a_failed_solve_is_tried_again_when_the_cut_is_reopened(working, monkeypatch):
+    pd, dock, session, sections, key, ran = working
+    dock.engine.set_always_resident(True)  # opening a line keeps the cube and the rows
+    ran.pause = 0.005
+    state = _fail_after(ran, monkeypatch, 3)
+    assert spin_until(lambda: state["failed"] and sections._working is None)
+    line = session.keys()[0]
+    session.set_profiles(line, session.line_for_key(line).load())
+    session.open_line(line)
+    session.open_line(key)
+    assert spin_until(lambda: _done(sections, key), timeout_ms=60_000)
+
+
+def test_a_failed_solve_is_tried_again_when_its_inputs_change(working, monkeypatch):
+    pd, dock, session, sections, key, ran = working
+    ran.pause = 0.005
+    state = _fail_after(ran, monkeypatch, 3)
+    assert spin_until(lambda: state["failed"] and sections._working is None)
+    dock.grid_finish.set_value(dataclasses.replace(dock.grid_finish.value(), smooth_x_m=0.5))
+    dock.refresh_slice()
+    assert spin_until(lambda: _done(sections, key), timeout_ms=60_000)
+
+
+def test_cancelling_another_cuts_solve_tells_nobody(working):
+    """Only the cut still on screen is told: a solve stopped because another item opened
+    sends no `section_changed` for the cut left behind."""
+    pd, dock, session, sections, key, ran = working
+    dock.engine.set_always_resident(True)
+    ran.pause = 0.01
+    assert spin_until(lambda: len(_entry(sections, key).levels) >= 3)
+    told = []
+    sections.section_changed.connect(told.append)
+    line = session.keys()[0]
+    session.set_profiles(line, session.line_for_key(line).load())
+    session.open_line(line)
+    assert spin_until(lambda: ran.running == 0)
+    QCoreApplication.processEvents()
+    assert key not in told
+
+
 def _entry(sections, key):
     return sections._cache[key]
 
