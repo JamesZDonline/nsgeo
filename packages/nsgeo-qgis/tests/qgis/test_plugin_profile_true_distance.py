@@ -17,7 +17,8 @@ from nsgeo.processing import build_step
 from nsgeo.processing.migration import MigrateFk
 from nsgeo_qgis.session import SiteSession, source_radargram
 from nsgeo_qgis.ui.profile_dock import ProfileDock
-from plugin_testing import CRS
+from plugin_testing import CRS, send_hover
+from qgis.PyQt.QtCore import QPoint
 from tests.dzg_data import local_xy
 from tests.real_data import CAMPUS_LINES, GPS_LINES
 
@@ -77,7 +78,7 @@ def test_file028s_lift_has_no_traces_left_out(shown):
     lo, hi = t.axis.drawn()
     assert np.all(hi[830:850] > lo[830:850])  # every trace around the lift drawn
     gaps = np.diff(t.axis.distance)
-    assert gaps[841] > 6 * np.median(gaps)  # trace 841 to 842 is a gap
+    assert gaps[841] > 10 * np.median(gaps)  # trace 841 to 842 is a gap
     mid = 0.5 * (hi[841] + lo[842])
     assert t.trace_at(t.x_of_walk(float(mid))) is None
 
@@ -120,4 +121,17 @@ def test_file016_opens_with_one_squeezed_stretch_next_to_its_lift(shown):
     r = view.image_rect()
     xa, xb, *_ = view._squeeze_bands(t)[0]
     c = shot.pixel(int(r.left() + (xa + xb) / 2), r.top() + 2)
-    assert (c >> 8) & 0xFF > (c >> 16) & 0xFF  # green over red
+    assert (c >> 16) & 0xFF > 150 and (c >> 8) & 0xFF < 80  # red, not green
+
+
+@needs_gps
+def test_file011s_gap_readout_names_its_two_left_out_traces(shown):
+    session, dock, show = shown
+    t = show(_gps_line("FILE__011"))
+    view = dock.view
+    r = view.image_rect()
+    x = int(t.x_of_walk(13.1))  # about 13.1 m along: inside the lift
+    assert t.trace_at(x) is None
+    send_hover(view, QPoint(r.left() + x, r.top() + 20))
+    text = view.readout_text()
+    assert text.endswith("(gap; traces 652\u2013653 left out)"), text

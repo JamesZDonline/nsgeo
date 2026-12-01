@@ -776,7 +776,14 @@ class ProfileView(QWidget):
             if not lo[0] <= t.walk_of_x(x) < hi[-1]:
                 return ""  # blank ruler space past the line, not a gap in it
             m = self.metres_at_trace_units(t.trace_of_x(x))
-            return "" if m is None else f"{float(m):.2f} m along (gap)"
+            if m is None:
+                return ""
+            out = t.axis.left_out_between(t.walk_of_x(x))
+            if out is None:
+                return f"{float(m):.2f} m along (gap)"
+            a, b = out
+            names = f"trace {a} left out" if a == b else f"traces {a}\u2013{b} left out"
+            return f"{float(m):.2f} m along (gap; {names})"
         s = t.sample_index_at(y)
         time_ns = t.t0_ns + s * t.dt_ns
         m = self.metres_at_trace_units(i + 0.5)

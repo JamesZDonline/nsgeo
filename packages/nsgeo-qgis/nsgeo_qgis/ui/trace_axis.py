@@ -154,6 +154,19 @@ class TraceAxis:
         gap = np.maximum(np.maximum(self._lo[idx] - w, w - self._hi[idx]), 0.0)
         return int(idx[int(np.argmin(gap))])
 
+    def left_out_between(self, w: float) -> tuple[int, int] | None:
+        """The traces left out of the gap that holds walk position `w`: the run
+        between the two drawn traces either side, as `(first, last)`. None when
+        `w` is inside a drawn trace, off the line, or in a gap that left none out."""
+        idx = self._shown
+        if not idx.size or self.trace_at_walk(w) is not None:
+            return None
+        k = int(np.searchsorted(self._lo[idx], w, side="right")) - 1
+        if k < 0 or k + 1 >= idx.size:
+            return None
+        first, last = int(idx[k]) + 1, int(idx[k + 1]) - 1
+        return (first, last) if last >= first else None
+
     def runs(self) -> list[tuple[int, int, float, float]]:
         """`(first, last, lo, hi)`: adjoining drawn traces of equal width."""
         return list(self._runs)

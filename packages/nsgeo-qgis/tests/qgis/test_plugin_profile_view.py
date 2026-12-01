@@ -2770,6 +2770,27 @@ def test_the_readout_says_gap_over_a_gap(make_view):
     assert "(trace 50)" in v.readout_text()
 
 
+def test_the_readout_over_a_gap_names_one_left_out_trace(make_view):
+    v, rg = _axis_view(make_view, _with_a_lift())
+    t = v.transform
+    r = v.image_rect()
+    px = int(t.x_of_walk(11.0))  # between traces 99 and 101; trace 100 left out
+    send_hover(v, QPoint(r.left() + px, r.top() + 20))
+    m = float(v.metres_at_trace_units(t.trace_of_x(px)))
+    assert v.readout_text() == f"{m:.2f} m along (gap; trace 100 left out)"
+
+
+def test_the_readout_over_a_gap_names_a_run_of_left_out_traces(make_view):
+    d = np.concatenate([np.arange(100) * 0.1, [12.0, 14.0], 16.0 + np.arange(98) * 0.1])
+    v, rg = _axis_view(make_view, d)
+    t = v.transform
+    r = v.image_rect()
+    px = int(t.x_of_walk(11.0))
+    send_hover(v, QPoint(r.left() + px, r.top() + 20))
+    m = float(v.metres_at_trace_units(t.trace_of_x(px)))
+    assert v.readout_text() == f"{m:.2f} m along (gap; traces 100\u2013101 left out)"
+
+
 def test_a_click_in_a_gap_picks_nothing(make_view):
     v, rg = _axis_view(make_view, _with_a_gap())
     picks = []

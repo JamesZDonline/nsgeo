@@ -373,16 +373,24 @@ A GPS line can be in the table too. It is placed by its track, so its **Offset**
 **Gap over (m)** to set it, or clear the cell to go back to automatic (shown as
 **auto** and the value); a tape line shows **—** there. A stretch only counts as a
 gap when its long steps add up to 0.5 m or more, so a short jump in the GPS is
-drawn as ordinary traces and nothing in it is left out. A change to a whole
-selection and **Measure** leave GPS rows alone and say so: "Left 3 GPS line(s)
+drawn as ordinary traces and nothing in it is left out. Left automatic, a step
+counts as a gap when it is longer than 10 times the line's usual step. On a
+tape line the **Gap over (m)** and **Spacing** cells are greyed and cannot be
+typed in. A change to a whole selection and **Measure** leave GPS rows alone and say so: "Left 3 GPS line(s)
 alone: Offset applies to tape lines only." The **Gap over (m)** box under
 **Destagger** works the other way: **Set** and **Automatic** act on the selected
 GPS rows, leave tape rows alone and say so.
 
 Sometimes the GPS barely moves while the wheel keeps turning, for example just
 after the cart is set down. Those traces are drawn in a sliver of the profile,
-and a green marker along the top edge shows where. Point at it and the read-out
-says how many traces are squeezed into how many centimetres. To see them one per
+and a red marker along the top edge shows where. Point at it and the read-out
+says how many traces are squeezed into how many centimetres.
+
+Automatic gaps and squeezed stretches are nsgeo's best guess from the GPS, which
+reports a position only every 20 or so traces, so their edges can be off by
+several traces. Point at a gap and the read-out names the traces it left out, for
+example "(gap; traces 652–653 left out)". Marking gaps by hand on the profile is
+planned. To see them one per
 column, set the line's **Spacing** to **Even**: **True distance** draws each trace
 at its distance along the GPS track, with gaps where the cart was lifted, and
 **Even** draws one column per trace, with no gaps and no marker. The **Gap over
