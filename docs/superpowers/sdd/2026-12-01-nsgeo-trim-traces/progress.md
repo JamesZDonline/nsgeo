@@ -259,3 +259,10 @@ Per task, the text agrees with itself:
 - Round 2 walk: R1, R3, R4 pass; R2 (thin carry lines) rejected — the author wanted the gaps kept in the Trim traces view. F3 redo e2c1010c: wheel layout with carries as true-length gaps. Review fix round 21bf7710: trace window kept across a toggle, held windows in true metres (guard for Plan B: GPS lines have no ruler today, reviewer withdrew the Important), exact gap flags, show_traces keeps metres. Review clean.
 - Parked: show_traces calls ViewTransform._walk_window (cosmetic). The ruler tests patch _ruler_for; rerun against real GPS rulers when Plan B lands.
 - Author on R3: leave the 30-trace minimum while they try it on other data.
+
+## Walkthrough round 3 (2026-12-02)
+
+- R5 (carries as gaps with Trim traces on) passed; the author: "this is much better ... I think it passes its walk".
+- CI on 84856f0c: plugin-qgis failed both images on `test_the_strip_is_at_most_half_the_image_and_its_rows_scroll` and `test_a_capped_list_still_shows_the_selected_row`. Cause: the tests assumed 4 rows overflow a 360 px view; the CI container's smaller fonts let them fit (reproduced locally with `QT_FONT_DPI=48`). Fixed by sizing the view from the strip's own height, one row short. Controller fix, test-only.
+- Also once on 3.44 only: `test_plugin_site_scope.py::test_a_real_site_export_touches_no_live_engine_or_session_off_the_gui_thread` timed out preparing grid C (60 s) in a slow run; passes 6/6 locally in ~6 s. Ruling: CI flake — watch the next run — if it recurs, investigate the engine's trims path.
+- README: Plan C marked walked ([#261]).
