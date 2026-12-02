@@ -145,7 +145,9 @@ any other QGIS panel.
   one of the two, and the button repeats whichever you picked last. **1:1**
   shows true scale, a metre down as long as a metre along the line, at the
   line's velocity; it is greyed out where the line has no velocity or no
-  distance along it. The **Show slice band** checkbox, next to the colormap,
+  distance along it. **Trim traces**, after **1:1**, cuts spin filler out of the
+  line (see [Trimming traces](#trimming-traces)); it is greyed out until a line is
+  open. The **Show slice band** checkbox, next to the colormap,
   hides or shows the depth window of the slice on the profile. Click an axis
   beside the profile to show it in ns, samples or metres of depth. The read-out
   above the profile gives the position under the pointer in those units, and the
@@ -624,6 +626,87 @@ line, the depth and the velocity.
 - A pick follows its line, so dragging it on the map does not move it: it goes
   back onto its line when you save the layer's edits. To move a pick along its
   line, delete it and pick again on the profile.
+
+### Trimming traces
+
+The radar records by the wheel. When the crew carries the cart over an obstacle,
+nothing is recorded, and afterwards they spin the wheel on the spot for about the
+distance they carried, so the wheel's count is right for the rest of the line. The
+radar writes a trace for every turn, so the spin leaves a run of **spin filler**: the
+same patch of ground recorded over and over. On a profile it shows as a flat,
+unchanging band. **Trim traces** finds those runs, and lets you cut them out so they
+are not shown as ground.
+
+To trim, open a line and click **Trim traces** in the Profile panel's bar, after
+**1:1**. It is greyed out while no line is open and while a cut is open. **Trim
+traces**, **Pick** and **Velocity** are exclusive: turning one on turns the other
+two off.
+
+While **Trim traces** is on:
+
+- A GPS line is drawn one column per trace, whatever its **Spacing**, so you can see
+  the filler and where it starts and stops. Only the drawing changes. Processing
+  still uses the line's **Spacing**, so the picture does not change when you turn
+  **Trim traces** on or off. A tape line is already drawn this way.
+- nsgeo's suggestions are dashed orange outlines over the profile, the full height of
+  the record, each with a chip such as `spin? 355–421`. nsgeo looks for traces that
+  barely change from one to the next, and moves an edge onto an operator mark
+  (a mark pressed on the radar) when one is within three traces. On a GPS line, a
+  stretch the GPS squeezed into a short distance is suggested too. Suggestions do not
+  depend on your processing steps. Nothing is trimmed until you say so.
+- A strip under the profile, titled **Traces to trim on this line**, lists the
+  stretches, one row each, with its state, its trace numbers and its reason. The
+  header counts the rows still to decide (**2 to check**, or **all decided**).
+  Click a row to select its outline; the profile scrolls to it.
+- The states are **Suggested · Spin filler**, **Trimmed · Spin filler**,
+  **Trimmed · Yours** and **Kept · Spin filler**. A suggestion has two buttons.
+  **Trim** cuts it out. **Keep** says you looked and it is real data, and nsgeo does
+  not suggest it again. A trimmed or kept row has **Undo**, which puts the row back
+  as it was: a kept stretch is suggested again, and a trimmed one is data again.
+- To move an edge, click an outline, which turns solid with a handle on each side,
+  and drag a handle. It snaps to whole traces, and stops at a neighbouring trimmed
+  stretch. A trimmed stretch never overlaps another.
+- To mark a stretch of your own, drag across the profile where there is no outline.
+  Those traces are trimmed at once, as **Trimmed · Yours**, and the row has **Undo**.
+- The read-out over a suggestion adds "suggested: spin filler".
+- The Survey panel shows, beside every line with suggestions still to decide, how
+  many there are. A line with trims and nothing left to decide shows a grey "3
+  trimmed". The map circles the suggestions on the open line.
+
+With **Trim traces** off, nothing about suggestions shows anywhere. Trimmed traces
+are still drawn, as the same hatch as no data, and the read-out over them says
+"(trimmed: traces 355–421)", or "(trimmed: trace 355)" for one. On the map, a
+trimmed stretch of the open line is dashed.
+
+Trace numbers never change. A trimmed trace keeps its number, so picks, operator
+marks and the numbers in the read-out mean what they did before.
+
+**Where trimmed traces go.** A trimmed trace leaves everything nsgeo makes from the
+line:
+
+| Product | What happens |
+|---|---|
+| The profile | Drawn as the no-data hatch. Processing never sees the trimmed traces, so a step that averages across traces (background removal, the first break for Time zero, destagger, migration) does not mix them in. |
+| Slices | Built without them. Trimming a stretch rebuilds that line's grid. |
+| Cuts | A section is read from the slices, so it leaves them out too. |
+| The 3D view, Export for ParaView and surfaces | Leave them out, with the picks on them. |
+| Picks | Kept, but drawn grey. A click on a trimmed column makes no pick. **Undo** brings the pick back as it was. |
+| Velocity fits | A saved fit point on a trimmed trace is drawn grey and left out of the fit. **Undo** brings it back. |
+
+The trims are saved with the line in the site file when you press **Save site**. Your
+DZT files are never changed. A site with trims saves in a newer format that nsgeo
+0.4.0 cannot open, so it refuses rather than show the trimmed traces as data. If a
+DZT file is later replaced by a shorter one, the trims are cut to fit it, and one
+wholly past the new end is dropped, with a line in the nsgeo log.
+
+If every trace of a line is trimmed, the profile says "Every trace on this line is
+trimmed", and slices skip the line and name it.
+
+**A tip for the field.** Wait about 15 seconds before you lift the cart and again
+after you set it down, so the GPS has a fix at each end of the carry with little
+data between them. Press an operator mark when you set the cart down and again when
+the spin ends. Then the spin lies wholly after the landing fix, the carry is
+drawn empty by itself, and the suggestion's edges land on your marks, to the trace.
 
 ### Step 7: Build slices
 

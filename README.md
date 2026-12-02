@@ -137,6 +137,12 @@ release's notes list everything in it.
   the velocity fit and migration follow. GPS lines in a grid share the
   grid's ruler, so reversed lines are mirrored like tape lines, and
   destagger's Measure works on them. Planning, probably in two plans.
+  **Plan C: Trim traces** ([#241]), built here and awaiting its walkthrough: a
+  Trim traces button in the Profile panel finds the spin filler left where a cart
+  was carried and spun, as suggestions you trim, keep or undo, or you drag out your
+  own; trimmed traces leave the profile, slices, cuts, the 3D view, ParaView and
+  surfaces, and the DZT is never changed; a GPS carry is drawn empty by itself. A
+  site with trims saves in a newer schema, which 0.4.0 cannot open.
 
 ### Next, in order
 
@@ -325,6 +331,7 @@ Grouped by area. The order within a group is not a priority.
 [#236]: https://github.com/JamesZDonline/nsgeo/issues/236
 [#232]: https://github.com/JamesZDonline/nsgeo/issues/232
 [#237]: https://github.com/JamesZDonline/nsgeo/issues/237
+[#241]: https://github.com/JamesZDonline/nsgeo/issues/241
 
 ## Why
 
