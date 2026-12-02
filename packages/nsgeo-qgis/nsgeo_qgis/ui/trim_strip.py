@@ -1,6 +1,8 @@
-"""The trim strip (#241): the stretches of the open line to trim, under the profile.
+"""The trim strip (#241): the stretches of the open line to trim, over the profile.
 
-It sits where the velocity strip sits, and the two are never shown together. One row per
+It floats over the bottom of the profile view (`ProfileView.set_bottom_overlay`) with its own
+background, so showing it never resizes the view; it and the velocity strip are never shown
+together. One row per
 stretch: a swatch, its state and kind, its traces, the reason, and Trim and Keep for a
 suggestion or Undo for a decision. The header counts the suggestions still to decide.
 
@@ -159,6 +161,10 @@ class TrimStrip(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        # It floats over the radargram: its own background keeps the rows readable, and no
+        # press, drag or wheel on it reaches the profile underneath.
+        self.setAutoFillBackground(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoMousePropagation, True)
         self._rows: list[TrimStripRow] = []
         self._selected: int | None = None
         outer = QVBoxLayout(self)
@@ -166,6 +172,7 @@ class TrimStrip(QWidget):
         outer.setSpacing(0)
         frame = QFrame(self)
         frame.setFrameShape(QFrame.Shape.StyledPanel)
+        self._frame = frame
         box = QVBoxLayout(frame)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(0)
@@ -238,6 +245,10 @@ class TrimStrip(QWidget):
         """Room for the rows, up to `VISIBLE_ROWS` of them; the list scrolls past that."""
         if not self._rows:
             self._scroll.setFixedHeight(0)
-            return
-        each = max(w.sizeHint().height() for w in self._rows)
-        self._scroll.setFixedHeight(each * min(len(self._rows), VISIBLE_ROWS) + 2)
+        else:
+            each = max(w.sizeHint().height() for w in self._rows)
+            self._scroll.setFixedHeight(each * min(len(self._rows), VISIBLE_ROWS) + 2)
+        # The strip is in no layout (it floats over the profile), so its size hint must be
+        # right at once for the view to place it: refresh the frame's now, not on a later
+        # layout pass.
+        self._frame.updateGeometry()

@@ -17,6 +17,12 @@ only at a neighbouring trim (`trim_edge_moved`). A drag across clean profile mar
 (`trim_dragged`) instead of setting the selection. The handle line is grabbed first, as in
 every mode. The view only draws and reports: the dock decides what an outline is.
 
+The trim strip floats over the bottom of the image (`set_bottom_overlay`): the image's width,
+above the distance axis, its height its own, so showing or hiding it never resizes the view or
+changes its scale, and every axis stays visible. A selected outline's handles sit in the middle
+of the part of the image the strip leaves uncovered, and the pointer entering the strip clears
+the read-out.
+
 Measured: drawing a sub-rectangle of the cached image costs about 3 ms per
 frame at any zoom, so pan and zoom never touch numpy.
 
@@ -61,7 +67,7 @@ from typing import Any, NamedTuple
 import numpy as np
 from nsgeo.velocity import VelocityModel
 from qgis.core import Qgis
-from qgis.PyQt.QtCore import QPoint, QPointF, QRect, QRectF, Qt, pyqtSignal
+from qgis.PyQt.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, pyqtSignal
 from qgis.PyQt.QtGui import QBrush, QColor, QImage, QPainter, QPen
 from qgis.PyQt.QtWidgets import QApplication, QWidget
 
@@ -246,6 +252,59 @@ class ProfileView(QWidget):
         # An edge drag: [row index, side ("first"/"last"), first, last, lowest first,
         # highest last, press x]. `first` and `last` are live while it runs.
         self._edge_drag: list[Any] | None = None
+        # A widget floating over the bottom of the image (the trim strip), or None.
+        self._overlay: QWidget | None = None
+
+    # ---- the bottom overlay -------------------------------------------------
+    def set_bottom_overlay(self, widget: QWidget) -> None:
+        """Float `widget` over the bottom of the image, the image's width, at its own
+        height (never more than the image's). It becomes the view's child; showing, hiding or
+        resizing it never changes the view's size or its transform."""
+        if self._overlay is not None:
+            self._overlay.removeEventFilter(self)
+        self._overlay = widget
+        widget.setParent(self)
+        widget.installEventFilter(self)
+        self.place_overlay()
+
+    def covered_height(self) -> int:
+        """Pixels of the image's bottom the overlay hides: 0 when it is hidden."""
+        w = self._overlay
+        return w.height() if w is not None and not w.isHidden() else 0
+
+    def place_overlay(self) -> None:
+        """Fit the overlay to the bottom of the image again (its rows or the view changed)."""
+        w = self._overlay
+        if w is None:
+            return
+        r = self.image_rect()
+        h = max(1, min(w.sizeHint().height(), r.height()))
+        w.setGeometry(r.left(), r.bottom() + 1 - h, r.width(), h)
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
+        try:
+            if obj is self._overlay:
+                kind = event.type()
+                if kind in (QEvent.Type.Show, QEvent.Type.LayoutRequest):
+                    self.place_overlay()
+                if kind in (QEvent.Type.Show, QEvent.Type.Hide):
+                    self.update()  # the handles move with the uncovered part
+                elif kind == QEvent.Type.Enter and self._hover is not None:
+                    self._hover = None  # the pointer left the image for the strip
+                    self.update(QRect(0, 0, self.width(), MARGIN_TOP))
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not place the trim strip: {exc}", Qgis.MessageLevel.Warning)
+        return super().eventFilter(obj, event)
+
+    def event(self, event: QEvent) -> bool:
+        # The overlay is in no layout, so a change to its size hint (a row added) reaches
+        # the view as a LayoutRequest.
+        try:
+            if event.type() == QEvent.Type.LayoutRequest:
+                self.place_overlay()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not place the trim strip: {exc}", Qgis.MessageLevel.Warning)
+        return super().event(event)
 
     # ---- state ------------------------------------------------------------
     def image_rect(self) -> QRect:
@@ -844,6 +903,7 @@ class ProfileView(QWidget):
 
     def resizeEvent(self, event: Any) -> None:  # noqa: N802
         super().resizeEvent(event)
+        self.place_overlay()
         if self.transform is not None:
             r = self.image_rect()
             self.transform = self.transform.resized(r.width(), r.height())
@@ -1004,7 +1064,8 @@ class ProfileView(QWidget):
         if selected and self._row_has_handles(index):
             p.setPen(QPen(TRIM_OUTLINE, 2.0))
             p.setBrush(QColor(255, 255, 255))
-            mid = r.top() + r.height() / 2
+            # The middle of what the trim strip leaves uncovered.
+            mid = r.top() + max(r.height() - self.covered_height(), TRIM_HANDLE_H) / 2
             for x in (rect.left(), rect.right()):
                 p.drawRoundedRect(
                     QRectF(

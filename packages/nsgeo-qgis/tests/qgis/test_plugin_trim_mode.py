@@ -33,7 +33,7 @@ from plugin_testing import (
     synthetic_dzt,
     synthetic_gps_dzt,
 )
-from qgis.PyQt.QtCore import QCoreApplication, QPoint, Qt
+from qgis.PyQt.QtCore import QCoreApplication, QEvent, QPoint, Qt
 from qgis.PyQt.QtTest import QTest
 from qgis.PyQt.QtWidgets import QMessageBox
 from tests.dzg_data import local_xy
@@ -241,6 +241,79 @@ def test_a_gps_line_is_one_column_per_trace_while_on(bare):
     dock.trim_button.click()
     assert isinstance(dock.view.transform.axis, TraceAxis)
     unchanged()
+
+
+def test_the_strip_floats_over_the_profile_and_never_resizes_it(bare):
+    # Walkthrough F2: the strip covers the bottom of the profile instead of taking room
+    # from it, so turning Trim traces on and off never changes the view's size or scale.
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    QCoreApplication.processEvents()
+    view, strip = dock.view, dock.trim_strip
+    size, transform = view.size(), view.transform
+    _trim_on(dock, key)
+    QCoreApplication.processEvents()
+    assert strip.isVisible()
+    assert view.size() == size
+    assert view.transform == transform
+    # On the view, over the bottom of the image, the image's width, above the distance axis,
+    # with its own background so the rows read over the radargram.
+    assert strip.parentWidget() is view
+    r = view.image_rect()
+    g = strip.geometry()
+    assert (g.left(), g.width(), g.bottom()) == (r.left(), r.width(), r.bottom())
+    assert 0 < g.height() < r.height()
+    assert strip.autoFillBackground()
+    dock.trim_button.click()
+    QCoreApplication.processEvents()
+    assert not strip.isVisible()
+    assert view.size() == size
+    assert view.transform == transform
+
+
+def test_the_strip_keeps_a_gps_lines_view_size(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _gps(tmp_path))
+    QCoreApplication.processEvents()
+    view = dock.view
+    size = view.size()
+    pixels = (view.transform.width, view.transform.height)
+    _trim_on(dock, key)
+    QCoreApplication.processEvents()
+    assert view.size() == size
+    assert (view.transform.width, view.transform.height) == pixels
+
+
+def test_the_strip_follows_its_rows_and_the_view(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _trim_on(dock, key)
+    QCoreApplication.processEvents()
+    strip, view = dock.trim_strip, dock.view
+    one = strip.height()
+    session.trim(key, Trim(45, 45, "yours"))
+    QCoreApplication.processEvents()
+    assert strip.height() > one  # a second row
+    dock.resize(800, 520)
+    QCoreApplication.processEvents()
+    r = view.image_rect()
+    assert (strip.x(), strip.width(), strip.geometry().bottom()) == (
+        r.left(),
+        r.width(),
+        r.bottom(),
+    )
+
+
+def test_the_readout_clears_when_the_pointer_enters_the_strip(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _trim_on(dock, key)
+    QCoreApplication.processEvents()
+    view = dock.view
+    send_hover(view, _pos(view, 100.0, 40.0))
+    assert view.readout_text() != ""
+    QCoreApplication.sendEvent(dock.trim_strip, QEvent(QEvent.Type.Enter))
+    assert view.readout_text() == ""
 
 
 def test_outlines_show_only_while_on(bare):

@@ -68,11 +68,11 @@ one), so a stack or display change leaves the zoom alone. The held windows are
 forgotten when the site closes.
 
 Trim traces (#241, spec §4.2): a checkable button after 1:1, enabled while a
-line (not a cut) is the working line. While it is on, the trim strip takes the
-velocity strip's place, the line's suggestions, trims and kept rows are outlined
-on the profile (never a preview's: a preview is not a write target), and a GPS
-line is drawn one column per trace (D5). Only the drawing changes: the line's
-source, and so its processing, keeps its Spacing. Trim traces, Pick and Velocity
+line (not a cut) is the working line. While it is on, the trim strip floats over the
+bottom of the profile (it never resizes the view), the line's suggestions, trims and
+kept rows are outlined on the profile (never a preview's: a preview is not a write
+target), and a GPS line is drawn one column per trace (D5). Only the drawing
+changes: the line's source, and so its processing, keeps its Spacing. Trim traces, Pick and Velocity
 are exclusive; `trim_mode_changed` tells the plugin. The suggestion service is
 made when first asked for and closed with the site.
 
@@ -681,10 +681,12 @@ class ProfileDock(QgsDockWidget):
             strip.addWidget(button)
         self.velocity_strip.hide()
         layout.addWidget(self.velocity_strip)
-        # The trim strip takes the velocity strip's place; the two never show together.
-        self.trim_strip = TrimStrip(body)
+        # The trim strip floats over the bottom of the profile (walkthrough F2), so turning
+        # Trim traces on never resizes the view or changes its scale. It and the velocity
+        # strip never show together.
+        self.trim_strip = TrimStrip(self.view)
         self.trim_strip.hide()
-        layout.addWidget(self.trim_strip)
+        self.view.set_bottom_overlay(self.trim_strip)
         self.setWidget(body)
 
         self.percentile_slider.valueChanged.connect(self._display_changed)
@@ -1742,6 +1744,7 @@ class ProfileDock(QgsDockWidget):
                 selected if own else None,
             )
             self.trim_strip.set_rows([e.row for e in entries], selected, count)
+            self.view.place_overlay()  # its height follows its rows
         finally:
             self._trim_refreshing = False
 
