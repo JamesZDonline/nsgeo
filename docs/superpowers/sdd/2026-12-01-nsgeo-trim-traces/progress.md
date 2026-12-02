@@ -247,3 +247,12 @@ Per task, the text agrees with itself:
 - Parked — the spec text: §4.1 still says only the open line is dashed (code and guide: every line); §5.1 doesn't mention that a drag across a trim splits into two rows. Ruling: the spec is updated at the user's review of these calls. Cost: none to behaviour.
 - Parked — each trim re-prepares the whole grid with a synchronous cancel-and-wait; quick successive trims may stutter. Ruling: measure at the walkthrough; a debounce is a follow-up. Cost: responsiveness only.
 - Branch complete at dca2e386.
+
+## Walkthrough, 2026-12-02 (PR #261)
+
+- #260 merged 697234c6; main merged into the branch (tree unchanged); parked all-trimmed message fixed (13cc0e85).
+- Walk: 25 pass, T3 fail (page error), T30 skipped, T12/T15/T24 notes. Results in the walk page's db.
+- Walk fixes F1–F4 (brief walk-fixes-brief.md, report walk-fixes-report.md): 461a6adf..9dca5cb4; wording 0ff23e27; review fix round 1 8b299658; round 2 c9ca5a75. Review clean after round 2 (one minor, fixed).
+- Ruling: strip capped at half the image, rows scroll — the reviewer's design call; a short panel must keep handles reachable. Cost: a long list scrolls sooner.
+- Ruling: time zero with fewer than ~5 kept traces left as is (author: "not even sure it needs handling"); the step already names why.
+- Filed #262 (velocity fits and migration measure with the wheel; author chose option B, separate branch after #261) and #263 (Not a carry).

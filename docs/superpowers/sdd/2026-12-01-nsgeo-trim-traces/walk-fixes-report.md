@@ -165,3 +165,135 @@ All commands were run from the worktree root.
    verbatim copy. The brief and the spec note now win. Tell me if you want it edited.
 7. A comment in the dock's code (line ~522, "a Trim, a Keep or an Undo") still says Keep. It is
    code, not user-facing, so I left it.
+
+## Fix round 1 (review: one important, three minor)
+
+Commit `8b299658`, on top of the coordinator's `0ff23e27`. Every new test was run against the
+pre-fix `trim_strip.py`, `profile_view.py` and `profile_dock.py`. Six failed there: the wheel, the
+middle drag, the foot at 400 and at 1400, the half cap, and the carry with no axis. Two guard tests
+passed on both the old and the new code: a left press stays on the strip, and a long list keeps
+the wheel. With the fix, all of them pass.
+
+**IMPORTANT 1. Wheel and middle-button pan over the strip** (`ui/trim_strip.py`).
+- `WA_NoMousePropagation` is dropped.
+- `mousePressEvent`, `mouseReleaseEvent`, `mouseDoubleClickEvent` and `mouseMoveEvent` accept the
+  event, unless the middle button is involved. In that case they ignore it, so it carries on to the
+  view and the view pans. Your fix said to accept; I let the middle button through because the
+  finding names middle-button pan.
+- **The wheel is handed on explicitly.** A new `wheelEvent` on the strip sends a `QWheelEvent` to
+  the view at the mapped position, and returns the view's accept.
+  - Why not plain propagation: Qt 5's `QApplication::notify` propagates only spontaneous wheel
+    events. A test cannot make one in PyQt5, which has no `QTest` wheel.
+  - In real use, a wheel the labels, frame or scrollbar did not use reaches the strip by normal
+    propagation, and the strip hands it to the view.
+  - A list long enough to scroll keeps the wheel, because the scroll area accepts it.
+- Tests:
+  - A wheel at the title's position on a one-row strip zooms both spans, and the trace under the
+    pointer stays under it.
+  - A middle press, move and release on the title label pans the view.
+  - A left press and release on the foot leaves the selected outline selected.
+  - With six rows, a wheel on the list's viewport scrolls the list and leaves the transform object
+    untouched.
+
+**MINOR 1 and 2. The strip's height** (`ui/profile_view.py` `place_overlay`, `ui/trim_strip.py`
+`height_for`).
+- The cap is `image_rect().height() // 2`.
+- The strip's new `height_for(width, cap)` takes its height-for-width (falling back to its size hint)
+  for the image's width. It subtracts the list's current height to get the rest. If the rows do not
+  fit under the cap, it shrinks the list, to one row at the least.
+- `_set_list_height` does nothing when the height is unchanged, so placing the strip on a
+  LayoutRequest cannot loop.
+- A widget without `height_for` gets `min(heightForWidth or sizeHint, cap)`.
+- Tests on a bare `ProfileView` with a `TrimStrip`:
+  - At 400 and at 1400 px wide, the foot gets at least its height-for-width, and the strip is no
+    taller than its own height-for-width plus 1.
+  - At 900×360 with four rows, the strip is at most half the image. The foot is whole, the list
+    shows at least one row, and its scrollbar has range.
+- I checked a screenshot with six rows in a 380 px dock by eye. The strip covers half the picture,
+  two rows show, the list scrolls, and the foot is whole.
+
+**MINOR 3. Carry markers follow the drawing's axis** (`ui/profile_dock.py`).
+- `_trace_axis_for` is replaced by `_true_distance_axis(line, distance)`. It builds the true-distance
+  `TraceAxis` whether or not Trim traces is on, and returns None (logged) for a tape line, an Even
+  line, no distance, or a distance that cannot make one.
+- `_set_axes_holding` builds that axis once.
+  - Drawing: `None` while trimming (D5), otherwise the axis.
+  - Markers: `_carry_marks_for(true_axis, n_traces)` uses `gap_steps(axis.distance)`, so no axis
+    means no markers.
+- Test: with `TraceAxis.from_distance` patched to raise `ValueError`, the carried line draws with no
+  axis, and has no markers while trimming.
+
+**Commands and results after the fix:**
+- QGIS: `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD/packages/nsgeo-core/src packages/nsgeo-qgis/scripts/qgis_tests.sh <files> -q -p no:cacheprovider`
+  on `test_plugin_trim_mode.py`, `test_plugin_trim_map.py`, `test_plugin_trim_products.py`,
+  `test_plugin_trim_session.py`, `test_plugin_profile_trims.py`, `test_plugin_gain_strip.py`,
+  `test_plugin_profile_dock.py`, `test_plugin_profile_true_distance.py` and
+  `test_plugin_profile_view.py`:
+  - **532 passed**.
+  - The same files with `-m real_data`: **18 passed, 514 deselected**.
+- Lint: ruff check reported "All checks passed!", and format --check reported "342 files already
+  formatted".
+- Types: mypy reported "Success: no issues found in 60 source files".
+- Core + pure was not rerun: nothing in core changed this round.
+
+**Concerns:**
+- The wheel fix is a hand-off, not plain propagation, so that it can be tested. Without the strip's
+  `wheelEvent`, real wheels would still reach the view, but no test could show it.
+- In a panel whose image is under about 200 px, one row, the title and the foot do not fit in half
+  the image, so the strip clips at the cap. The cap holds; the foot is cut there.
+
+## Fix round 2 (re-review: the selected row in a capped list)
+
+Commit `c9ca5a75`.
+
+**The cause had two parts:**
+- The order of calls. `set_rows` scrolled to the selected row at the list's full height. Then
+  `place_overlay` → `height_for` shrank the list to the cap, and nothing scrolled again.
+- Hidden rows. A row added to a visible list is shown only on Qt's queued
+  `_q_showIfNotHidden`. Until then it is hidden, so the list's layout gives it no room. Even when
+  something did scroll after the shrink, the list was still 77 px with a scroll range of 0, so
+  `ensureWidgetVisible` could not move. I found this with an offscreen probe:
+  `scratchpad/sel_dbg.py`, built from the reviewer's `sel_probe.py`.
+
+**The fix, all in `ui/trim_strip.py`, so every caller gets it:**
+- `set_rows` calls `show()` on each new row as it is inserted.
+- New `_reveal_selected()`:
+  - It brings the strip's, the frame's and the list's layouts up to date, then calls
+    `ensureWidgetVisible` on the selected row.
+  - `set_rows` calls it in place of its old `ensureWidgetVisible`.
+  - `_set_list_height` calls it whenever the list's height actually changes, which includes
+    `height_for` shrinking the list to the cap.
+
+**What I tried and dropped:**
+- Sending a LayoutRequest to the scroll area by hand.
+- A `resizeEvent` override on the strip.
+
+Neither was needed once the rows are shown at once. A resize that leaves the list's fixed height
+alone does not change its viewport.
+
+**Test:** `test_a_capped_list_still_shows_the_selected_row`, on a 900×360 view with 4 rows. It
+rebuilds the rows with row 3 selected (row 0 now trimmed), as the dock does after a Trim, Undo or
+edge drag, then calls `place_overlay` and processes events. It asserts the list is capped and row
+3 lies wholly inside the viewport.
+- Before the fix it failed: the row's top was 99 px down in a 77 px viewport.
+- After the fix the row's top is 44 px, it is 33 px tall, and the scroll value is 55 of 55.
+
+**Commands and results:**
+- QGIS: the same nine files as fix round 1 (`test_plugin_trim_mode.py`, `test_plugin_trim_map.py`,
+  `test_plugin_trim_products.py`, `test_plugin_trim_session.py`, `test_plugin_profile_trims.py`,
+  `test_plugin_gain_strip.py`, `test_plugin_profile_dock.py`, `test_plugin_profile_true_distance.py`
+  and `test_plugin_profile_view.py`):
+  - **533 passed**.
+  - With `-m real_data`: **18 passed, 515 deselected**.
+  - After a lint-only edit to the new test (`0 <= top` became `top >= 0`),
+    `test_plugin_trim_mode.py` alone: 37 passed.
+- Lint: ruff check reported "All checks passed!", and format --check reported "342 files already
+  formatted".
+- Types: mypy reported "Success: no issues found in 60 source files".
+
+**Concerns:**
+- `_set_list_height` runs inside `_fit_height` before `set_rows` stores the new selection. Its
+  reveal can scroll to the previous selection's index. That is harmless: `set_rows` reveals the
+  new selection straight after.
+- The layout `activate()` calls in `_reveal_selected` were not needed in the probe once rows are
+  shown at once. I kept them as a cheap guard against other orders of calls.
