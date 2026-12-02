@@ -20,12 +20,24 @@ import datetime as _dt
 import json
 import math
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
 from nsgeo.geometry import Grid, GridPlacement, TrackPlacement
-from nsgeo.model import Cut, Line, Profile, Site, cut_record, is_cut_key, line_record
+from nsgeo.model import (
+    Cut,
+    Line,
+    Profile,
+    Site,
+    Trim,
+    add_trim,
+    cut_record,
+    is_cut_key,
+    line_record,
+    move_trim,
+    remove_trim,
+)
 from nsgeo.processing import Radargram, StepStack, retime_ns
 from nsgeo.project import ProjectError, line_key, load_site, save_site
 from nsgeo.slices import NORMALISATION_METHODS
@@ -172,6 +184,8 @@ class SiteSession(QObject):
     # really changed; carries the grid's id. A surface's staleness reads these.
     slice_sources_changed = pyqtSignal(str)
     presets_changed = pyqtSignal()
+    # M17c: a line's trims or kept rows changed; carries the line's key.
+    trims_changed = pyqtSignal(str)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -802,6 +816,56 @@ class SiteSession(QObject):
         self.lines_changed.emit()
         for key in reattached:
             self.stack_changed.emit(key)
+
+    def trim(self, key: str, trim: Trim) -> None:
+        """Trim traces `trim.first..trim.last` of the line. Overlap with an
+        existing trim is clipped off the new row (`add_trim`)."""
+        self._edit_trims(
+            key, lambda line: dataclasses.replace(line, trims=add_trim(line.trims, trim))
+        )
+
+    def keep(self, key: str, row: Trim) -> None:
+        """Record that the operator kept `row`'s traces against a suggestion. The
+        trims are not touched."""
+        self._edit_trims(key, lambda line: dataclasses.replace(line, kept=(*line.kept, row)))
+
+    def undo_trim(self, key: str, index: int) -> None:
+        """Remove the line's trim row number `index` (`IndexError` if none)."""
+        self._edit_trims(
+            key, lambda line: dataclasses.replace(line, trims=remove_trim(line.trims, index))
+        )
+
+    def undo_keep(self, key: str, index: int) -> None:
+        """Remove the line's kept row number `index` (`IndexError` if none)."""
+
+        def edit(line: Line) -> Line:
+            if not 0 <= index < len(line.kept):
+                raise IndexError(f"no kept row {index}")
+            return dataclasses.replace(line, kept=line.kept[:index] + line.kept[index + 1 :])
+
+        self._edit_trims(key, edit)
+
+    def move_trim(self, key: str, index: int, first: int, last: int) -> None:
+        """Move the line's trim row `index` to `first..last`, clamped to its neighbours."""
+        self._edit_trims(
+            key,
+            lambda line: dataclasses.replace(line, trims=move_trim(line.trims, index, first, last)),
+        )
+
+    def _edit_trims(self, key: str, edit: Callable[[Line], Line]) -> None:
+        self._require_site()
+        line = self.line_for_key(key)
+        new = edit(line)
+        if new == line:
+            return
+        self._replace_line(key, new)
+        self._set_dirty(True)
+        # Before the signal, as `set_travel_shift`: a view told the trims changed
+        # never draws the old record.
+        reattached = self._reattach_gps_sources([key])
+        self.trims_changed.emit(key)
+        for k in reattached:
+            self.stack_changed.emit(k)
 
     def _reattach_gps_sources(self, keys: Iterable[str]) -> list[str]:
         """A GPS line's source carries its walked distance, so a changed

@@ -37,6 +37,9 @@ KNOWN_UNCONSUMED = {
     "new_site_requested",
     "open_site_requested",
     "save_requested",
+    # M17c Task 7: the trim strip (Task 8) connects both.
+    "trims_changed",
+    "ready",
 }
 
 # A signal name declared by more than one class cannot be judged by a

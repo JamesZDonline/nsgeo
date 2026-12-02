@@ -53,11 +53,16 @@ The survey data model.
 | `Site` | The grids, lines, step stacks, presets, saved cubes, slice sources and site view of a survey. |
 | `TRIM_KINDS` | The kinds of a trimmed row: `spin` for a suggested spin filler, `yours` for the user's own. |
 | `Trim` | A row of traces, by original trace number, taken out of a line or kept against a suggestion. |
+| `add_trim` | Add a trim row to a line's trims; overlap with an existing trim is clipped off the new row. |
+| `move_trim` | Move a trim row, clamped to its neighbours. |
+| `remove_trim` | Take a trim row out. |
+| `mostly_covered` | Whether more than half of a range lies inside the given rows. |
 | `clear_profile_cache` | Drop the cached profiles. |
 | `cut_key` | A cut's key from its id. |
 | `cut_record` | A cut's section as a record (a cut has no trims). |
 | `is_cut_key` | Whether a key names a cut rather than a line. |
 | `kept_radargram` | A profile as a record of the line's kept traces, each column's original trace number in `trace_index`. |
+| `raw_record` | A line's raw samples, trimmed traces included, for measuring only (the trim suggestions); never a product. |
 | `line_record` | The gate: the record a product runs on, with a line's placement rules applied and its trimmed traces left out. |
 
 ### `nsgeo.geometry`

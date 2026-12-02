@@ -48,6 +48,15 @@ def line_record(line: Line, profile: Any | None = None, channel: int = 0) -> Rad
     return kept_radargram(line, profile)
 
 
+def raw_record(line: Line, channel: int = 0) -> np.ndarray:
+    """The line's raw samples (rows x traces), trimmed traces included.
+
+    For measuring the record itself, as the trim suggestions do. It is not a data
+    product: nothing that is drawn, sliced or exported may be built from it.
+    """
+    return np.asarray(line.load()[channel].data)
+
+
 def cut_record(profile: Any) -> Radargram:
     """A cut's section as a record. A cut is not a line, so it has no trims to
     apply; it comes through here so that no product builds a record by hand."""
