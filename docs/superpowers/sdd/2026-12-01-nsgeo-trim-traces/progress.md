@@ -142,3 +142,43 @@ Per task, the text agrees with itself:
   - FILE__028: 842–921. Its second spin is found only as the GPS squeeze, 1282–1353.
   - FILE__011: 31–41, not 31–42. Skip rows below break+10 add a false run on FILE__028.
   - Snapping: the start snaps to mark+1, the end to the mark.
+- Task 6: review Needs fixes. 1 Important: a snapped edge can lie outside the line (a mark beyond `n_traces`).
+- Task 6: Ruling: accept FILE__011 31–41 (break+10 skip). The spec's 31–42 came from a fixed skip of 40, which adds a false run on FILE__028. Cost: one trace on a pause. Update the spec §1 table in the final docs.
+- Task 6: Ruling: accept the asymmetric snap. A mark just before a run means the spin starts after it (start = mark+1); a mark at the end is the last spin trace (end = mark). This matches FILE__016's marks 354/421 bracketing 355–421. Cost: on FILE__028 trace 842 is included; the user can drag it.
+- Task 6: minor (deferred): a squeeze touching (not overlapping) a repeat isn't merged (suggest.py:260)
+- Task 6: minor (deferred): overlap is checked before snapping, so results can share a trace (`add_trim` clips anyway)
+- Task 6: minor (deferred): squeeze-only suggestions never snap to marks
+- Task 6: minor (deferred): a merged suggestion's "near-identical" count includes squeeze traces
+- Task 6: minor (deferred): `_quiet_runs` duplicates the run loop in `spacing.squeezed`
+- Task 6: minor (deferred): no tests for a flat record with n≥2 or a squeeze touching a repeat
+- Task 6: fix round 1/5 (1 addressed, 0 open; commits ce68bc7f..37bcadee)
+- Task 6: complete (commits a393644a..37bcadee, review clean)
+- Task 7: dispatched (sonnet), BASE 37bcadee. Carried: Task 5's note that nothing re-renders the profile on a trim change.
+- Task 7: implemented a814d73d (sonnet). It wrote the implementation before the tests (no RED).
+  - The raw-record accessor `raw_record(line, channel=0)` is in the gate.
+  - It reuses `refine.Refiner` with its own instance.
+  - **Carry to Task 8:** remove `trims_changed`/`ready` from KNOWN_UNCONSUMED in `test_no_orphan_signals.py` once connected; call `SuggestionService.close()` on site close; `_render()` on `trims_changed`.
+  - The cache ignores placement (travel shift won't refresh GPS squeeze suggestions).
+- Task 7: review Needs fixes. 6 Important:
+  - I-1: a trimmed suggestion reappears after an edge drag (the filter needs all traces trimmed).
+  - I-2: no-op edits dirty the site, because `Line` equality is identity; `undo_trim`'s IndexError claim is false.
+  - I-3: each `request()` restarts the Refiner and the open line queues last.
+  - I-4: the Review Focus 2 test is vacuous, and there's no test that a trim re-attaches `stack.source`.
+  - I-5: one bad file stalls the batch at "not computed".
+  - I-6 (plan-mandated): the cache key ignores placement, so squeezes go stale.
+- Task 7: Ruling (I-6): the cache key adds `repr(line.placement)` for `TrackPlacement` lines. Squeezes depend on placement; tape lines keep the file-only key. Cost: one recompute after a GPS placement edit.
+- Task 7: minor (deferred): `keep` appends without sorting or dedup (index drift after reopen)
+- Task 7: minor (deferred): undo by index; the docstrings should say "index into the current tuple"
+- Task 7: minor (deferred): trims aren't checked against `n_traces` in the session
+- Task 7: minor (deferred): background measuring evicts the shared profile cache (16 entries); `raw_record` could bypass the cache
+- Task 7: minor (deferred): `close()` blocks until the running `find_repeats` finishes
+- Task 7: minor (deferred): a removed line can still get `ready` (Task 8 must tolerate it)
+- Task 7: minor (deferred): `ready` is emitted synchronously inside `request` for cached lines (re-entrancy)
+- Task 7: minor (deferred): `raw_record` is public; the invariant could restrict callers to suggestions.py
+- Task 7: minor (deferred): `SuggestionService.__init__`'s `session` is untyped
+- Task 7: fix round 1/5 (6 addressed, 0 open; commits a814d73d..a6ac8b8b)
+- Task 7: minor (deferred): `request` skips a key that is running even when its signature changed mid-job (GPS placement edit); compare the signature, not the key
+- Task 7: minor (deferred): duplicate `ready` emit for a cached key still in `_order`
+- Task 7: minor (deferred): the I-6 test has no tape-line half; the I-3 ordering bound tolerates one job ahead
+- Task 7: complete (commits 37bcadee..a6ac8b8b, review clean)
+- Task 8: dispatched (opus: broad UI judgement), BASE after this ledger commit
