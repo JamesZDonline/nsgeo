@@ -203,3 +203,24 @@ Per task, the text agrees with itself:
 - Task 8: minor (deferred): the Fit button's policy changed from Fixed to Preferred; "identical with room" is pinned only by the 1361 px test
 - Task 8: complete (commits 9e546ce9..5a8d43b6, review clean)
 - Task 9: dispatched (sonnet), BASE after this ledger commit
+- Task 9: implemented c0ad41f6 (sonnet). Review Approved, spec compliant.
+- Task 9: minor (deferred): the overlays restore as empty memory layers from a saved QGIS project and won't be caught by #78's fix. Tag them (`nsgeo/overlay`) and add a flags test like scene3d's.
+- Task 9: minor (deferred): `_drop_overlays()` runs before `_commit_pending_edits()` in `detach` (layers.py:569-571)
+- Task 9: minor (deferred): the map refills more often than needed (ignores the `suggestions_ready` key; rebuilds every line's trims on any change)
+- Task 9: minor (deferred): the circle layer is removed and re-added whenever it empties (legend churn, project-modified flag, may land at root)
+- Task 9: minor (deferred): `SiteLayers` duck-types into the profile dock; `follow_trim` isn't idempotent
+- Task 9: minor (deferred): the URI has `crs=` with an empty authority ID (scene3d omits it)
+- Task 9: minor (deferred): test gaps (own trim with nothing suggested; n>1 trimmed; Keep; a line imported while Trim is on; `Line.end_runs` has no core test)
+- Task 9: minor (deferred): the redundant `is_cut_key` filter; could use `keys_on_grid`
+- Task 9: minor (deferred): the dashes sit close to the rtk_gaps style; eye check at the walkthrough. The overlay is drawn over the line's own dash.
+- Task 9: note for the user: trims are dashed on every line on the map, not only the open one; the circle is a solid midpoint ring, not dashed
+- Task 9: complete (commits c729e8f2..c0ad41f6, review clean)
+- Task 10: dispatched (sonnet), BASE c0ad41f6. Carried: update the spec §1/§7.1 tables to 31–41 per the Task 6 ruling; walkthrough-checks.md per R2.
+- Task 10: implemented 25223bd1 (sonnet). Review Approved with 1 Important: the spec still says FILE__028 843–921 (§1, §7.1), while the code and T11 say 842.
+- Task 10: minor (deferred): README "built here and awaiting its walkthrough" is branch-relative and reads oddly after "Planning…"
+- Task 10: minor (deferred): T24 names no grid2 lines
+- Task 10: minor (deferred): the guide's "trimming rebuilds that line's grid", the T30 0.4.0 refusal and T26's narrower controls are unverified in the code
+- Task 10: minor (deferred): T1 "(gap)" vs code "{m} m along (gap)"
+- Task 10: fix round 1/5 (1 addressed; commits 25223bd1..3664d3cb). The controller checked the 2-line spec diff directly instead of dispatching a re-review subagent: both 843 occurrences now read 842 with the note.
+- Task 10: complete (commits c0ad41f6..3664d3cb, review clean)
+- All tasks complete. Final whole-branch review next (base 0c8c9a49, the Plan A merge).
