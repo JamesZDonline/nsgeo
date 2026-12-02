@@ -22,3 +22,6 @@ Lint clean (ruff check and format). `test_public_api`, `test_release_docs`, `tes
 ## Concerns
 - The README sentence says "built here and awaiting its walkthrough"; reword at merge.
 - The walkthrough names no survey 2 lines, since the Task 4 report does not list them.
+
+## Fix round 1
+The spec said FILE__028's first spin was 843–921 in §1 and §7.1, while the code and T11 say 842–921. I changed both spec places to 842–921, each with a note that the operator mark at 841 starts it: the start snaps to the mark plus one (the Task 6 ruling). The walkthrough checks already said 842, so they are unchanged.
