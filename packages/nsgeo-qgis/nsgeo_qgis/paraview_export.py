@@ -571,6 +571,14 @@ class ParaViewExport:
                 _log(f"3-D view: no time zero for line {key}, its picks are left out: {exc}")
             return None
 
+    def _kept_numbers(self, key: str) -> set[int] | None:
+        """The original numbers of the line's kept traces; None for a line with no trims."""
+        try:
+            line = self.session.line_for_key(key)
+        except KeyError:
+            return None
+        return set(line.kept_index().tolist()) if line.trims else None
+
     def pick_depths(self, grid_id: str, rows: Sequence[tuple[str, Any]]) -> list[float | None]:
         """Each `(line_key, pick)`'s true depth in metres, as `place_picks` gives it, or None
         (a line outside the grid's source, a cut off the grid or deleted, a cut pick on another
@@ -595,6 +603,9 @@ class ParaViewExport:
                 continue
             if key not in keys:
                 continue
+            kept = self._kept_numbers(key)
+            if kept is not None and int(p.trace) not in kept:
+                continue  # a pick on a trimmed trace is left out, as `place_picks` does
             target = 0.0
             if on_zero:
                 if key not in zeros:

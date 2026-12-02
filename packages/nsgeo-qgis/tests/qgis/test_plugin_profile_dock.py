@@ -3405,3 +3405,46 @@ def test_a_velocity_box_on_an_even_line_traces_every_trace(bare, monkeypatch):
     traces = [tr for tr, _ in dock.velocity_points()]
     assert seen["n"] == 200
     assert set(traces) == set(range(90, 111))
+
+
+def test_a_velocity_box_on_a_trimmed_line_traces_kept_columns_by_original_number(bare, monkeypatch):
+    """The tracer sees the kept columns at their own distances; its dots carry original
+    trace numbers, none on a trimmed trace; a box inside a trim says so."""
+    import dataclasses
+
+    from nsgeo.geometry.placement import GridPlacement
+    from nsgeo.model import Line, Trim
+    from nsgeo_qgis.ui import profile_dock as pd
+    from plugin_testing import synthetic_dzt
+
+    session, dock, tmp_path = bare
+    session.new_site(tmp_path)
+    path = synthetic_dzt(tmp_path / "raw", "FILE__001.DZT", n_traces=60, traces_per_metre=10.0)
+    line = Line.open(path, GridPlacement("A", "y", 1.0, 0.0, 1, "one"))
+    session.add_lines([line])
+    key = session.keys()[0]
+    session._replace_line(key, dataclasses.replace(line, trims=(Trim(20, 29), Trim(40, 41))))
+    line = session.line_for_key(key)
+    kept = line.kept_index()
+    session.open_line(key)
+    session.set_profiles(key, line.load())
+    seen = {}
+
+    def spy(data, times, distance, box):
+        seen["n"] = data.shape[1]
+        seen["distance"] = np.array(distance)
+        seen["box"] = (box.first_trace, box.last_trace)
+        return [
+            (c, float(times[len(times) // 2])) for c in range(box.first_trace, box.last_trace + 1)
+        ]
+
+    monkeypatch.setattr(pd, "trace_hyperbola", spy)
+    dock._working_key = key
+    dock._trace_box(15, 45, 5.0, 20.0)
+    assert seen["n"] == len(kept) == len(seen["distance"])
+    np.testing.assert_allclose(seen["distance"], line.distance_along()[kept])
+    traces = [tr for tr, _ in dock.velocity_points()]
+    assert traces and not set(traces) & (set(range(20, 30)) | {40, 41})
+    assert set(traces) == set(range(15, 46)) - set(range(20, 30)) - {40, 41}
+    with pytest.raises(ValueError, match="the box holds only trimmed traces"):
+        dock._trace_box(22, 27, 5.0, 20.0)

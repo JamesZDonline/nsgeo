@@ -76,3 +76,36 @@ nsgeo-qgis: `session.py`, `paraview_export.py`, `slices_engine.py`, `destagger_j
   (bin width) only.
 - Test `test_every_trace_trimmed...` asserts the report names the line; the engine message is
   "every trace is trimmed; left out of this source".
+
+## Fix round 1
+
+Four Important findings, tests first.
+
+1. `ParaViewExport.pick_depths` (the 3-D view's depths) now returns None for a line pick whose trace is
+   not in `line.kept_index()` (`_kept_numbers`; None for a line without trims, so nothing changes there).
+   Test `test_pick_depths_leaves_out_a_pick_on_a_trimmed_trace` (RED: the trimmed pick still had a depth).
+2. Gate invariant: every zero-argument `.load()` is flagged whatever the receiver. The scan of both
+   packages still finds nothing outside the allowed list (only `loader.py:162` and `gate.py:45`, both
+   allowed); nothing new to name. Self-test `test_the_detector_sees_every_shape_of_a_bypass` covers
+   `self.session.line_for_key(key).load()`, `lines[0].load()`, `ln.load()`, `Line.open(p).load()`,
+   `read_samples`, `io.read_samples` and `Radargram.from_profile`, and checks `np.load(path)`,
+   `json.load(f)`, `line.loaded()` and `rg.compact(keep)` are not flagged.
+3. `test_a_velocity_box_on_a_trimmed_line_traces_kept_columns_by_original_number` (profile dock): the
+   spy sees the kept columns with `distance_along()[kept]`; the points carry original numbers, none on a
+   trimmed trace; a box wholly inside a trim raises "the box holds only trimmed traces". It passed
+   without a code change (the mapping was already right, only untested).
+4. `surfaces.inputs` hashes a line as `[key, repr(placement)]` plus `repr(trims)` only when there are
+   trims (`_line_source`). Test `test_a_trim_marks_a_built_surface_stale_and_an_untrimmed_hash_is_unchanged`
+   (RED: the hash did not change): a trim changes only `source` and marks the surface stale; removing it
+   gives the identical hashes.
+
+RED (before the fixes): `... -k "pick_depths or built_surface_stale or trimmed_line_traces"` gave
+`2 failed, 1 passed` (the tracer test being the pass).
+
+GREEN, from the worktree root with `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD/packages/nsgeo-core/src`:
+- `qgis_tests.sh` on test_plugin_trim_products, surface_build, surface_layers, surfaces_dock,
+  surfaces_membership, surfaces_walk_site, scene3d, profile_dock, velocity_fit, velocity_box,
+  paraview_export: `537 passed, 2 skipped in 614.63s`.
+- The same files with `-m real_data`: `20 passed, 2 skipped, 517 deselected`.
+- Core+pure in full: `2336 passed, 11 skipped, 3 xfailed in 355.91s`.
+- `ruff check`: all checks passed; `ruff format --check`: clean; mypy: `Success: no issues found in 59 source files`.

@@ -301,3 +301,46 @@ def test_file016_trim_leaves_slices_without_spin_traces(qgis_app, tmp_path):
         assert prepared.trace_index[354] == 354 and prepared.trace_index[355] == 422
     finally:
         engine.dispose()
+
+
+def test_pick_depths_leaves_out_a_pick_on_a_trimmed_trace(two_lines):
+    """The 3-D view takes its depths from `pick_depths`, which must agree with `place_picks`."""
+    dock = Dock(two_lines)
+    try:
+        export = ParaViewExport(two_lines, dock)
+        key = two_lines.keys()[0]
+        rows = [(key, _pick_on(key, t)) for t in (5, 25, 40)]
+        before = export.pick_depths("A", rows)
+        assert all(d is not None for d in before)
+        two_lines._replace_line(key, _trimmed(two_lines.line_for_key(key), TRIM))
+        after = export.pick_depths("A", rows)
+        assert after[0] == before[0] and after[2] == before[2]
+        assert after[1] is None  # trace 25 is trimmed
+        other = two_lines.keys()[1]
+        assert export.pick_depths("A", [(other, _pick_on(other, 25))])[0] is not None
+    finally:
+        dock.dispose()
+
+
+def _pick_on(key, trace):
+    return dataclasses.replace(_pick(trace), line_key=key)
+
+
+def test_a_trim_marks_a_built_surface_stale_and_an_untrimmed_hash_is_unchanged(built_site):
+    from test_plugin_surface_layers import _build
+
+    session, _, _, _, surfaces = built_site
+    record, _made = _build(built_site)
+    assert surfaces.state(record.feature_id).stale == ()
+    before = surfaces.inputs(record.feature_id)
+    key = session.keys()[0]
+    line = session.line_for_key(key)
+    session._replace_line(key, dataclasses.replace(line, trims=(Trim(2, 4),)))
+    after = surfaces.inputs(record.feature_id)
+    assert after["source"] != before["source"]
+    assert {k: v for k, v in after.items() if k != "source"} == {
+        k: v for k, v in before.items() if k != "source"
+    }
+    assert "source" in surfaces.state(record.feature_id).stale
+    session._replace_line(key, line)  # back to no trims: the very hash it was built with
+    assert surfaces.inputs(record.feature_id) == before

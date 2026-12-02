@@ -37,7 +37,9 @@ def _is_bypass(call: ast.Call) -> bool:
     if not isinstance(func, ast.Attribute):
         return False
     if func.attr == "load":
-        return _name(func.value).endswith("line")
+        # Any zero-argument load, whatever the receiver: a line reached through a session,
+        # a list, a loop name or a fresh `Line.open(...)` is a bypass all the same.
+        return not call.args and not call.keywords
     if func.attr == "from_profile":
         return _name(func.value) == "Radargram"
     return func.attr == "read_samples"
@@ -62,3 +64,19 @@ def _all_bypasses() -> list[str]:
 def test_no_product_reads_a_line_around_the_gate():
     found = _all_bypasses()
     assert not found, "products reading a line around the gate:\n" + "\n".join(found)
+
+
+def test_the_detector_sees_every_shape_of_a_bypass():
+    shapes = [
+        "self.session.line_for_key(key).load()",
+        "lines[0].load()",
+        "ln.load()",
+        "Line.open(p).load()",
+        "read_samples(path)",
+        "io.read_samples(path)",
+        "Radargram.from_profile(p)",
+    ]
+    for source in shapes:
+        assert _bypasses(ast.parse(source)) == [1], source
+    for fine in ("np.load(path)", "json.load(f)", "line.loaded()", "rg.compact(keep)"):
+        assert _bypasses(ast.parse(fine)) == [], fine
