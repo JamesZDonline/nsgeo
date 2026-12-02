@@ -302,3 +302,25 @@ def test_a_suggestion_touched_by_a_spin_trim_is_decided(setup, monkeypatch):
     session.undo_trim(key, 0)
     session.trim(key, Trim(10, 14, "spin", "Spin filler"))
     assert service.suggestions(key) == []
+
+
+def test_trimming_a_suggestion_that_straddles_a_trim_trims_both_sides(setup, monkeypatch):
+    """A suggestion over a smaller trim of the user's own: Trim trims every side of it, each
+    its own row. Keeping only the longer side left the shorter one neither trimmed nor offered
+    again (the suggestion is hidden once a spin trim touches it)."""
+    session, key, service = setup
+    monkeypatch.setattr(
+        suggestions_mod, "find_repeats", lambda *a, **k: [Suggestion(10, 40, "Spin filler")]
+    )
+    service.request([key])
+    _wait(service, session, key)
+    session.trim(key, Trim(20, 24, "yours"))
+    (suggestion,) = service.suggestions(key)
+    session.trim(key, Trim(suggestion.first, suggestion.last, "spin", suggestion.reason))
+    assert session.line_for_key(key).trims == (
+        Trim(10, 19, "spin", "Spin filler"),
+        Trim(20, 24, "yours"),
+        Trim(25, 40, "spin", "Spin filler"),
+    )
+    assert service.suggestions(key) == []
+    assert set(range(10, 41)).isdisjoint(session.line_for_key(key).kept_index().tolist())

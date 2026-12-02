@@ -31,7 +31,7 @@ from nsgeo.model import (
     Profile,
     Site,
     Trim,
-    add_trim,
+    add_trim_pieces,
     cut_record,
     is_cut_key,
     line_record,
@@ -819,9 +819,11 @@ class SiteSession(QObject):
 
     def trim(self, key: str, trim: Trim) -> None:
         """Trim traces `trim.first..trim.last` of the line. Overlap with an
-        existing trim is clipped off the new row (`add_trim`)."""
+        existing trim is clipped off the new row, and every part left is its own
+        row (`add_trim_pieces`): a suggestion over a smaller trim is trimmed on
+        both sides."""
         self._edit_trims(
-            key, lambda line: dataclasses.replace(line, trims=add_trim(line.trims, trim))
+            key, lambda line: dataclasses.replace(line, trims=add_trim_pieces(line.trims, trim))
         )
 
     def keep(self, key: str, row: Trim) -> None:

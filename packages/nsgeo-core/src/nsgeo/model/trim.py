@@ -51,9 +51,8 @@ class Trim:
         )
 
 
-def add_trim(trims: tuple[Trim, ...], new: Trim) -> tuple[Trim, ...]:
-    """`new` clipped against `trims` and added. A clip that splits it keeps the
-    longer part (the earlier on a tie); nothing left returns `trims`."""
+def _clipped(trims: Sequence[Trim], new: Trim) -> list[tuple[int, int]]:
+    """The parts of `new` that no row of `trims` covers, as (first, last), ascending."""
     pieces = [(new.first, new.last)]
     for t in trims:
         cut: list[tuple[int, int]] = []
@@ -66,10 +65,28 @@ def add_trim(trims: tuple[Trim, ...], new: Trim) -> tuple[Trim, ...]:
             if b > t.last:
                 cut.append((t.last + 1, b))
         pieces = cut
+    return sorted(pieces)
+
+
+def add_trim(trims: tuple[Trim, ...], new: Trim) -> tuple[Trim, ...]:
+    """`new` clipped against `trims` and added. A clip that splits it keeps the
+    longer part (the earlier on a tie); nothing left returns `trims`."""
+    pieces = _clipped(trims, new)
     if not pieces:
         return trims
     a, b = max(pieces, key=lambda p: p[1] - p[0])
     return tuple(sorted((*trims, replace(new, first=a, last=b)), key=lambda t: t.first))
+
+
+def add_trim_pieces(trims: tuple[Trim, ...], new: Trim) -> tuple[Trim, ...]:
+    """`new` clipped against `trims`, every part left added as its own row (with
+    `new`'s kind and reason). A suggestion straddling a smaller trim is trimmed on
+    both sides; `add_trim` would keep only the longer. Nothing left returns `trims`."""
+    pieces = _clipped(trims, new)
+    if not pieces:
+        return trims
+    added = (replace(new, first=a, last=b) for a, b in pieces)
+    return tuple(sorted((*trims, *added), key=lambda t: t.first))
 
 
 def move_trim(trims: Sequence[Trim], index: int, first: int, last: int) -> tuple[Trim, ...]:

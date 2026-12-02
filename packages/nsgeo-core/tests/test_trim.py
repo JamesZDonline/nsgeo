@@ -9,6 +9,7 @@ from nsgeo.model.survey import Line
 from nsgeo.model.trim import (
     Trim,
     add_trim,
+    add_trim_pieces,
     clip_trims,
     kept_index,
     mostly_covered,
@@ -29,6 +30,25 @@ def test_add_trim_wholly_inside_changes_nothing():
 
 def test_add_trim_split_keeps_the_longer_part():
     assert add_trim((Trim(10, 12),), Trim(0, 40)) == (Trim(10, 12), Trim(13, 40))
+
+
+def test_add_trim_pieces_keeps_every_side_of_a_split():
+    yours = Trim(20, 24, "yours")
+    got = add_trim_pieces((yours,), Trim(10, 40, "spin", "why"))
+    assert got == (Trim(10, 19, "spin", "why"), yours, Trim(25, 40, "spin", "why"))
+
+
+def test_add_trim_pieces_across_two_trims_makes_three_pieces():
+    existing = (Trim(5, 6), Trim(10, 12))
+    got = add_trim_pieces(existing, Trim(0, 20))
+    assert got == (Trim(0, 4), Trim(5, 6), Trim(7, 9), Trim(10, 12), Trim(13, 20))
+
+
+def test_add_trim_pieces_is_add_trim_without_a_split():
+    existing = (Trim(10, 20),)
+    assert add_trim_pieces(existing, Trim(15, 30)) == add_trim(existing, Trim(15, 30))
+    assert add_trim_pieces(existing, Trim(12, 18)) == existing
+    assert add_trim_pieces((), Trim(3, 4)) == (Trim(3, 4),)
 
 
 def test_move_trim_stops_at_a_neighbour():

@@ -54,6 +54,7 @@ The survey data model.
 | `TRIM_KINDS` | The kinds of a trimmed row: `spin` for a suggested spin filler, `yours` for the user's own. |
 | `Trim` | A row of traces, by original trace number, taken out of a line or kept against a suggestion. |
 | `add_trim` | Add a trim row to a line's trims; overlap with an existing trim is clipped off the new row. |
+| `add_trim_pieces` | As `add_trim`, but every part the clip leaves is added as its own row, so a row straddling a smaller trim is trimmed on both sides. |
 | `move_trim` | Move a trim row, clamped to its neighbours. |
 | `remove_trim` | Take a trim row out. |
 | `mostly_covered` | Whether more than half of a range lies inside the given rows. |
