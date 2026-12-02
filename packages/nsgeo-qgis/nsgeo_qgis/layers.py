@@ -53,6 +53,7 @@ from qgis.core import (
     QgsGeometry,
     QgsLayerTree,
     QgsMapLayer,
+    QgsMarkerSymbol,
     QgsMessageLog,
     QgsPalLayerSettings,
     QgsPointXY,
@@ -210,6 +211,13 @@ class PickRow:
 # slice preview and exported GeoTIFFs join below them. A name here is where
 # the table goes when the site has it: `rtk_gaps` only with GPS lines.
 LEGEND_ORDER = ("picks", "marks", "cuts", "rtk_gaps", "lines", "grids")
+
+# Trim traces on the map (#241, spec C7): derived scratch layers over the same vertices as
+# `lines`, so the line layer keeps one vertex per original trace. Never saved.
+TRIMMED_LAYER_NAME = "nsgeo trimmed traces"
+SUGGESTED_LAYER_NAME = "nsgeo trim suggestions"
+TRIMMED_COLOUR = "#404040"
+SUGGESTION_COLOUR = "#e08a00"  # the profile's suggestion outline
 
 # One colour for every cut, and none of the grid colours (cut spec §4.8).
 CUT_COLOUR = "#e6550d"
@@ -458,6 +466,10 @@ class SiteLayers(QObject):
         # the project, so `detach` and `_on_layers_removed` leave it to us.
         self._features: QgsVectorLayer | None = None
         self._features_problem = ""
+        # Trim traces (#241): the scratch layers for trimmed stretches and suggestion circles,
+        # and the profile dock that owns the mode and the suggestions.
+        self._overlays: dict[str, QgsVectorLayer] = {}
+        self._trim_dock: Any = None
         session.site_opened.connect(self._on_site_opened)
         session.site_closed.connect(self.detach)
         session.grids_changed.connect(self.refresh)
@@ -467,6 +479,8 @@ class SiteLayers(QObject):
         session.stack_changed.connect(self._on_stack_changed)
         session.line_opened.connect(self._on_line_opened)
         session.line_loaded.connect(self._on_line_loaded)
+        # Trimmed stretches are data, drawn whether or not Trim traces is on (#241, C7).
+        session.trims_changed.connect(self._on_trims_changed)
         # A layer removed from the legend by hand (or any other code) is
         # gone from QGIS but not from the GeoPackage: drop it from our
         # registry so the next refresh reopens it, rather than holding a
@@ -552,6 +566,7 @@ class SiteLayers(QObject):
             # could possibly raise may be allowed to skip the commit
             # right after it.
             self._unbind_picks_signals()
+        self._drop_overlays()
         if self.layers:
             self._commit_pending_edits()
             ids = [lyr.id() for lyr in self.layers.values() if not sip.isdeleted(lyr)]
@@ -726,6 +741,8 @@ class SiteLayers(QObject):
             ("marks", self.refill_marks),
             ("cuts", self.refill_cuts),
             ("rtk_gaps", self.refill_rtk_gaps),
+            ("trimmed", self.refill_trimmed),
+            ("suggestions", self.refill_suggestions),
         ):
             try:
                 fn()
@@ -2461,7 +2478,7 @@ class SiteLayers(QObject):
             f["file_name"] = line.path.name
             if isinstance(p, TrackPlacement):
                 # P12: the tape-only fields stay NULL; the length is walked.
-                walked = p.distance_along(line.n_traces, line.header)
+                walked = line.distance_along()
                 f["grid_id"] = p.grid_id or ""
                 f["length_m"] = float(walked[-1] - walked[0]) if len(walked) else 0.0
                 f["placed_by"] = "gps"
@@ -2538,7 +2555,7 @@ class SiteLayers(QObject):
             if not isinstance(p, TrackPlacement):
                 continue
             bridges = p.bridges()
-            start_m, end_m = p.end_runs(line.n_traces, line.header)
+            start_m, end_m = line.end_runs()
             long_start, long_end = start_m > END_LIMIT_M, end_m > END_LIMIT_M
             if not (bridges or long_start or long_end):
                 continue
@@ -2565,6 +2582,195 @@ class SiteLayers(QObject):
                 add(key, "end", coords[at:], anchors[-1].trace, last, end_m)
         self._refill("rtk_gaps", feats)
         self._style_rtk_gaps()
+
+    # ---- Trim traces on the map (#241, spec §4.1-§4.2, C7) ----------------
+    def follow_trim(self, profile_dock: Any) -> None:
+        """Circle the open line's suggestions while `profile_dock`'s Trim traces is on. The
+        dashed trimmed stretches follow `trims_changed` and are drawn on or off."""
+        self._trim_dock = profile_dock
+        profile_dock.trim_mode_changed.connect(self._on_trim_layers_changed)
+        profile_dock.suggestions_ready.connect(self._on_trim_layers_changed)
+        self.session.line_opened.connect(self._on_trim_layers_changed)
+
+    def _on_trims_changed(self, _key: str) -> None:
+        self._guarded(self.refill_trimmed)
+        self._guarded(self.refill_suggestions)
+
+    def _on_trim_layers_changed(self, *_: Any) -> None:
+        self._guarded(self.refill_suggestions)
+
+    @staticmethod
+    def _guarded(fn: Callable[[], None]) -> None:
+        try:
+            fn()
+        except Exception as exc:  # noqa: BLE001 -- see rule 4 above
+            _log(f"could not draw the trim layers: {exc}", Qgis.MessageLevel.Critical)
+
+    def refill_trimmed(self) -> None:
+        """One feature per trimmed stretch, on the line's own vertices `first..last`
+        (original trace numbers), drawn dashed over the line."""
+        site = self.session.site
+        if site is None or self.crs() is None:
+            self._drop_overlay(TRIMMED_LAYER_NAME)
+            return
+        feats: list[tuple[list[QgsPointXY], str, int, int]] = []
+        for key in self.session.keys():  # noqa: SIM118 -- SiteSession.keys()
+            line = self.session.line_for_key(key)
+            if not line.trims:
+                continue
+            coords = self._line_points(line, site.frames)
+            if coords is None:
+                continue
+            for t in line.trims:
+                part = coords[max(t.first, 0) : t.last + 1]
+                if len(part) >= 2:
+                    feats.append((part, key, t.first, t.last))
+                elif part:  # a single trace: a stub, so it still shows
+                    feats.append(([part[0], part[0]], key, t.first, t.last))
+        self._fill_overlay(
+            TRIMMED_LAYER_NAME,
+            "LineString",
+            [(QgsGeometry.fromPolylineXY(c), k, a, b) for c, k, a, b in feats],
+            self._style_trimmed,
+        )
+
+    def refill_suggestions(self) -> None:
+        """A circle at the middle of each undecided suggestion on the open line, while
+        Trim traces is on; none otherwise."""
+        site = self.session.site
+        dock = self._trim_dock
+        key = self.session.current_key
+        if (
+            site is None
+            or dock is None
+            or not dock.trim_mode
+            or not key
+            or is_cut_key(key)
+            or self.crs() is None
+        ):
+            self._drop_overlay(SUGGESTED_LAYER_NAME)
+            return
+        try:
+            line = self.session.line_for_key(key)
+        except KeyError:
+            self._drop_overlay(SUGGESTED_LAYER_NAME)
+            return
+        service = dock.suggestion_service  # re-fetched: a site close replaces it
+        found = service.suggestions(key)
+        if found is None:
+            service.request([key])  # may answer at once, and so come back through `ready`
+            found = service.suggestions(key)
+        coords = self._line_points(line, site.frames) if found else None
+        feats = []
+        if coords:
+            for s in found or []:
+                mid = min(max((s.first + s.last) // 2, 0), len(coords) - 1)
+                feats.append((QgsGeometry.fromPointXY(coords[mid]), key, s.first, s.last))
+        self._fill_overlay(SUGGESTED_LAYER_NAME, "Point", feats, self._style_suggested)
+
+    def _overlay_alive(self, name: str) -> QgsVectorLayer | None:
+        layer = self._overlays.get(name)
+        if layer is None:
+            return None
+        if sip.isdeleted(layer) or self.project.mapLayer(layer.id()) is None:
+            del self._overlays[name]
+            return None
+        return layer
+
+    def _fill_overlay(
+        self,
+        name: str,
+        kind: str,
+        feats: list[tuple[QgsGeometry, str, int, int]],
+        style: Callable[[QgsVectorLayer], None],
+    ) -> None:
+        if not feats:
+            self._drop_overlay(name)
+            return
+        crs = self.crs()
+        assert crs is not None
+        layer = self._overlay_alive(name)
+        if layer is None:
+            uri = (
+                f"{kind}?crs={crs.authid()}"
+                "&field=line_key:string&field=first_trace:integer&field=last_trace:integer"
+            )
+            options = QgsVectorLayer.LayerOptions()
+            options.skipCrsValidation = True
+            layer = QgsVectorLayer(uri, name, "memory", options)
+            if not layer.isValid():
+                raise RuntimeError(f"could not make the {name!r} layer")
+            if not crs.authid():
+                layer.setCrs(crs)
+            # Rebuilt from the trims on every refill: nothing to lose on exit.
+            layer.setCustomProperty("skipMemoryLayersCheck", 1)
+            layer.setReadOnly(True)
+            without_layer_flag(layer, QgsMapLayer.LayerFlag.Identifiable)
+            style(layer)
+            self.project.addMapLayer(layer, False)
+            self._insert_overlay(layer, top=name == SUGGESTED_LAYER_NAME)
+            self._overlays[name] = layer
+        provider = layer.dataProvider()
+        provider.truncate()
+        out = []
+        for geometry, key, first, last in feats:
+            f = QgsFeature(layer.fields())
+            f.setGeometry(geometry)
+            f["line_key"] = key
+            f["first_trace"] = int(first)
+            f["last_trace"] = int(last)
+            out.append(f)
+        provider.addFeatures(out)
+        layer.updateExtents()
+        layer.triggerRepaint()
+
+    def _insert_overlay(self, layer: QgsVectorLayer, *, top: bool) -> None:
+        """Circles on top of the site's group; the dashed stretches just above `lines`."""
+        group = self.group
+        if group is None:
+            self.project.layerTreeRoot().insertLayer(0, layer)
+            return
+        lines = self.layers.get("lines")
+        node = None if top or lines is None or sip.isdeleted(lines) else group.findLayer(lines.id())
+        if node is None or node.parent() is None:
+            group.insertLayer(0, layer)
+            return
+        parent = node.parent()
+        parent.insertLayer(parent.children().index(node), layer)
+
+    def _drop_overlay(self, name: str) -> None:
+        layer = self._overlays.pop(name, None)
+        if layer is not None and not sip.isdeleted(layer):
+            self.project.removeMapLayer(layer.id())
+
+    def _drop_overlays(self) -> None:
+        for name in list(self._overlays):
+            self._drop_overlay(name)
+
+    @staticmethod
+    def _style_trimmed(layer: QgsVectorLayer) -> None:
+        # Dashed (spec C7), heavier and darker than the survey lines it overlies, whose own
+        # dash is long; this one is short and close, so a trimmed stretch reads at a glance.
+        symbol = QgsSymbol.defaultSymbol(QgsWkbTypes.GeometryType.LineGeometry)
+        symbol.setColor(QColor(TRIMMED_COLOUR))
+        symbol.setWidth(0.6)
+        stroke = symbol.symbolLayer(0)
+        stroke.setUseCustomDashPattern(True)
+        stroke.setCustomDashVector([1.0, 0.8])  # mm on, mm off
+        layer.setRenderer(QgsSingleSymbolRenderer(symbol))
+
+    @staticmethod
+    def _style_suggested(layer: QgsVectorLayer) -> None:
+        symbol = QgsMarkerSymbol.createSimple(
+            {
+                "name": "circle",
+                "color": "0,0,0,0",
+                "outline_color": SUGGESTION_COLOUR,
+                "outline_width": "0.6",
+                "size": "5",
+            }
+        )
+        layer.setRenderer(QgsSingleSymbolRenderer(symbol))
 
     def _style_rtk_gaps(self) -> None:
         # Dotted and heavier than the survey lines, above them, in a colour no

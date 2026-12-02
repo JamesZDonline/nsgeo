@@ -134,6 +134,13 @@ class Line:
     def distance_along(self) -> np.ndarray:
         return self.placement.distance_along(self.n_traces, self.header)
 
+    def end_runs(self) -> tuple[float, float]:
+        """Metres placed before the first anchor and after the last (a GPS line only)."""
+        placement = self.placement
+        if not isinstance(placement, TrackPlacement):
+            raise TypeError("only a GPS line has end runs")
+        return placement.end_runs(self.n_traces, self.header)
+
     def trace_coords(self, frames: Mapping[str, Grid]) -> np.ndarray:
         return self.placement.trace_coords(self.n_traces, self.header, frames)
 

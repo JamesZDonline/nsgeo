@@ -455,6 +455,9 @@ class NsgeoPlugin:
         self.profile_dock.pick_requested.connect(self._on_pick_requested)
         self.profile_dock.velocity_mode_requested.connect(self._on_velocity_mode_requested)
         self.profile_dock.trim_mode_changed.connect(self._on_trim_mode_changed)
+        # Badges on the Survey panel and circles on the map follow Trim traces (#241).
+        self.survey_dock.follow_trim(self.profile_dock)
+        self.layers.follow_trim(self.profile_dock)
         self.iface.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.profile_dock)
         self.docks.append(self.profile_dock)
 

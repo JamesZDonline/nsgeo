@@ -448,6 +448,8 @@ class ProfileDock(QgsDockWidget):
     difference_cleared = pyqtSignal()
     velocity_mode_requested = pyqtSignal()  # relayed from the view; wired in the plugin
     trim_mode_changed = pyqtSignal(bool)  # Trim traces on or off
+    #: A line's suggestions are computed (the Survey badges and the map circles follow it).
+    suggestions_ready = pyqtSignal(str)
 
     def __init__(self, session: SiteSession, parent: QWidget | None = None) -> None:
         super().__init__("nsgeo Profile", parent)
@@ -1739,6 +1741,7 @@ class ProfileDock(QgsDockWidget):
             self._trim_refreshing = False
 
     def _on_suggestions_ready(self, key: str) -> None:
+        self.suggestions_ready.emit(key)
         if key != self._working_key or not self._trim_mode:
             return  # another line, or one removed since it was asked for
         try:
