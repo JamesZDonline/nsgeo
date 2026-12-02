@@ -170,8 +170,6 @@ def _placement_to_dict(placement: Any) -> dict[str, Any]:
         track["label"] = placement.label
         if placement.travel_shift != 0.0:
             track["travel_shift"] = placement.travel_shift
-        if placement.gap_m is not None:
-            track["gap_m"] = placement.gap_m
         if placement.even:
             track["even"] = True
         track["fixes"] = [_fix_to_row(f) for f in placement.fixes]
@@ -229,7 +227,6 @@ def _placement_from_dict(doc: dict[str, Any]) -> GridPlacement | TrackPlacement:
             grid_id=doc.get("grid_id"),
             label=doc.get("label"),
             travel_shift=float(doc.get("travel_shift", 0.0)),
-            gap_m=_opt_float(doc.get("gap_m")),
             even=bool(doc.get("even", False)),
         )
     if kind != "grid":

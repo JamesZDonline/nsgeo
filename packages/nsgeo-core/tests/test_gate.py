@@ -125,18 +125,17 @@ def test_line_record_tape_with_trims(tmp_path):
     np.testing.assert_allclose(rg.trace_x_m, line.kept_index() * rg.dx_m)
 
 
-def test_line_record_gps_not_even_carries_distance_and_gap(tmp_path):
-    line = _line(tmp_path, _gps(gap_m=0.7))
+def test_line_record_gps_not_even_carries_distance(tmp_path):
+    line = _line(tmp_path, _gps())
     rg = line_record(line, line.load()[0])
     np.testing.assert_allclose(rg.trace_x_m, line.distance_along())
-    assert rg.gap_m == 0.7
     assert rg.trace_index is None
 
 
 def test_line_record_gps_even_is_plain(tmp_path):
     line = _line(tmp_path, _gps(even=True))
     rg = line_record(line)
-    assert rg.trace_x_m is None and rg.gap_m is None
+    assert rg.trace_x_m is None
 
 
 def test_line_record_gps_with_trims_compacts_distance(tmp_path):

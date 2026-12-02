@@ -6,13 +6,12 @@ from nsgeo.geometry.fit import GridFit, fit_grid_from_corners
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement, Placement
 from nsgeo.geometry.spacing import (
+    CARRY_RATIO,
     MIN_GAP_M,
     SQUEEZE_FACTOR,
     SQUEEZE_MIN_TRACES,
-    check_gap_m,
+    carry_windows,
     gap_steps,
-    gap_threshold,
-    left_out,
     squeezed,
     usual_step,
 )
@@ -37,6 +36,7 @@ from nsgeo.geometry.track_fit import (
 __all__ = [
     "ALONG_DEG",
     "Bridge",
+    "CARRY_RATIO",
     "END_LIMIT_M",
     "Grid",
     "GridFit",
@@ -50,12 +50,10 @@ __all__ = [
     "TrackFix",
     "TrackFrame",
     "TrackPlacement",
-    "check_gap_m",
+    "carry_windows",
     "fit_frame",
     "fit_grid_from_corners",
     "gap_steps",
-    "gap_threshold",
-    "left_out",
     "main_direction",
     "measure_spacing",
     "metres_outside",

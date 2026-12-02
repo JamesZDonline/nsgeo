@@ -214,7 +214,7 @@ def _same_axis(a: TraceAxis | None, b: TraceAxis | None) -> bool:
     """True when two trace axes lay a line out the same way (both None counts)."""
     if a is None or b is None:
         return a is b
-    return a.gap_m == b.gap_m and np.array_equal(a.distance, b.distance)
+    return np.array_equal(a.distance, b.distance)
 
 
 def relabel_onto(rg: Radargram, zero_ns: float) -> Radargram:
@@ -722,8 +722,8 @@ class ProfileDock(QgsDockWidget):
         return ruler_for(grid, axis, distances)
 
     def _trace_axis_for(self, line: Any, distance: Any) -> TraceAxis | None:
-        """The trace axis `line` is drawn on: a GPS line's walked distance with
-        its Gap over. None for a tape line, a cut, a line set to Even spacing, a
+        """The trace axis `line` is drawn on: a GPS line's walked distance.
+        None for a tape line, a cut, a line set to Even spacing, a
         line with no distance and any distance that cannot make one (logged); those
         draw as before."""
         if distance is None or not isinstance(line.placement, TrackPlacement):
@@ -731,7 +731,7 @@ class ProfileDock(QgsDockWidget):
         if line.placement.even:
             return None  # Even spacing: one column per trace, as before M17c
         try:
-            return TraceAxis.from_distance(distance, line.placement.gap_m)
+            return TraceAxis.from_distance(distance)
         except ValueError as exc:
             _log(f"no trace axis for {line.path.name}: {exc}", Qgis.MessageLevel.Warning)
             return None

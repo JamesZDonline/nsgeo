@@ -7,8 +7,8 @@ index, whichever way the line was walked) and each trace's drawn extent.
 
 A drawn trace reaches halfway to each neighbour, but never more than half a
 usual step into a gap (the end traces likewise outward when that step is a
-gap); the rest of a gap is the profile's no-data hatch. A trace left out
-(`spacing.left_out`) has no extent.
+gap); the rest of a gap is the profile's no-data hatch. A GPS carry is such a
+gap: `TrackPlacement` places its traces by the wheel, so the rest is empty.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
-from nsgeo.geometry import check_gap_m, gap_steps, left_out, squeezed, usual_step
+from nsgeo.geometry import gap_steps, squeezed, usual_step
 
 from nsgeo_qgis.ui.ruler import metres_at, trace_units_at
 
@@ -25,7 +25,6 @@ from nsgeo_qgis.ui.ruler import metres_at, trace_units_at
 @dataclass(frozen=True, eq=False)
 class TraceAxis:
     distance: np.ndarray
-    gap_m: float | None = None
     _lo: np.ndarray = field(init=False, repr=False)
     _hi: np.ndarray = field(init=False, repr=False)
     _runs: tuple[tuple[int, int, float, float], ...] = field(init=False, repr=False)
@@ -36,8 +35,8 @@ class TraceAxis:
     )
 
     @classmethod
-    def from_distance(cls, distance: Any, gap_m: float | None = None) -> TraceAxis:
-        return cls(np.array(distance, dtype=float), gap_m)
+    def from_distance(cls, distance: Any) -> TraceAxis:
+        return cls(np.array(distance, dtype=float))
 
     def __post_init__(self) -> None:
         d = np.array(self.distance, dtype=float)  # a copy: never the caller's array
@@ -45,7 +44,6 @@ class TraceAxis:
             raise ValueError("a trace axis needs a distance for at least 2 traces")
         if not np.all(np.isfinite(d)):
             raise ValueError("a trace axis needs finite distances")
-        check_gap_m(self.gap_m)
         if d[-1] == d[0]:
             raise ValueError("a trace axis needs a line with some length")
         steps = np.diff(d)
@@ -57,8 +55,7 @@ class TraceAxis:
         object.__setattr__(self, "distance", d)
         w = d * sign
         usual = usual_step(d)
-        gaps = gap_steps(d, self.gap_m)
-        out = left_out(d, self.gap_m)
+        gaps = gap_steps(d)
         half = 0.5 * np.diff(w)
         # Reach toward the next trace (right) and the previous one (left).
         right = np.append(np.where(gaps, np.minimum(half, usual / 2), half), 0.0)
@@ -66,7 +63,6 @@ class TraceAxis:
         right[-1] = left[-1]  # the end traces reach outward as far as inward
         left[0] = right[0]
         lo, hi = w - left, w + right
-        lo[out] = hi[out] = w[out]
         lo.flags.writeable = hi.flags.writeable = False
         object.__setattr__(self, "_lo", lo)
         object.__setattr__(self, "_hi", hi)
@@ -134,7 +130,7 @@ class TraceAxis:
         return np.where(np.isfinite(u), u, fallback)
 
     def drawn(self) -> tuple[np.ndarray, np.ndarray]:
-        """Per trace, `[lo, hi)` in walk metres; `lo == hi` when left out."""
+        """Per trace, `[lo, hi)` in walk metres; `lo == hi` for a trace that adds no width."""
         return self._lo, self._hi
 
     def trace_at_walk(self, w: float) -> int | None:
@@ -153,19 +149,6 @@ class TraceAxis:
             idx = np.arange(self.distance.size)
         gap = np.maximum(np.maximum(self._lo[idx] - w, w - self._hi[idx]), 0.0)
         return int(idx[int(np.argmin(gap))])
-
-    def left_out_between(self, w: float) -> tuple[int, int] | None:
-        """The traces left out of the gap that holds walk position `w`: the run
-        between the two drawn traces either side, as `(first, last)`. None when
-        `w` is inside a drawn trace, off the line, or in a gap that left none out."""
-        idx = self._shown
-        if not idx.size or self.trace_at_walk(w) is not None:
-            return None
-        k = int(np.searchsorted(self._lo[idx], w, side="right")) - 1
-        if k < 0 or k + 1 >= idx.size:
-            return None
-        first, last = int(idx[k]) + 1, int(idx[k + 1]) - 1
-        return (first, last) if last >= first else None
 
     def runs(self) -> list[tuple[int, int, float, float]]:
         """`(first, last, lo, hi)`: adjoining drawn traces of equal width."""

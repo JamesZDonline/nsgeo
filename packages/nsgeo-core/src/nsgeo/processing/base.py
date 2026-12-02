@@ -43,8 +43,6 @@ class Radargram:
     #: Metres along the line of each trace, for a GPS line whose traces are not
     #: evenly spaced (M17c). None for a tape line: it keeps `dx_m` alone.
     trace_x_m: np.ndarray | None = None
-    #: The line's typed Gap over (m); None is automatic. Read with `trace_x_m`.
-    gap_m: float | None = None
     #: The original trace number of each column, when traces were trimmed out
     #: of the line. None means every trace, in order. Steps keep the trace
     #: count, so `replace()` carries it through a stack untouched.
@@ -111,9 +109,7 @@ class Radargram:
         return self.replace(data=data, trace_x_m=None, trace_index=None)
 
     @classmethod
-    def from_profile(
-        cls, profile: Any, *, trace_x_m: np.ndarray | None = None, gap_m: float | None = None
-    ) -> Radargram:
+    def from_profile(cls, profile: Any, *, trace_x_m: np.ndarray | None = None) -> Radargram:
         """Build from a model.Profile without importing it, keeping
         processing independent of the data model.
 
@@ -131,7 +127,6 @@ class Radargram:
             t0_ns=profile.header.position_ns,
             dx_m=(1.0 / tpm) if tpm > 0 else None,
             trace_x_m=trace_x_m,
-            gap_m=gap_m,
         )
 
 

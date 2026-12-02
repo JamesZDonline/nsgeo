@@ -2187,7 +2187,7 @@ def test_slices_build_a_gps_lines_record_with_its_walked_distance(qgis_app, tmp_
 
 def test_a_spacing_only_edit_to_a_gps_line_re_prepares(qgis_app, tmp_path):
     """Spacing changes what a migrating preset reads (true distance or the
-    even step), so it re-prepares exactly as a Gap over change does."""
+    even step), so it re-prepares exactly as a destagger change does."""
     session = SiteSession()
     session.new_site(tmp_path)
     session.set_site_crs(CRS)

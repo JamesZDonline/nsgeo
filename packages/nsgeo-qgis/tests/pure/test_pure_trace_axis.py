@@ -36,14 +36,14 @@ def test_a_trace_reaches_half_a_usual_step_into_a_gap():
     assert d[10] - lo[10] == pytest.approx(usual / 2)
 
 
-def test_left_out_traces_are_not_drawn():
+def test_a_lone_trace_between_two_gaps_is_drawn():
     d = np.array([0.0, 0.02, 0.04, 0.06, 1.0, 1.02, 1.04, 1.06])
     d = np.insert(d, 4, 0.5)  # a lone trace in the gap: gaps both sides
     ax = TraceAxis.from_distance(d)
     lo, hi = ax.drawn()
-    assert lo[4] == hi[4]
+    assert lo[4] < hi[4]  # nothing is left out: a carry's traces are placed by the wheel
     assert ax.trace_at_walk(0.3) is None
-    assert ax.trace_at_walk(0.5) is None
+    assert ax.trace_at_walk(0.5) == 4
     assert ax.trace_at_walk(0.025) == 1
 
 
@@ -135,33 +135,3 @@ def test_a_squeezed_stretch_has_its_extent_count_and_length():
 
 def test_an_even_line_has_no_squeezed_stretch():
     assert TraceAxis.from_distance(np.arange(40) * 0.02).squeezed() == []
-
-
-def test_left_out_between_names_the_traces_a_gap_dropped():
-    # drawn 0-3, then 4-6 left out, then 7-10 drawn: one gap with three left out
-    d = np.concatenate([np.arange(4) * 0.02, [0.5, 0.9, 1.3], 1.7 + np.arange(4) * 0.02])
-    ax = TraceAxis.from_distance(d)
-    assert ax.left_out_between(0.9) == (4, 6)
-    assert ax.left_out_between(0.2) == (4, 6)  # anywhere in the gap
-    assert ax.left_out_between(1.6) == (4, 6)
-    assert ax.left_out_between(0.03) is None  # inside a drawn trace
-    assert ax.left_out_between(1.72) is None
-    assert ax.left_out_between(-5.0) is None and ax.left_out_between(9.0) is None  # off the line
-
-
-def test_a_gap_with_nothing_left_out_names_nothing():
-    ax = TraceAxis.from_distance(_with_gap())  # one long step, no lone traces
-    assert ax.left_out_between(0.3) is None
-
-
-def test_two_gaps_each_name_their_own_traces():
-    a = np.arange(5) * 0.02
-    d = np.concatenate([a, [0.5], 1.0 + a, [1.6], 2.0 + a])
-    ax = TraceAxis.from_distance(d)
-    assert ax.left_out_between(0.3) == (5, 5)
-    assert ax.left_out_between(1.5) == (11, 11)
-
-
-def test_a_falling_distance_names_the_same_traces():
-    d = -np.concatenate([np.arange(4) * 0.02, [0.5, 0.9], 1.3 + np.arange(4) * 0.02])
-    assert TraceAxis.from_distance(d).left_out_between(0.5) == (4, 5)

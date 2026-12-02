@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from nsgeo.geometry.spacing import gap_steps, left_out, squeezed
+from nsgeo.geometry.spacing import gap_steps, squeezed
 from nsgeo.geometry.track import track_from_log
 from nsgeo.io import dzg_for, read_dzg, read_header, trace_count
 
@@ -31,30 +31,38 @@ def _named(lines, stem):
     return found
 
 
-@pytest.mark.skipif(not GPS_LINES, reason="no real GPS surveys")
-def test_the_gps_surveys_lifts_are_gaps_and_their_slips_are_not():
-    d28 = _distance(_named(GPS_LINES, "FILE__028"))
-    g28 = gap_steps(d28)
-    assert g28[841]  # trace 841 -> 842
-    assert not g28[1359]  # 0.14 m: under the 0.5 m minimum
-    assert g28[1267:1271].all()  # the second lift leaves out 3 traces, 1268-1270
-    assert not g28[1271]
+def _long_steps(d, lo, hi, limit=0.03):
+    """The steps from trace `lo` to trace `hi` longer than `limit` m: index -> metres."""
+    steps = np.diff(d)
+    return {i: float(steps[i]) for i in range(lo, hi) if steps[i] > limit}
 
-    out = left_out(_distance(_named(GPS_LINES, "FILE__016")))
-    assert out[355:363].all()
-    assert not out[354] and not out[363]
-    assert np.flatnonzero(left_out(_distance(_named(GPS_LINES, "FILE__028")))).tolist() == [
-        1268,
-        1269,
-        1270,
-    ]
+
+@pytest.mark.skipif(not GPS_LINES, reason="no real GPS surveys")
+def test_file016_carry_places_its_traces_by_the_wheel():
+    d = _distance(_named(GPS_LINES, "FILE__016"))
+    # The anchors either side of trace 354 are 354 and 363: nine traces cover 2 m of ground.
+    long = _long_steps(d, 354, 363)
+    assert list(long) == [362] and long[362] >= 1.5
+    assert gap_steps(d)[362] and gap_steps(d).sum() == 1
+
+
+@pytest.mark.skipif(not GPS_LINES, reason="no real GPS surveys")
+def test_file028_both_carries():
+    d = _distance(_named(GPS_LINES, "FILE__028"))
+    g = gap_steps(d)
+    first = _long_steps(d, 841, 856)
+    assert sorted(first) == [841, 855] and all(v >= 0.9 for v in first.values())
+    second = _long_steps(d, 1268, 1276)
+    assert sorted(second) == [1269, 1270, 1275]
+    assert second[1269] >= 1.5 and second[1275] >= 0.5
+    assert np.flatnonzero(g).tolist() == [841, 855, 1269, 1270, 1275]
+    assert not g[1359]  # 0.14 m: under the 0.5 m minimum
 
 
 @pytest.mark.skipif(not GPS_LINES, reason="no real GPS surveys")
 def test_a_stretch_under_half_a_metre_is_not_a_gap():
     d11 = _distance(_named(GPS_LINES, "FILE__011"))
-    assert np.flatnonzero(gap_steps(d11)).tolist() == [651, 652, 653]
-    assert np.flatnonzero(left_out(d11)).tolist() == [652, 653]  # not 29
+    assert np.flatnonzero(gap_steps(d11)).tolist() == [653]  # not step 651: 0.23 m
 
 
 @pytest.mark.skipif(not GPS_LINES, reason="no real GPS surveys")
@@ -66,7 +74,7 @@ def test_the_gps_lines_with_a_gap_count():
 @pytest.mark.skipif(not GRID2_LINES, reason="no grid2 survey")
 def test_the_grid2_lines_with_a_gap_count():
     with_gap = sum(bool(gap_steps(_distance(dzt)).any()) for dzt in GRID2_LINES)
-    assert with_gap == 3  # measured under the 10x rule, 0.5 m minimum
+    assert with_gap == 7  # carries now make gap steps; 3 before they were placed by the wheel
 
 
 @pytest.mark.skipif(not GPS_LINES, reason="no real GPS surveys")

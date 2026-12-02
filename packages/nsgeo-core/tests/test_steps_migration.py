@@ -669,11 +669,9 @@ def test_migration_keeps_the_trace_axis():
         t0_ns=0.0,
         dx_m=0.02,
         trace_x_m=x,
-        gap_m=0.5,
     )
     result = build_step("migrate_fk", velocity_m_ns=V).apply(rg)
     assert result.trace_x_m is rg.trace_x_m
-    assert result.gap_m == rg.gap_m
 
 
 def test_a_trace_axis_of_the_wrong_length_is_refused():

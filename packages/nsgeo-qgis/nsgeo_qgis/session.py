@@ -805,7 +805,7 @@ class SiteSession(QObject):
 
     def _reattach_gps_sources(self, keys: Iterable[str]) -> list[str]:
         """A GPS line's source carries its walked distance, so a changed
-        destagger or Gap over re-attaches it. Call after the site is dirty and
+        destagger or Spacing re-attaches it. Call after the site is dirty and
         before `lines_changed`; returns the keys re-attached, for the caller to
         emit `stack_changed` for afterwards. A line with no stack, or a stack
         with no source, has nothing to attach."""
@@ -888,7 +888,7 @@ class SiteSession(QObject):
         longer the one the table saw (`CHANGED_ELSEWHERE`), when its new
         grid no longer exists, or (a GPS line's `TrackEdit`) when its new
         grid is in another CRS than the line's track. The rest still apply.
-        A `TrackEdit` changes only a GPS line's grid, label, destagger and Gap over.
+        A `TrackEdit` changes only a GPS line's grid, label, destagger and Spacing.
 
         A key is the file path, so editing never changes one: the current
         and preview lines, stacks, profiles, velocity, fits and channels all
@@ -989,7 +989,7 @@ class SiteSession(QObject):
         reattached: list[str] = []
         if applied or reordered:
             self._set_dirty(True)
-            # Only a changed destagger, Gap over or Spacing changes what the record is;
+            # Only a changed destagger or Spacing changes what the record is;
             # re-attach before the signal (see `set_travel_shift`).
             reattached = self._reattach_gps_sources(
                 [
@@ -997,11 +997,7 @@ class SiteSession(QObject):
                     for key, old, new in applied
                     if isinstance(old, TrackPlacement)
                     and isinstance(new, TrackPlacement)
-                    and (
-                        old.travel_shift != new.travel_shift
-                        or old.gap_m != new.gap_m
-                        or old.even != new.even
-                    )
+                    and (old.travel_shift != new.travel_shift or old.even != new.even)
                 ]
             )
             self.lines_changed.emit()

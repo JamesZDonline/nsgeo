@@ -322,7 +322,7 @@ class MigrateFk:
             # (a huge jump) takes the plain path below instead.
             # Traces trimmed out of the line leave a jump in the numbers: a gap, however short.
             joined = None if rg.trace_index is None else np.diff(rg.trace_index) > 1
-            even, x0, step = resample_even(rg.data, x, rg.gap_m, gap_after=joined)
+            even, x0, step = resample_even(rg.data, x, gap_after=joined)
             migrated = migrate_fk(
                 even,
                 dt_ns=rg.dt_ns,

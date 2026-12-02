@@ -369,34 +369,20 @@ edge. The message bar tells you how many moved.
 
 A GPS line can be in the table too. It is placed by its track, so its **Offset**,
 **Dir**, **Start** and **Scale** read **—** and cannot change; only its **Label**,
-**Destagger**, **Gap over (m)**, **Spacing** and **Grid** can. Type a length in
-**Gap over (m)** to set it, or clear the cell to go back to automatic (shown as
-**auto** and the value); a tape line shows **—** there. A stretch only counts as a
-gap when its long steps add up to 0.5 m or more, so a short jump in the GPS is
-drawn as ordinary traces and nothing in it is left out. Left automatic, a step
-counts as a gap when it is longer than 10 times the line's usual step. On a
-tape line the **Gap over (m)** and **Spacing** cells are greyed and cannot be
-typed in. A change to a whole selection and **Measure** leave GPS rows alone and say so: "Left 3 GPS line(s)
-alone: Offset applies to tape lines only." The **Gap over (m)** box under
-**Destagger** works the other way: **Set** and **Automatic** act on the selected
-GPS rows, leave tape rows alone and say so.
+**Destagger**, **Spacing** and **Grid** can. On a tape line the **Spacing** cell is
+greyed and cannot be typed in. A change to a whole selection and **Measure** leave GPS rows
+alone and say so: "Left 3 GPS line(s) alone: Offset applies to tape lines only." The
+**Spacing** row under **Destagger** has a **True distance** and an **Even** button that act
+on the selected GPS rows, leave tape rows alone and say so.
 
-Sometimes the GPS barely moves while the wheel keeps turning, for example just
-after the cart is set down. Those traces are drawn in a sliver of the profile,
-and a red marker along the top edge shows where. Point at it and the read-out
-says how many traces are squeezed into how many centimetres.
-
-Automatic gaps and squeezed stretches are nsgeo's best guess from the GPS, which
-reports a position only every 20 or so traces, so their edges can be off by
-several traces. Point at a gap and the read-out names the traces it left out, for
-example "(gap; traces 652–653 left out)". Marking gaps by hand on the profile is
-planned. To see them one per
-column, set the line's **Spacing** to **Even**: **True distance** draws each trace
-at its distance along the GPS track, with gaps where the cart was lifted, and
-**Even** draws one column per trace, with no gaps and no marker. The **Gap over
-(m)** cell of an **Even** line is greyed, and keeps its value for when you switch
-back. The **Spacing** row under **Gap over (m)** has a **True distance** and an
-**Even** button that act on the selected GPS rows and leave tape rows alone.
+When the cart is carried over an obstacle, the radar records nothing, so only a few traces
+lie between the two GPS fixes either side of the carry. nsgeo places those traces by the
+wheel from the first fix and leaves the rest of the carry empty, so it draws as one hatched
+gap. Point at the gap and the read-out says "(gap)". The traces the crew spun the wheel for
+afterwards are filler, not ground: **Trim traces** cuts them out. To see every trace one per
+column, set the line's **Spacing** to **Even**: **True distance** draws each trace at its
+distance along the GPS track, with gaps where the cart was carried, and **Even** draws one
+column per trace, with no gaps.
 
 A wheel on rough ground, or one that is slightly out of calibration, makes a
 line read longer or shorter than the grid. **Scale** is the number that corrects
@@ -508,10 +494,8 @@ than 2 m.
 **nsgeo Survey** shows a GPS line as its label, **GPS**, its walked length and
 any **without RTK** length. Its profile draws each trace at its true distance
 along the line, so a stretch walked fast or slow is not stretched or squeezed.
-When the cart is lifted over an obstacle, the traces recorded in the air are left
-out and the profile shows one hatched gap; pointing at it reads "(gap)". **Gap
-over (m)** in **Edit lines** sets how long a step between two traces must be to
-count as a gap. Left empty it is automatic: 10 times the line's usual step. A GPS
+When the cart is carried over an obstacle, the profile shows one hatched gap
+where it was carried; pointing at it reads "(gap)". A GPS
 line, in a grid or not, has no ruler. A hyperbola fit measures along the walked
 distance at the points you click, so fit hyperbolae away from stretches without
 RTK; no ground was recorded inside a gap.

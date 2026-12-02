@@ -3,15 +3,15 @@
 In plain words:
 
 - The usual step is the median step between neighbouring traces along the line.
-- A gap is a stretch of steps, each longer than Gap over, that add up to 0.5 m
-  or more. Gap over is typed per line, or, when automatic, 10 times the usual
-  step. A shorter stretch is not a gap: its steps are ordinary steps and
-  nothing in it is left out.
+- A gap is a stretch of steps, each longer than 10 usual steps, that add up to
+  0.5 m or more. A shorter stretch is not a gap: its steps are ordinary steps.
 - A stretch of at least 10 traces whose steps are each under a quarter of the
   usual step is squeezed: the GPS barely moved while the wheel turned. It is
-  only reported (`squeezed`); nothing is left out for it.
-- A trace is left out when the steps on both of its sides are gaps (a lift over
-  an obstacle). The first and last traces are never left out.
+  only reported (`squeezed`).
+- A GPS carry (`carry_windows`): between two anchors the cart was carried, so
+  few traces were recorded for a long stretch of ground. `TrackPlacement`
+  places those traces by the wheel, and the rest of the stretch is one long
+  step, which is a gap.
 
 Distances are metres along the line (`TrackPlacement.distance_along`); only the
 size of a step matters, so a falling distance has the same gaps as its reverse.
@@ -20,14 +20,18 @@ size of a step matters, so a falling distance has the same gaps as its reverse.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 
 import numpy as np
 
 GAP_FACTOR: float = 10.0
-"""Automatic Gap over, in usual steps."""
+"""A gap step is longer than this many usual steps."""
 
 MIN_GAP_M: float = 0.5
 """A gap adds up to at least this many metres of long steps."""
+
+CARRY_RATIO: float = 2.0
+"""A carry needs the GPS distance to be at least this many times the wheel's."""
 
 SQUEEZE_FACTOR: float = 0.25
 """A squeezed step is shorter than this many usual steps."""
@@ -50,28 +54,14 @@ def usual_step(distance: np.ndarray) -> float:
         return float(np.median(steps))
 
 
-def check_gap_m(gap_m: float | None) -> None:
-    """Raise ValueError unless Gap over is None (automatic) or finite and above 0."""
-    if gap_m is not None and not (math.isfinite(gap_m) and gap_m > 0):
-        raise ValueError(f"Gap over must be None or a finite length above 0, got {gap_m!r}")
-
-
-def gap_threshold(distance: np.ndarray, gap_m: float | None = None) -> float:
-    """Gap over, in metres: `gap_m` when given, else 10 usual steps (inf if no spacing)."""
-    check_gap_m(gap_m)
-    if gap_m is not None:
-        return float(gap_m)
-    usual = usual_step(distance)
-    return GAP_FACTOR * usual if usual > 0 else math.inf
-
-
-def gap_steps(distance: np.ndarray, gap_m: float | None = None) -> np.ndarray:
+def gap_steps(distance: np.ndarray) -> np.ndarray:
     """Bool per step (length n - 1): the step is part of a gap.
 
-    A gap is a run of consecutive steps each longer than Gap over whose lengths
-    add up to at least `MIN_GAP_M`.
+    A gap is a run of consecutive steps each longer than `GAP_FACTOR` usual
+    steps whose lengths add up to at least `MIN_GAP_M`.
     """
-    threshold = gap_threshold(distance, gap_m)
+    usual = usual_step(distance)
+    threshold = GAP_FACTOR * usual if usual > 0 else math.inf
     steps = _steps(distance)
     with np.errstate(invalid="ignore"):
         long = np.asarray(steps > threshold, dtype=bool)
@@ -119,21 +109,38 @@ def squeezed(distance: np.ndarray) -> list[tuple[int, int]]:
     return runs
 
 
-def left_out(distance: np.ndarray, gap_m: float | None = None) -> np.ndarray:
-    """Bool per trace: gaps on both sides. Never the first or last trace."""
-    check_gap_m(gap_m)
-    n = np.asarray(distance).size
-    out = np.zeros(n, dtype=bool)
-    if n >= 3:
-        gaps = gap_steps(distance, gap_m)
-        out[1:-1] = gaps[:-1] & gaps[1:]
+def carry_windows(
+    anchor_traces: Sequence[float],
+    anchor_xy: Sequence[Sequence[float]],
+    traces_per_metre: float,
+    bridged: Sequence[bool],
+) -> list[tuple[int, int]]:
+    """The anchor-trace pairs `(i, j)` that are GPS carries.
+
+    Window k runs from anchor k to anchor k + 1. It is a carry when the GPS
+    distance between them exceeds the wheel's distance, `(j - i) / traces_per_metre`,
+    by at least `MIN_GAP_M` and is at least `CARRY_RATIO` times it. An RTK bridge
+    (`bridged[k]`) is never a carry, and neither is a line with no wheel.
+    """
+    out: list[tuple[int, int]] = []
+    if not traces_per_metre > 0:
+        return out
+    for k in range(len(anchor_traces) - 1):
+        if bridged[k]:
+            continue
+        i, j = int(anchor_traces[k]), int(anchor_traces[k + 1])
+        gps = math.hypot(
+            anchor_xy[k + 1][0] - anchor_xy[k][0], anchor_xy[k + 1][1] - anchor_xy[k][1]
+        )
+        wheel = (j - i) / traces_per_metre
+        if gps - wheel >= MIN_GAP_M - 1e-9 and gps >= CARRY_RATIO * wheel:
+            out.append((i, j))
     return out
 
 
 def resample_even(
     data: np.ndarray,
     x_m: np.ndarray,
-    gap_m: float | None = None,
     *,
     gap_after: np.ndarray | None = None,
 ) -> tuple[np.ndarray, float, float]:
@@ -158,7 +165,7 @@ def resample_even(
         raise ValueError("a line with no usual step cannot be put on an even grid")
     if np.any(np.diff(x) * (1.0 if x[-1] >= x[0] else -1.0) < 0):
         raise ValueError("a line whose distance turns back cannot be put on an even grid")
-    gaps = gap_steps(x, gap_m)
+    gaps = gap_steps(x)
     if gap_after is not None:
         forced = np.asarray(gap_after, dtype=bool)
         if forced.shape != gaps.shape:
