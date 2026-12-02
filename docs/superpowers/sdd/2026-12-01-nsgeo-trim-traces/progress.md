@@ -182,3 +182,24 @@ Per task, the text agrees with itself:
 - Task 7: minor (deferred): the I-6 test has no tape-line half; the I-3 ordering bound tolerates one job ahead
 - Task 7: complete (commits 37bcadee..a6ac8b8b, review clean)
 - Task 8: dispatched (opus: broad UI judgement), BASE after this ledger commit
+- Task 8: implemented 78feb628 and report 1f3d14bf (opus), DONE_WITH_CONCERNS.
+  - **For the user:** the Profile bar's minimum width rose from 900 to 960 px; the test bound was edited.
+  - A suggestion dragged to ≤ half and then trimmed is offered again.
+  - No copy shows while suggestions are being computed.
+  - It exposes `trim_mode_changed` and `ProfileDock.suggestion_service` for Task 9.
+- Task 8: review Needs fixes. Spec compliant. 1 Important: the Profile bar width bound was loosened from 900 to 960 with 2 px of slack; CI fonts run about 6% wider.
+- Task 8: Ruling (width): keep the user's 900 px minimum from the M7 walkthrough. Restore `<= 900` in a font-independent form and make room in the bar (Fit button minimum, colormap combo or slider width) without removing a control or changing copy. Report what gave way. Why: an existing user requirement outranks this task's convenience, and the loose bound will fail on CI. Cost: one control a little narrower; the user hears about it at the end.
+- Task 8: Ruling (narrowed suggestion reoffered, reviewer Minor 1, raised): a suggestion that overlaps any `spin`-kind trim is decided and hidden; only spin trims come from suggestions. Why: a workflow trap on the main path. Cost: a separate suggestion partly overlapping a spin trim is also hidden (rare).
+- Task 8: minor (deferred): `TRIM_TIP` tooltip copy isn't in the copy list
+- Task 8: minor (deferred): an edge drag stops at kept and suggested rows too (spec: at trims)
+- Task 8: minor (deferred): the chip text, solid selected outline and 8 px handles aren't asserted; `_orange_pixels` samples every 25 px
+- Task 8: minor (deferred): no Time zero drag test while trimming
+- Task 8: minor (deferred): a closed `SuggestionService` isn't `deleteLater`'d
+- Task 8: minor (deferred): no count copy while measuring (user to judge)
+- Task 8: minor (deferred): dragged edges are dropped before `session.trim` succeeds
+- Task 8: minor (deferred): `request([key])` is called on every refresh for an unreadable file
+- Task 8: fix round 1/5 (2 addressed, 0 open; commits 1f3d14bf..5a8d43b6). Under squeeze the colormap combo goes 170→125, the Fit button shrinks to its current label, and the gain slider goes 120→64. The minimum is 797 px opened.
+- Task 8: minor (deferred): at +6% font with Fit height picked the bar is 890 px (10 px of slack)
+- Task 8: minor (deferred): the Fit button's policy changed from Fixed to Preferred; "identical with room" is pinned only by the 1361 px test
+- Task 8: complete (commits 9e546ce9..5a8d43b6, review clean)
+- Task 9: dispatched (sonnet), BASE after this ledger commit
