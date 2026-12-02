@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from nsgeo.geometry import usual_step
-from nsgeo_qgis.ui.trace_axis import TraceAxis
+from nsgeo.geometry import gap_steps, usual_step
+from nsgeo_qgis.ui.trace_axis import TraceAxis, wheel_with_carries
 
 
 def _with_gap(n_each: int = 10, step: float = 0.02, gap: float = 0.5) -> np.ndarray:
@@ -135,3 +135,51 @@ def test_a_squeezed_stretch_has_its_extent_count_and_length():
 
 def test_an_even_line_has_no_squeezed_stretch():
     assert TraceAxis.from_distance(np.arange(40) * 0.02).squeezed() == []
+
+
+# ---- wheel_with_carries (walkthrough F3: the Trim traces drawing) --------------------
+
+
+def _spun_and_carried() -> np.ndarray:
+    """0.02 m a trace, a spin the GPS squeezed (traces 5-15 at 0.001 m) and a 0.8 m carry
+    between traces 20 and 21."""
+    steps = np.full(30, 0.02)
+    steps[5:15] = 0.001
+    steps[20] = 0.8
+    return 3.0 + np.concatenate([[0.0], np.cumsum(steps)])
+
+
+def test_the_wheel_spaces_every_step_but_the_carries():
+    d = _spun_and_carried()
+    w = wheel_with_carries(d, 50.0)
+    expected = np.full(30, 0.02)
+    expected[20] = 0.8
+    assert np.diff(w) == pytest.approx(expected)
+    assert w[0] == d[0]
+    assert np.flatnonzero(gap_steps(w)).tolist() == np.flatnonzero(gap_steps(d)).tolist() == [20]
+
+
+def test_a_falling_line_falls_on_the_wheel_too():
+    d = _spun_and_carried()[::-1].copy()
+    w = wheel_with_carries(d, 50.0)
+    assert w[0] == d[0] and np.all(np.diff(w) < 0)
+    assert np.flatnonzero(gap_steps(w)).tolist() == [9]
+
+
+def test_two_gap_steps_with_a_trace_between_stay_two_gaps():
+    steps = np.full(30, 0.02)
+    steps[10], steps[11] = 0.6, 0.25
+    d = np.concatenate([[0.0], np.cumsum(steps)])
+    w = wheel_with_carries(d, 50.0)
+    assert np.flatnonzero(gap_steps(w)).tolist() == [10, 11]
+    assert np.diff(w)[[10, 11]] == pytest.approx([0.6, 0.25])
+
+
+@pytest.mark.parametrize("tpm", [0.0, -1.0, float("nan"), float("inf")])
+def test_no_wheel_without_a_usable_traces_per_metre(tpm):
+    assert wheel_with_carries(_spun_and_carried(), tpm) is None
+
+
+def test_no_wheel_for_a_distance_too_short_or_not_finite():
+    assert wheel_with_carries(np.array([1.0]), 50.0) is None
+    assert wheel_with_carries(np.array([0.0, np.nan, 1.0]), 50.0) is None

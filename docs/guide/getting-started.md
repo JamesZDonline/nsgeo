@@ -644,10 +644,14 @@ two off.
 
 While **Trim traces** is on:
 
-- A GPS line is drawn one column per trace, whatever its **Spacing**, so you can see
-  the filler and where it starts and stops. Only the drawing changes. Processing
-  still uses the line's **Spacing**, so the picture does not change when you turn
-  **Trim traces** on or off. A tape line is already drawn this way.
+- A GPS line on **True distance** is laid out by the wheel: each trace one wheel step
+  from the last, so a spin the GPS squeezed into a short distance spreads out and you
+  can see the filler and where it starts and stops. Each carry stays a hatched gap at
+  its real length, as with **Trim traces** off, so you can still see what lines up with
+  what across it. The metres along the bottom are then the wheel's, plus the carries.
+  Only the drawing changes. Processing still uses the line's **Spacing**, so the picture
+  does not change when you turn **Trim traces** on or off. A tape line, and a GPS line
+  on **Even**, are drawn one column per trace, as they always are.
 - nsgeo's suggestions are dashed orange outlines over the profile, the full height of
   the record, each with a chip such as `spin? 355–421`. nsgeo looks for traces that
   barely change from one to the next, and moves an edge onto an operator mark
@@ -656,9 +660,6 @@ While **Trim traces** is on:
   least half a metre of the wheel's traces long (30 traces at 60 traces a metre), the
   shortest carry nsgeo calls a gap, so a short pause is not offered. Suggestions do not
   depend on your processing steps. Nothing is trimmed until you say so.
-- On a GPS line, a thin light grey line marks each carry, between the last trace before
-  it and the first after it, because one column per trace no longer leaves the carry
-  empty.
 - A strip over the bottom of the profile, titled **Traces to trim on this line**,
   lists the stretches, one row each, with its state, its trace numbers and its reason.
   It covers the bottom of the picture rather than shrinking it, so the profile keeps its

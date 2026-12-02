@@ -71,8 +71,9 @@ Trim traces (#241, spec §4.2): a checkable button after 1:1, enabled while a
 line (not a cut) is the working line. While it is on, the trim strip floats over the
 bottom of the profile (it never resizes the view), the line's suggestions, trims and
 kept rows are outlined on the profile (never a preview's: a preview is not a write
-target), and a GPS line is drawn one column per trace (D5). Only the drawing
-changes: the line's source, and so its processing, keeps its Spacing. Trim traces, Pick and Velocity
+target), and a GPS line on True distance is drawn by the wheel with its carries kept as
+gaps (D5, changed at the walkthrough: F3). Only the drawing changes: the line's
+source, and so its processing, keeps its Spacing. Trim traces, Pick and Velocity
 are exclusive; `trim_mode_changed` tells the plugin. The suggestion service is
 made when first asked for and closed with the site.
 
@@ -107,7 +108,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from nsgeo.geometry import TrackPlacement, gap_steps
+from nsgeo.geometry import TrackPlacement
 from nsgeo.hyperbola_trace import TraceBox, trace_hyperbola
 from nsgeo.model import Trim, is_cut_key, move_trim
 from nsgeo.processing import (
@@ -165,7 +166,7 @@ from nsgeo_qgis.surface_plan import time_base_of_provenance
 from nsgeo_qgis.ui.gain_strip import GainStrip, Headroom
 from nsgeo_qgis.ui.profile_view import AXIS_UNITS, MARGIN_TOP, ProfileView, TrimRow
 from nsgeo_qgis.ui.ruler import Ruler, metres_to_trace, ruler_for, trace_to_metres
-from nsgeo_qgis.ui.trace_axis import TraceAxis
+from nsgeo_qgis.ui.trace_axis import TraceAxis, wheel_with_carries
 from nsgeo_qgis.ui.trim_strip import StripRow, TrimStrip, count_text
 from nsgeo_qgis.ui.view_transform import carry_time_window
 from nsgeo_qgis.velocity_records import applied_now, fit_record, line_label
@@ -837,9 +838,16 @@ class ProfileDock(QgsDockWidget):
             d = self._safe_distance(other)
             if d is not None:
                 distances.append(d)
+        # While trimming the line is drawn by the wheel (F3), which a spin makes longer than
+        # its true distance: the ruler takes that in, so no trace is pushed off its end.
+        wheel = self._wheel_distance(line, self._true_distance_axis(line, distance, log=False))
+        if wheel is not None:
+            distances.append(wheel)
         return ruler_for(grid, axis, distances)
 
-    def _true_distance_axis(self, line: Any, distance: Any) -> TraceAxis | None:
+    def _true_distance_axis(
+        self, line: Any, distance: Any, *, log: bool = True
+    ) -> TraceAxis | None:
         """The trace axis of `line`'s true-distance drawing, whether or not Trim traces is
         on: a GPS line's walked distance. None for a tape line, a line set to Even spacing,
         a line with no distance and any distance that cannot make one (logged); those draw
@@ -851,16 +859,19 @@ class ProfileDock(QgsDockWidget):
         try:
             return TraceAxis.from_distance(distance)
         except ValueError as exc:
-            _log(f"no trace axis for {line.path.name}: {exc}", Qgis.MessageLevel.Warning)
+            if log:
+                _log(f"no trace axis for {line.path.name}: {exc}", Qgis.MessageLevel.Warning)
             return None
 
-    def _carry_marks_for(self, axis: TraceAxis | None, n_traces: int) -> list[int]:
-        """While Trim traces is on, the trace boundaries of the gaps in the true-distance
-        drawing `axis` (walkthrough F3): `i + 1` for each gap step `i`. None for a line whose
-        drawing has no gaps (no axis: a tape line, a cut, an Even line, a bad distance)."""
-        if not self._trim_mode or axis is None or axis.distance.size != n_traces:
-            return []
-        return [int(i) + 1 for i in np.flatnonzero(gap_steps(axis.distance))]
+    def _wheel_distance(self, line: Any, true_axis: TraceAxis | None) -> np.ndarray | None:
+        """While Trim traces is on, the distance a GPS line is drawn on: by the wheel, with
+        the carries of its true-distance drawing `true_axis` kept as gaps at their length
+        (walkthrough F3). None while it is off, and for a line whose true-distance drawing is
+        one column per trace (a tape line, a cut, an Even line, a bad distance) or that has no
+        usable traces per metre: those are drawn one column per trace."""
+        if not self._trim_mode or line is None or true_axis is None:
+            return None
+        return wheel_with_carries(true_axis.distance, float(line.header.traces_per_metre))
 
     def _set_axes_holding(
         self,
@@ -906,12 +917,21 @@ class ProfileDock(QgsDockWidget):
         line = None if not key or is_cut_key(key) else self.session.line_for_key(key)
         ruler = None if line is None else self._ruler_for(line, distance)
         true_axis = None if line is None else self._true_distance_axis(line, distance)
-        # D5: one column per trace while trimming, so spin traces show. The drawing only:
-        # the line's source, and so its processing, keeps its Spacing. The true-distance
-        # axis still says where the carries are.
-        axis = None if self._trim_mode else true_axis
-        view.set_axes(n_traces, n_samples, t0_ns, dt_ns, distance, ruler, axis=axis)
-        view.set_carry_marks(self._carry_marks_for(true_axis, n_traces))
+        # D5, as changed at the walkthrough (F3): while trimming, a GPS line is drawn by the
+        # wheel with its carries as gaps, so spin traces spread out and what lines up with
+        # what across a carry still shows. The drawing only: the line's source, and so its
+        # processing, keeps its Spacing. The ruler takes the wheel's length in too
+        # (`_ruler_for`), or a long spin would push the line's end off it.
+        axis, drawn = true_axis, distance
+        if self._trim_mode:
+            axis = None
+            wheel = self._wheel_distance(line, true_axis)
+            if wheel is not None:
+                try:
+                    axis, drawn = TraceAxis.from_distance(wheel), wheel
+                except ValueError as exc:
+                    _log(f"no wheel axis for {line.path.name}: {exc}", Qgis.MessageLevel.Warning)
+        view.set_axes(n_traces, n_samples, t0_ns, dt_ns, drawn, ruler, axis=axis)
         new = view.transform
         if (
             old is not None

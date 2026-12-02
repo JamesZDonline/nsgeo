@@ -9,10 +9,16 @@ A drawn trace reaches halfway to each neighbour, but never more than half a
 usual step into a gap (the end traces likewise outward when that step is a
 gap); the rest of a gap is the profile's no-data hatch. A GPS carry is such a
 gap: `TrackPlacement` places its traces by the wheel, so the rest is empty.
+
+While Trim traces is on, a GPS line is drawn on `wheel_with_carries` instead: every step one
+wheel step (1/traces per metre) except the gap steps, which keep their true length. A spin
+the GPS squeezed spreads out one trace per wheel step, and each carry is the same gap, at the
+same length, as at true distance.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -159,3 +165,19 @@ class TraceAxis:
         `(first, last, lo, hi, n_traces, length_m)`: `lo`/`hi` the stretch's drawn
         extent in walk metres, `length_m` the distance it covers."""
         return list(self._squeezed)
+
+
+def wheel_with_carries(distance: Any, traces_per_metre: float) -> np.ndarray | None:
+    """`distance` laid out by the wheel: each step `1 / traces_per_metre`, except each gap
+    step (`gap_steps`), which keeps its length in `distance`. It starts where `distance`
+    starts and runs the same way. None without a usable traces per metre or distance."""
+    d = np.asarray(distance, dtype=float)
+    if not (math.isfinite(traces_per_metre) and traces_per_metre > 0):
+        return None
+    if d.ndim != 1 or d.size < 2 or not np.all(np.isfinite(d)):
+        return None
+    gaps = gap_steps(d)
+    steps = np.full(d.size - 1, 1.0 / traces_per_metre)
+    steps[gaps] = np.abs(np.diff(d))[gaps]
+    sign = 1.0 if d[-1] >= d[0] else -1.0
+    return d[0] + sign * np.concatenate(([0.0], np.cumsum(steps)))

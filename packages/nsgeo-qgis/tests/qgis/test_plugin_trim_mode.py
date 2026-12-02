@@ -227,7 +227,9 @@ def test_button_disabled_on_a_cut(bare):
 # ---- drawing ---------------------------------------------------------------------------
 
 
-def test_a_gps_line_is_one_column_per_trace_while_on(bare):
+def test_a_gps_line_is_laid_out_by_the_wheel_while_on(bare):
+    # D5 as changed at the walkthrough (F3): while trimming a GPS line is spaced by the wheel,
+    # 1/tpm a trace, with its carries as gaps; this line has none.
     session, dock, tmp_path = bare
     key = _open(session, _gps(tmp_path))
     assert isinstance(dock.view.transform.axis, TraceAxis)
@@ -239,7 +241,9 @@ def test_a_gps_line_is_one_column_per_trace_while_on(bare):
         np.testing.assert_array_equal(source_radargram(line, line.load()[0]).trace_x_m, x_m)
 
     _trim_on(dock, key)
-    assert dock.view.transform.axis is None
+    axis = dock.view.transform.axis
+    assert isinstance(axis, TraceAxis)
+    np.testing.assert_allclose(np.abs(np.diff(axis.distance)), 0.1)
     assert dock.view.transform.n_traces == N
     unchanged()
     dock.trim_button.click()
@@ -471,9 +475,9 @@ def test_a_capped_list_still_shows_the_selected_row(qgis_app):
         view.deleteLater()
 
 
-def test_a_carry_marks_nothing_when_the_line_has_no_trace_axis(bare, monkeypatch):
-    # Fix round 1: a distance no trace axis can be made from draws with no gaps, so there
-    # is nothing to mark.
+def test_no_carry_gaps_when_the_line_has_no_trace_axis(bare, monkeypatch):
+    # A distance no trace axis can be made from draws with no gaps, so trimming draws it one
+    # column per trace, with no gaps either.
     session, dock, tmp_path = bare
 
     def refuse(distance):
@@ -483,7 +487,7 @@ def test_a_carry_marks_nothing_when_the_line_has_no_trace_axis(bare, monkeypatch
     key = _open(session, _carried(tmp_path))
     assert dock.view.transform.axis is None
     _trim_on(dock, key)
-    assert dock.view.carry_marks == []
+    assert dock.view.transform.axis is None
 
 
 def test_the_readout_clears_when_the_pointer_enters_the_strip(bare):
@@ -498,12 +502,17 @@ def test_the_readout_clears_when_the_pointer_enters_the_strip(bare):
     assert view.readout_text() == ""
 
 
+TPM = 10.0
+CARRY = 2.1  # metres of GPS between traces 39 and 40, for one wheel step
+
+
 def _carried(tmp_path, *, even=False):
-    """A GPS line carried between traces 39 and 40: 2.1 m of GPS for one wheel step."""
-    metres = {0: 0.0, 39: 3.9, 40: 6.0, N - 1: 7.9}
+    """A GPS line carried between traces 39 and 40 (2.1 m of GPS for one wheel step), whose
+    GPS barely moves over traces 10-25 (a spin: 0.05 m for 15 wheel steps)."""
+    metres = {0: 0.0, 10: 1.0, 25: 1.05, 39: 2.45, 40: 2.45 + CARRY, N - 1: 2.45 + CARRY + 1.9}
     track = [(t, LAT0 + m / M_PER_DEG, LON0, 4) for t, m in metres.items()]
     path = synthetic_gps_dzt(
-        tmp_path / "raw", "FILE__003.DZT", track, n_traces=N, traces_per_metre=10.0
+        tmp_path / "raw", "FILE__003.DZT", track, n_traces=N, traces_per_metre=TPM
     )
     line = open_gps(path)
     if even:
@@ -511,46 +520,106 @@ def _carried(tmp_path, *, even=False):
     return line
 
 
-def _gap_boundaries(line):
-    return [int(i) + 1 for i in np.flatnonzero(gap_steps(line.distance_along()))]
+def _centres_px(t):
+    """Local x of each trace's centre on the transform's axis."""
+    return np.array([t.x_of_trace(i + 0.5) for i in range(t.n_traces)])
 
 
-def test_carries_stay_marked_while_trimming(bare):
-    # Walkthrough F3: one column per trace hides the carry's gap, so a thin marker in the gap
-    # hatch's colour sits on the boundary between the traces either side of each gap step.
+def test_trimming_draws_a_carry_as_a_gap_on_the_wheel(bare):
+    # Walkthrough F3, redone: while trimming, a GPS line is laid out by the wheel (1/tpm a
+    # trace), with each carry of its true-distance drawing kept as a gap at its real length,
+    # so the spin spreads out and what lines up with what across the carry still shows.
     session, dock, tmp_path = bare
     line = _carried(tmp_path)
-    marks = _gap_boundaries(line)
-    assert marks == [40]
+    d = line.distance_along()
+    assert np.flatnonzero(gap_steps(d)).tolist() == [39]
+    assert np.all(np.abs(np.diff(d))[10:25] < 0.01)  # the spin, squeezed by the GPS
+    carry = float(abs(d[40] - d[39]))  # its true-distance length
+    assert carry == pytest.approx(CARRY, rel=0.01)
     key = _open(session, line)
     view = dock.view
-    assert view.carry_marks == []  # drawn at true distance: the gap shows as a gap
+    np.testing.assert_allclose(view.transform.axis.distance, d)  # true distance while off
     _trim_on(dock, key)
     QCoreApplication.processEvents()
-    assert view.carry_marks == marks
+    t = view.transform
+    assert t.axis is not None
+    w = t.axis.distance
+    steps = np.abs(np.diff(w))
+    expected = np.full(N - 1, 1.0 / TPM)
+    expected[39] = carry
+    np.testing.assert_allclose(steps, expected, rtol=1e-6, atol=1e-9)
+    assert np.flatnonzero(gap_steps(w)).tolist() == [39]  # the carry, and only it
+    # Evenly spaced by the wheel either side of the carry, spin included; the carry is its
+    # real length on screen.
+    px_per_m = t.width / abs(t._wwin[1] - t._wwin[0])
+    gaps = np.diff(_centres_px(t))
+    np.testing.assert_allclose(np.delete(gaps, 39), px_per_m / TPM, rtol=1e-6)
+    assert gaps[39] == pytest.approx(carry * px_per_m, rel=1e-6)
+    lo, hi = t.axis.drawn()
+    a, b = t.x_of_walk(float(hi[39])), t.x_of_walk(float(lo[40]))
+    assert b - a == pytest.approx((carry - 1.0 / TPM) * px_per_m, rel=1e-6)  # as at true distance
+    # The carry is hatched: no trace under it, and only the hatch's two colours in it.
+    mid = (a + b) / 2
+    assert t.trace_at(mid) is None
     shot = view.grab_image()
     r = view.image_rect()
-    x = r.left() + round(view.transform.x_of_trace(40.0))
-    hatch = (NO_DATA_HATCH.red(), NO_DATA_HATCH.green(), NO_DATA_HATCH.blue())
-    for y in (r.top() + 2, r.top() + 40, r.top() + 120):  # full height, above the strip
-        c = shot.pixelColor(x, y)
-        assert (c.red(), c.green(), c.blue()) == hatch, (x, y)
-    # Thin: a column two pixels off is the radargram, not the marker.
-    c = shot.pixelColor(x + 3, r.top() + 40)
-    assert (c.red(), c.green(), c.blue()) != hatch
+    hatch = {(NO_DATA_HATCH.red(), NO_DATA_HATCH.green(), NO_DATA_HATCH.blue()), (250, 250, 250)}
+    seen = set()
+    for y in range(r.top() + 30, r.top() + 150):
+        c = shot.pixelColor(r.left() + round(mid), y)
+        seen.add((c.red(), c.green(), c.blue()))
+    assert seen <= hatch and len(seen) == 2
+    # The read-out over the gap says so, as at true distance.
+    send_hover(view, _pos(view, mid, 60.0))
+    assert view.readout_text().endswith(" m along (gap)")
     dock.trim_button.click()
-    assert view.carry_marks == []
+    np.testing.assert_allclose(view.transform.axis.distance, d)
 
 
-def test_no_carry_marks_on_a_tape_line_or_an_even_one(bare):
+def test_a_drag_across_a_carry_trims_only_real_traces(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _carried(tmp_path))
+    _trim_on(dock, key)
+    QCoreApplication.processEvents()
+    view = dock.view
+    t = view.transform
+    centres = _centres_px(t)
+    _drag(view, centres[37], centres[42])
+    assert [(x.first, x.last) for x in session.line_for_key(key).trims] == [(37, 42)]
+    session.undo_trim(key, 0)
+    # From inside the gap: the traces start at the first one past it.
+    lo, hi = view.transform.axis.drawn()
+    t = view.transform
+    in_gap = (t.x_of_walk(float(hi[39])) + t.x_of_walk(float(lo[40]))) / 2
+    _drag(view, in_gap, _centres_px(t)[44])
+    assert [(x.first, x.last) for x in session.line_for_key(key).trims] == [(40, 44)]
+
+
+def test_no_carry_gaps_on_a_tape_line_or_an_even_one(bare):
     session, dock, tmp_path = bare
     key = _open(session, _tape(tmp_path))
     _trim_on(dock, key)
-    assert dock.view.carry_marks == []
+    assert dock.view.transform.axis is None
     dock.trim_button.click()
     key = _open(session, _carried(tmp_path, even=True))
     _trim_on(dock, key)
-    assert dock.view.carry_marks == []
+    assert dock.view.transform.axis is None
+
+
+def test_selecting_a_row_scrolls_a_carried_line_to_it(bare, monkeypatch):
+    monkeypatch.setattr(
+        suggestions_mod, "find_repeats", lambda *a, **k: [Suggestion(45, 50, REASON)]
+    )
+    session, dock, tmp_path = bare
+    key = _open(session, _carried(tmp_path))
+    _trim_on(dock, key)
+    view = dock.view
+    t = view.transform
+    view.transform = t.with_window(0.0, 12.0, t.time_lo, t.time_hi)
+    (row,) = dock.trim_strip.rows()
+    QTest.mouseClick(row, LEFT, NO_MOD, QPoint(4, row.height() // 2))
+    t = view.transform
+    assert t.trace_lo <= 45.0 and t.trace_hi >= 51.0
 
 
 def test_outlines_show_only_while_on(bare):
@@ -854,7 +923,9 @@ def test_file016_suggestion_appears_and_trims(qgis_app, tmp_path):
             (355, 421, "spin")
         ]
         assert dock._shown_radargram.n_traces == n - 67
-        assert dock.view.transform.axis is None and dock.view.transform.n_traces == n
+        t = dock.view.transform
+        assert t.n_traces == n
+        assert np.flatnonzero(gap_steps(t.axis.distance)).tolist() == [362]  # the carry
     finally:
         dock.close_suggestions()
         dock.hide()
@@ -862,9 +933,9 @@ def test_file016_suggestion_appears_and_trims(qgis_app, tmp_path):
 
 
 @needs_gps
-def test_file028s_carries_are_marked_while_trimming(qgis_app, tmp_path):
-    # Walkthrough F3: traces 1271-1275 sit between two of FILE__028's long steps; with one
-    # column per trace only the markers say so.
+def test_file028s_carries_are_gaps_while_trimming(qgis_app, tmp_path):
+    # Walkthrough F3, redone: FILE__028's carries are gaps on the wheel axis too, and the
+    # lone trace 1270 sits between two of them, as at true distance.
     (path,) = [p for p in GPS_LINES if p.stem == "FILE__028"]
     header = read_header(path)
     log = read_dzg(dzg_for(path), trace_count(path, header))
@@ -878,9 +949,16 @@ def test_file028s_carries_are_marked_while_trimming(qgis_app, tmp_path):
         session.new_site(tmp_path)
         session.set_site_crs(CRS)
         key = _open(session, line)
-        assert dock.view.carry_marks == []
+        true_gaps = np.flatnonzero(gap_steps(dock.view.transform.axis.distance)).tolist()
+        assert true_gaps == [841, 855, 1269, 1270, 1275]
         _trim_on(dock, key)
-        assert dock.view.carry_marks == [842, 856, 1270, 1271, 1276]
+        w = dock.view.transform.axis.distance
+        assert np.flatnonzero(gap_steps(w)).tolist() == true_gaps
+        d = line.distance_along()
+        steps = np.abs(np.diff(w))
+        np.testing.assert_allclose(steps[true_gaps], np.abs(np.diff(d))[true_gaps])
+        others = np.delete(steps, true_gaps)
+        np.testing.assert_allclose(others, 1.0 / header.traces_per_metre)
     finally:
         dock.close_suggestions()
         dock.hide()

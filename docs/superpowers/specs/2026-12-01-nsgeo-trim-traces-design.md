@@ -20,10 +20,13 @@ Paths below are under `packages/nsgeo-qgis/nsgeo_qgis/` (written `qgis/`) or
   trace suggestion; every real spin was 67–80 traces.
 - **F2. The strip floats over the profile.** It covers the bottom of the image instead of taking room
   in the panel's layout, so turning Trim traces on or off never changes the view's size or scale.
-- **F3. Carries stay marked while trimming.** With one column per trace (D5), a GPS line's gap steps
-  (`gap_steps`, the steps its true-distance drawing leaves empty) are each marked by a thin line in
-  the gap hatch's colour on the boundary between the two traces, the full record height. Tape, Even
-  and cut drawings have none.
+- **F3. Carries stay gaps while trimming** (changes D5). A GPS line on True distance is drawn on a
+  "wheel with carries" axis: trace i sits at i / traces_per_metre plus the length of every carry
+  before it, where a carry is a gap step of its true-distance drawing (`gap_steps`) at its
+  true-distance length. Spin stretches spread out one trace per wheel step, and each carry is the
+  same hatched gap as at true distance. Tape, Even and cut drawings, a line with no usable traces
+  per metre, and one whose true-distance axis cannot be built stay one column per trace. (A first
+  build drew thin lines at the carries instead; the author found them hard to see and unclear.)
 - **F4. Wording.** The **Keep** button is **Not filler**, and a kept row reads **Not filler · Spin
   filler**. Tooltips: Trim "Trim these traces: leave them out of everything"; Not filler "These
   traces are real data: keep them and stop suggesting them". Code and saved-file names (`kept`,
