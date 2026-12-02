@@ -43,7 +43,7 @@ barely change. Operator marks (DZX) usually bracket them:
 | Line | Traces that repeat | Operator marks | Plan A said |
 |---|---|---|---|
 | FILE__016 | 355–421, unbroken but for one step at 398 | 354, 421 | 355–362 left out; 363–420 squeezed |
-| FILE__028, first carry | 843–921 | 836, 841 | gap at step 841; squeezed from 856 |
+| FILE__028, first carry | 842–921 (the mark at 841 starts it: the start snaps to the mark plus one) | 836, 841 | gap at step 841; squeezed from 856 |
 | FILE__028, second carry | patchy, 1283–1352 (the wheel may have crept) | 1264, 1360 | gap steps 1267–1275; squeezed 1282–1354 |
 | FILE__011 | 31–41 (a pause near the start; skip rows = first break + 10); none after the gap at its mark 652 | 652 | left out 652–653 |
 
@@ -253,7 +253,7 @@ it (§9).
 - **The starting values** were measured (scratch script; the builder re-measures and pins them in
   real-data tests):
   - `REPEAT_FACTOR = 0.35`, `REPEAT_MIN_TRACES = 10`, `REPEAT_BRIDGE = 2`, `MARK_SNAP = 3`.
-  - With those, FILE__016 gives 355–421, FILE__028 gives 843–921, and FILE__011 gives 31–41 (the rows skipped are the first break + 10, which fixes the end at 41, not 42).
+  - With those, FILE__016 gives 355–421, FILE__028 gives 842–921 (the operator mark at 841 starts it: the start snaps to the mark plus one), and FILE__011 gives 31–41 (the rows skipped are the first break + 10, which fixes the end at 41, not 42).
   - FILE__028's second spin (1283–1352) is patchy, and a looser bridge may be needed. Report what it
     gives, and leave the user's drag to fix it.
 - **Independent of processing.** It works from the raw record, so suggestions don't change with
