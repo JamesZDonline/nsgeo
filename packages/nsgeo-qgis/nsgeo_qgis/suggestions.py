@@ -159,7 +159,10 @@ class SuggestionService(QObject):
 
     def suggestions(self, key: str) -> list[Suggestion] | None:
         """The line's suggestions, or None when not computed yet. Ranges mostly
-        covered by a trim or by a kept row are left out."""
+        covered by a trim or by a kept row are left out, and so is any range that
+        overlaps a spin trim at all: only spin trims come from suggestions, so one
+        there means it was decided, perhaps after its edges were narrowed. Offered
+        again, its Trim would cut the traces the user left out."""
         try:
             line = self._session.line_for_key(key)
         except KeyError:
@@ -173,6 +176,9 @@ class SuggestionService(QObject):
             for s in found
             if not mostly_covered(s.first, s.last, line.trims)
             and not mostly_covered(s.first, s.last, line.kept)
+            and not any(
+                t.kind == "spin" and t.first <= s.last and s.first <= t.last for t in line.trims
+            )
         ]
 
     def close(self) -> None:

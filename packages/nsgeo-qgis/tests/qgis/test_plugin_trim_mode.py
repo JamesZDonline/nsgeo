@@ -415,6 +415,23 @@ def test_edge_drag_snaps_to_whole_traces_and_stops_at_a_neighbour(bare):
     )
 
 
+def test_a_narrowed_suggestion_once_trimmed_is_not_offered_again(bare):
+    """Narrowed to a third and trimmed, the suggestion counts as decided: Trim on it again
+    would trim the traces the user left out."""
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _trim_on(dock, key)
+    view = dock.view
+    QTest.mouseClick(view, LEFT, NO_MOD, _pos(view, _x(view, 22.5), 100))
+    _drag(view, _x(view, 30), _x(view, 23.3))
+    assert view.trim_rows == [TrimRow(20, 22, "suggested")]
+    dock.trim_strip.rows()[0].button("Trim").click()
+    assert session.line_for_key(key).trims == (Trim(20, 22, "spin", REASON),)
+    assert [r.state_label.text() for r in dock.trim_strip.rows()] == ["Trimmed · Spin filler"]
+    assert dock.trim_strip.count_label.text() == "all decided"
+    assert view.trim_rows == [TrimRow(20, 22, "trimmed")]
+
+
 def test_readout_suffix_over_a_suggestion(bare):
     session, dock, tmp_path = bare
     key = _open(session, _tape(tmp_path))

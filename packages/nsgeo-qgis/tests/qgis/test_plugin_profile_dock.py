@@ -725,10 +725,52 @@ def test_the_toolbar_minimum_width_holds_in_any_font(qgis_app):
     after = dock.minimumSizeHint().width()
     assert after >= base + grown  # live: a stale cached reading fails here
     assert after <= base + grown
-    # Trim traces (#241, D2) adds a button after 1:1. In the offscreen test font the row
-    # measured 839 px before it and 958 px with it (the button alone is 113 px), so the
-    # 900 px of the M7 walkthrough no longer holds here; 960 pins today's width instead.
-    assert base <= 960
+    assert base <= 900
+    dock.hide()
+    dock.deleteLater()
+    # The same row in a font 6% wider, which is how much wider CI's QGIS 3.44 measured
+    # (723 against 684): the 900 px must hold there too, not only in this machine's font.
+    wide = ProfileDock(session)
+    font = wide.font()
+    font.setPointSizeF(font.pointSizeF() * 1.06)
+    wide.setFont(font)
+    wide.resize(900, 360)
+    wide.show()
+    QTest.qWait(50)
+    assert wide.minimumSizeHint().width() <= 900
+    # The widest Fit label is whole even squeezed, so check with it picked as well.
+    wide.fit_height_action.trigger()
+    QTest.qWait(50)
+    assert wide.minimumSizeHint().width() <= 900
+    wide.hide()
+    wide.deleteLater()
+
+
+def test_squeezed_the_bar_still_names_its_palette_and_fit(qgis_app):
+    """At the 900 px minimum the colormap combo, the Fit button and the gain slider give way,
+    never the copy:
+    the combo keeps 8 letters of its name (`grey_bla…` and `grey_whi…` still differ) and the
+    Fit button keeps its own label whole. With room, both take their full width again."""
+    session = SiteSession()
+    dock = ProfileDock(session)
+    dock.resize(1361, 360)
+    dock.show()
+    QTest.qWait(50)
+    combo, fit = dock.colormap_combo, dock.fit_button
+    fm = combo.fontMetrics()
+    assert combo.width() >= combo.sizeHint().width()
+    assert combo.minimumSizeHint().width() >= fm.horizontalAdvance("grey_bla\u2026")
+    assert combo.minimumSizeHint().width() < combo.sizeHint().width()
+    dock.fit_height_action.trigger()
+    QTest.qWait(50)
+    widest = fit.width()
+    dock.fit_all_action.trigger()
+    QTest.qWait(50)
+    assert fit.width() == widest  # with room, the widest label's width is held
+    assert fit.minimumSizeHint().width() < widest  # squeezed, it may shrink to "Fit"
+    slider = dock.percentile_slider
+    assert slider.width() == 120  # with room, the gain slider keeps its width
+    assert slider.minimumWidth() < 120 and slider.minimumSizeHint().width() < 120
     dock.hide()
     dock.deleteLater()
 

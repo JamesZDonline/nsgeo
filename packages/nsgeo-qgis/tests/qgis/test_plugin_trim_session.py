@@ -285,3 +285,20 @@ def test_suggestions_are_cached_per_file(setup, monkeypatch):
     assert len(calls) == 1
     assert ready == [key]
     assert not session.dirty
+
+
+def test_a_suggestion_touched_by_a_spin_trim_is_decided(setup, monkeypatch):
+    """Only spin trims come from suggestions: any overlap with one hides the suggestion, so a
+    suggestion narrowed before it was trimmed is not offered again. A trim of the user's own
+    hides it only when it mostly covers it."""
+    session, key, service = setup
+    monkeypatch.setattr(
+        suggestions_mod, "find_repeats", lambda *a, **k: [Suggestion(10, 29, "Spin filler")]
+    )
+    service.request([key])
+    _wait(service, session, key)
+    session.trim(key, Trim(10, 14, "yours"))
+    assert service.suggestions(key) == [Suggestion(10, 29, "Spin filler")]
+    session.undo_trim(key, 0)
+    session.trim(key, Trim(10, 14, "spin", "Spin filler"))
+    assert service.suggestions(key) == []

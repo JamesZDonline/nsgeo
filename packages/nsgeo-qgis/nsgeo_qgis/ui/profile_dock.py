@@ -138,7 +138,7 @@ from nsgeo.velocity_fit import (
 from nsgeo.velocity_source import METHOD_WEIGHTED_MEAN, VelocitySource
 from qgis.core import Qgis, QgsSettings
 from qgis.gui import QgsDockWidget
-from qgis.PyQt.QtCore import QEvent, QPoint, Qt, pyqtSignal
+from qgis.PyQt.QtCore import QEvent, QPoint, QSize, Qt, pyqtSignal
 from qgis.PyQt.QtWidgets import (
     QAction,
     QApplication,
@@ -148,6 +148,7 @@ from qgis.PyQt.QtWidgets import (
     QLabel,
     QMenu,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QToolButton,
     QVBoxLayout,
@@ -344,15 +345,69 @@ def grid_velocity_label(session: SiteSession, grid_id: str) -> str:
     return f"header ε {line.header.epsr:g}, {line_label(line)}"
 
 
+#: Letters of a palette's name the colormap combo keeps when the bar is squeezed:
+#: `grey_bla…` and `grey_whi…` still tell the two greys apart.
+COMBO_KEEPS = 8
+
+
+class _PaletteCombo(QComboBox):
+    """The colormap combo. It asks for its longest name, but when the bar is squeezed
+    to its minimum (900 px, the walkthrough's docked width) it gives way down to
+    `COMBO_KEEPS` letters and an ellipsis, which Qt draws elided."""
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        hint = super().sizeHint()
+        try:
+            fm = self.fontMetrics()
+            names = [self.itemText(i) for i in range(self.count())]
+            longest = max((fm.horizontalAdvance(n) for n in names), default=0)
+            kept = max((fm.horizontalAdvance(n[:COMBO_KEEPS] + "\u2026") for n in names), default=0)
+            return QSize(max(0, hint.width() - max(0, longest - kept)), hint.height())
+        except Exception as exc:  # an override that raises is a hard crash
+            _log(f"palette combo width: {exc!r}")
+            return hint
+
+
+#: The gain slider's width with room, and the least it gives way to in a squeezed bar.
+SLIDER_PX, SLIDER_MIN_PX = 120, 64
+
+
+class _GainSlider(QSlider):
+    """The display gain slider: `SLIDER_PX` wide while the bar has room, down to
+    `SLIDER_MIN_PX` when it is squeezed to its minimum."""
+
+    def __init__(self) -> None:
+        super().__init__(Qt.Orientation.Horizontal)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, self.sizePolicy().verticalPolicy())
+        self.setMaximumWidth(SLIDER_PX)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(SLIDER_PX, super().sizeHint().height())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(SLIDER_MIN_PX, super().minimumSizeHint().height())
+
+
 class _FitButton(QToolButton):
-    """The Fit split button, holding the width of its widest action label.
-    The width is worked out again on a font or style change, which alter what
-    each label needs."""
+    """The Fit split button. It asks for the width of its widest action label, so
+    picking a fit never moves the buttons after it while the bar has room; squeezed
+    to the bar's minimum it may shrink to its own label, never clipping it. The width
+    is worked out again on a font or style change, which alter what each label needs."""
 
     def __init__(self) -> None:
         super().__init__()
         self._actions: tuple[Any, ...] = ()
         self._busy = False
+        self._widest = 0
+        # A tool button is Fixed across, which pins its minimum to its size hint.
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, self.sizePolicy().verticalPolicy())
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        hint = super().sizeHint()
+        return QSize(max(hint.width(), self._widest), hint.height())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return super().sizeHint()  # the label shown now, whole
 
     def set_actions(self, actions: tuple[Any, ...], default: Any) -> None:
         self._actions = actions
@@ -365,13 +420,13 @@ class _FitButton(QToolButton):
         self._busy = True
         try:
             current = self.defaultAction()
-            self.setMinimumWidth(0)
             widest = 0
             for action in self._actions:
                 self.setDefaultAction(action)
-                widest = max(widest, self.sizeHint().width())
+                widest = max(widest, super().sizeHint().width())
             self.setDefaultAction(current)
-            self.setMinimumWidth(widest)
+            self._widest = widest
+            self.updateGeometry()
         finally:
             self._busy = False
 
@@ -476,7 +531,7 @@ class ProfileDock(QgsDockWidget):
         layout.setContentsMargins(4, 2, 4, 4)
         bar = QHBoxLayout()
         bar.addWidget(QLabel("Display gain"))
-        self.percentile_slider = QSlider(Qt.Orientation.Horizontal)
+        self.percentile_slider = _GainSlider()
         self.percentile_slider.setRange(500, 1000)
         self.percentile_slider.setToolTip(
             "How much of the profile may saturate. With a gain curve in the processing "
@@ -500,11 +555,10 @@ class ProfileDock(QgsDockWidget):
         # slider is touched (tests included) for no benefit here.
         self.percentile_slider.setInvertedAppearance(True)
         self.percentile_slider.setValue(990)
-        self.percentile_slider.setFixedWidth(120)
         self.percentile_label = QLabel("99.0 %")
         bar.addWidget(self.percentile_slider)
         bar.addWidget(self.percentile_label)
-        self.colormap_combo = QComboBox()
+        self.colormap_combo = _PaletteCombo()
         # Radargram amplitude is bipolar; the unipolar tables (M10, for
         # horizontal slices) don't belong here -- amp_heat on bipolar data
         # is a configuration error, and amp_black_high/amp_white_high are
@@ -549,8 +603,9 @@ class ProfileDock(QgsDockWidget):
         self.fit_button.setMenu(self.fit_menu)
         # Not remembered between sessions: a new dock starts with Fit.
         # The button's width follows its default action's text, so a pick would
-        # move the buttons after it. It holds the width of its widest state,
-        # recomputed on a font or style change (see `_FitButton`).
+        # move the buttons after it. It asks for the width of its widest state,
+        # recomputed on a font or style change, and gives way only when the bar
+        # is squeezed (see `_FitButton`).
         self.fit_button.set_actions(
             (self.fit_height_action, self.fit_width_action, self.fit_all_action),
             self.fit_all_action,
