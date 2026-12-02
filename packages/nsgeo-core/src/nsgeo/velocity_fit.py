@@ -14,6 +14,7 @@ the error says the velocity is unconstrained.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -207,28 +208,41 @@ def fit_hyperbola(
     return best
 
 
-def refit(fit: StoredFit, distance_m: np.ndarray, zero_ns: float) -> HyperbolaFit:
+def refit(
+    fit: StoredFit,
+    distance_m: np.ndarray,
+    zero_ns: float,
+    left_out: Collection[int] = (),
+) -> HyperbolaFit:
     """Fit `fit`'s clicked points again, measuring time from `zero_ns`.
 
     Each point's x is the line's distance at its trace (clamped to the line);
     its t is its radar-clock time minus `zero_ns`. The apex guess is the first
-    click. Raises `ValueError` as `fit_hyperbola` does.
+    click of the points that remain. Points on a trace in `left_out` (trimmed
+    traces) are not used. Raises `ValueError` as `fit_hyperbola` does.
     """
     distance_m = np.asarray(distance_m, dtype=float)
     last = len(distance_m) - 1
-    x = np.array([distance_m[min(max(trace, 0), last)] for trace, _ in fit.points], dtype=float)
-    t = np.array([float(retime_ns(t_ns, 0.0, zero_ns)) for _, t_ns in fit.points], dtype=float)
+    points = [(trace, t_ns) for trace, t_ns in fit.points if trace not in left_out]
+    x = np.array([distance_m[min(max(trace, 0), last)] for trace, _ in points], dtype=float)
+    t = np.array([float(retime_ns(t_ns, 0.0, zero_ns)) for _, t_ns in points], dtype=float)
     if x.size == 0:
         raise ValueError("The fit has no points to measure again.")
     return fit_hyperbola(x, t, float(x[0]))
 
 
-def fit_at_zero(fit: StoredFit, distance_m: np.ndarray, zero_ns: float) -> StoredFit:
-    """`fit` measured from `zero_ns`: `fit` itself when that is its own zero,
-    else its points fitted again. Raises `ValueError` when the refit fails."""
-    if zero_ns == fit.zero_ns:
+def fit_at_zero(
+    fit: StoredFit,
+    distance_m: np.ndarray,
+    zero_ns: float,
+    left_out: Collection[int] = (),
+) -> StoredFit:
+    """`fit` measured from `zero_ns`: `fit` itself when that is its own zero
+    and none of its points is on a trace in `left_out`, else its remaining
+    points fitted again. Raises `ValueError` when the refit fails."""
+    if zero_ns == fit.zero_ns and not any(trace in left_out for trace, _ in fit.points):
         return fit
-    again = refit(fit, distance_m, zero_ns)
+    again = refit(fit, distance_m, zero_ns, left_out)
     distance_m = np.asarray(distance_m, dtype=float)
     return dataclasses.replace(
         fit,

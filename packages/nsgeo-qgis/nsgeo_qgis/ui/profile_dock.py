@@ -182,6 +182,7 @@ def profile_settings() -> Any:
     return QgsSettings()
 
 
+ALL_TRIMMED_TEXT = "Every trace on this line is trimmed"
 STEPS_REFUSED_TEXT = "This line's steps can't run. See the Processing panel."
 PREVIEW_STEPS_REFUSED_TEXT = (
     "{name}'s steps can't run. Select it to see why in the Processing panel."
@@ -354,6 +355,11 @@ class _FitButton(QToolButton):
         except Exception as exc:  # an override that raises is a hard crash
             _log(f"fit button width: {exc!r}")
         return handled
+
+
+def _trimmed_traces(line: Any) -> frozenset[int]:
+    """The original numbers of the line's trimmed traces."""
+    return frozenset(i for t in line.trims for i in range(t.first, t.last + 1))
 
 
 class ProfileDock(QgsDockWidget):
@@ -1711,7 +1717,9 @@ class ProfileDock(QgsDockWidget):
             return []
         if is_cut_key(self._working_key):
             return []
-        fits = self.session.line_for_key(self._working_key).velocity_fits
+        line = self.session.line_for_key(self._working_key)
+        fits = line.velocity_fits
+        trimmed = _trimmed_traces(line)  # a point on one is left out of the fit, and is drawn grey
         try:
             distance, _, _ = self._velocity_axis()
         except ValueError:
@@ -1721,7 +1729,7 @@ class ProfileDock(QgsDockWidget):
         curves = []
         for f in fits.values():
             try:
-                at_zero = fit_at_zero(f, distance, zero)
+                at_zero = fit_at_zero(f, distance, zero, trimmed)
             except ValueError:
                 curves.append([])  # keeps the curves aligned with the line's fit order
                 continue
@@ -1740,6 +1748,17 @@ class ProfileDock(QgsDockWidget):
                 )
             )
         return curves
+
+    def _saved_fit_points(self) -> list[tuple[int, float]]:
+        """The clicked points of the working line's saved fits, as (trace, ns on the shown
+        clock). Empty for a cut."""
+        if self._working_key is None or not self.session.is_open:
+            return []
+        if is_cut_key(self._working_key):
+            return []
+        shown = self.shown_zero_ns()
+        fits = self.session.line_for_key(self._working_key).velocity_fits
+        return [(tr, float(retime_ns(t, 0.0, shown))) for f in fits.values() for tr, t in f.points]
 
     def _highlighted_index(self) -> int | None:
         """Where the dialog's selected fit sits in `_saved_velocity_curves`,
@@ -1858,8 +1877,10 @@ class ProfileDock(QgsDockWidget):
                 self.view.set_saved_velocity_fits(
                     self._saved_velocity_curves(zero), self._highlighted_index()
                 )
+                self.view.set_saved_velocity_points(self._saved_fit_points())
             else:
                 self.view.set_saved_velocity_fits([])
+                self.view.set_saved_velocity_points([])
             fit_ok = self._velocity_fit is not None
             can_apply = fit_ok or saved is not None
             self.apply_line_button.setEnabled(can_apply)
@@ -2311,31 +2332,39 @@ class ProfileDock(QgsDockWidget):
         if self._key is not None and is_cut_key(self._key):
             self._draw_cut()  # a section has no stack: only the display changes
             return
+        if self._key is not None and self._every_trace_trimmed(self._key):
+            self._show_all_trimmed(self._key)
+            return
         rg = self.current_radargram()
         if rg is None:
             self.view.set_cutoff(None)
             self._cutoff_step = None
             return
+        line = None if self._key is None else self.session.line_for_key(self._key)
+        # `_shown_radargram` stays COMPACTED (`_trace_box` maps through its trace_index); only
+        # the picture and the axes see the full width, with a NaN column per trimmed trace.
+        drawn = rg
+        if line is not None and rg.trace_index is not None:
+            drawn = rg.expanded(line.n_traces)
         distance = None
-        if self._key is not None:
-            line = self.session.line_for_key(self._key)
-            if rg.n_traces == line.n_traces:
-                distance = self._safe_distance(line)
+        if line is not None and drawn.n_traces == line.n_traces:
+            distance = self._safe_distance(line)
         self._shown_radargram = rg
         self._set_axes_holding(
             self._key or "",
-            rg.n_traces,
-            rg.n_samples,
-            rg.t0_ns,
-            rg.dt_ns,
+            drawn.n_traces,
+            drawn.n_samples,
+            drawn.t0_ns,
+            drawn.dt_ns,
             distance,
-            zero_ns=rg.zero_ns,
+            zero_ns=drawn.zero_ns,
         )
+        self.view.set_trimmed([] if line is None else [(t.first, t.last) for t in line.trims])
         reference = self._scale_reference(rg)
         self.image = (
-            self.image.with_radargram(rg, reference)
+            self.image.with_radargram(drawn, reference)
             if self.image is not None
-            else RadargramImage(rg, self.percentile, self.colormap_name, reference=reference)
+            else RadargramImage(drawn, self.percentile, self.colormap_name, reference=reference)
         )
         self.view.set_image(self.image.image)
         step_text = ""
@@ -2350,6 +2379,19 @@ class ProfileDock(QgsDockWidget):
         self._push_slice_band()
         self._push_headroom()
         self._sync_true_scale_button()
+
+    def _every_trace_trimmed(self, key: str) -> bool:
+        if is_cut_key(key) or not self.session.is_open:
+            return False
+        line = self.session.line_for_key(key)
+        return bool(line.trims) and line.kept_index().size == 0
+
+    def _show_all_trimmed(self, key: str) -> None:
+        """A line whose every trace is trimmed has no record to draw: say so."""
+        self._take_down_picture(key, self.session.line_for_key(key))
+        self.view.set_message(ALL_TRIMMED_TEXT)
+        self.difference_label.setText("")
+        self._refresh_picks()
 
     def shown_zero_ns(self) -> float:
         """The radar-clock time the drawn radargram's axis calls 0 (0.0 when

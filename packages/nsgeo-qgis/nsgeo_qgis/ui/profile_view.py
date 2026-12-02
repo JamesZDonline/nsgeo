@@ -81,6 +81,8 @@ AXIS_COLOUR = QColor(60, 60, 60)
 # Ruler space with no trace under it: a light hatch over the background, so it
 # cannot be read as data in any colour table.
 NO_DATA_HATCH = QColor(200, 200, 200)
+#: A pick or fit point sitting on a trimmed trace: kept, but out of every product.
+TRIMMED_COLOUR = QColor(150, 150, 150)
 CURSOR_COLOUR = QColor(255, 159, 26)
 SELECTION_COLOUR = QColor(48, 140, 198, 60)
 SELECTION_EDGE = QColor(48, 140, 198)
@@ -159,6 +161,9 @@ class ProfileView(QWidget):
         self._cursor = -1
         self._selection = (-1, -1)
         self._picks: list[tuple[int, float]] = []
+        # Trimmed traces as merged, ascending (first, last) runs of original trace numbers.
+        self._trimmed: list[tuple[int, int]] = []
+        self._saved_velocity_points: list[tuple[int, float]] = []
         self._slice_band: tuple[float, float] | None = None
         self._cutoff_ns: float | None = None
         # "end": the time cutoff (dims below the line, snaps to a boundary).
@@ -428,6 +433,34 @@ class ProfileView(QWidget):
         self._cutoff_ns = end_ns
         self.update()
 
+    def set_trimmed(self, ranges: Sequence[tuple[int, int]]) -> None:
+        """The trimmed traces, as inclusive (first, last) runs of trace numbers. They are
+        hatched at their drawn width, the read-out names them, a click on one picks nothing,
+        and picks and saved-fit points on them are drawn grey. Overlapping or touching runs
+        are merged."""
+        merged: list[tuple[int, int]] = []
+        for first, last in sorted((min(a, b), max(a, b)) for a, b in ranges):
+            if merged and first <= merged[-1][1] + 1:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], last))
+            else:
+                merged.append((first, last))
+        if merged != self._trimmed:
+            self._trimmed = merged
+            self.update()
+
+    def trimmed_run(self, trace: int) -> tuple[int, int] | None:
+        """The trimmed run holding `trace`, or None."""
+        for first, last in self._trimmed:
+            if first <= trace <= last:
+                return (first, last)
+        return None
+
+    def set_saved_velocity_points(self, points: list[tuple[int, float]]) -> None:
+        """The clicked points of the line's saved fits as (trace, ns), drawn small
+        beneath the working fit; one on a trimmed trace is grey."""
+        self._saved_velocity_points = list(points)
+        self.update()
+
     def set_picks(self, picks: list[tuple[int, float]]) -> None:
         self._picks = list(picks)
         self.update()
@@ -467,6 +500,8 @@ class ProfileView(QWidget):
         self._cursor = -1
         self._selection = (-1, -1)
         self._picks = []
+        self._trimmed = []
+        self._saved_velocity_points = []
         self._velocity_points = []
         self._velocity_curve = []
         self._saved_velocity_curves = []
@@ -670,6 +705,7 @@ class ProfileView(QWidget):
                         painter.restore()
                     else:
                         painter.drawImage(target, self._image, src)
+                self._paint_trimmed(painter, r, t)
             else:
                 painter.setPen(AXIS_COLOUR)
                 painter.drawText(r, int(Qt.AlignmentFlag.AlignCenter), self._message)
@@ -688,6 +724,29 @@ class ProfileView(QWidget):
             _log(f"could not paint the profile view: {exc}")
         finally:
             painter.end()
+
+    def _trimmed_spans(self, t: ViewTransform) -> list[tuple[float, float]]:
+        """Local (left, right) pixels of each trimmed run at its drawn width."""
+        spans = []
+        if t.axis is not None:
+            lo, hi = t.axis.drawn()
+        for first, last in self._trimmed:
+            if first >= t.n_traces:
+                continue
+            last = min(last, t.n_traces - 1)
+            if t.axis is not None:
+                a, b = t.x_of_walk(float(lo[first])), t.x_of_walk(float(hi[last]))
+            else:
+                a, b = t.x_of_trace(float(first)), t.x_of_trace(float(last + 1))
+            spans.append((min(a, b), max(a, b)))
+        return spans
+
+    def _paint_trimmed(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
+        for a, b in self._trimmed_spans(t):
+            p.fillRect(
+                QRectF(r.left() + a, r.top(), b - a, r.height()).intersected(QRectF(r)),
+                QBrush(NO_DATA_HATCH, Qt.BrushStyle.BDiagPattern),
+            )
 
     def _paint_spans(self, p: QPainter, r: QRect, t: ViewTransform, sx: float, sy: float) -> None:
         """A GPS line's runs of equal columns, each at its own metres; what lies
@@ -737,9 +796,15 @@ class ProfileView(QWidget):
             if m is None:
                 return ""
             return f"{float(m):.2f} m along (gap)"
+        m = self.metres_at_trace_units(i + 0.5)
+        run = self.trimmed_run(i)
+        if run is not None:
+            a, b = run
+            what = f"traces {a}\u2013{b}" if b > a else f"trace {a}"
+            note = f"(trimmed: {what})"
+            return note if m is None else f"{float(m):.2f} m along {note}"
         s = t.sample_index_at(y)
         time_ns = t.t0_ns + s * t.dt_ns
-        m = self.metres_at_trace_units(i + 0.5)
         parts = [f"trace {i}" if m is None else f"{float(m):.2f} m along (trace {i})"]
         shown: list[str] = []
         for unit in self._axis_units:
@@ -925,8 +990,8 @@ class ProfileView(QWidget):
 
     def _paint_picks(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
         p.setPen(QPen(QColor(255, 255, 255), 1))
-        p.setBrush(PICK_COLOUR)
-        for x, y in self._pick_positions(t):
+        for (trace, _), (x, y) in zip(self._picks, self._pick_positions(t), strict=True):
+            p.setBrush(TRIMMED_COLOUR if self.trimmed_run(trace) else PICK_COLOUR)
             xx, yy = r.left() + x, r.top() + y
             p.drawPolygon(QPointF(xx, yy), QPointF(xx - 5, yy - 9), QPointF(xx + 5, yy - 9))
 
@@ -980,6 +1045,11 @@ class ProfileView(QWidget):
             p.setPen(QPen(SELECTION_EDGE, 2, Qt.PenStyle.DashLine))
             _draw(self._saved_velocity_curves[lit])
         p.setPen(QPen(QColor(255, 255, 255), 1))
+        for (trace, _), (x, y) in zip(
+            self._saved_velocity_points, _centres(t, self._saved_velocity_points), strict=True
+        ):
+            p.setBrush(TRIMMED_COLOUR if self.trimmed_run(trace) else faint)
+            p.drawEllipse(QPointF(r.left() + x, r.top() + y), 3.0, 3.0)
         p.setBrush(SELECTION_EDGE)
         for x, y in self._velocity_positions(t):
             p.drawEllipse(QPointF(r.left() + x, r.top() + y), 4.0, 4.0)
@@ -1223,7 +1293,8 @@ class ProfileView(QWidget):
                 if not (0 <= x < self.transform.width and 0 <= y < self.transform.height):
                     return
                 trace = self.transform.trace_at(x)
-                if trace is not None:  # blank space on the ruler is inert
+                # Blank space on the ruler is inert, and so is a trimmed trace.
+                if trace is not None and self.trimmed_run(trace) is None:
                     self.pick_requested.emit(trace, self.transform.time_of_y(y))
                 return
             if self._velocity_mode and not ctrl_shift:
