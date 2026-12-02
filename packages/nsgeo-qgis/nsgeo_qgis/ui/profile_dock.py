@@ -519,7 +519,7 @@ class ProfileDock(QgsDockWidget):
         self._cut_aim: tuple[str, float] | None = None
         # Trim traces (#241). The suggestion service is made when first asked for and closed
         # with the site. The entries are the strip's rows, in its order; the selected one is
-        # remembered by its traces, so it survives a Trim, a Keep or an Undo of itself.
+        # remembered by its traces, so it survives a Trim, a Not filler or an Undo of itself.
         self._trim_mode = False
         self._suggestions: SuggestionService | None = None
         self._trim_entries: list[_TrimEntry] = []
@@ -1841,8 +1841,8 @@ class ProfileDock(QgsDockWidget):
         self._trim_edit("trim the traces", edit, index)
 
     def _on_keep_requested(self, index: int) -> None:
-        """Keep a suggestion: the stretch nsgeo suggested is remembered as looked at, so it is
-        not suggested again (C4)."""
+        """Not filler on a suggestion: the stretch nsgeo suggested is remembered as looked at,
+        so it is not suggested again (C4)."""
 
         def edit(key: str, entry: _TrimEntry) -> None:
             if entry.row.state != "suggested" or entry.origin is None:

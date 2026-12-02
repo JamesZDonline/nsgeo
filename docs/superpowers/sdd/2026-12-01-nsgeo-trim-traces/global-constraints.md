@@ -22,8 +22,8 @@
   - Button `Trim traces`.
   - Strip title `Traces to trim on this line`; strip count `{n} to check` or `all decided`.
   - Row states `Suggested · Spin filler`, `Trimmed · Spin filler`, `Trimmed · Yours`,
-    `Kept · Spin filler`.
-  - Buttons `Trim`, `Keep`, `Undo`.
+    `Not filler · Spin filler` (was `Kept · Spin filler` until the walkthrough, 2026-12-02).
+  - Buttons `Trim`, `Not filler` (was `Keep`), `Undo`.
   - Strip foot: "Drag across the profile to mark traces of your own. Drag an outline's edge to move
     it; it snaps to whole traces."
   - Chip `spin? {a}–{b}`.
