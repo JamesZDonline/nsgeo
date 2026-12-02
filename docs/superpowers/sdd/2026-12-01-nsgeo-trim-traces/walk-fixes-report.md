@@ -297,3 +297,178 @@ edge drag, then calls `place_overlay` and processes events. It asserts the list 
   new selection straight after.
 - The layout `activate()` calls in `_reveal_selected` were not needed in the probe once rows are
   shown at once. I kept them as a cheap guard against other orders of calls.
+
+## F3 redo: carries as gaps on the wheel (2026-12-02 re-walk)
+
+Commit `e2c1010c`. It replaces F3's thin markers. The author found them hard to see and unclear,
+and wanted the gaps.
+
+**The drawing:**
+- `ui/trace_axis.py` has a new `wheel_with_carries(distance, traces_per_metre)`.
+  - Every step is `1/tpm`, except the gap steps of `gap_steps(distance)`, which keep their length
+    in `distance`.
+  - It starts at `distance[0]` and runs the same way, so falling lines stay mirrored.
+  - It returns None for an unusable tpm (zero, negative, NaN, inf), fewer than 2 traces, or a
+    distance that is not finite.
+- `ui/profile_dock.py`, `_set_axes_holding`, while trimming: if the line's true-distance axis can
+  be built (`_true_distance_axis`), the view gets `TraceAxis.from_distance(wheel)` and the wheel
+  array as its distance. If the wheel or its axis cannot be made, the line is drawn one column per
+  trace (axis None), as before. The existing hatching then draws each carry as a gap.
+  - Tape, Even and cut lines get no axis.
+  - So do lines with no usable tpm and lines whose true-distance axis fails.
+- `_ruler_for` adds the shown line's wheel distance while trimming. A spin makes the wheel longer
+  than the true distance, and without this the ruler's bounds would clamp the line's end out of
+  reach. `_true_distance_axis` takes `log=False` there, so a bad distance logs once.
+- `ProfileView.show_traces` no longer returns early on an axis. It works in trace units, so
+  selecting a strip row scrolls the profile to it on a carried line too.
+- The marker code is gone: `set_carry_marks`, `carry_marks`, `_paint_carry_marks`,
+  `CARRY_MARK_PX` and `_carry_marks_for`.
+
+**Distance labels and read-out.** Trim mode already showed metres: along the grid with the
+ruler, along the line without one. It now shows **wheel-with-carries metres**, and so does the
+read-out's "m along". Over a carry the read-out says "… m along (gap)", from the existing axis
+path.
+
+**Gap flags on the wheel array.** `TraceAxis` re-derives gaps with `gap_steps` on the wheel
+array. On FILE__028 they are exactly the true-distance gap steps: 841, 855, 1269, 1270, 1275.
+Trace 1270 sits alone between the two gaps at steps 1269 and 1270.
+- The pure tests check the same on synthetic lines: a carry, a falling line, and two adjacent gap
+  steps.
+- See the concern below for when this could differ.
+
+**Tests (QGIS ones written first; all failed on the marker build):**
+- `test_trimming_draws_a_carry_as_a_gap_on_the_wheel`. A synthetic line is spun over traces 10–25
+  (GPS steps under 0.01 m) and carried about 2.1 m between traces 39 and 40, at 10 traces/m.
+  - Off: the axis is the true distance.
+  - On, steps: every step is 0.1 m except step 39, which is the carry's true length, and
+    `gap_steps` flags only step 39.
+  - On, screen: trace centres are evenly spaced at px/m ÷ tpm, the spin included. The carry's
+    centre-to-centre width is carry × px/m, and its hatched width is (carry − 0.1) × px/m, as at
+    true distance.
+  - On, gap: no trace sits under its middle, and only the hatch's two colours show there. The
+    read-out ends " m along (gap)".
+  - Off again: back to the true distance.
+- `test_a_drag_across_a_carry_trims_only_real_traces`: a drag from trace 37 to 42 trims 37–42, and
+  a drag from inside the gap to trace 44 trims 40–44.
+- `test_no_carry_gaps_on_a_tape_line_or_an_even_one`: no axis while trimming.
+- `test_no_carry_gaps_when_the_line_has_no_trace_axis`: this converts the round-1 test. With
+  `TraceAxis.from_distance` patched to raise, there is no axis on or off.
+- `test_selecting_a_row_scrolls_a_carried_line_to_it`: this passed on the old build too, because
+  there was no axis then. It now guards `show_traces` on an axis.
+- `test_a_gps_line_is_laid_out_by_the_wheel_while_on`: this replaces the
+  one-column-per-trace test. The axis steps are all 0.1 m, and processing's `trace_x_m` is
+  unchanged.
+- Real data, FILE__028 (`test_file028s_carries_are_gaps_while_trimming`):
+  - The trim-mode gap steps equal the true-distance ones, [841, 855, 1269, 1270, 1275].
+  - Those steps keep their true lengths, and every other step is 1/tpm.
+- Real data, FILE__016: the trim-mode axis has its one carry gap, at step 362.
+- `tests/pure/test_pure_trace_axis.py`: 6 cases for `wheel_with_carries` (one function and a
+  4-value parametrize: wheel steps, falling line, two adjacent gaps, unusable tpm, short or
+  non-finite distance). **These were written after the implementation, not first.**
+
+I checked screenshots of FILE__028 by eye. In the full view and zoomed to traces 1230–1380, the
+carries are hatched gaps, the lone trace 1270 shows between two gaps, and spin 1282–1353 is spread
+out.
+
+**Commands and results:**
+- QGIS: the trim, strip and suggest files (`test_plugin_trim_mode.py`, `test_plugin_trim_map.py`,
+  `test_plugin_trim_products.py`, `test_plugin_trim_session.py`, `test_plugin_profile_trims.py`,
+  `test_plugin_gain_strip.py`) plus `test_plugin_profile_dock.py`,
+  `test_plugin_profile_true_distance.py` and `test_plugin_profile_view.py`:
+  - **535 passed**.
+  - With `-m real_data`: **18 passed, 517 deselected**.
+- The pure tier (`packages/nsgeo-qgis/tests/pure`): **533 passed, 4 skipped**.
+- Lint: ruff check reported "All checks passed!", and format --check reported "342 files already
+  formatted".
+- Types: mypy reported "Success: no issues found in 60 source files".
+
+**Concerns:**
+1. **Gap flags could differ.** `gap_steps` on the wheel array flags exactly the true gaps only
+   while each gap step is more than 10 wheel steps (0.167 m at 60/m) and the usual step stays 1/tpm.
+   A true gap step between 10× the true usual step and 10/tpm would be flagged at true distance but
+   not on the wheel. That is possible only if the GPS's usual step is well under the wheel's. It
+   holds on FILE__028 and the synthetic cases. To make it exact by construction, `TraceAxis` would
+   have to accept gap flags from outside, which I did not do.
+2. **Metres in trim mode are wheel metres.** Toggling Trim traces keeps the held zoom in metres
+   along the grid, so a window past a spin shifts a little between the two scales. The read-out's
+   "m along" in trim mode is also wheel-with-carries metres, not true metres.
+3. A suggestion that spans a carry (FILE__028 842–921 holds the gap at step 855) is one outline
+   with a hatched gap inside it. That is correct, but it may look odd.
+
+## F3 redo, fix round
+
+Commit `21bf7710`.
+- The new QGIS tests were run against `e2c1010c`'s `profile_dock.py`, `profile_view.py` and
+  `trace_axis.py`. Four failed there: toggle, held window, row scroll and ruler. All pass now.
+- The two new pure tests could not run against the old code: they need the `gaps` argument, which
+  did not exist.
+- The edge-drag test passed on both, so it is a guard.
+
+**IMPORTANT 1: the window across a toggle and between lines** (`ui/profile_dock.py`).
+- **Finding on reach.** On today's code, GPS lines have no ruler. `_ruler_for` reads
+  `placement.axis`, which only a `GridPlacement` has. Only GPS lines get the wheel layout, so the
+  held-window branch never meets one. A same-line toggle already kept the trace window through the
+  existing rule 2, because the bounds are None both ways. I checked this directly: on a GPS line
+  with a `grid_id`, the ruler was None, and a toggle at traces 30–50 kept 30–50 both ways.
+- **Why fix it anyway.** The jump the review describes happens as soon as a GPS line gets a ruler,
+  which is M17c Plan B. So I made the fix, and the tests stand a ruler in by patching
+  `ProfileDock._ruler_for`.
+- **New rule after rule 1:** same key, not header-only, not a cut, the same trace count, `dt` and
+  mirroring, and Trim traces changed since the axes were last set (`_axes_trim`). The dock keeps
+  the old trace window, with the time window carried as before. If the old window showed the
+  whole line, it takes the new fit.
+- **Held windows are filed and applied in true metres.**
+  - Filing uses the new `_window_true_m()`, which goes through `_axes_distance`, the shown line's
+    true distance kept by `_set_axes_holding`. It falls back to `view.window_m()`.
+  - `_apply_held(held, distance)` puts metres on the new line with `trace_units_at` on its true
+    distance. It falls back to `set_window_m` without one.
+  - `_shows_whole_line` is shared by `_file_window` and the new rule.
+- **Tests, on the patched ruler:**
+  - A spun line zoomed to traces 42–55, past the spin, keeps 42–55 with Trim traces on and again
+    off.
+  - With Trim traces on, a spun line at traces 27–37 opens the next line, which has no spin, on
+    the same true metres. I chose 27–37 because it is past the spin but before the carry. A window
+    that falls in the next line's carry is widened to the 4-trace minimum, which is not a bug.
+
+**MINOR 1: exact gaps** (`ui/trace_axis.py`).
+- `TraceAxis` has an optional `gaps` field, and `from_distance(distance, gaps=None)` takes it.
+  Flags of the wrong length raise `ValueError`.
+- `wheel_with_carries` now returns `(wheel, flags)`, the flags being the true distance's
+  `gap_steps`. The dock builds the axis with them.
+- `_same_axis` also compares drawn extents.
+- Pure test: a run of 0.6 m and 0.1 m true gap steps, with a GPS usual step of 0.005 m, at
+  50 traces/m.
+  - Re-deriving gaps on the wheel would flag only step 20.
+  - With the flags, the lone trace 21 and trace 22 each keep one wheel step of width.
+- Pure test: flags of the wrong length are refused.
+
+**MINOR 2: scrolling to a row on a wheel axis** (`ui/profile_view.py` `show_traces`).
+- On an axis it now works in walk metres. It reads the row's drawn extent; if that is in the
+  window it does nothing.
+- Otherwise it keeps the window's width in metres (widened to 1.2× the row when the row is
+  wider), centres on the row, and calls `with_walk_window`.
+- Test: a window across the carry (traces 35–45) scrolled to row 2–6. The row is then in sight,
+  and the width in metres is the same.
+
+**MINOR 3** (`_ruler_for`): the wheel is built only when `_trim_mode` is on. Test: with Trim traces
+off, `_ruler_for` on a ruled tape line never calls `_true_distance_axis`.
+
+**Review's missing test:** `test_dragging_an_edge_into_a_carry_stops_at_its_boundary`.
+- The last edge of trim 30–35, dragged to 10 %, 50 % and 90 % into the gap, gives 30–39.
+- The first edge of 45–50, dragged into the gap, gives 40–50.
+
+**Commands and results:**
+- QGIS: the same nine files as before:
+  - **540 passed**.
+  - With `-m real_data`: **18 passed, 522 deselected**.
+- The pure tier: **535 passed, 4 skipped**.
+- Lint: ruff check reported "All checks passed!", and format --check reported "342 files already
+  formatted".
+- Types: mypy reported "Success: no issues found in 60 source files".
+
+**Concerns:**
+- IMPORTANT 1 is not reachable today, because GPS lines are not ruled. Its tests patch
+  `_ruler_for` to stand in for Plan B. When Plan B rules GPS lines, they should be rerun with the
+  real ruler.
+- `_ruler_for` widens the ruler by the wheel length while trimming. That code is also inert until
+  GPS lines are ruled.

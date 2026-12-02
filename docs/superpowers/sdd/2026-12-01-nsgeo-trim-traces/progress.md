@@ -256,3 +256,6 @@ Per task, the text agrees with itself:
 - Ruling: strip capped at half the image, rows scroll — the reviewer's design call; a short panel must keep handles reachable. Cost: a long list scrolls sooner.
 - Ruling: time zero with fewer than ~5 kept traces left as is (author: "not even sure it needs handling"); the step already names why.
 - Filed #262 (velocity fits and migration measure with the wheel; author chose option B, separate branch after #261) and #263 (Not a carry).
+- Round 2 walk: R1, R3, R4 pass; R2 (thin carry lines) rejected — the author wanted the gaps kept in the Trim traces view. F3 redo e2c1010c: wheel layout with carries as true-length gaps. Review fix round 21bf7710: trace window kept across a toggle, held windows in true metres (guard for Plan B: GPS lines have no ruler today, reviewer withdrew the Important), exact gap flags, show_traces keeps metres. Review clean.
+- Parked: show_traces calls ViewTransform._walk_window (cosmetic). The ruler tests patch _ruler_for; rerun against real GPS rulers when Plan B lands.
+- Author on R3: leave the 30-trace minimum while they try it on other data.
