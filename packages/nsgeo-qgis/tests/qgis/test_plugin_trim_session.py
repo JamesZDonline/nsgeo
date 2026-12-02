@@ -324,3 +324,14 @@ def test_trimming_a_suggestion_that_straddles_a_trim_trims_both_sides(setup, mon
     )
     assert service.suggestions(key) == []
     assert set(range(10, 41)).isdisjoint(session.line_for_key(key).kept_index().tolist())
+
+
+def test_the_finder_gets_the_lines_traces_per_metre(setup, monkeypatch):
+    # Walkthrough F1: the shortest suggestion is half a metre of the wheel's
+    # traces, so the finder needs the header's traces per metre.
+    session, key, service = setup
+    seen = []
+    monkeypatch.setattr(suggestions_mod, "find_repeats", lambda *a, **k: seen.append(k) or [])
+    service.request([key])
+    assert _wait(service, session, key) == []
+    assert [k["traces_per_metre"] for k in seen] == [10.0]

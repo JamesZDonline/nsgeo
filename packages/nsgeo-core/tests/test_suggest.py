@@ -4,12 +4,14 @@ plus a repeated block)."""
 from __future__ import annotations
 
 import numpy as np
+from nsgeo.geometry.spacing import MIN_GAP_M
 from nsgeo.suggest import (
     MARK_SNAP,
     REPEAT_BRIDGE,
     REPEAT_MIN_TRACES,
     Suggestion,
     find_repeats,
+    min_spin_traces,
     skip_rows_for,
     step_change,
 )
@@ -128,3 +130,50 @@ def test_a_start_snap_cannot_leave_the_line() -> None:
 def test_squeezes_outside_the_line_are_clipped() -> None:
     got = find_repeats(_record(50, []), skip_rows=0, squeezed=[(40, 60), (70, 80)])
     assert got == [Suggestion(40, 49, "squeezed by the GPS")]
+
+
+# A spin fills a carry, and a carry is a gap only at MIN_GAP_M or more, so a
+# suggestion spans at least MIN_GAP_M of the wheel's traces (walkthrough F1).
+
+
+def test_min_spin_traces_is_a_min_gap_of_wheel_traces() -> None:
+    assert MIN_GAP_M == 0.5
+    assert min_spin_traces(60.0) == 30
+    assert min_spin_traces(61.0) == 31  # 30.5 rounds up: a spin covers the whole gap
+
+
+def test_min_spin_traces_falls_back_to_the_floor() -> None:
+    for tpm in (0.0, -5.0, float("nan"), float("inf")):
+        assert min_spin_traces(tpm) == REPEAT_MIN_TRACES
+    assert min_spin_traces(10.0) == REPEAT_MIN_TRACES  # 5 traces: the floor still holds
+
+
+def test_a_repeat_shorter_than_half_a_metre_is_not_suggested() -> None:
+    # 29 traces at 60 traces/m: under 0.5 m of wheel.
+    assert find_repeats(_record(120, [(30, 58)]), skip_rows=0, traces_per_metre=60.0) == []
+
+
+def test_a_repeat_of_half_a_metre_is() -> None:
+    got = find_repeats(_record(120, [(30, 59)]), skip_rows=0, traces_per_metre=60.0)
+    assert got == [Suggestion(30, 59, "30 near-identical traces")]
+
+
+def test_a_squeeze_shorter_than_half_a_metre_is_not_suggested() -> None:
+    got = find_repeats(
+        _record(120, []), skip_rows=0, squeezed=[(10, 38), (60, 89)], traces_per_metre=60.0
+    )
+    assert got == [Suggestion(60, 89, "squeezed by the GPS")]
+
+
+def test_a_short_repeat_a_squeeze_lengthens_is_suggested() -> None:
+    # 16 traces of repeat plus an overlapping squeeze: 30 traces in all.
+    got = find_repeats(
+        _record(120, [(30, 45)]), skip_rows=0, squeezed=[(40, 59)], traces_per_metre=60.0
+    )
+    assert got == [Suggestion(30, 59, "30 near-identical traces")]
+
+
+def test_the_length_is_judged_after_the_snap() -> None:
+    # 30-59 is 30 traces; a mark at 31 starts it at 32, leaving 28.
+    got = find_repeats(_record(120, [(30, 59)]), skip_rows=0, marks=[31], traces_per_metre=60.0)
+    assert got == []

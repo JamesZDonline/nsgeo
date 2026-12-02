@@ -10,7 +10,9 @@ touches no Qt object. The service never writes to the site: it keeps a cache and
 The cache key is the file's `(path, size, mtime_ns)`, so a replaced file is
 measured again and an unchanged one never is, however often it is asked for. A
 GPS line's key also carries its placement, because its squeezed stretches
-depend on it; a tape line's does not.
+depend on it; a tape line's does not. The finder's other inputs come from the
+file itself (the samples, the DZX marks, and the header's traces per metre,
+which sets the shortest suggestion), so the file's signature covers them.
 
 One line is measured at a time, in the order asked for with the newest request
 first, so the open line never waits behind its grid. Asking again never cancels
@@ -76,7 +78,11 @@ class SuggestionJob:
         if should_stop():
             return
         self.result = find_repeats(
-            data, skip_rows=skip_rows_for(data), marks=marks, squeezed=squeezes
+            data,
+            skip_rows=skip_rows_for(data),
+            marks=marks,
+            squeezed=squeezes,
+            traces_per_metre=line.header.traces_per_metre,
         )
 
 
