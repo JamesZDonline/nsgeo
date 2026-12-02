@@ -218,11 +218,23 @@ def test_a_pick_on_a_trimmed_trace_is_drawn_grey_and_comes_back_on_undo(bare):
 def test_every_trace_trimmed_shows_the_message(bare):
     session, dock, tmp_path = bare
     key = _open(session, _tape(tmp_path))
-    _retrim(session, dock, key, Trim(0, N - 1))
+    dock.gain_strip.show()
+    dock._push_headroom()
+    assert dock.gain_strip.headroom is not None
+    session.trim(key, Trim(0, N - 1))
     assert dock.view._message == "Every trace on this line is trimmed"
     assert dock.view._image is None
-    _retrim(session, dock, key)  # Undo: the line comes back
+    assert dock.image is None
+    assert dock.gain_strip.headroom is None
+    # A display change must not draw the untrimmed picture over the message again.
+    dock.percentile_slider.setValue(900)
+    dock.colormap_combo.setCurrentIndex(1)
+    assert dock.view._image is None
+    assert dock.view._message == "Every trace on this line is trimmed"
+    assert dock.gain_strip.headroom is None
+    session.undo_trim(key, 0)  # Undo: the line comes back
     assert dock.view._image is not None
+    assert dock.gain_strip.headroom is not None
 
 
 def test_a_saved_velocity_fit_point_on_a_trimmed_trace_is_greyed_and_left_out_of_a_refit(bare):

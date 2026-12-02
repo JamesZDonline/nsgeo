@@ -2762,8 +2762,12 @@ class ProfileDock(QgsDockWidget):
         return bool(line.trims) and line.kept_index().size == 0
 
     def _show_all_trimmed(self, key: str) -> None:
-        """A line whose every trace is trimmed has no record to draw: say so."""
+        """A line whose every trace is trimmed has no record to draw: say so. The last
+        picture goes too, so a display change (`_display_changed`) has nothing to draw over
+        the message, and the gain strip loses its band (`_push_headroom` with no image)."""
         self._take_down_picture(key, self.session.line_for_key(key))
+        self.image = None
+        self.gain_strip.set_headroom(None)
         self.view.set_message(ALL_TRIMMED_TEXT)
         self.difference_label.setText("")
         self._refresh_picks()
