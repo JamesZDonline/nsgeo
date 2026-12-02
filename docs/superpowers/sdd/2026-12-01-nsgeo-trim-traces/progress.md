@@ -224,3 +224,26 @@ Per task, the text agrees with itself:
 - Task 10: fix round 1/5 (1 addressed; commits 25223bd1..3664d3cb). The controller checked the 2-line spec diff directly instead of dispatching a re-review subagent: both 843 occurrences now read 842 with the note.
 - Task 10: complete (commits c0ad41f6..3664d3cb, review clean)
 - All tasks complete. Final whole-branch review next (base 0c8c9a49, the Plan A merge).
+
+## Final review (opus, 0c8c9a49..6d8515d0): With fixes
+- Controller runs at 6d8515d0:
+  - core+pure: 2354 passed, 11 skipped, 3 xfailed; ruff/format/mypy clean;
+  - the 14 touched QGIS test files: 770 passed, and 19 passed in their real_data tier.
+- The review found:
+  - C1: a trim edit never re-prepares the slices. `trims_changed` reaches no `SliceEngine`, surface or slices-dock listener, so the cube, exports, ParaView and placed picks keep trimmed values. Confirmed by a scratch test.
+  - I1: the Add step dialog raises on a trimmed line (its probe keeps a full-length `trace_index`).
+  - I2: `_show_all_trimmed` keeps a stale `self.image`, so a display change redraws the untrimmed picture and feeds the gain strip.
+  - M1: a suggestion's Trim keeps only the longer clipped piece.
+  - M2: an applied velocity doesn't follow a later trim.
+  - M3: the guide says only the open line is dashed on the map.
+  - M4: no grey "n trimmed" badge on lines whose suggestions aren't computed.
+  - M5: long lines over-hatch.
+- Ruling: the single fix wave takes C1, I1, I2, M1, M3 and M4, plus the deferred Task 8 minor "an edge drag stops at kept and suggested rows" (a spec deviation). M2 and M5 and the other deferred minors become follow-up issues. Why: C1/I1/I2 break the anti-goal or core use; M1/M3/M4/edge-drag are small and on the main path. Cost: one larger fix diff.
+- Fix wave: commits 6d8515d0..dca2e386 (opus). C1, I1, I2, M1, M3, M4 and E1 fixed.
+  - QGIS: 1487 passed / 2 skipped over 21 files; real_data 34 passed.
+  - core+pure: 2357 passed. ruff and mypy are clean.
+- Fix-wave re-review (opus): all addressed, no new Critical/Important breakage.
+- Parked — opening a line whose every trace is already trimmed may show "This line's steps can't run" instead of "Every trace on this line is trimmed" (profile_dock `_show_line` ~1153, `_on_line_loaded` ~1354 call `_show_steps_refused` when image is None). Ruling: real and pre-existing in shape, found by reading, not reproduced. There is no second fix wave; it goes to the user as a fix before the walkthrough. Cost: a misleading message on a rare state.
+- Parked — the spec text: §4.1 still says only the open line is dashed (code and guide: every line); §5.1 doesn't mention that a drag across a trim splits into two rows. Ruling: the spec is updated at the user's review of these calls. Cost: none to behaviour.
+- Parked — each trim re-prepares the whole grid with a synchronous cancel-and-wait; quick successive trims may stutter. Ruling: measure at the walkthrough; a debounce is a follow-up. Cost: responsiveness only.
+- Branch complete at dca2e386.
