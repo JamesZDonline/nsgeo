@@ -12,8 +12,8 @@ units (`readout_text`).
 Trim traces (#241): while its mode is on (`set_trim_mode`), the strip's stretches
 (`set_trim_rows`) are outlined the full record height, a suggestion dashed orange with a
 `spin? a–b` chip. A click on an outline selects it (`trim_row_clicked`); a selected one is
-solid, with a handle on each edge that drags and snaps to whole traces, stopping at a
-neighbouring stretch (`trim_edge_moved`). A drag across clean profile marks traces to trim
+solid, with a handle on each edge that drags and snaps to whole traces, a trim's stopping
+only at a neighbouring trim (`trim_edge_moved`). A drag across clean profile marks traces to trim
 (`trim_dragged`) instead of setting the selection. The handle line is grabbed first, as in
 every mode. The view only draws and reports: the dock decides what an outline is.
 
@@ -628,12 +628,14 @@ class ProfileView(QWidget):
 
     def _start_edge_drag(self, index: int, side: str, x: float) -> None:
         """Grab an edge. It may not cross its own other edge, nor a stretch that lies wholly
-        to that side of it."""
+        to that side of it. A trim's edge stops only at another trim (spec §5.1: trims never
+        overlap one another, and kept rows may overlap anything); a suggestion is no trim."""
         row = self._trim_rows[index]
         assert self.transform is not None
         lowest, highest = 0, self.transform.n_traces - 1
+        trims_only = row.state == "trimmed"
         for i, other in enumerate(self._trim_rows):
-            if i == index:
+            if i == index or (trims_only and other.state != "trimmed"):
                 continue
             if other.last < row.first:
                 lowest = max(lowest, other.last + 1)

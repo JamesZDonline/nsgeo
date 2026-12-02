@@ -400,8 +400,6 @@ def test_edge_drag_snaps_to_whole_traces_and_stops_at_a_neighbour(bare):
     assert view.trim_selected == 1
     _drag(view, _x(view, 40), _x(view, 35.4))
     assert session.line_for_key(key).trims == (Trim(35, 49, "yours"),)
-    _drag(view, _x(view, 35), _x(view, 10.2))
-    assert session.line_for_key(key).trims == (Trim(30, 49, "yours"),)  # 20–29 is in the way
     # A suggestion's edges move too, before it is trimmed.
     QTest.mouseClick(view, LEFT, NO_MOD, _pos(view, _x(view, 22.5), 100))
     assert view.trim_selected == 0
@@ -411,8 +409,40 @@ def test_edge_drag_snaps_to_whole_traces_and_stops_at_a_neighbour(bare):
     dock.trim_strip.rows()[0].button("Trim").click()
     assert session.line_for_key(key).trims == (
         Trim(20, 25, "spin", REASON),
-        Trim(30, 49, "yours"),
+        Trim(35, 49, "yours"),
     )
+    # A trim's edge stops at the neighbouring trim.
+    QTest.mouseClick(view, LEFT, NO_MOD, _pos(view, _x(view, 45.5), 100))
+    assert view.trim_rows[view.trim_selected] == TrimRow(35, 49, "trimmed")
+    _drag(view, _x(view, 35), _x(view, 10.2))
+    assert session.line_for_key(key).trims == (
+        Trim(20, 25, "spin", REASON),
+        Trim(26, 49, "yours"),
+    )
+
+
+def test_a_trims_edge_passes_kept_and_suggested_rows(bare):
+    """Spec §5.1: an edge drag stops only at a neighbouring trim; kept rows may overlap
+    anything, and a suggestion is not a trim."""
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    session.trim(key, Trim(40, 49, "yours"))
+    _trim_on(dock, key)
+    view = dock.view
+    dock.trim_strip.rows()[0].button("Keep").click()
+    assert TrimRow(20, 29, "kept") in view.trim_rows
+    QTest.mouseClick(view, LEFT, NO_MOD, _pos(view, _x(view, 45.5), 100))
+    assert view.trim_rows[view.trim_selected] == TrimRow(40, 49, "trimmed")
+    _drag(view, _x(view, 40), _x(view, 10.2))
+    assert session.line_for_key(key).trims == (Trim(10, 49, "yours"),)
+
+    session.move_trim(key, 0, 40, 49)
+    session.undo_keep(key, 0)
+    assert view.trim_rows == [TrimRow(20, 29, "suggested"), TrimRow(40, 49, "trimmed")]
+    QTest.mouseClick(view, LEFT, NO_MOD, _pos(view, _x(view, 45.5), 100))
+    assert view.trim_selected == 1
+    _drag(view, _x(view, 40), _x(view, 10.2))
+    assert session.line_for_key(key).trims == (Trim(10, 49, "yours"),)
 
 
 def test_a_narrowed_suggestion_once_trimmed_is_not_offered_again(bare):
