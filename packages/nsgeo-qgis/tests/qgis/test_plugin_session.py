@@ -545,9 +545,9 @@ def test_set_profiles_builds_the_radargram_exactly_once(session, tmp_path, monke
     build_calls: list[object] = []
     original_from_profile = session_module.Radargram.from_profile
 
-    def counting_from_profile(profile):
+    def counting_from_profile(profile, **kwargs):
         build_calls.append(profile)
-        return original_from_profile(profile)
+        return original_from_profile(profile, **kwargs)
 
     monkeypatch.setattr(
         session_module.Radargram, "from_profile", staticmethod(counting_from_profile)

@@ -9,6 +9,25 @@ Each vertical axis shows its own unit (ns, samples or metres of depth;
 pointer is over the image a read-out gives the position under it in those
 units (`readout_text`).
 
+Trim traces (#241): while its mode is on (`set_trim_mode`), the strip's stretches
+(`set_trim_rows`) are outlined the full record height, a suggestion dashed orange with a
+`spin? a–b` chip. A click on an outline selects it (`trim_row_clicked`); a selected one is
+solid, with a handle on each edge that drags and snaps to whole traces, a trim's stopping
+only at a neighbouring trim (`trim_edge_moved`). A drag across clean profile marks traces to trim
+(`trim_dragged`) instead of setting the selection. The handle line is grabbed first, as in
+every mode. The view only draws and reports: the dock decides what an outline is.
+
+While trimming, the dock lays a GPS line out by the wheel with its carries kept as gaps
+(`trace_axis.wheel_with_carries`), so the view draws it on a trace axis as at true distance:
+the outlines, drags, handles and read-out all work in that axis's columns.
+
+The trim strip floats over the bottom of the image (`set_bottom_overlay`): the image's width,
+above the distance axis, its own height for that width but at most half the image's (its rows
+scroll), so showing or hiding it never resizes the view or changes its scale, and every axis
+stays visible. The wheel and the middle button pass through it to the view. A selected
+outline's handles sit in the middle of the part of the image the strip leaves uncovered, and
+the pointer entering the strip clears the read-out.
+
 Measured: drawing a sub-rectangle of the cached image costs about 3 ms per
 frame at any zoom, so pan and zoom never touch numpy.
 
@@ -48,12 +67,12 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 from nsgeo.velocity import VelocityModel
 from qgis.core import Qgis
-from qgis.PyQt.QtCore import QPoint, QPointF, QRect, QRectF, Qt, pyqtSignal
+from qgis.PyQt.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, pyqtSignal
 from qgis.PyQt.QtGui import QBrush, QColor, QImage, QPainter, QPen
 from qgis.PyQt.QtWidgets import QApplication, QWidget
 
@@ -81,6 +100,8 @@ AXIS_COLOUR = QColor(60, 60, 60)
 # Ruler space with no trace under it: a light hatch over the background, so it
 # cannot be read as data in any colour table.
 NO_DATA_HATCH = QColor(200, 200, 200)
+#: A pick or fit point sitting on a trimmed trace: kept, but out of every product.
+TRIMMED_COLOUR = QColor(150, 150, 150)
 CURSOR_COLOUR = QColor(255, 159, 26)
 SELECTION_COLOUR = QColor(48, 140, 198, 60)
 SELECTION_EDGE = QColor(48, 140, 198)
@@ -95,14 +116,6 @@ DRAG_THRESHOLD_PX = 3
 SLICE_BAND_COLOUR = QColor(80, 200, 255, 48)
 SLICE_BAND_EDGE = QColor(80, 200, 255, 170)
 MIN_BAND_PX = 2.0
-# A stretch where the GPS barely moved while the wheel turned (squeezed): a crimson
-# band along the top edge, apart from the grey hatch, the cyan slice band, the magenta
-# cutoff, the orange cursor and the orange-red pick dots, and dark enough to read on
-# both themes.
-SQUEEZE_COLOUR = QColor(210, 20, 50)
-SQUEEZE_BAND_PX = 5
-SQUEEZE_MIN_PX = 8.0
-
 # The time-cutoff line (late-time clip). Magenta, so it reads as neither the
 # cyan slice band, the blue selection nor the orange cursor; the dim veil
 # over everything below it says "this part is hidden", not just "a line".
@@ -111,6 +124,33 @@ CUTOFF_DIM = QColor(250, 250, 250, 170)
 CUTOFF_GRAB_PX = 5
 CUTOFF_TAG_PAD_X = 5
 CUTOFF_TAG_PAD_Y = 2
+# Trim traces (#241): a stretch's outline is orange #e08a00, dashed for a suggestion and solid
+# once selected, never narrower than TRIM_MIN_PX on screen; a selected one has an 8-px handle
+# on each edge that snaps to whole traces.
+TRIM_OUTLINE = QColor(0xE0, 0x8A, 0x00)
+TRIM_FILL = QColor(0xE0, 0x8A, 0x00, 26)
+TRIM_DRAG_FILL = QColor(0xE0, 0x8A, 0x00, 70)
+TRIMMED_OUTLINE = QColor(85, 85, 85)
+KEPT_OUTLINE = QColor(150, 150, 150)
+TRIM_CHIP = QColor(0xC2, 0x74, 0x00)
+TRIM_MIN_PX = 8.0
+TRIM_HANDLE_PX = 8.0
+TRIM_HANDLE_H = 36.0
+TRIM_STATES = ("suggested", "trimmed", "kept")
+SUGGESTED_SUFFIX = " \u00b7 suggested: spin filler"
+
+
+class TrimRow(NamedTuple):
+    """One stretch on the trim strip, as the profile outlines it: inclusive original trace
+    numbers and one of `TRIM_STATES`."""
+
+    first: int
+    last: int
+    state: str
+
+
+def trim_chip_text(first: int, last: int) -> str:
+    return f"spin? {first}\u2013{last}"
 
 
 def cutoff_label(end_ns: float, velocity: VelocityModel | None) -> str:
@@ -151,6 +191,12 @@ class ProfileView(QWidget):
     # the no-op guard lives with the consumer.
     cutoff_dragged = pyqtSignal(float)
     axis_menu_requested = pyqtSignal(str, QPoint)
+    # Trim traces (#241). A drag across clean profile, as inclusive trace numbers; an
+    # outline's edge moved, as (row index, first, last); a click on an outline (its row
+    # index) or off every outline (-1).
+    trim_dragged = pyqtSignal(int, int)
+    trim_edge_moved = pyqtSignal(int, int, int)
+    trim_row_clicked = pyqtSignal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -167,6 +213,9 @@ class ProfileView(QWidget):
         self._cursor = -1
         self._selection = (-1, -1)
         self._picks: list[tuple[int, float]] = []
+        # Trimmed traces as merged, ascending (first, last) runs of original trace numbers.
+        self._trimmed: list[tuple[int, int]] = []
+        self._saved_velocity_points: list[tuple[int, float]] = []
         self._slice_band: tuple[float, float] | None = None
         self._cutoff_ns: float | None = None
         # "end": the time cutoff (dims below the line, snaps to a boundary).
@@ -197,6 +246,78 @@ class ProfileView(QWidget):
         self._pan_last: QPointF | None = None
         self._dragging = False
         self._message = "no line open"
+        # Trim traces (#241): the mode, the stretches outlined and the selected one.
+        self._trim_mode = False
+        self._trim_rows: list[TrimRow] = []
+        self._trim_selected: int | None = None
+        # A drag across clean profile: where it was pressed (local x, y) and the traces it
+        # covers once it has moved past the threshold.
+        self._trim_press: tuple[float, float] | None = None
+        self._trim_span: tuple[int, int] | None = None
+        # An edge drag: [row index, side ("first"/"last"), first, last, lowest first,
+        # highest last, press x]. `first` and `last` are live while it runs.
+        self._edge_drag: list[Any] | None = None
+        # A widget floating over the bottom of the image (the trim strip), or None.
+        self._overlay: QWidget | None = None
+
+    # ---- the bottom overlay -------------------------------------------------
+    def set_bottom_overlay(self, widget: QWidget) -> None:
+        """Float `widget` over the bottom of the image, the image's width, at its own
+        height for that width, never more than half the image's (a widget with a
+        `height_for(width, cap)` fits itself into that). It becomes the view's child;
+        showing, hiding or resizing it never changes the view's size or its transform."""
+        if self._overlay is not None:
+            self._overlay.removeEventFilter(self)
+        self._overlay = widget
+        widget.setParent(self)
+        widget.installEventFilter(self)
+        self.place_overlay()
+
+    def covered_height(self) -> int:
+        """Pixels of the image's bottom the overlay hides: 0 when it is hidden."""
+        w = self._overlay
+        return w.height() if w is not None and not w.isHidden() else 0
+
+    def place_overlay(self) -> None:
+        """Fit the overlay to the bottom of the image again (its rows or the view changed)."""
+        w = self._overlay
+        if w is None:
+            return
+        r = self.image_rect()
+        cap = max(1, r.height() // 2)  # half the picture, and the handles, stay in sight
+        fit = getattr(w, "height_for", None)
+        if callable(fit):
+            h = fit(r.width(), cap)
+        else:
+            hfw = w.heightForWidth(r.width()) if w.hasHeightForWidth() else -1
+            h = min(hfw if hfw > 0 else w.sizeHint().height(), cap)
+        h = max(1, h)
+        w.setGeometry(r.left(), r.bottom() + 1 - h, r.width(), h)
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
+        try:
+            if obj is self._overlay:
+                kind = event.type()
+                if kind in (QEvent.Type.Show, QEvent.Type.LayoutRequest):
+                    self.place_overlay()
+                if kind in (QEvent.Type.Show, QEvent.Type.Hide):
+                    self.update()  # the handles move with the uncovered part
+                elif kind == QEvent.Type.Enter and self._hover is not None:
+                    self._hover = None  # the pointer left the image for the strip
+                    self.update(QRect(0, 0, self.width(), MARGIN_TOP))
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not place the trim strip: {exc}", Qgis.MessageLevel.Warning)
+        return super().eventFilter(obj, event)
+
+    def event(self, event: QEvent) -> bool:
+        # The overlay is in no layout, so a change to its size hint (a row added) reaches
+        # the view as a LayoutRequest.
+        try:
+            if event.type() == QEvent.Type.LayoutRequest:
+                self.place_overlay()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not place the trim strip: {exc}", Qgis.MessageLevel.Warning)
+        return super().event(event)
 
     # ---- state ------------------------------------------------------------
     def image_rect(self) -> QRect:
@@ -218,6 +339,7 @@ class ProfileView(QWidget):
         *,
         axis: TraceAxis | None = None,
     ) -> None:
+        self._trimmed = []  # the caller sets the new line's trims with `set_trimmed`
         # C1c: `ViewTransform.__post_init__` checks `dt_ns` for finiteness only,
         # not positivity -- `dt_ns == 0.0` is finite and constructs a transform
         # that only explodes later, inside `source_rect()` (`(time_lo - t0_ns) /
@@ -436,6 +558,218 @@ class ProfileView(QWidget):
         self._cutoff_ns = end_ns
         self.update()
 
+    def set_trimmed(self, ranges: Sequence[tuple[int, int]]) -> None:
+        """The trimmed traces, as inclusive (first, last) runs of trace numbers. They are
+        hatched at their drawn width, the read-out names them, a click on one picks nothing,
+        and picks and saved-fit points on them are drawn grey. Overlapping or touching runs
+        are merged."""
+        merged: list[tuple[int, int]] = []
+        for first, last in sorted((min(a, b), max(a, b)) for a, b in ranges):
+            if merged and first <= merged[-1][1] + 1:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], last))
+            else:
+                merged.append((first, last))
+        if merged != self._trimmed:
+            self._trimmed = merged
+            self.update()
+
+    def trimmed_run(self, trace: int) -> tuple[int, int] | None:
+        """The trimmed run holding `trace`, or None."""
+        for first, last in self._trimmed:
+            if first <= trace <= last:
+                return (first, last)
+        return None
+
+    # ---- trim traces (#241) -------------------------------------------------
+    @property
+    def trim_mode(self) -> bool:
+        return self._trim_mode
+
+    def set_trim_mode(self, flag: bool) -> None:
+        """While on, a plain drag across clean profile marks traces to trim (`trim_dragged`)
+        instead of setting the selection, a click on an outline selects it, and a selected
+        outline's edges drag. The handle line still drags first: it is grabbed on the line."""
+        self._trim_mode = bool(flag)
+        self._cancel_trim_gestures()
+        if not self._pick_mode and not self._velocity_mode:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+        self.update()
+
+    @property
+    def trim_rows(self) -> list[TrimRow]:
+        return list(self._trim_rows)
+
+    @property
+    def trim_selected(self) -> int | None:
+        return self._trim_selected
+
+    def set_trim_rows(self, rows: Sequence[TrimRow], selected: int | None) -> None:
+        """The stretches to outline, and which one (an index into `rows`) is selected. An
+        edge drag in progress is abandoned when the rows change: the caller has just said
+        where they are."""
+        new = [TrimRow(int(r.first), int(r.last), str(r.state)) for r in rows]
+        if selected is not None and not 0 <= selected < len(new):
+            selected = None
+        if new != self._trim_rows:
+            self._edge_drag = None
+        if (new, selected) != (self._trim_rows, self._trim_selected):
+            self._trim_rows = new
+            self._trim_selected = selected
+            self.update()
+
+    def _cancel_trim_gestures(self) -> None:
+        if self._trim_press is not None or self._edge_drag is not None:
+            self.update()
+        self._trim_press = None
+        self._trim_span = None
+        self._edge_drag = None
+
+    def _trace_edges(self, t: ViewTransform, first: int, last: int) -> tuple[float, float]:
+        """Local x of the boundary before `first` and the one after `last`, unordered (a
+        mirrored view puts `first` on the right)."""
+        if t.axis is not None:
+            lo, hi = t.axis.drawn()
+            n = t.n_traces
+            return (
+                t.x_of_walk(float(lo[min(max(first, 0), n - 1)])),
+                t.x_of_walk(float(hi[min(max(last, 0), n - 1)])),
+            )
+        return t.x_of_trace(float(first)), t.x_of_trace(float(last + 1))
+
+    def _row_extent(self, t: ViewTransform, first: int, last: int) -> tuple[float, float]:
+        """Local (left, right) of a stretch on screen, widened about its centre to at least
+        `TRIM_MIN_PX`."""
+        a, b = sorted(self._trace_edges(t, first, last))
+        if b - a < TRIM_MIN_PX:
+            c = (a + b) / 2
+            a, b = c - TRIM_MIN_PX / 2, c + TRIM_MIN_PX / 2
+        return a, b
+
+    def _live_row(self, index: int) -> TrimRow:
+        """Row `index`, with an edge drag's live edges when it is the one being dragged."""
+        row = self._trim_rows[index]
+        d = self._edge_drag
+        if d is not None and d[0] == index:
+            return TrimRow(d[2], d[3], row.state)
+        return row
+
+    def trim_row_span(self, index: int) -> tuple[float, float] | None:
+        """Local (left, right) pixels of outline `index`, or None with nothing drawn."""
+        t = self.transform
+        if t is None or t.n_traces <= 0 or not 0 <= index < len(self._trim_rows):
+            return None
+        row = self._live_row(index)
+        return self._row_extent(t, row.first, row.last)
+
+    def _row_has_handles(self, index: int | None) -> bool:
+        return (
+            index is not None
+            and 0 <= index < len(self._trim_rows)
+            and self._trim_rows[index].state in ("suggested", "trimmed")
+        )
+
+    def _edge_at(self, x: float, y: float) -> tuple[int, str] | None:
+        """The selected outline's edge under local (x, y), as (row index, side)."""
+        t = self.transform
+        index = self._trim_selected
+        if t is None or not self._row_has_handles(index) or not 0 <= y < t.height:
+            return None
+        assert index is not None
+        row = self._trim_rows[index]
+        a, b = self._row_extent(t, row.first, row.last)
+        xa, xb = self._trace_edges(t, row.first, row.last)
+        left_side = "first" if xa <= xb else "last"
+        right_side = "last" if left_side == "first" else "first"
+        reach = TRIM_HANDLE_PX / 2 + 1
+        da, db = abs(x - a), abs(x - b)
+        if min(da, db) > reach:
+            return None
+        return (index, left_side) if da <= db else (index, right_side)
+
+    def _trim_row_at(self, x: float) -> int | None:
+        """The outline under local `x`: the selected one first, then the narrowest."""
+        t = self.transform
+        if t is None:
+            return None
+        hits = []
+        for i, row in enumerate(self._trim_rows):
+            a, b = self._row_extent(t, row.first, row.last)
+            if a <= x <= b:
+                hits.append((i != self._trim_selected, row.last - row.first, i))
+        return min(hits)[2] if hits else None
+
+    def _start_edge_drag(self, index: int, side: str, x: float) -> None:
+        """Grab an edge. It may not cross its own other edge, nor a stretch that lies wholly
+        to that side of it. A trim's edge stops only at another trim (spec §5.1: trims never
+        overlap one another, and kept rows may overlap anything); a suggestion is no trim."""
+        row = self._trim_rows[index]
+        assert self.transform is not None
+        lowest, highest = 0, self.transform.n_traces - 1
+        trims_only = row.state == "trimmed"
+        for i, other in enumerate(self._trim_rows):
+            if i == index or (trims_only and other.state != "trimmed"):
+                continue
+            if other.last < row.first:
+                lowest = max(lowest, other.last + 1)
+            elif other.first > row.last:
+                highest = min(highest, other.first - 1)
+        self._edge_drag = [index, side, row.first, row.last, lowest, highest, x]
+
+    def _drag_edge(self, x: float) -> None:
+        d = self._edge_drag
+        assert d is not None and self.transform is not None
+        index, side, _, _, lowest, highest, press_x = d
+        row = self._trim_rows[index]
+        first, last = row.first, row.last
+        if abs(x - press_x) > DRAG_THRESHOLD_PX:
+            boundary = round(self.transform.trace_of_x(x))
+            if side == "first":
+                first = min(max(boundary, lowest), last)
+            else:
+                last = max(min(boundary - 1, highest), first)
+        if (first, last) != (d[2], d[3]):
+            d[2], d[3] = first, last
+            self.update()
+
+    def show_traces(self, first: int, last: int) -> None:
+        """Scroll so traces `first..last` are in the window, keeping its width (widened when
+        the stretch is wider). Nothing moves when they are in view already."""
+        t = self.transform
+        if t is None:
+            return
+        if t.axis is not None:
+            # A GPS line while trimming: keep the zoom in metres, not in traces, which a carry
+            # in or out of the window would change.
+            lo_w, hi_w = t.axis.drawn()
+            n = t.n_traces
+            wa = float(lo_w[min(max(first, 0), n - 1)])
+            wb = float(hi_w[min(max(last, 0), n - 1)])
+            wlo, whi = sorted(t._walk_window())
+            if wlo <= wa and wb <= whi:
+                return
+            span = max(whi - wlo, (wb - wa) * 1.2)
+            centre = (wa + wb) / 2
+            self.transform = t.with_walk_window(
+                centre - span / 2, centre + span / 2, t.time_lo, t.time_hi
+            )
+            self.view_changed.emit()
+            self.update()
+            return
+        lo, hi = float(first), float(last + 1)
+        if t.trace_lo <= lo and hi <= t.trace_hi:
+            return
+        span = max(t.trace_hi - t.trace_lo, (hi - lo) * 1.2)
+        centre = (lo + hi) / 2
+        self.transform = t.with_window(centre - span / 2, centre + span / 2, t.time_lo, t.time_hi)
+        self.view_changed.emit()
+        self.update()
+
+    def set_saved_velocity_points(self, points: list[tuple[int, float]]) -> None:
+        """The clicked points of the line's saved fits as (trace, ns), drawn small
+        beneath the working fit; one on a trimmed trace is grey."""
+        self._saved_velocity_points = list(points)
+        self.update()
+
     def set_picks(self, picks: list[tuple[int, float]]) -> None:
         self._picks = list(picks)
         self.update()
@@ -475,6 +809,8 @@ class ProfileView(QWidget):
         self._cursor = -1
         self._selection = (-1, -1)
         self._picks = []
+        self._trimmed = []
+        self._saved_velocity_points = []
         self._velocity_points = []
         self._velocity_curve = []
         self._saved_velocity_curves = []
@@ -484,6 +820,9 @@ class ProfileView(QWidget):
         self._cutoff_kind = "end"
         self._cutoff_grab = None
         self._cancel_velocity_box()
+        self._trim_rows = []
+        self._trim_selected = None
+        self._cancel_trim_gestures()
         self._message = "no line open"
         # A hover over the line left the resize cursor up, and only the next
         # hover over the image would reset it; with no line open there is
@@ -595,6 +934,7 @@ class ProfileView(QWidget):
 
     def resizeEvent(self, event: Any) -> None:  # noqa: N802
         super().resizeEvent(event)
+        self.place_overlay()
         if self.transform is not None:
             r = self.image_rect()
             self.transform = self.transform.resized(r.width(), r.height())
@@ -678,14 +1018,15 @@ class ProfileView(QWidget):
                         painter.restore()
                     else:
                         painter.drawImage(target, self._image, src)
+                self._paint_trimmed(painter, r, t)
             else:
                 painter.setPen(AXIS_COLOUR)
                 painter.drawText(r, int(Qt.AlignmentFlag.AlignCenter), self._message)
             painter.setClipRect(r)
-            self._paint_squeezed(painter, r, t)
             self._paint_slice_band(painter, r, t)
             self._paint_cutoff(painter, r, t)
             self._paint_selection(painter, r, t)
+            self._paint_trim_rows(painter, r, t)
             self._paint_picks(painter, r, t)
             self._paint_velocity_fit(painter, r, t)
             self._paint_velocity_box(painter, r)
@@ -697,6 +1038,86 @@ class ProfileView(QWidget):
             _log(f"could not paint the profile view: {exc}")
         finally:
             painter.end()
+
+    def _trimmed_spans(self, t: ViewTransform) -> list[tuple[float, float]]:
+        """Local (left, right) pixels of each trimmed run at its drawn width."""
+        spans = []
+        if t.axis is not None:
+            lo, hi = t.axis.drawn()
+        for first, last in self._trimmed:
+            if first >= t.n_traces:
+                continue
+            last = min(last, t.n_traces - 1)
+            if t.axis is not None:
+                a, b = t.x_of_walk(float(lo[first])), t.x_of_walk(float(hi[last]))
+            else:
+                a, b = t.x_of_trace(float(first)), t.x_of_trace(float(last + 1))
+            spans.append((min(a, b), max(a, b)))
+        return spans
+
+    def _paint_trimmed(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
+        for a, b in self._trimmed_spans(t):
+            p.fillRect(
+                QRectF(r.left() + a, r.top(), b - a, r.height()).intersected(QRectF(r)),
+                QBrush(NO_DATA_HATCH, Qt.BrushStyle.BDiagPattern),
+            )
+
+    def _paint_trim_rows(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
+        """The trim strip's stretches, the full record height: a suggestion dashed orange with
+        its chip, a trim thin grey, a kept row dotted grey; the selected one solid orange with
+        a handle on each edge when its edges can move. Then a trim drag's band."""
+        if t.n_traces > 0:
+            for i in range(len(self._trim_rows)):
+                self._paint_trim_row(p, r, t, i)
+        if self._trim_span is not None:
+            first, last = self._trim_span
+            a, b = self._row_extent(t, first, last)
+            p.fillRect(QRectF(r.left() + a, r.top(), b - a, r.height()), TRIM_DRAG_FILL)
+
+    def _paint_trim_row(self, p: QPainter, r: QRect, t: ViewTransform, index: int) -> None:
+        row = self._live_row(index)
+        a, b = self._row_extent(t, row.first, row.last)
+        rect = QRectF(r.left() + a, r.top() + 1.5, b - a, r.height() - 3.0)
+        selected = index == self._trim_selected
+        if selected:
+            pen = QPen(TRIM_OUTLINE, 2.5)
+        elif row.state == "suggested":
+            pen = QPen(TRIM_OUTLINE, 2.0, Qt.PenStyle.DashLine)
+        elif row.state == "trimmed":
+            pen = QPen(TRIMMED_OUTLINE, 1.5)
+        else:
+            pen = QPen(KEPT_OUTLINE, 1.5, Qt.PenStyle.DotLine)
+        if row.state == "suggested":
+            p.fillRect(rect, TRIM_FILL)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRect(rect)
+        if selected and self._row_has_handles(index):
+            p.setPen(QPen(TRIM_OUTLINE, 2.0))
+            p.setBrush(QColor(255, 255, 255))
+            # The middle of what the trim strip leaves uncovered.
+            mid = r.top() + max(r.height() - self.covered_height(), TRIM_HANDLE_H) / 2
+            for x in (rect.left(), rect.right()):
+                p.drawRoundedRect(
+                    QRectF(
+                        x - TRIM_HANDLE_PX / 2,
+                        mid - TRIM_HANDLE_H / 2,
+                        TRIM_HANDLE_PX,
+                        TRIM_HANDLE_H,
+                    ),
+                    2.0,
+                    2.0,
+                )
+            p.setBrush(Qt.BrushStyle.NoBrush)
+        if row.state == "suggested":
+            text = trim_chip_text(row.first, row.last)
+            fm = self.fontMetrics()
+            w = fm.horizontalAdvance(text) + 12
+            h = fm.height() + 2
+            chip = QRectF(rect.center().x() - w / 2, r.top() + 4, w, h)
+            p.fillRect(chip, TRIM_CHIP)
+            p.setPen(QColor(255, 255, 255))
+            p.drawText(chip, int(Qt.AlignmentFlag.AlignCenter), text)
 
     def _paint_spans(self, p: QPainter, r: QRect, t: ViewTransform, sx: float, sy: float) -> None:
         """A GPS line's runs of equal columns, each at its own metres; what lies
@@ -714,39 +1135,6 @@ class ProfileView(QWidget):
                 p.restore()
             else:
                 p.drawImage(target, self._image, src)
-
-    def _squeeze_bands(self, t: ViewTransform) -> list[tuple[float, float, int, float]]:
-        """Each squeezed stretch as `(x0, x1, n_traces, length_m)`: its marker band in
-        local pixels, at least `SQUEEZE_MIN_PX` wide, centred on the stretch."""
-        if t.axis is None:
-            return []
-        bands = []
-        for _a, _b, lo, hi, n, length in t.axis.squeezed():
-            xa, xb = sorted((t.x_of_walk(lo), t.x_of_walk(hi)))
-            if xb - xa < SQUEEZE_MIN_PX:
-                mid = 0.5 * (xa + xb)
-                xa, xb = mid - SQUEEZE_MIN_PX / 2, mid + SQUEEZE_MIN_PX / 2
-            bands.append((xa, xb, n, length))
-        return bands
-
-    def _paint_squeezed(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
-        for xa, xb, _n, _length in self._squeeze_bands(t):
-            p.fillRect(QRectF(r.left() + xa, r.top(), xb - xa, SQUEEZE_BAND_PX), SQUEEZE_COLOUR)
-
-    def _squeeze_note(self, t: ViewTransform, x: float, y: float) -> str:
-        """` · squeezed: ...` when the pointer is over a squeezed stretch's drawn
-        columns or its marker band; else ''."""
-        if t.axis is None:
-            return ""
-        w = t.walk_of_x(x)
-        for (xa, xb, n, length), (_a, _b, lo, hi, _n, _l) in zip(
-            self._squeeze_bands(t), t.axis.squeezed(), strict=True
-        ):
-            on_columns = lo <= w < hi
-            on_band = xa <= x < xb and y < SQUEEZE_BAND_PX
-            if on_columns or on_band:
-                return f" \u00b7 squeezed: {n} traces in {length * 100:.0f} cm"
-        return ""
 
     def readout_text(self) -> str:
         """What is under the pointer, in the axes' units; "" off the image, over
@@ -778,15 +1166,19 @@ class ProfileView(QWidget):
             m = self.metres_at_trace_units(t.trace_of_x(x))
             if m is None:
                 return ""
-            out = t.axis.left_out_between(t.walk_of_x(x))
-            if out is None:
-                return f"{float(m):.2f} m along (gap)"
-            a, b = out
-            names = f"trace {a} left out" if a == b else f"traces {a}\u2013{b} left out"
-            return f"{float(m):.2f} m along (gap; {names})"
+            return f"{float(m):.2f} m along (gap)"
+        m = self.metres_at_trace_units(i + 0.5)
+        run = self.trimmed_run(i)
+        if run is not None:
+            a, b = run
+            what = f"traces {a}\u2013{b}" if b > a else f"trace {a}"
+            note = f"(trimmed: {what})"
+            return note if m is None else f"{float(m):.2f} m along {note}"
         s = t.sample_index_at(y)
         time_ns = t.t0_ns + s * t.dt_ns
-        m = self.metres_at_trace_units(i + 0.5)
+        suggested = any(
+            row.state == "suggested" and row.first <= i <= row.last for row in self._trim_rows
+        )
         parts = [f"trace {i}" if m is None else f"{float(m):.2f} m along (trace {i})"]
         shown: list[str] = []
         for unit in self._axis_units:
@@ -800,7 +1192,7 @@ class ProfileView(QWidget):
             elif self._velocity is not None and time_ns >= 0:
                 depth = float(self._velocity.depth_at(np.array(time_ns)))
                 parts.append(f"{depth:.2f} m deep")
-        return " \u00b7 ".join(parts) + self._squeeze_note(t, x, y)
+        return " \u00b7 ".join(parts) + (SUGGESTED_SUFFIX if suggested else "")
 
     def _paint_readout(self, p: QPainter, r: QRect) -> None:
         text = self.readout_text()
@@ -972,8 +1364,8 @@ class ProfileView(QWidget):
 
     def _paint_picks(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
         p.setPen(QPen(QColor(255, 255, 255), 1))
-        p.setBrush(PICK_COLOUR)
-        for x, y in self._pick_positions(t):
+        for (trace, _), (x, y) in zip(self._picks, self._pick_positions(t), strict=True):
+            p.setBrush(TRIMMED_COLOUR if self.trimmed_run(trace) else PICK_COLOUR)
             xx, yy = r.left() + x, r.top() + y
             p.drawPolygon(QPointF(xx, yy), QPointF(xx - 5, yy - 9), QPointF(xx + 5, yy - 9))
 
@@ -1027,6 +1419,14 @@ class ProfileView(QWidget):
             p.setPen(QPen(SELECTION_EDGE, 2, Qt.PenStyle.DashLine))
             _draw(self._saved_velocity_curves[lit])
         p.setPen(QPen(QColor(255, 255, 255), 1))
+        # Only a saved fit's point on a trimmed trace is drawn: it is left out of the fit.
+        for (trace, _), (x, y) in zip(
+            self._saved_velocity_points, _centres(t, self._saved_velocity_points), strict=True
+        ):
+            if self.trimmed_run(trace) is None:
+                continue
+            p.setBrush(TRIMMED_COLOUR)
+            p.drawEllipse(QPointF(r.left() + x, r.top() + y), 3.0, 3.0)
         p.setBrush(SELECTION_EDGE)
         for x, y in self._velocity_positions(t):
             p.drawEllipse(QPointF(r.left() + x, r.top() + y), 4.0, 4.0)
@@ -1231,6 +1631,7 @@ class ProfileView(QWidget):
             # would follow the next gesture and emit from the wrong one.
             self._abandon_stale_cutoff_grab()
             self._cancel_velocity_box()
+            self._cancel_trim_gestures()
             mods = event.modifiers()
             shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
             # Ctrl (Cmd on a Mac: Qt maps it to ControlModifier unless
@@ -1270,7 +1671,8 @@ class ProfileView(QWidget):
                 if not (0 <= x < self.transform.width and 0 <= y < self.transform.height):
                     return
                 trace = self.transform.trace_at(x)
-                if trace is not None:  # blank space on the ruler is inert
+                # Blank space on the ruler is inert, and so is a trimmed trace.
+                if trace is not None and self.trimmed_run(trace) is None:
                     self.pick_requested.emit(trace, self.transform.time_of_y(y))
                 return
             if self._velocity_mode and not ctrl_shift:
@@ -1290,6 +1692,22 @@ class ProfileView(QWidget):
                 self._cutoff_grab = self._cutoff_ns
                 self._cutoff_press_y = y
                 self._cutoff_offset = line - y
+                return
+            if self._trim_mode:
+                # A selected outline's edge, then an outline, then clean profile: a drag
+                # there marks traces to trim instead of setting the selection.
+                if not (0 <= x < self.transform.width and 0 <= y < self.transform.height):
+                    return
+                edge = self._edge_at(x, y)
+                if edge is not None:
+                    self._start_edge_drag(edge[0], edge[1], x)
+                    return
+                index = self._trim_row_at(x)
+                if index is not None:
+                    self.trim_row_clicked.emit(index)
+                    return
+                self._trim_press = (x, y)
+                self._trim_span = None
                 return
             self._press = event_pos(event)
             self._dragging = False
@@ -1375,6 +1793,24 @@ class ProfileView(QWidget):
                     self._cutoff_ns = snap(self.transform.time_of_y(y + self._cutoff_offset))
                 self.update()
                 return
+        if self._edge_drag is not None:
+            # As above: a release lost mid-drag leaves the edge where it was.
+            if not (event.buttons() & Qt.MouseButton.LeftButton):
+                self._cancel_trim_gestures()
+            else:
+                self._drag_edge(x)
+                return
+        if self._trim_press is not None:
+            if not (event.buttons() & Qt.MouseButton.LeftButton):
+                self._cancel_trim_gestures()
+            else:
+                px = self._trim_press[0]
+                if abs(x - px) > DRAG_THRESHOLD_PX:
+                    span = self.transform.traces_between(px, x)
+                    if span != self._trim_span:
+                        self._trim_span = span
+                        self.update()
+                return
         if self._press is not None:
             if abs(pos.x() - self._press.x()) > DRAG_THRESHOLD_PX:
                 self._dragging = True
@@ -1388,6 +1824,8 @@ class ProfileView(QWidget):
         # not advertise a drag.
         if self._near_cutoff(x, y) and not (self._pick_mode or self._velocity_mode):
             self.setCursor(Qt.CursorShape.SizeVerCursor)
+        elif self._trim_mode and self._edge_at(x, y) is not None:
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
         else:
             self.setCursor(
                 Qt.CursorShape.CrossCursor
@@ -1444,7 +1882,7 @@ class ProfileView(QWidget):
             t = self.transform
             if box is None:
                 trace = t.trace_at(px)
-                if trace is not None:
+                if trace is not None and self.trimmed_run(trace) is None:
                     self.velocity_point_requested.emit(trace, t.time_of_y(py))
             else:
                 a, b = t.trace_index_at(box.left()), t.trace_index_at(box.right())
@@ -1456,6 +1894,22 @@ class ProfileView(QWidget):
             self._cutoff_grab = None
             if self._cutoff_ns is not None:
                 self.cutoff_dragged.emit(self._cutoff_ns)
+            return
+        if self._edge_drag is not None:
+            index, _, first, last = self._edge_drag[:4]
+            self._edge_drag = None
+            self.update()
+            row = self._trim_rows[index]
+            if (first, last) != (row.first, row.last):
+                self.trim_edge_moved.emit(index, first, last)
+            return
+        if self._trim_press is not None:
+            span = self._trim_span
+            self._cancel_trim_gestures()
+            if span is not None:
+                self.trim_dragged.emit(*span)
+            else:
+                self.trim_row_clicked.emit(-1)  # a click on clean profile
             return
         if self._press is not None and self.transform is not None:
             was_dragging = self._dragging

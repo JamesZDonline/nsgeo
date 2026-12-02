@@ -728,6 +728,51 @@ def test_the_toolbar_minimum_width_holds_in_any_font(qgis_app):
     assert base <= 900
     dock.hide()
     dock.deleteLater()
+    # The same row in a font 6% wider, which is how much wider CI's QGIS 3.44 measured
+    # (723 against 684): the 900 px must hold there too, not only in this machine's font.
+    wide = ProfileDock(session)
+    font = wide.font()
+    font.setPointSizeF(font.pointSizeF() * 1.06)
+    wide.setFont(font)
+    wide.resize(900, 360)
+    wide.show()
+    QTest.qWait(50)
+    assert wide.minimumSizeHint().width() <= 900
+    # The widest Fit label is whole even squeezed, so check with it picked as well.
+    wide.fit_height_action.trigger()
+    QTest.qWait(50)
+    assert wide.minimumSizeHint().width() <= 900
+    wide.hide()
+    wide.deleteLater()
+
+
+def test_squeezed_the_bar_still_names_its_palette_and_fit(qgis_app):
+    """At the 900 px minimum the colormap combo, the Fit button and the gain slider give way,
+    never the copy:
+    the combo keeps 8 letters of its name (`grey_bla…` and `grey_whi…` still differ) and the
+    Fit button keeps its own label whole. With room, both take their full width again."""
+    session = SiteSession()
+    dock = ProfileDock(session)
+    dock.resize(1361, 360)
+    dock.show()
+    QTest.qWait(50)
+    combo, fit = dock.colormap_combo, dock.fit_button
+    fm = combo.fontMetrics()
+    assert combo.width() >= combo.sizeHint().width()
+    assert combo.minimumSizeHint().width() >= fm.horizontalAdvance("grey_bla\u2026")
+    assert combo.minimumSizeHint().width() < combo.sizeHint().width()
+    dock.fit_height_action.trigger()
+    QTest.qWait(50)
+    widest = fit.width()
+    dock.fit_all_action.trigger()
+    QTest.qWait(50)
+    assert fit.width() == widest  # with room, the widest label's width is held
+    assert fit.minimumSizeHint().width() < widest  # squeezed, it may shrink to "Fit"
+    slider = dock.percentile_slider
+    assert slider.width() == 120  # with room, the gain slider keeps its width
+    assert slider.minimumWidth() < 120 and slider.minimumSizeHint().width() < 120
+    dock.hide()
+    dock.deleteLater()
 
 
 def test_pick_requested_relays_key_trace_and_time(opened):
@@ -3242,7 +3287,7 @@ def test_a_bypass_view_measures_its_scale_with_the_gain_curve_and_time_zero_off(
 
 
 # ---- M17c (#134): the profile draws a GPS line at true distance ------------
-def _gps_with_a_gap(folder, name="FILE__001.DZT", gap_m=None):
+def _gps_with_a_gap(folder, name="FILE__001.DZT"):
     """A GPS line at 10 traces a metre with a 1.1 m step after trace 99."""
     from plugin_testing import LAT0, LON0, M_PER_DEG, open_gps, synthetic_gps_dzt
 
@@ -3250,8 +3295,6 @@ def _gps_with_a_gap(folder, name="FILE__001.DZT", gap_m=None):
     track = [(t, LAT0 + m / M_PER_DEG, LON0, 4) for t, m in metres.items()]
     path = synthetic_gps_dzt(folder, name, track, n_traces=200, traces_per_metre=10.0)
     line = open_gps(path)
-    if gap_m is not None:
-        line = dataclasses.replace(line, placement=dataclasses.replace(line.placement, gap_m=gap_m))
     return line
 
 
@@ -3268,35 +3311,32 @@ def gps_open(bare):
     return session, dock, key, line
 
 
-def test_a_gps_line_gets_a_trace_axis_with_its_gap_over(bare):
+def test_a_gps_line_gets_a_trace_axis(bare):
     session, dock, tmp_path = bare
     session.new_site(tmp_path)
     session.set_site_crs("EPSG:32632")
-    auto = _gps_with_a_gap(tmp_path / "raw", "FILE__001.DZT")
-    typed = _gps_with_a_gap(tmp_path / "raw", "FILE__002.DZT", gap_m=0.5)
-    session.add_lines([auto, typed])
-    for key, line, want in zip(session.keys(), (auto, typed), (None, 0.5), strict=True):
-        session.open_line(key)
-        session.set_profiles(key, line.load())
-        axis = dock.view.transform.axis
-        assert axis is not None and axis.gap_m == want
-        np.testing.assert_allclose(axis.distance, line.distance_along())
-        assert axis.trace_at_walk(float(axis.walk_at(50.5))) == 50
-        assert axis.trace_at_walk(float(axis.walk_at(100.5)) - 0.5) is None  # inside the gap
+    line = _gps_with_a_gap(tmp_path / "raw", "FILE__001.DZT")
+    session.add_lines([line])
+    (key,) = session.keys()
+    session.open_line(key)
+    session.set_profiles(key, line.load())
+    axis = dock.view.transform.axis
+    assert axis is not None
+    np.testing.assert_allclose(axis.distance, line.distance_along())
+    assert axis.trace_at_walk(float(axis.walk_at(50.5))) == 50
+    assert axis.trace_at_walk(float(axis.walk_at(100.5)) - 0.5) is None  # inside the gap
 
 
-def test_a_gap_over_change_reaches_an_open_profile(gps_open):
+def test_a_destagger_change_reaches_an_open_profile(gps_open):
     """R4: every path that sets the axes builds the trace axis again."""
     session, dock, key, line = gps_open
-    assert dock.view.transform.axis.gap_m is None
-    session._replace_line(
-        key, dataclasses.replace(line, placement=dataclasses.replace(line.placement, gap_m=2.0))
+    before = float(dock.view.transform.axis.distance[0])
+    shifted = dataclasses.replace(
+        line, placement=dataclasses.replace(line.placement, travel_shift=0.5)
     )
+    session._replace_line(key, shifted)
     session.lines_changed.emit()
-    assert dock.view.transform.axis.gap_m == 2.0
-    assert (
-        dock.view.transform.axis.trace_at_walk(10.45) == 100
-    )  # no gap now: 99 and 100 meet halfway
+    assert float(dock.view.transform.axis.distance[0]) == pytest.approx(before + 0.5)
 
 
 def test_a_tape_line_gets_no_trace_axis(opened):
@@ -3326,7 +3366,7 @@ def test_the_difference_view_keeps_the_trace_axis(gps_open):
     before = dock.view.transform.axis
     dock.set_difference_index(0)
     after = dock.view.transform.axis
-    assert after is not None and after.gap_m == before.gap_m
+    assert after is not None and before is not None
     np.testing.assert_array_equal(after.distance, before.distance)
     assert after.trace_at_walk(10.45) is None
 
@@ -3371,44 +3411,6 @@ def test_fit_and_one_to_one_keep_a_gps_lines_axis(gps_open):
     assert dock.view.transform.axis is axis
 
 
-def test_a_velocity_box_across_a_lift_traces_nothing_on_a_left_out_trace(bare, monkeypatch):
-    """M3: the tracer never sees the air traces a lift leaves out of the profile."""
-    from nsgeo.geometry import left_out
-    from nsgeo_qgis.ui import profile_dock as pd
-    from plugin_testing import LAT0, LON0, M_PER_DEG, open_gps, synthetic_gps_dzt
-
-    session, dock, tmp_path = bare
-    session.new_site(tmp_path)
-    session.set_site_crs("EPSG:32632")
-    metres = {0: 0.0, 99: 9.9, 100: 11.0, 101: 12.1, 102: 13.2, 199: 22.9}
-    track = [(t, LAT0 + m / M_PER_DEG, LON0, 4) for t, m in metres.items()]
-    path = synthetic_gps_dzt(tmp_path / "raw", "FILE__001.DZT", track, 200, traces_per_metre=10.0)
-    line = open_gps(path)
-    session.add_lines([line])
-    key = session.keys()[0]
-    session.open_line(key)
-    session.set_profiles(key, line.load())
-    out = left_out(line.distance_along(), None)
-    assert out[100] and out[101]
-    seen = {}
-
-    def spy(data, times, distance, box):
-        seen["n"] = data.shape[1]
-        seen["distance"] = np.array(distance)
-        return [
-            (c, float(times[len(times) // 2])) for c in range(box.first_trace, box.last_trace + 1)
-        ]
-
-    monkeypatch.setattr(pd, "trace_hyperbola", spy)
-    dock._working_key = key
-    dock._trace_box(90, 110, 5.0, 20.0)
-    traces = [tr for tr, _ in dock.velocity_points()]
-    assert traces and not any(out[tr] for tr in traces)
-    assert seen["n"] == 200 - 2 == len(seen["distance"])
-    assert set(traces) == set(range(90, 111)) - {100, 101}
-    np.testing.assert_allclose(seen["distance"], line.distance_along()[~out])
-
-
 def test_a_velocity_box_on_an_even_line_traces_every_trace(bare, monkeypatch):
     """Even spacing: no trace is left out, however long the lift was."""
     import dataclasses
@@ -3443,3 +3445,46 @@ def test_a_velocity_box_on_an_even_line_traces_every_trace(bare, monkeypatch):
     traces = [tr for tr, _ in dock.velocity_points()]
     assert seen["n"] == 200
     assert set(traces) == set(range(90, 111))
+
+
+def test_a_velocity_box_on_a_trimmed_line_traces_kept_columns_by_original_number(bare, monkeypatch):
+    """The tracer sees the kept columns at their own distances; its dots carry original
+    trace numbers, none on a trimmed trace; a box inside a trim says so."""
+    import dataclasses
+
+    from nsgeo.geometry.placement import GridPlacement
+    from nsgeo.model import Line, Trim
+    from nsgeo_qgis.ui import profile_dock as pd
+    from plugin_testing import synthetic_dzt
+
+    session, dock, tmp_path = bare
+    session.new_site(tmp_path)
+    path = synthetic_dzt(tmp_path / "raw", "FILE__001.DZT", n_traces=60, traces_per_metre=10.0)
+    line = Line.open(path, GridPlacement("A", "y", 1.0, 0.0, 1, "one"))
+    session.add_lines([line])
+    key = session.keys()[0]
+    session._replace_line(key, dataclasses.replace(line, trims=(Trim(20, 29), Trim(40, 41))))
+    line = session.line_for_key(key)
+    kept = line.kept_index()
+    session.open_line(key)
+    session.set_profiles(key, line.load())
+    seen = {}
+
+    def spy(data, times, distance, box):
+        seen["n"] = data.shape[1]
+        seen["distance"] = np.array(distance)
+        seen["box"] = (box.first_trace, box.last_trace)
+        return [
+            (c, float(times[len(times) // 2])) for c in range(box.first_trace, box.last_trace + 1)
+        ]
+
+    monkeypatch.setattr(pd, "trace_hyperbola", spy)
+    dock._working_key = key
+    dock._trace_box(15, 45, 5.0, 20.0)
+    assert seen["n"] == len(kept) == len(seen["distance"])
+    np.testing.assert_allclose(seen["distance"], line.distance_along()[kept])
+    traces = [tr for tr, _ in dock.velocity_points()]
+    assert traces and not set(traces) & (set(range(20, 30)) | {40, 41})
+    assert set(traces) == set(range(15, 46)) - set(range(20, 30)) - {40, 41}
+    with pytest.raises(ValueError, match="the box holds only trimmed traces"):
+        dock._trace_box(22, 27, 5.0, 20.0)

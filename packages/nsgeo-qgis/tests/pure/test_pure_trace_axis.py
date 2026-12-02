@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from nsgeo.geometry import usual_step
-from nsgeo_qgis.ui.trace_axis import TraceAxis
+from nsgeo.geometry import gap_steps, usual_step
+from nsgeo_qgis.ui.trace_axis import TraceAxis, wheel_with_carries
 
 
 def _with_gap(n_each: int = 10, step: float = 0.02, gap: float = 0.5) -> np.ndarray:
@@ -36,14 +36,14 @@ def test_a_trace_reaches_half_a_usual_step_into_a_gap():
     assert d[10] - lo[10] == pytest.approx(usual / 2)
 
 
-def test_left_out_traces_are_not_drawn():
+def test_a_lone_trace_between_two_gaps_is_drawn():
     d = np.array([0.0, 0.02, 0.04, 0.06, 1.0, 1.02, 1.04, 1.06])
     d = np.insert(d, 4, 0.5)  # a lone trace in the gap: gaps both sides
     ax = TraceAxis.from_distance(d)
     lo, hi = ax.drawn()
-    assert lo[4] == hi[4]
+    assert lo[4] < hi[4]  # nothing is left out: a carry's traces are placed by the wheel
     assert ax.trace_at_walk(0.3) is None
-    assert ax.trace_at_walk(0.5) is None
+    assert ax.trace_at_walk(0.5) == 4
     assert ax.trace_at_walk(0.025) == 1
 
 
@@ -137,31 +137,72 @@ def test_an_even_line_has_no_squeezed_stretch():
     assert TraceAxis.from_distance(np.arange(40) * 0.02).squeezed() == []
 
 
-def test_left_out_between_names_the_traces_a_gap_dropped():
-    # drawn 0-3, then 4-6 left out, then 7-10 drawn: one gap with three left out
-    d = np.concatenate([np.arange(4) * 0.02, [0.5, 0.9, 1.3], 1.7 + np.arange(4) * 0.02])
-    ax = TraceAxis.from_distance(d)
-    assert ax.left_out_between(0.9) == (4, 6)
-    assert ax.left_out_between(0.2) == (4, 6)  # anywhere in the gap
-    assert ax.left_out_between(1.6) == (4, 6)
-    assert ax.left_out_between(0.03) is None  # inside a drawn trace
-    assert ax.left_out_between(1.72) is None
-    assert ax.left_out_between(-5.0) is None and ax.left_out_between(9.0) is None  # off the line
+# ---- wheel_with_carries (walkthrough F3: the Trim traces drawing) --------------------
 
 
-def test_a_gap_with_nothing_left_out_names_nothing():
-    ax = TraceAxis.from_distance(_with_gap())  # one long step, no lone traces
-    assert ax.left_out_between(0.3) is None
+def _spun_and_carried() -> np.ndarray:
+    """0.02 m a trace, a spin the GPS squeezed (traces 5-15 at 0.001 m) and a 0.8 m carry
+    between traces 20 and 21."""
+    steps = np.full(30, 0.02)
+    steps[5:15] = 0.001
+    steps[20] = 0.8
+    return 3.0 + np.concatenate([[0.0], np.cumsum(steps)])
 
 
-def test_two_gaps_each_name_their_own_traces():
-    a = np.arange(5) * 0.02
-    d = np.concatenate([a, [0.5], 1.0 + a, [1.6], 2.0 + a])
-    ax = TraceAxis.from_distance(d)
-    assert ax.left_out_between(0.3) == (5, 5)
-    assert ax.left_out_between(1.5) == (11, 11)
+def test_the_wheel_spaces_every_step_but_the_carries():
+    d = _spun_and_carried()
+    w, gaps = wheel_with_carries(d, 50.0)
+    expected = np.full(30, 0.02)
+    expected[20] = 0.8
+    assert np.diff(w) == pytest.approx(expected)
+    assert w[0] == d[0]
+    assert gaps.tolist() == gap_steps(d).tolist()
+    assert np.flatnonzero(gaps).tolist() == [20]
 
 
-def test_a_falling_distance_names_the_same_traces():
-    d = -np.concatenate([np.arange(4) * 0.02, [0.5, 0.9], 1.3 + np.arange(4) * 0.02])
-    assert TraceAxis.from_distance(d).left_out_between(0.5) == (4, 5)
+def test_a_falling_line_falls_on_the_wheel_too():
+    d = _spun_and_carried()[::-1].copy()
+    w, gaps = wheel_with_carries(d, 50.0)
+    assert w[0] == d[0] and np.all(np.diff(w) < 0)
+    assert np.flatnonzero(gaps).tolist() == [9]
+
+
+def test_two_gap_steps_with_a_trace_between_stay_two_gaps():
+    steps = np.full(30, 0.02)
+    steps[10], steps[11] = 0.6, 0.25
+    d = np.concatenate([[0.0], np.cumsum(steps)])
+    w, gaps = wheel_with_carries(d, 50.0)
+    assert np.flatnonzero(gaps).tolist() == [10, 11]
+    assert np.diff(w)[[10, 11]] == pytest.approx([0.6, 0.25])
+
+
+@pytest.mark.parametrize("tpm", [0.0, -1.0, float("nan"), float("inf")])
+def test_no_wheel_without_a_usable_traces_per_metre(tpm):
+    assert wheel_with_carries(_spun_and_carried(), tpm) is None
+
+
+def test_no_wheel_for_a_distance_too_short_or_not_finite():
+    assert wheel_with_carries(np.array([1.0]), 50.0) is None
+    assert wheel_with_carries(np.array([0.0, np.nan, 1.0]), 50.0) is None
+
+
+def test_the_wheel_axis_keeps_every_true_gap_step_even_one_under_ten_wheel_steps():
+    # A run of gap steps at true distance (0.6 then 0.1 m, the GPS's usual step 0.005 m): the
+    # 0.1 m step is a gap there (> 10 x 0.005 and in a run of >= 0.5 m) but is under ten wheel
+    # steps (0.2 m at 50/m), so gap_steps on the wheel array would drop it. The axis takes
+    # the true flags instead, so the lone trace between the two keeps only its own width.
+    steps = np.full(40, 0.005)
+    steps[20], steps[21] = 0.6, 0.1
+    d = np.concatenate([[0.0], np.cumsum(steps)])
+    assert np.flatnonzero(gap_steps(d)).tolist() == [20, 21]
+    w, gaps = wheel_with_carries(d, 50.0)
+    assert np.flatnonzero(gap_steps(w)).tolist() == [20]  # what re-deriving would give
+    ax = TraceAxis.from_distance(w, gaps=gaps)
+    lo, hi = ax.drawn()
+    assert hi[21] - lo[21] == pytest.approx(0.02)  # one wheel step: a gap on both sides
+    assert hi[22] - lo[22] == pytest.approx(0.02)
+
+
+def test_gap_flags_of_the_wrong_length_are_refused():
+    with pytest.raises(ValueError):
+        TraceAxis.from_distance(np.arange(10) * 0.1, gaps=np.zeros(3, dtype=bool))

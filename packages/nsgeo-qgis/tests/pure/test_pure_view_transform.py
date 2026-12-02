@@ -449,9 +449,9 @@ def test_a_window_in_the_middle_keeps_its_radar_times():
 
 
 # ---- a trace axis (M17c): screen x linear in metres along the line ------------
-def _axis_vt(distance, *, width=800, height=300, mirrored=False, gap_m=None):
+def _axis_vt(distance, *, width=800, height=300, mirrored=False):
     n = len(distance)
-    ax = TraceAxis.from_distance(distance, gap_m)
+    ax = TraceAxis.from_distance(distance)
     return ViewTransform.fit(n, 512, 0.0, 0.2, width, height, mirrored=mirrored, axis=ax), ax
 
 

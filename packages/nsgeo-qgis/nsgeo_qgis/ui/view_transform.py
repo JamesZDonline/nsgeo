@@ -361,7 +361,7 @@ class ViewTransform:
         per trace) that those pixels show; `c` is linear in `x` within a run.
         Ascending in x. Unmirrored, `c0` is at `x0`; mirrored, the source runs
         the other way (`c1` at `x0`), so the caller flips each span's image.
-        Gaps and left-out traces have no span. Axis only."""
+        Gaps have no span. Axis only."""
         assert self.axis is not None
         wlo, whi = self._walk_window()
         out: list[tuple[float, float, float, float]] = []

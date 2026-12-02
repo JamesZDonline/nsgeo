@@ -279,6 +279,19 @@ def test_message_label_survives_being_set_twice(qgis_app):
     assert "low" in f.message.text().lower()
 
 
+def test_add_step_dialog_validates_on_a_trimmed_line(qgis_app):
+    """A trimmed line's record carries `trace_index` (#241): the one-trace probe must cut it
+    too, or building the probe raises before the step is tried."""
+    import numpy as np
+    from nsgeo.processing import Radargram
+
+    data = np.random.default_rng(0).normal(size=(64, 20))
+    rg = Radargram(data=data, dt_ns=0.1, t0_ns=0.0, dx_m=0.1).compact(np.r_[0:5, 10:20])
+    d = AddStepDialog("dewow", header=None, radargram=rg)
+    assert d.ok_button.isEnabled()
+    assert d.form.message.text() == ""
+
+
 def test_add_step_dialog_shows_header_facts_and_validates_against_nyquist(qgis_app, tmp_path):
     p = synthetic_dzt(tmp_path, "L.DZT")
     line = Line.open(p, GridPlacement("A", "y", 0.0))

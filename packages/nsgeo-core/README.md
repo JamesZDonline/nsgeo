@@ -51,9 +51,20 @@ The survey data model.
 | `Line` | One collected survey line; headers are eager, samples are lazy. |
 | `Profile` | One channel of one radargram; its data is raw and never mutated. |
 | `Site` | The grids, lines, step stacks, presets, saved cubes, slice sources and site view of a survey. |
+| `TRIM_KINDS` | The kinds of a trimmed row: `spin` for a suggested spin filler, `yours` for the user's own. |
+| `Trim` | A row of traces, by original trace number, taken out of a line or kept against a suggestion. |
+| `add_trim` | Add a trim row to a line's trims; overlap with an existing trim is clipped off the new row. |
+| `add_trim_pieces` | As `add_trim`, but every part the clip leaves is added as its own row, so a row straddling a smaller trim is trimmed on both sides. |
+| `move_trim` | Move a trim row, clamped to its neighbours. |
+| `remove_trim` | Take a trim row out. |
+| `mostly_covered` | Whether more than half of a range lies inside the given rows. |
 | `clear_profile_cache` | Drop the cached profiles. |
 | `cut_key` | A cut's key from its id. |
+| `cut_record` | A cut's section as a record (a cut has no trims). |
 | `is_cut_key` | Whether a key names a cut rather than a line. |
+| `kept_radargram` | A profile as a record of the line's kept traces, each column's original trace number in `trace_index`. |
+| `raw_record` | A line's raw samples, trimmed traces included, for measuring only (the trim suggestions); never a product. |
+| `line_record` | The gate: the record a product runs on, with a line's placement rules applied and its trimmed traces left out. |
 
 ### `nsgeo.geometry`
 
@@ -77,13 +88,12 @@ Coordinate frames and trace placement.
 | `main_direction` | The axial azimuth in [0, 180) the tracks share (length-weighted, lines within `ALONG_DEG`), or `None` when they share none. |
 | `measure_spacing` | The median gap between neighbouring along lines, or `None` with fewer than two or no main direction. |
 | `metres_outside` | Metres of trace-to-trace steps whose midpoint lies outside a `Grid`, and whether any trace lies inside. |
-| `check_gap_m` | Raise `ValueError` unless Gap over is `None` (automatic) or a finite length above 0. |
-| `MIN_GAP_M` | 0.5 m: a gap is a stretch of steps each longer than Gap over that adds up to at least this. |
-| `gap_steps` | Per step along a GPS line: is it part of a gap (a stretch of steps each longer than Gap over, 10 usual steps when automatic, adding up to `MIN_GAP_M` or more). |
-| `gap_threshold` | Gap over in metres: the typed value, or 10 usual steps when automatic (`inf` with no spacing). |
-| `left_out` | Per trace: gaps on both sides (lifted over an obstacle); never the first or last trace. |
+| `MIN_GAP_M` | 0.5 m: a gap is a stretch of steps each longer than 10 usual steps that adds up to at least this. |
+| `gap_steps` | Per step along a GPS line: is it part of a gap (a stretch of steps each longer than 10 usual steps, adding up to `MIN_GAP_M` or more). |
+| `CARRY_RATIO` | 2.0: a GPS carry needs the GPS distance between two anchors to be at least this many times the wheel's, and `MIN_GAP_M` more. |
+| `carry_windows` | The `(i, j)` anchor-trace pairs that are GPS carries: not an RTK bridge, and only on a line with a wheel. `TrackPlacement` places a carry's traces by the wheel from the first anchor. |
 | `SQUEEZE_FACTOR`, `SQUEEZE_MIN_TRACES` | 0.25 usual steps and 10 traces: the size of a squeezed stretch. |
-| `squeezed` | Stretches `(first, last)` of at least 10 traces whose steps are each under a quarter of the usual step: the GPS barely moved while the wheel turned. Independent of Gap over. |
+| `squeezed` | Stretches `(first, last)` of at least 10 traces whose steps are each under a quarter of the usual step: the GPS barely moved while the wheel turned. |
 | `usual_step` | The median step between neighbouring traces along a line. |
 | `ToXY` | The projection a track is placed with: `(lon, lat)` arrays in degrees to `(x, y)` arrays in metres. |
 | `END_LIMIT_M` | A start or end run longer than this many metres (2.0) is flagged. |
@@ -347,3 +357,20 @@ Streaming VTK XML writers, numpy only, for files ParaView opens directly.
 | `write_image_data` | Writes float32 point arrays on a regular grid (`.vti`), each array fed as chunks so a volume never sits in memory whole. Written to a `.part` file and renamed; an array of the wrong length raises `ValueError` and leaves no file. Returns the bytes written. |
 | `write_poly_data` | Writes points, point arrays and vertex, line and polygon cells (`.vtp`). An empty point set is a valid file. Returns the bytes written. |
 | `image_data_bytes` | The exact payload `write_image_data` will write for a shape and array count, plus a fixed 4096-byte header allowance. |
+
+### `nsgeo.suggest`
+
+Finds the traces a crew's wheel spin leaves behind, from the raw record alone, numpy only.
+
+| Name | Purpose |
+|---|---|
+| `Suggestion` | A stretch `first`..`last` (inclusive, original trace numbers) that looks like spin filler, with the `reason` to show. |
+| `find_repeats` | The suggestions for a raw record: runs of quiet steps (each change between neighbouring traces under `REPEAT_FACTOR` of the median), bridged, with edges snapped to operator marks and overlapping GPS squeezes merged in. A squeeze on its own is a suggestion too. Given the header's `traces_per_metre`, every suggestion spans at least `min_spin_traces` of them. |
+| `min_spin_traces` | The fewest traces a suggestion may span: `MIN_GAP_M` of the wheel's traces, rounded up (30 at 60 traces/m), never fewer than `REPEAT_MIN_TRACES`, which is the whole rule for a line with no usable traces per metre. A spin fills a carry, and a carry is a gap only at `MIN_GAP_M`. |
+| `step_change` | Per step, `‖xᵢ₊₁ − xᵢ‖ / ‖xᵢ‖` over the rows from `skip_rows` down with the mean trace removed; `n_traces - 1` long. |
+| `skip_rows_for` | The rows to skip: the raw record's first break plus `SKIP_BELOW_BREAK`. |
+| `REPEAT_FACTOR` | 0.35: a step is quiet under this fraction of the median change. |
+| `REPEAT_MIN_TRACES` | 10: the quiet steps a run needs, and the fewest traces a suggestion may span. |
+| `REPEAT_BRIDGE` | 2: loud steps a run may bridge. |
+| `MARK_SNAP` | 3: an edge this close (in traces) to an operator mark snaps to it. |
+| `SKIP_BELOW_BREAK` | 10 rows below the first break are kept out of the measure too. |

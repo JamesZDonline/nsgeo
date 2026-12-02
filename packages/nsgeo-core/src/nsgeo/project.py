@@ -25,6 +25,7 @@ from nsgeo.geometry.placement import GridPlacement
 from nsgeo.geometry.track import TrackFix, TrackPlacement
 from nsgeo.model.cut import Cut
 from nsgeo.model.survey import Line, Site
+from nsgeo.model.trim import Trim, clip_trims
 from nsgeo.processing.base import build_step, get_step, param_problem, step_title
 from nsgeo.processing.stack import StepStack
 from nsgeo.slices.interpolate import METHODS
@@ -169,8 +170,6 @@ def _placement_to_dict(placement: Any) -> dict[str, Any]:
         track["label"] = placement.label
         if placement.travel_shift != 0.0:
             track["travel_shift"] = placement.travel_shift
-        if placement.gap_m is not None:
-            track["gap_m"] = placement.gap_m
         if placement.even:
             track["even"] = True
         track["fixes"] = [_fix_to_row(f) for f in placement.fixes]
@@ -228,7 +227,6 @@ def _placement_from_dict(doc: dict[str, Any]) -> GridPlacement | TrackPlacement:
             grid_id=doc.get("grid_id"),
             label=doc.get("label"),
             travel_shift=float(doc.get("travel_shift", 0.0)),
-            gap_m=_opt_float(doc.get("gap_m")),
             even=bool(doc.get("even", False)),
         )
     if kind != "grid":
@@ -332,6 +330,10 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
             entry["velocity_source"] = line.velocity_source.to_dict()
         if line.fit_serial > 0:
             entry["fit_serial"] = line.fit_serial
+        if line.trims:
+            entry["trims"] = [t.to_dict() for t in line.trims]
+        if line.kept:
+            entry["kept"] = [t.to_dict() for t in line.kept]
         lines_data.append(entry)
 
     orphans = sorted(set(site.stacks) - set(keys_written))
@@ -355,7 +357,8 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
     has_record = any(g.velocity_source is not None for g in site.grids) or any(
         ln.velocity_source is not None for ln in site.lines
     )
-    if has_gps:
+    has_trims = any(ln.trims or ln.kept for ln in site.lines)
+    if has_gps or has_trims:
         version = TRACK_SCHEMA_VERSION
     elif has_record:
         version = VELOCITY_SOURCE_SCHEMA_VERSION
@@ -664,6 +667,26 @@ def _repair_steps(
     return out
 
 
+def _load_trims(
+    entry: dict[str, Any], field: str, line: Line, notes: list[str]
+) -> tuple[Trim, ...]:
+    """A line entry's `trims` or `kept` rows, clipped to the file as it is now."""
+    raw = entry.get(field, [])
+    if not isinstance(raw, list):
+        raise ProjectError(f"{field!r} of line {entry['path']!r} must be a list")
+    try:
+        rows = tuple(sorted((Trim.from_dict(d) for d in raw), key=lambda t: t.first))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ProjectError(f"invalid {field} for line {entry['path']!r}: {exc}") from exc
+    rows, dropped = clip_trims(rows, line.n_traces)
+    if dropped:
+        notes.append(
+            f"Line {Path(entry['path']).name}: {dropped} {field} row(s) lay past the end of "
+            f"the file ({line.n_traces} traces) and were dropped."
+        )
+    return rows
+
+
 def load_site(path: str | Path) -> Site:
     path = Path(path)
     try:
@@ -740,8 +763,17 @@ def load_site(path: str | Path) -> Site:
             if found:
                 serial = max(serial, int(found.group(1)))
         line = Line.open(dzt, placement, velocity=velocity)
+        trims = _load_trims(entry, "trims", line, load_notes)
+        kept = _load_trims(entry, "kept", line, load_notes)
         lines.append(
-            dataclasses.replace(line, velocity_fits=fits, velocity_source=source, fit_serial=serial)
+            dataclasses.replace(
+                line,
+                velocity_fits=fits,
+                velocity_source=source,
+                fit_serial=serial,
+                trims=trims,
+                kept=kept,
+            )
         )
         if "stack" in entry:
             where = f"Line {Path(entry['path']).name}"

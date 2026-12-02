@@ -133,6 +133,7 @@ from typing import Any
 import nsgeo
 import numpy as np
 from nsgeo.geometry import GridPlacement, TrackPlacement
+from nsgeo.model import line_record
 from nsgeo.processing import Radargram, StepStack, build_step, step_title
 from nsgeo.slices import (
     CubeFrame,
@@ -159,7 +160,6 @@ from nsgeo.slices import (
 from qgis.core import QgsApplication, QgsTask
 from qgis.PyQt.QtCore import QEventLoop, QObject, QTimer
 
-from nsgeo_qgis import session as session_module
 from nsgeo_qgis.fill_jobs import FillJob
 from nsgeo_qgis.line_edit import same_placement
 from nsgeo_qgis.log import log as _log
@@ -472,6 +472,10 @@ class SliceEngine(QObject):
         # and emits both, and the re-preparation `grids_changed` starts
         # leaves nothing for this one to do (line editing spec §4.5).
         session.lines_changed.connect(self._on_lines_changed)
+        # A trim, an Undo or an edge move changes a line's columns, not its placement, and
+        # the session says so with `trims_changed` alone (trim spec §3: no trimmed value
+        # reaches a product). The fingerprint holds the trims, so the same path re-prepares.
+        session.trims_changed.connect(self._on_trims_changed)
 
     # ---- state ------------------------------------------------------------
     @property
@@ -877,7 +881,7 @@ class SliceEngine(QObject):
             self._grid_fp = self._grid_fingerprint(grid) if grid is not None else None
             self._grid_seen = grid
             self._placements = {
-                key: self._without_label(self.session.line_for_key(key).placement)
+                key: self._fingerprint(self.session.line_for_key(key))
                 for key in self.session.keys()  # noqa: SIM118 -- SiteSession.keys(), not a dict
             }
             for key in choice.line_keys:
@@ -896,7 +900,7 @@ class SliceEngine(QObject):
                             "left out of this source"
                         )
                         continue
-                    jobs.append((key, line, line.trace_coords(frames)))
+                    jobs.append((key, line, line.trace_coords_kept(frames)))
                 except Exception as exc:  # noqa: BLE001 -- a missing grid or a stale key
                     self._report(f"{key}: {exc}")
             if not jobs:
@@ -960,8 +964,12 @@ class SliceEngine(QObject):
                 if task.isCanceled():
                     return None
                 try:
-                    profiles = line.load()
-                    radargram = session_module.source_radargram(line, profiles[0])
+                    # Through the gate: a trimmed trace never reaches the cube.
+                    radargram = line_record(line)
+                    if radargram.n_traces == 0:
+                        failures.append(f"{key}: every trace is trimmed; left out of this source")
+                        task.setProgress(100.0 * (index + 1) / total)
+                        continue
                     # The raw record's, never `result`'s: see `median_first_break`.
                     first_break = _raw_first_break(radargram)
                     stack = self._build_stack(steps, transform)
@@ -976,6 +984,7 @@ class SliceEngine(QObject):
                             coords=coords,
                             zero_ns=float(result.zero_ns),
                             first_break_ns=first_break,
+                            trace_index=radargram.trace_index,
                         )
                     )
                 except Exception as exc:  # noqa: BLE001 -- one bad line must not
@@ -1262,6 +1271,12 @@ class SliceEngine(QObject):
             self._cube = None  # Ruling Q: this grid's velocity changed
         self._grid_seen = grid
 
+    @classmethod
+    def _fingerprint(cls, line: Any) -> tuple[Any, tuple[Any, ...]]:
+        """What a prepared line's coordinates and columns were made from: where it sits,
+        without its label, and which traces were trimmed out of it."""
+        return (cls._without_label(line.placement), tuple(line.trims))
+
     @staticmethod
     def _without_label(placement: Any) -> Any:
         """A placement as geometry only: the label names a line and never
@@ -1291,13 +1306,15 @@ class SliceEngine(QObject):
             if old is None:
                 continue
             try:
-                new = self._without_label(self.session.line_for_key(key).placement)
+                new = self._fingerprint(self.session.line_for_key(key))
             except KeyError:
                 continue
-            if isinstance(old, GridPlacement) and isinstance(new, GridPlacement):
-                if not same_placement(old, new):
+            if old[1] != new[1]:
+                return True  # a trim edit re-prepares, as a move does
+            if isinstance(old[0], GridPlacement) and isinstance(new[0], GridPlacement):
+                if not same_placement(old[0], new[0]):
                     return True
-            elif old != new:
+            elif old[0] != new[0]:
                 return True
         return False
 
@@ -1338,6 +1355,20 @@ class SliceEngine(QObject):
                 self._report(f"could not re-prepare after a line moved: {exc}")
         except Exception as exc:  # noqa: BLE001 -- a slot must report, never raise
             self._report(f"could not follow the line change: {exc}")
+
+    def _on_trims_changed(self, key: str) -> None:
+        """React to `trims_changed`: a line this source holds lost or regained traces, so
+        it is re-prepared as a moved line is (`_on_lines_changed`). A line this source does
+        not hold, or a kept-row edit (the trims as they were), changes nothing. A slot: it
+        reports, never raises."""
+        try:
+            choice = self._choice
+            if choice is None or key not in choice.line_keys:
+                return
+        except Exception as exc:  # noqa: BLE001 -- a slot must report, never raise
+            self._report(f"could not follow the trim: {exc}")
+            return
+        self._on_lines_changed()
 
     def _hand_over_the_move(self, grid_id: str) -> None:
         """R-P2 (M12): the chosen grid moved and an owner re-prepares.
@@ -2119,6 +2150,8 @@ class SliceEngine(QObject):
             self.session.grids_changed.disconnect(self._on_grids_changed)
         with contextlib.suppress(TypeError, RuntimeError):
             self.session.lines_changed.disconnect(self._on_lines_changed)
+        with contextlib.suppress(TypeError, RuntimeError):
+            self.session.trims_changed.disconnect(self._on_trims_changed)
         self.clear()
         self.on_prepared = None
         self.on_error = None
@@ -2144,6 +2177,7 @@ class SliceEngine(QObject):
             (self.session.site_closed, self.clear),
             (self.session.grids_changed, self._on_grids_changed),
             (self.session.lines_changed, self._on_lines_changed),
+            (self.session.trims_changed, self._on_trims_changed),
         ):
             with contextlib.suppress(TypeError, RuntimeError):
                 signal.disconnect(slot)

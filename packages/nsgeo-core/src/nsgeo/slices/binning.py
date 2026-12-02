@@ -48,6 +48,9 @@ class PreparedLine:
     #: only to move a restored cube that was saved with Time zero onto the
     #: radar's clock (#162).
     first_break_ns: float | None = None
+    #: The original trace number of each column, when traces were trimmed out of
+    #: the line; None means every trace, in order. `coords` is already compacted.
+    trace_index: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         if self.data.ndim != 2:
@@ -56,6 +59,11 @@ class PreparedLine:
             raise ValueError(
                 f"line {self.key!r}: {self.data.shape[1]} traces but "
                 f"{self.coords.shape} coordinates"
+            )
+        if self.trace_index is not None and self.trace_index.shape != (self.data.shape[1],):
+            raise ValueError(
+                f"line {self.key!r}: {self.data.shape[1]} traces but "
+                f"{self.trace_index.shape} trace numbers"
             )
 
 

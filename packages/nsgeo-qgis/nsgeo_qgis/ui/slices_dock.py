@@ -932,6 +932,9 @@ class SlicesDock(QgsDockWidget):
         session.site_closed.connect(self.rebuild_source)
         session.grids_changed.connect(self.rebuild_source)
         session.lines_changed.connect(self.rebuild_source)
+        # The engine re-prepares a trimmed line itself (it follows `trims_changed` too, and
+        # connected first): the status line and the buttons say so.
+        session.trims_changed.connect(self._on_trims_changed)
         session.presets_changed.connect(self.rebuild_source)
         session.slice_sources_changed.connect(self._follow_remembered_preset)
 
@@ -1770,6 +1773,12 @@ class SlicesDock(QgsDockWidget):
             _log(f"could not react to a source change: {exc}")
 
     # ---- status ----------------------------------------------------------
+    def _on_trims_changed(self, _key: str) -> None:
+        try:
+            self._refresh_source_status()
+        except Exception as exc:  # noqa: BLE001 -- a slot must report, never raise
+            _log(f"could not update the slice status after a trim: {exc}")
+
     def _refresh_source_status(self) -> None:
         """The one place spec 9.2's three states get computed (fix round
         1, Ruling R): `not prepared`, `stale · ...`, or `prepared · N

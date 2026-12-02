@@ -43,8 +43,10 @@ class Radargram:
     #: Metres along the line of each trace, for a GPS line whose traces are not
     #: evenly spaced (M17c). None for a tape line: it keeps `dx_m` alone.
     trace_x_m: np.ndarray | None = None
-    #: The line's typed Gap over (m); None is automatic. Read with `trace_x_m`.
-    gap_m: float | None = None
+    #: The original trace number of each column, when traces were trimmed out
+    #: of the line. None means every trace, in order. Steps keep the trace
+    #: count, so `replace()` carries it through a stack untouched.
+    trace_index: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         if np.asarray(self.data).ndim != 2:
@@ -52,6 +54,13 @@ class Radargram:
         if self.trace_x_m is not None and np.asarray(self.trace_x_m).shape != (self.data.shape[1],):
             raise ValueError(
                 f"trace_x_m needs one distance per trace: {np.asarray(self.trace_x_m).size} "
+                f"for {self.data.shape[1]} traces"
+            )
+        if self.trace_index is not None and np.asarray(self.trace_index).shape != (
+            self.data.shape[1],
+        ):
+            raise ValueError(
+                f"trace_index needs one number per trace: {np.asarray(self.trace_index).size} "
                 f"for {self.data.shape[1]} traces"
             )
         if not self.dt_ns > 0:
@@ -80,10 +89,27 @@ class Radargram:
     def replace(self, **changes: Any) -> Radargram:
         return _dc_replace(self, **changes)
 
+    def compact(self, keep: np.ndarray) -> Radargram:
+        """The columns `keep` (positions in this record), with the original
+        trace numbers recorded in `trace_index`."""
+        keep = np.asarray(keep, dtype=int)
+        was = np.arange(self.n_traces) if self.trace_index is None else self.trace_index
+        return self.replace(
+            data=self.data[:, keep],
+            trace_x_m=None if self.trace_x_m is None else np.asarray(self.trace_x_m)[keep],
+            trace_index=np.asarray(was)[keep],
+        )
+
+    def expanded(self, n_traces: int) -> Radargram:
+        """Full width again, NaN in every column with no kept trace. The
+        result has no `trace_x_m` and no `trace_index`."""
+        was = np.arange(self.n_traces) if self.trace_index is None else self.trace_index
+        data = np.full((self.n_samples, n_traces), np.nan)
+        data[:, np.asarray(was, dtype=int)] = self.data
+        return self.replace(data=data, trace_x_m=None, trace_index=None)
+
     @classmethod
-    def from_profile(
-        cls, profile: Any, *, trace_x_m: np.ndarray | None = None, gap_m: float | None = None
-    ) -> Radargram:
+    def from_profile(cls, profile: Any, *, trace_x_m: np.ndarray | None = None) -> Radargram:
         """Build from a model.Profile without importing it, keeping
         processing independent of the data model.
 
@@ -101,7 +127,6 @@ class Radargram:
             t0_ns=profile.header.position_ns,
             dx_m=(1.0 / tpm) if tpm > 0 else None,
             trace_x_m=trace_x_m,
-            gap_m=gap_m,
         )
 
 

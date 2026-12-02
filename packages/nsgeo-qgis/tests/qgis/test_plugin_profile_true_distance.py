@@ -57,17 +57,16 @@ def shown(qgis_app, tmp_path):
 
 
 @needs_gps
-def test_file016s_lift_is_one_gap_in_its_profile(shown):
+def test_file016s_carry_is_one_gap_in_its_profile(shown):
     session, dock, show = shown
     t = show(_gps_line("FILE__016"))
     axis = t.axis
     assert axis is not None
     lo, hi = axis.drawn()
-    assert np.all(hi[355:363] == lo[355:363])  # zero drawn width
-    assert hi[354] > lo[354] and hi[363] > lo[363]  # the lift's edges are drawn
-    middle = 0.5 * (hi[354] + lo[363])
+    assert np.all(hi[354:364] > lo[354:364])  # every trace drawn: none is left out
+    middle = 0.5 * (hi[362] + lo[363])  # the one long step, 362 to 363
     assert t.trace_at(t.x_of_walk(float(middle))) is None
-    assert t.trace_at(t.x_of_walk(float(hi[354]) - 1e-3)) == 354
+    assert t.trace_at(t.x_of_walk(float(hi[362]) - 1e-3)) == 362
     assert t.trace_at(t.x_of_walk(float(lo[363]) + 1e-3)) == 363
 
 
@@ -108,30 +107,28 @@ def test_file016_migrates_at_true_spacing(shown):
 
 
 @needs_gps
-def test_file016_opens_with_one_squeezed_stretch_next_to_its_lift(shown):
+def test_profile_has_no_squeezed_band(shown):
     session, dock, show = shown
     t = show(_gps_line("FILE__016"))
-    stretches = t.axis.squeezed()
-    assert len(stretches) == 1
-    first, last, lo, hi, n, length = stretches[0]
-    assert first == 363 and n >= 50 and length < 0.1
-    # the band is painted: its pixel columns on the top edge are the marker colour
+    assert t.axis.squeezed()  # FILE__016 still has a squeezed stretch; it is not drawn
     view = dock.view
     shot = view.grab_image()
     r = view.image_rect()
-    xa, xb, *_ = view._squeeze_bands(t)[0]
-    c = shot.pixel(int(r.left() + (xa + xb) / 2), r.top() + 2)
-    assert (c >> 16) & 0xFF > 150 and (c >> 8) & 0xFF < 80  # red, not green
+    for x in range(r.left(), r.right()):
+        c = shot.pixel(x, r.top() + 2)
+        crimson = abs(((c >> 16) & 0xFF) - 210) < 12 and abs(((c >> 8) & 0xFF) - 20) < 12
+        assert not (crimson and abs((c & 0xFF) - 50) < 12), x
 
 
 @needs_gps
-def test_file011s_gap_readout_names_its_two_left_out_traces(shown):
+def test_gap_readout_is_plain(shown):
     session, dock, show = shown
     t = show(_gps_line("FILE__011"))
     view = dock.view
     r = view.image_rect()
-    x = int(t.x_of_walk(13.1))  # about 13.1 m along: inside the lift
+    lo, hi = t.axis.drawn()
+    x = int(t.x_of_walk(float(0.5 * (hi[653] + lo[654]))))  # in the carry's long step
     assert t.trace_at(x) is None
     send_hover(view, QPoint(r.left() + x, r.top() + 20))
     text = view.readout_text()
-    assert text.endswith("(gap; traces 652\u2013653 left out)"), text
+    assert text.endswith(" m along (gap)") and "left out" not in text, text

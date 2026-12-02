@@ -20,12 +20,24 @@ import datetime as _dt
 import json
 import math
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
 from nsgeo.geometry import Grid, GridPlacement, TrackPlacement
-from nsgeo.model import Cut, Line, Profile, Site, is_cut_key
+from nsgeo.model import (
+    Cut,
+    Line,
+    Profile,
+    Site,
+    Trim,
+    add_trim_pieces,
+    cut_record,
+    is_cut_key,
+    line_record,
+    move_trim,
+    remove_trim,
+)
 from nsgeo.processing import Radargram, StepStack, retime_ns
 from nsgeo.project import ProjectError, line_key, load_site, save_site
 from nsgeo.slices import NORMALISATION_METHODS
@@ -119,15 +131,8 @@ COLOUR_SCOPES = ("grid", "site")
 
 
 def source_radargram(line: Line, profile: Profile) -> Radargram:
-    """The record a stack runs on. A GPS line carries its walked distance and
-    Gap over, so migration runs at its true spacing, unless the line is set to
-    Even spacing; a tape line is as before."""
-    placement = line.placement
-    if isinstance(placement, TrackPlacement) and not placement.even:
-        return Radargram.from_profile(
-            profile, trace_x_m=line.distance_along(), gap_m=placement.gap_m
-        )
-    return Radargram.from_profile(profile)
+    """The record a stack runs on: the gate's `line_record`."""
+    return line_record(line, profile)
 
 
 def _check_colour_scope(scope: str) -> None:
@@ -179,6 +184,8 @@ class SiteSession(QObject):
     # really changed; carries the grid's id. A surface's staleness reads these.
     slice_sources_changed = pyqtSignal(str)
     presets_changed = pyqtSignal()
+    # M17c: a line's trims or kept rows changed; carries the line's key.
+    trims_changed = pyqtSignal(str)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -810,9 +817,66 @@ class SiteSession(QObject):
         for key in reattached:
             self.stack_changed.emit(key)
 
+    def trim(self, key: str, trim: Trim) -> None:
+        """Trim traces `trim.first..trim.last` of the line. Overlap with an
+        existing trim is clipped off the new row, and every part left is its own
+        row (`add_trim_pieces`): a suggestion over a smaller trim is trimmed on
+        both sides."""
+        self._edit_trims(
+            key, lambda line: dataclasses.replace(line, trims=add_trim_pieces(line.trims, trim))
+        )
+
+    def keep(self, key: str, row: Trim) -> None:
+        """Record that the operator kept `row`'s traces against a suggestion. The
+        trims are not touched."""
+        self._edit_trims(key, lambda line: dataclasses.replace(line, kept=(*line.kept, row)))
+
+    def undo_trim(self, key: str, index: int) -> None:
+        """Remove the line's trim row number `index` (`IndexError` if none)."""
+
+        def edit(line: Line) -> Line:
+            if not 0 <= index < len(line.trims):
+                raise IndexError(f"no trim row {index}")
+            return dataclasses.replace(line, trims=remove_trim(line.trims, index))
+
+        self._edit_trims(key, edit)
+
+    def undo_keep(self, key: str, index: int) -> None:
+        """Remove the line's kept row number `index` (`IndexError` if none)."""
+
+        def edit(line: Line) -> Line:
+            if not 0 <= index < len(line.kept):
+                raise IndexError(f"no kept row {index}")
+            return dataclasses.replace(line, kept=line.kept[:index] + line.kept[index + 1 :])
+
+        self._edit_trims(key, edit)
+
+    def move_trim(self, key: str, index: int, first: int, last: int) -> None:
+        """Move the line's trim row `index` to `first..last`, clamped to its neighbours."""
+        self._edit_trims(
+            key,
+            lambda line: dataclasses.replace(line, trims=move_trim(line.trims, index, first, last)),
+        )
+
+    def _edit_trims(self, key: str, edit: Callable[[Line], Line]) -> None:
+        self._require_site()
+        line = self.line_for_key(key)
+        new = edit(line)
+        # `Line` compares by identity, so the trim and kept rows are what say "no change".
+        if (new.trims, new.kept) == (line.trims, line.kept):
+            return
+        self._replace_line(key, new)
+        self._set_dirty(True)
+        # Before the signal, as `set_travel_shift`: a view told the trims changed
+        # never draws the old record.
+        reattached = self._reattach_gps_sources([key])
+        self.trims_changed.emit(key)
+        for k in reattached:
+            self.stack_changed.emit(k)
+
     def _reattach_gps_sources(self, keys: Iterable[str]) -> list[str]:
         """A GPS line's source carries its walked distance, so a changed
-        destagger or Gap over re-attaches it. Call after the site is dirty and
+        destagger or Spacing re-attaches it. Call after the site is dirty and
         before `lines_changed`; returns the keys re-attached, for the caller to
         emit `stack_changed` for afterwards. A line with no stack, or a stack
         with no source, has nothing to attach."""
@@ -895,7 +959,7 @@ class SiteSession(QObject):
         longer the one the table saw (`CHANGED_ELSEWHERE`), when its new
         grid no longer exists, or (a GPS line's `TrackEdit`) when its new
         grid is in another CRS than the line's track. The rest still apply.
-        A `TrackEdit` changes only a GPS line's grid, label, destagger and Gap over.
+        A `TrackEdit` changes only a GPS line's grid, label, destagger and Spacing.
 
         A key is the file path, so editing never changes one: the current
         and preview lines, stacks, profiles, velocity, fits and channels all
@@ -996,7 +1060,7 @@ class SiteSession(QObject):
         reattached: list[str] = []
         if applied or reordered:
             self._set_dirty(True)
-            # Only a changed destagger, Gap over or Spacing changes what the record is;
+            # Only a changed destagger or Spacing changes what the record is;
             # re-attach before the signal (see `set_travel_shift`).
             reattached = self._reattach_gps_sources(
                 [
@@ -1004,11 +1068,7 @@ class SiteSession(QObject):
                     for key, old, new in applied
                     if isinstance(old, TrackPlacement)
                     and isinstance(new, TrackPlacement)
-                    and (
-                        old.travel_shift != new.travel_shift
-                        or old.gap_m != new.gap_m
-                        or old.even != new.even
-                    )
+                    and (old.travel_shift != new.travel_shift or old.even != new.even)
                 ]
             )
             self.lines_changed.emit()
@@ -1301,9 +1361,9 @@ class SiteSession(QObject):
                 return float(stack.zero_ns())
             if not load:
                 return None
-            profiles = self.line_for_key(key).load()
             probe = StepStack.from_dicts(stack.to_dicts())
-            probe.source = Radargram.from_profile(profiles[self.channel(key)])
+            # Through the gate: a trimmed trace must not move the first break.
+            probe.source = line_record(self.line_for_key(key), channel=self.channel(key))
             return float(probe.zero_ns())
         except Exception as exc:  # noqa: BLE001 -- a read must not raise; the caller falls back
             _log(f"could not find where line {key} has its time zero: {exc}")
@@ -1319,9 +1379,7 @@ class SiteSession(QObject):
             return
         profile = profiles[self._channel.get(key, 0)]
         line = self._lines_by_key.get(key)  # a cut has no line: its record is as before
-        stack.source = (
-            source_radargram(line, profile) if line is not None else Radargram.from_profile(profile)
-        )
+        stack.source = source_radargram(line, profile) if line is not None else cut_record(profile)
 
     def _touch_stack(self, key: str) -> None:
         self._set_dirty(True)
@@ -1901,6 +1959,8 @@ class SiteSession(QObject):
             raise ValueError(f"a pick needs a finite time zero, not {zero_ns!r}")
         line = self.line_for_key(key)
         index = max(0, min(int(trace), line.n_traces - 1))
+        if index in line.trimmed_traces():
+            raise ValueError(f"trace {index} is trimmed; a pick cannot go on it")
         # The view emits a pick for any left click in the widget, and
         # ViewTransform.time_of_y does not clamp -- a click in the top
         # margin yields a time before the record starts. Clamped into the

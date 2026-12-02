@@ -15,7 +15,6 @@ from nsgeo_qgis.ui.edit_lines_dialog import (
     COL_ALONG,
     COL_DESTAGGER,
     COL_DIR,
-    COL_GAP,
     COL_LABEL,
     COL_LENGTH,
     COL_OFFSET,
@@ -24,13 +23,11 @@ from nsgeo_qgis.ui.edit_lines_dialog import (
     COL_SPACING,
     COL_START,
     COL_TRACES,
-    GAP_TIP,
     GPS_SKIP,
     GPS_TIP,
     MEASURE_NO_TARGETS,
     SPACING_SKIP,
     SPACING_TIP,
-    TAPE_SKIP,
     EditLinesDialog,
 )
 from plugin_testing import (
@@ -328,7 +325,7 @@ def test_measure_says_both_when_a_gps_row_and_a_moved_tape_row_are_selected(mixe
     assert not d._measurer.busy
 
 
-# ---- M17c (#134): Gap over -------------------------------------------------
+# ---- M17c (#134): a GPS row at 60 traces a metre -------------------------------------------------
 def _fine_gps(folder, name, lon=LON0):
     """A GPS line at 60 traces a metre: its usual step is 1/60 m, so automatic is 0.17 m."""
     path = synthetic_gps_dzt(
@@ -356,168 +353,26 @@ def fine(qgis_app, tmp_path):
     dialog.deleteLater()
 
 
-def test_a_gps_row_shows_its_automatic_gap_over(fine):
+def test_edit_lines_has_no_gap_over_column(fine):
     s, d = fine
-    r = d.keys().index(_k("G1"))
-    assert _cell(d, r, COL_GAP) == "auto 0.17"
-    assert d.table.item(r, COL_GAP).flags() & Qt.ItemFlag.ItemIsEditable
-    assert d.table.horizontalHeaderItem(COL_GAP).text() == "Gap over (m)"
-    assert d.table.horizontalHeaderItem(COL_GAP).toolTip() == GAP_TIP
-    assert COL_GAP == COL_DESTAGGER + 1
-
-
-def test_typing_gap_over_sets_it_and_clearing_returns_to_automatic(fine):
-    s, d = fine
-    key = _k("G1")
-    r = d.keys().index(key)
-    d.table.item(r, COL_GAP).setText("0.5")
-    assert _cell(d, r, COL_GAP) == "0.50"
-    assert d.table.item(r, COL_GAP).background().color() == CHANGED
-    assert d.status.text().startswith("1 line changed")
-    d.accept()
-    assert s.line_for_key(key).placement.gap_m == 0.5
-    d2 = EditLinesDialog(s, "A")
-    try:
-        r2 = d2.keys().index(key)
-        assert _cell(d2, r2, COL_GAP) == "0.50"
-        d2.table.item(r2, COL_GAP).setText("")
-        assert _cell(d2, r2, COL_GAP) == "auto 0.17"
-        d2.accept()
-    finally:
-        d2._measurer.shutdown()
-        d2.hide()
-        d2.deleteLater()
-    assert s.line_for_key(key).placement.gap_m is None
-
-
-@pytest.mark.parametrize("text", ["abc", "0", "-1", "nan", "inf", "1e999"])
-def test_a_bad_gap_over_is_refused(fine, text):
-    s, d = fine
-    r = d.keys().index(_k("G1"))
-    d.table.item(r, COL_GAP).setText("0.5")
-    d.table.item(r, COL_GAP).setText(text)
-    assert d.status.text() == f"{text!r} is not a length above 0; unchanged"
-    assert _cell(d, r, COL_GAP) == "0.50"
-
-
-def test_a_tape_row_shows_a_dash_for_gap_over(fine):
-    s, d = fine
-    r = d.keys().index(_k("T1"))
-    item = d.table.item(r, COL_GAP)
-    assert item.text() == "—"
-    assert item.toolTip() == GAP_TIP
-    assert not item.flags() & Qt.ItemFlag.ItemIsEditable
-    item.setText("0.5")
-    assert _cell(d, r, COL_GAP) == "—"
-    assert d.status.text() == ""
-    assert not d._changes(d.edit_for(_k("T1")), d._frames())
-
-
-def test_bulk_set_and_automatic_act_on_gps_rows_and_skip_tape_rows(mixed):
-    s, d = mixed
-    tape_before = {k: d.edit_for(_k(k)) for k in ("T1", "T2")}
-    _select(d, ["T1", "G1", "G2", "T2"])
-    d.gap_spin.setValue(0.25)
-    d.set_gap_button.click()
-    assert d.status.text() == TAPE_SKIP.format(n=2)
-    assert [d.edit_for(_k(n)).gap_m for n in GPSES] == [0.25, 0.25]
-    assert {k: d.edit_for(_k(k)) for k in tape_before} == tape_before
-    r = d.keys().index(_k("G1"))
-    assert _cell(d, r, COL_GAP) == "0.25"
-    d.accept()
-    assert [s.line_for_key(_k(n)).placement.gap_m for n in GPSES] == [0.25, 0.25]
-    d2 = EditLinesDialog(s, "A")
-    try:
-        d2.select_keys(_keys(["G1", "T3"]))
-        d2.auto_gap_button.click()
-        assert d2.status.text() == TAPE_SKIP.format(n=1)
-        assert d2.edit_for(_k("G1")).gap_auto
-        assert _cell(d2, d2.keys().index(_k("G1")), COL_GAP) == "auto 1.00"
-        d2.accept()
-    finally:
-        d2._measurer.shutdown()
-        d2.hide()
-        d2.deleteLater()
-    assert s.line_for_key(_k("G1")).placement.gap_m is None
-    assert s.line_for_key(_k("G2")).placement.gap_m == 0.25
-
-
-def test_no_tape_note_when_only_gps_rows_are_selected_for_gap_over(mixed):
-    s, d = mixed
-    _select(d, ["G1", "G2"])
-    d.set_gap(0.3)
-    assert "tape" not in d.status.text()
-
-
-def test_gap_over_extremes_reach_the_profile(qgis_app, tmp_path):
-    from nsgeo_qgis.ui.profile_dock import ProfileDock
-
-    s = SiteSession()
-    dock = ProfileDock(s)
-    dock.resize(900, 360)
-    dock.show()
-    s.new_site(tmp_path)
-    s.set_site_crs(CRS)
-    s.add_grid(GA)
-    metres = {0: 0.0, 99: 9.9, 100: 11.0, 199: 20.9}
-    track = [(t, LAT0 + m / M_PER_DEG, LON0, 4) for t, m in metres.items()]
-    path = synthetic_gps_dzt(tmp_path / "raw", "G1.DZT", track, n_traces=200, traces_per_metre=10.0)
-    line = open_gps(path, grid_id="A")
-    s.add_lines([line])
-    key = s.keys()[0]
-    s.open_line(key)
-    s.set_profiles(key, line.load())
-    d = EditLinesDialog(s, "A")
-    try:
-        assert dock.view.transform.axis.gap_m is None
-        r = d.keys().index(key)
-        for typed, want in (("0.01", 0.01), ("100", 100.0)):
-            d.table.item(r, COL_GAP).setText(typed)
-            d.accept()
-            assert s.line_for_key(key).placement.gap_m == want
-            assert dock.view.transform.axis.gap_m == want
-            assert s.stack_for(key).source.gap_m == want
-            d.hide()
-            d._measurer.shutdown()
-            d.deleteLater()
-            d = EditLinesDialog(s, "A")
-    finally:
-        d._measurer.shutdown()
-        d.hide()
-        d.deleteLater()
-        dock.hide()
-        dock.deleteLater()
-
-
-def test_gap_over_survives_save_and_reopen(fine):
-    s, d = fine
-    key = _k("G1")
-    d.table.item(d.keys().index(key), COL_GAP).setText("0.35")
-    d.accept()
-    s.save()
-    again = SiteSession()
-    again.open_site(s.json_path)
-    assert again.line_for_key(key).placement.gap_m == 0.35
-    d3 = EditLinesDialog(again, "A")
-    try:
-        assert _cell(d3, d3.keys().index(key), COL_GAP) == "0.35"
-    finally:
-        d3._measurer.shutdown()
-        d3.hide()
-        d3.deleteLater()
-
-
-def test_a_gps_line_with_no_usual_step_shows_auto_dash(fine, monkeypatch):
-    s, _ = fine
-    # a real track cannot stand still (import refuses it), so the distances are zeroed
-    monkeypatch.setattr(Line, "distance_along", lambda self: np.zeros(self.n_traces))
-    d = EditLinesDialog(s, "A")
-    try:
-        assert _cell(d, d.keys().index(_k("G1")), COL_GAP) == "auto —"
-    finally:
-        d._measurer.shutdown()
-        d.hide()
-        d.deleteLater()
+    heads = [d.table.horizontalHeaderItem(c).text() for c in range(d.table.columnCount())]
+    assert heads == [
+        "Label",
+        "Offset (m)",
+        "Dir",
+        "Start (m)",
+        "Scale",
+        "Destagger (m)",
+        "Spacing",
+        "Grid",
+        "Along",
+        "Traces",
+        "Length (m)",
+        "Picks",
+        "Note",
+    ]
+    assert COL_SPACING == COL_DESTAGGER + 1
+    assert not hasattr(d, "gap_spin") and not hasattr(d, "set_gap_button")
 
 
 # ---- Spacing (W4): True distance or Even, per GPS line ----
@@ -527,9 +382,9 @@ def _spacing_text(d, key):
     return d.table.cellWidget(d.keys().index(key), COL_SPACING).currentText()
 
 
-def test_the_spacing_column_follows_gap_over_with_a_tooltip(fine):
+def test_the_spacing_column_follows_destagger_with_a_tooltip(fine):
     s, d = fine
-    assert COL_SPACING == COL_GAP + 1
+    assert COL_SPACING == COL_DESTAGGER + 1
     head = d.table.horizontalHeaderItem(COL_SPACING)
     assert head.text() == "Spacing" and head.toolTip() == SPACING_TIP
     assert _spacing_text(d, _k("G1")) == "True distance"
@@ -540,16 +395,13 @@ def test_the_spacing_column_follows_gap_over_with_a_tooltip(fine):
     assert d.table.cellWidget(r, COL_SPACING) is None
 
 
-def test_picking_even_marks_the_cell_greys_gap_over_and_saves(fine):
+def test_picking_even_marks_the_cell_and_saves(fine):
     s, d = fine
     key = _k("G1")
     r = d.keys().index(key)
     d.table.cellWidget(r, COL_SPACING).setCurrentText("Even")
     assert d.edit_for(key).even is True
     assert CHANGED.name() in d.table.cellWidget(r, COL_SPACING).styleSheet()
-    gap = d.table.item(r, COL_GAP)
-    assert not gap.flags() & Qt.ItemFlag.ItemIsEditable
-    assert gap.text() == "auto 0.17"  # keeps its value
     d.accept()
     assert s.line_for_key(key).placement.even is True
     d2 = EditLinesDialog(s, "A")
@@ -681,18 +533,12 @@ def _is_greyed(item) -> bool:
     )
 
 
-def test_tape_rows_grey_gap_over_and_spacing_and_keep_it_when_rows_move(mixed):
+def test_tape_rows_grey_spacing_and_keep_it_when_rows_move(mixed):
     s, d = mixed
     for name in TAPES:
         r = d.keys().index(_k(name))
-        for col in (COL_GAP, COL_SPACING):
-            item = d.table.item(r, col)
-            assert item.text() == "—" and _is_greyed(item)
-    # a GPS row's Gap over is live (greyed only when Even)
-    g = d.table.item(d.keys().index(_k("G1")), COL_GAP)
-    assert g.flags() & Qt.ItemFlag.ItemIsEditable and g.foreground().color() != QColor(
-        Qt.GlobalColor.gray
-    )
+        item = d.table.item(r, COL_SPACING)
+        assert item.text() == "—" and _is_greyed(item)
     # move a GPS row to the top, then to the bottom: every tape row stays greyed, GPS rows live
     _select(d, ["G1"])
     d.up_button.click()
@@ -700,7 +546,4 @@ def test_tape_rows_grey_gap_over_and_spacing_and_keep_it_when_rows_move(mixed):
         d.down_button.click()
     for name in TAPES:
         r = d.keys().index(_k(name))
-        for col in (COL_GAP, COL_SPACING):
-            assert _is_greyed(d.table.item(r, col))
-    g = d.table.item(d.keys().index(_k("G1")), COL_GAP)
-    assert g.flags() & Qt.ItemFlag.ItemIsEditable
+        assert _is_greyed(d.table.item(r, COL_SPACING))

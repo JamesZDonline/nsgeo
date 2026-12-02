@@ -454,6 +454,10 @@ class NsgeoPlugin:
         self.profile_dock.error.connect(lambda msg: self.message(msg, Qgis.MessageLevel.Warning))
         self.profile_dock.pick_requested.connect(self._on_pick_requested)
         self.profile_dock.velocity_mode_requested.connect(self._on_velocity_mode_requested)
+        self.profile_dock.trim_mode_changed.connect(self._on_trim_mode_changed)
+        # Badges on the Survey panel and circles on the map follow Trim traces (#241).
+        self.survey_dock.follow_trim(self.profile_dock)
+        self.layers.follow_trim(self.profile_dock)
         self.iface.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.profile_dock)
         self.docks.append(self.profile_dock)
 
@@ -913,6 +917,9 @@ class NsgeoPlugin:
         if self.depth_scroll is not None:
             self.depth_scroll.dispose()
             self.depth_scroll = None
+        if self.profile_dock is not None:
+            # The trim suggestions' worker, joined before the dock that owns it goes.
+            self.profile_dock.close_suggestions()
         for dock in self.docks:
             self.iface.removeDockWidget(dock)
             dock.deleteLater()
@@ -2521,6 +2528,21 @@ class NsgeoPlugin:
             self.profile_dock.set_pick_mode(bool(checked))
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not change the pick mode: {exc}", Qgis.MessageLevel.Warning)
+
+    def _on_trim_mode_changed(self, on: bool) -> None:
+        """Trim traces, Pick and Velocity are exclusive (spec C10): Trim traces on turns the
+        other two off. The dock turns Trim traces off itself when either comes on."""
+        try:
+            if not on:
+                return
+            if self.act_pick is not None and self.act_pick.isChecked():
+                self.act_pick.setChecked(False)
+                self._toggle_pick_mode(False)
+            if self.act_velocity is not None and self.act_velocity.isChecked():
+                self.act_velocity.setChecked(False)
+                self._toggle_velocity_fit_mode(False)
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            self.message(f"could not change the trim mode: {exc}", Qgis.MessageLevel.Warning)
 
     def _on_velocity_mode_requested(self) -> None:
         """Ctrl/Cmd+click on the profile with velocity mode off: switch it on

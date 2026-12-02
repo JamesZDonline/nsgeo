@@ -22,6 +22,7 @@ EXPECTED_PUBLIC = {
     "hyperbola_trace",
     "processing",
     "slices",
+    "suggest",
     "project",
     "render",
     "velocity",

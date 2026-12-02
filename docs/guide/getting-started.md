@@ -145,7 +145,9 @@ any other QGIS panel.
   one of the two, and the button repeats whichever you picked last. **1:1**
   shows true scale, a metre down as long as a metre along the line, at the
   line's velocity; it is greyed out where the line has no velocity or no
-  distance along it. The **Show slice band** checkbox, next to the colormap,
+  distance along it. **Trim traces**, after **1:1**, cuts spin filler out of the
+  line (see [Trimming traces](#trimming-traces)); it is greyed out until a line is
+  open. The **Show slice band** checkbox, next to the colormap,
   hides or shows the depth window of the slice on the profile. Click an axis
   beside the profile to show it in ns, samples or metres of depth. The read-out
   above the profile gives the position under the pointer in those units, and the
@@ -369,34 +371,20 @@ edge. The message bar tells you how many moved.
 
 A GPS line can be in the table too. It is placed by its track, so its **Offset**,
 **Dir**, **Start** and **Scale** read **—** and cannot change; only its **Label**,
-**Destagger**, **Gap over (m)**, **Spacing** and **Grid** can. Type a length in
-**Gap over (m)** to set it, or clear the cell to go back to automatic (shown as
-**auto** and the value); a tape line shows **—** there. A stretch only counts as a
-gap when its long steps add up to 0.5 m or more, so a short jump in the GPS is
-drawn as ordinary traces and nothing in it is left out. Left automatic, a step
-counts as a gap when it is longer than 10 times the line's usual step. On a
-tape line the **Gap over (m)** and **Spacing** cells are greyed and cannot be
-typed in. A change to a whole selection and **Measure** leave GPS rows alone and say so: "Left 3 GPS line(s)
-alone: Offset applies to tape lines only." The **Gap over (m)** box under
-**Destagger** works the other way: **Set** and **Automatic** act on the selected
-GPS rows, leave tape rows alone and say so.
+**Destagger**, **Spacing** and **Grid** can. On a tape line the **Spacing** cell is
+greyed and cannot be typed in. A change to a whole selection and **Measure** leave GPS rows
+alone and say so: "Left 3 GPS line(s) alone: Offset applies to tape lines only." The
+**Spacing** row under **Destagger** has a **True distance** and an **Even** button that act
+on the selected GPS rows, leave tape rows alone and say so.
 
-Sometimes the GPS barely moves while the wheel keeps turning, for example just
-after the cart is set down. Those traces are drawn in a sliver of the profile,
-and a red marker along the top edge shows where. Point at it and the read-out
-says how many traces are squeezed into how many centimetres.
-
-Automatic gaps and squeezed stretches are nsgeo's best guess from the GPS, which
-reports a position only every 20 or so traces, so their edges can be off by
-several traces. Point at a gap and the read-out names the traces it left out, for
-example "(gap; traces 652–653 left out)". Marking gaps by hand on the profile is
-planned. To see them one per
-column, set the line's **Spacing** to **Even**: **True distance** draws each trace
-at its distance along the GPS track, with gaps where the cart was lifted, and
-**Even** draws one column per trace, with no gaps and no marker. The **Gap over
-(m)** cell of an **Even** line is greyed, and keeps its value for when you switch
-back. The **Spacing** row under **Gap over (m)** has a **True distance** and an
-**Even** button that act on the selected GPS rows and leave tape rows alone.
+When the cart is carried over an obstacle, the radar records nothing, so only a few traces
+lie between the two GPS fixes either side of the carry. nsgeo places those traces by the
+wheel from the first fix and leaves the rest of the carry empty, so it draws as one hatched
+gap. Point at the gap and the read-out says "(gap)". The traces the crew spun the wheel for
+afterwards are filler, not ground: **Trim traces** cuts them out. To see every trace one per
+column, set the line's **Spacing** to **Even**: **True distance** draws each trace at its
+distance along the GPS track, with gaps where the cart was carried, and **Even** draws one
+column per trace, with no gaps.
 
 A wheel on rough ground, or one that is slightly out of calibration, makes a
 line read longer or shorter than the grid. **Scale** is the number that corrects
@@ -508,10 +496,8 @@ than 2 m.
 **nsgeo Survey** shows a GPS line as its label, **GPS**, its walked length and
 any **without RTK** length. Its profile draws each trace at its true distance
 along the line, so a stretch walked fast or slow is not stretched or squeezed.
-When the cart is lifted over an obstacle, the traces recorded in the air are left
-out and the profile shows one hatched gap; pointing at it reads "(gap)". **Gap
-over (m)** in **Edit lines** sets how long a step between two traces must be to
-count as a gap. Left empty it is automatic: 10 times the line's usual step. A GPS
+When the cart is carried over an obstacle, the profile shows one hatched gap
+where it was carried; pointing at it reads "(gap)". A GPS
 line, in a grid or not, has no ruler. A hyperbola fit measures along the walked
 distance at the points you click, so fit hyperbolae away from stretches without
 RTK; no ground was recorded inside a gap.
@@ -640,6 +626,97 @@ line, the depth and the velocity.
 - A pick follows its line, so dragging it on the map does not move it: it goes
   back onto its line when you save the layer's edits. To move a pick along its
   line, delete it and pick again on the profile.
+
+### Trimming traces
+
+The radar records by the wheel. When the crew carries the cart over an obstacle,
+nothing is recorded, and afterwards they spin the wheel on the spot for about the
+distance they carried, so the wheel's count is right for the rest of the line. The
+radar writes a trace for every turn, so the spin leaves a run of **spin filler**: the
+same patch of ground recorded over and over. On a profile it shows as a flat,
+unchanging band. **Trim traces** finds those runs, and lets you cut them out so they
+are not shown as ground.
+
+To trim, open a line and click **Trim traces** in the Profile panel's bar, after
+**1:1**. It is greyed out while no line is open and while a cut is open. **Trim
+traces**, **Pick** and **Velocity** are exclusive: turning one on turns the other
+two off.
+
+While **Trim traces** is on:
+
+- A GPS line on **True distance** is laid out by the wheel: each trace one wheel step
+  from the last, so a spin the GPS squeezed into a short distance spreads out and you
+  can see the filler and where it starts and stops. Each carry stays a hatched gap at
+  its real length, as with **Trim traces** off, so you can still see what lines up with
+  what across it. The metres along the bottom are then the wheel's, plus the carries.
+  Only the drawing changes. Processing still uses the line's **Spacing**, so the picture
+  does not change when you turn **Trim traces** on or off. A tape line, and a GPS line
+  on **Even**, are drawn one column per trace, as they always are.
+- nsgeo's suggestions are dashed orange outlines over the profile, the full height of
+  the record, each with a chip such as `spin? 355–421`. nsgeo looks for traces that
+  barely change from one to the next, and moves an edge onto an operator mark
+  (a mark pressed on the radar) when one is within three traces. On a GPS line, a
+  stretch the GPS squeezed into a short distance is suggested too. A suggestion is at
+  least half a metre of the wheel's traces long (30 traces at 60 traces a metre), the
+  shortest carry nsgeo calls a gap, so a short pause is not offered. Suggestions do not
+  depend on your processing steps. Nothing is trimmed until you say so.
+- A strip over the bottom of the profile, titled **Traces to trim on this line**,
+  lists the stretches, one row each, with its state, its trace numbers and its reason.
+  It covers the bottom of the picture rather than shrinking it, so the profile keeps its
+  size and scale when you turn **Trim traces** on or off. The header counts the rows
+  still to decide (**2 to check**, or **all decided**). Click a row to select its
+  outline; the profile scrolls to it.
+- The states are **Suggested · Spin filler**, **Trimmed · Spin filler**,
+  **Trimmed · Yours** and **Not filler · Spin filler**. A suggestion has two buttons.
+  **Trim** cuts it out. **Not filler** says you looked and it is real data, and nsgeo
+  does not suggest it again. A trimmed or **Not filler** row has **Undo**, which puts
+  the row back as it was: a **Not filler** stretch is suggested again, and a trimmed
+  one is data again.
+- To move an edge, click an outline, which turns solid with a handle on each side,
+  and drag a handle. It snaps to whole traces, and stops at a neighbouring trimmed
+  stretch. A trimmed stretch never overlaps another.
+- To mark a stretch of your own, drag across the profile where there is no outline.
+  Those traces are trimmed at once, as **Trimmed · Yours**, and the row has **Undo**.
+- The read-out over a suggestion adds "suggested: spin filler".
+- The Survey panel shows, beside every line with suggestions still to decide, how
+  many there are. A line with trims and nothing left to decide shows a grey "3
+  trimmed". The map circles the suggestions on the open line.
+
+With **Trim traces** off, nothing about suggestions shows anywhere. Trimmed traces
+are still drawn, as the same hatch as no data, and the read-out over them says
+"(trimmed: traces 355–421)", or "(trimmed: trace 355)" for one. On the map, every
+line's trimmed stretches are drawn grey, in short dashes over the line (the survey
+line's own dash is long), whichever line is open.
+
+Trace numbers never change. A trimmed trace keeps its number, so picks, operator
+marks and the numbers in the read-out mean what they did before.
+
+**Where trimmed traces go.** A trimmed trace leaves everything nsgeo makes from the
+line:
+
+| Product | What happens |
+|---|---|
+| The profile | Drawn as the no-data hatch. Processing never sees the trimmed traces, so a step that averages across traces (background removal, the first break for Time zero, destagger, migration) does not mix them in. |
+| Slices | Built without them. Trimming a stretch rebuilds that line's grid. |
+| Cuts | A section is read from the slices, so it leaves them out too. |
+| The 3D view, Export for ParaView and surfaces | Leave them out, with the picks on them. |
+| Picks | Kept, but drawn grey. A click on a trimmed column makes no pick. **Undo** brings the pick back as it was. |
+| Velocity fits | A saved fit point on a trimmed trace is drawn grey and left out of the fit. **Undo** brings it back. |
+
+The trims are saved with the line in the site file when you press **Save site**. Your
+DZT files are never changed. A site with trims saves in a newer format that nsgeo
+0.4.0 cannot open, so it refuses rather than show the trimmed traces as data. If a
+DZT file is later replaced by a shorter one, the trims are cut to fit it, and one
+wholly past the new end is dropped, with a line in the nsgeo log.
+
+If every trace of a line is trimmed, the profile says "Every trace on this line is
+trimmed", and slices skip the line and name it.
+
+**A tip for the field.** Wait about 15 seconds before you lift the cart and again
+after you set it down, so the GPS has a fix at each end of the carry with little
+data between them. Press an operator mark when you set the cart down and again when
+the spin ends. Then the spin lies wholly after the landing fix, the carry is
+drawn empty by itself, and the suggestion's edges land on your marks, to the trace.
 
 ### Step 7: Build slices
 

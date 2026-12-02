@@ -22,8 +22,6 @@ from nsgeo_qgis.ui.profile_view import (
     MARGIN_TOP,
     NO_DATA_HATCH,
     PICK_COLOUR,
-    SQUEEZE_COLOUR,
-    SQUEEZE_MIN_PX,
     ProfileView,
     cutoff_label,
 )
@@ -2780,7 +2778,7 @@ def test_set_axes_refuses_a_non_finite_clock_and_changes_nothing(view):
 
 
 # ---- M17c (#134): a GPS line at true distance -----------------------------
-def _axis_view(make_view, distance, gap_m=None, n_samples=128):
+def _axis_view(make_view, distance, n_samples=128):
     """A view on a trace axis over `distance`, its image a strong band on noise."""
     from nsgeo_qgis.ui.trace_axis import TraceAxis
 
@@ -2795,7 +2793,7 @@ def _axis_view(make_view, distance, gap_m=None, n_samples=128):
         rg.t0_ns,
         rg.dt_ns,
         distance_along=distance,
-        axis=TraceAxis.from_distance(distance, gap_m),
+        axis=TraceAxis.from_distance(distance),
     )
     v.set_image(RadargramImage(rg).image)
     return v, rg
@@ -2809,7 +2807,7 @@ def _with_a_gap():
 
 def _with_a_lift():
     d = np.concatenate([np.arange(100) * 0.1, [12.0], 14.0 + np.arange(99) * 0.1])
-    return d  # trace 100 has a gap on both sides: left out
+    return d  # trace 100 sits alone between two gaps
 
 
 def test_a_gap_is_hatched_and_the_traces_sit_at_their_distance(make_view):
@@ -2845,25 +2843,15 @@ def test_the_readout_says_gap_over_a_gap(make_view):
     assert "(trace 50)" in v.readout_text()
 
 
-def test_the_readout_over_a_gap_names_one_left_out_trace(make_view):
+def test_gap_readout_is_plain(make_view):
+    """A lone trace in a gap is drawn, so the gap's read-out names nothing left out."""
     v, rg = _axis_view(make_view, _with_a_lift())
     t = v.transform
     r = v.image_rect()
-    px = int(t.x_of_walk(11.0))  # between traces 99 and 101; trace 100 left out
+    px = int(t.x_of_walk(11.0))  # between traces 99 and 100
     send_hover(v, QPoint(r.left() + px, r.top() + 20))
     m = float(v.metres_at_trace_units(t.trace_of_x(px)))
-    assert v.readout_text() == f"{m:.2f} m along (gap; trace 100 left out)"
-
-
-def test_the_readout_over_a_gap_names_a_run_of_left_out_traces(make_view):
-    d = np.concatenate([np.arange(100) * 0.1, [12.0, 14.0], 16.0 + np.arange(98) * 0.1])
-    v, rg = _axis_view(make_view, d)
-    t = v.transform
-    r = v.image_rect()
-    px = int(t.x_of_walk(11.0))
-    send_hover(v, QPoint(r.left() + px, r.top() + 20))
-    m = float(v.metres_at_trace_units(t.trace_of_x(px)))
-    assert v.readout_text() == f"{m:.2f} m along (gap; traces 100\u2013101 left out)"
+    assert v.readout_text() == f"{m:.2f} m along (gap)"
 
 
 def test_a_click_in_a_gap_picks_nothing(make_view):
@@ -2891,10 +2879,10 @@ def test_a_click_in_a_gap_picks_nothing(make_view):
     assert picks == [50]
 
 
-def test_a_pick_on_a_left_out_trace_is_still_drawn(make_view):
+def test_a_pick_on_a_lone_trace_in_a_gap_is_drawn(make_view):
     v, rg = _axis_view(make_view, _with_a_lift())
     t = v.transform
-    assert float(t.axis.drawn()[1][100] - t.axis.drawn()[0][100]) == 0.0  # left out
+    assert float(t.axis.drawn()[1][100] - t.axis.drawn()[0][100]) > 0.0  # drawn, not left out
     v.set_picks([(100, 50.0)])
     ((x, y),) = v._pick_positions(t)
     assert x == pytest.approx(t.x_of_walk(12.0))  # its walked metre
@@ -2941,90 +2929,27 @@ def test_painting_a_gps_profile_interpolates_a_handful_of_times(make_view, monke
     assert len(calls) <= 15  # one per array pass, never one per point
 
 
-# ---- squeezed stretches (W4): the GPS barely moved while the wheel turned ----
+# ---- no squeezed band: the profile marks nothing for a stretch the GPS barely moved over ----
 
 
-def _squeezed_view(make_view, with_axis=True):
-    """200 traces at 2 cm; traces 80-100 only 1 mm apart (a squeezed stretch)."""
+def test_profile_has_no_squeezed_band(make_view):
+    """200 traces at 2 cm; traces 80-100 only 1 mm apart. The top edge stays unpainted
+    and the read-out over the stretch is the plain trace read-out."""
     steps = [0.02] * 80 + [0.001] * 20 + [0.02] * 99
     d = np.concatenate([[0.0], np.cumsum(steps)])
     rg = Radargram(data=np.random.default_rng(0).normal(size=(16, d.size)), dt_ns=0.5, t0_ns=0.0)
     v = make_view()
     v.resize(VIEW_W, 300)
     v.show()
-    axis = TraceAxis.from_distance(d) if with_axis else None
-    v.set_axes(d.size, 16, 0.0, 0.5, distance_along=d, axis=axis)
+    v.set_axes(d.size, 16, 0.0, 0.5, distance_along=d, axis=TraceAxis.from_distance(d))
     v.set_image(RadargramImage(rg).image)
-    return v, d
-
-
-def _is_squeeze_colour(c: QColor) -> bool:
-    return (
-        abs(c.red() - SQUEEZE_COLOUR.red()) < 12
-        and abs(c.green() - SQUEEZE_COLOUR.green()) < 12
-        and abs(c.blue() - SQUEEZE_COLOUR.blue()) < 12
-    )
-
-
-def test_a_squeezed_stretch_is_marked_on_the_top_edge_at_least_8_px_wide(make_view):
-    v, _d = _squeezed_view(make_view)
-    (xa, xb, n, length) = v._squeeze_bands(v.transform)[0]
-    assert xb - xa >= SQUEEZE_MIN_PX and n == 21
     shot = v.grab_image()
     r = v.image_rect()
-    y = r.top() + 2
-    painted = [
-        x for x in range(r.left(), r.right()) if _is_squeeze_colour(QColor(shot.pixel(x, y)))
-    ]
-    assert len(painted) >= 7
-    assert xa + r.left() - 1 <= painted[0] and painted[-1] <= xb + r.left() + 1
-    # and not lower down the profile
-    low = r.top() + 40
-    assert not any(
-        _is_squeeze_colour(QColor(shot.pixel(x, low))) for x in range(r.left(), r.right())
-    )
-
-
-def test_the_squeezed_band_follows_zoom(make_view):
-    v, _d = _squeezed_view(make_view)
-    narrow = v._squeeze_bands(v.transform)[0]
+    for x in range(r.left(), r.right()):
+        c = QColor(shot.pixel(x, r.top() + 2))
+        assert not (
+            abs(c.red() - 210) < 12 and abs(c.green() - 20) < 12 and abs(c.blue() - 50) < 12
+        )
     t = v.transform
-    v.transform = t.zoomed(8.0, narrow[0], 10.0)
-    xa, xb, *_ = v._squeeze_bands(v.transform)[0]
-    assert xb - xa > narrow[1] - narrow[0]  # the stretch widens with the zoom
-
-
-def test_a_line_without_a_trace_axis_has_no_squeezed_band(make_view):
-    v, _d = _squeezed_view(make_view, with_axis=False)
-    assert v._squeeze_bands(v.transform) == []
-    shot = v.grab_image()
-    r = v.image_rect()
-    assert not any(
-        _is_squeeze_colour(QColor(shot.pixel(x, r.top() + 2))) for x in range(r.left(), r.right())
-    )
-
-
-def test_the_readout_over_a_squeezed_stretch_says_so(make_view):
-    v, _d = _squeezed_view(make_view)
-    r = v.image_rect()
-    xa, xb, n, length = v._squeeze_bands(v.transform)[0]
-    mid = int((xa + xb) / 2)
-    send_hover(v, QPoint(r.left() + mid, r.top() + 30))  # over the drawn columns
-    assert v.readout_text().endswith(f" \u00b7 squeezed: {n} traces in {length * 100:.0f} cm")
-    assert "2 cm" in v.readout_text()
-    send_hover(v, QPoint(r.left() + int(xb) - 1, r.top() + 2))  # on the marker band
-    assert "squeezed:" in v.readout_text()
-    send_hover(v, QPoint(r.left() + 5, r.top() + 30))  # elsewhere
+    send_hover(v, QPoint(r.left() + int(t.x_of_trace(90.5)), r.top() + 2))
     assert "squeezed" not in v.readout_text() and v.readout_text()
-
-
-def test_the_squeeze_band_is_red_and_apart_from_the_pick_and_cursor_colours():
-    c = SQUEEZE_COLOUR
-    assert c.red() >= 180 and c.green() < 60 and c.blue() < 90  # a clear red
-
-    def apart(o):
-        return (
-            (c.red() - o.red()) ** 2 + (c.green() - o.green()) ** 2 + (c.blue() - o.blue()) ** 2
-        ) ** 0.5
-
-    assert apart(PICK_COLOUR) > 40 and apart(CURSOR_COLOUR) > 100

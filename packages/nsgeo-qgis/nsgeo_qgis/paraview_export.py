@@ -37,10 +37,9 @@ from typing import Any
 import nsgeo
 import numpy as np
 from nsgeo.geometry import Grid
-from nsgeo.model import Cut, is_cut_key
+from nsgeo.model import Cut, is_cut_key, line_record
 from nsgeo.processing import (
     TIME_BASE_TIME_ZERO,
-    Radargram,
     StepStack,
     retime_ns,
     sets_time_zero,
@@ -236,10 +235,13 @@ def place_picks(
     A cut pick (M16 D) is placed when its key is in `cuts`, `grid` is given and its time base
     is the one the cube's clock uses: its distance along the cut becomes a point in the grid,
     in the world and then in the frame. Its time is its own (never retimed) and its `trace` is
-    the stored section column. Any other cut pick is None."""
+    the stored section column. Any other cut pick is None.
+
+    A line trimmed of traces has a `trace_index`: a pick's trace is an original number, found
+    through it, and a pick on a trimmed trace is None."""
     on_zero = time_base_of(prov.steps) == TIME_BASE_TIME_ZERO
     by_key = {line.key: line for line in lines}
-    found: list[tuple[int, tuple[float, float] | None, PreparedLine | None, int, float]] = []
+    found: list[tuple[int, tuple[float, float] | None, PreparedLine | None, int, float, int]] = []
     for i, (key, p) in enumerate(rows):
         if is_cut_key(key):
             cut = None if cuts is None else cuts.get(key)
@@ -247,26 +249,36 @@ def place_picks(
                 continue
             world = grid.to_world(np.asarray([cut.point_at(float(p.distance_m))], dtype=float))
             x, y = frame.to_local(world)[0]
-            found.append((i, (float(x), float(y)), None, max(int(p.trace), 0), float(p.time_ns)))
+            found.append((i, (float(x), float(y)), None, max(int(p.trace), 0), float(p.time_ns), 0))
             continue
         line = by_key.get(key)
         if line is None:
             continue
         target = line.zero_ns if on_zero else 0.0
-        trace = min(max(int(p.trace), 0), line.coords.shape[0] - 1)
-        found.append((i, None, line, trace, float(retime_ns(p.time_ns, p.zero_ns or 0.0, target))))
+        if line.trace_index is None:
+            column = trace = min(max(int(p.trace), 0), line.coords.shape[0] - 1)
+        else:
+            # `coords` and `data` are compacted: the pick's original trace number is
+            # looked up, and a pick on a trimmed trace is left out.
+            trace = int(p.trace)
+            column = int(np.searchsorted(line.trace_index, trace))
+            if column >= len(line.trace_index) or int(line.trace_index[column]) != trace:
+                continue
+        found.append(
+            (i, None, line, trace, float(retime_ns(p.time_ns, p.zero_ns or 0.0, target)), column)
+        )
     out: list[PlacedPick | None] = [None] * len(rows)
     if not found:
         return out
     depth = np.asarray(
         velocity.depth_at(np.asarray([f[4] for f in found], dtype=float)), dtype=float
     )
-    for (i, spot, line, trace, _), d in zip(found, depth):
+    for (i, spot, line, trace, _, column), d in zip(found, depth):
         if not math.isfinite(float(d)):
             continue
         if spot is None:
             assert line is not None
-            x, y = frame.to_local(line.coords[trace : trace + 1])[0]
+            x, y = frame.to_local(line.coords[column : column + 1])[0]
             out[i] = PlacedPick(line.key, trace, float(x), float(y), float(d))
         else:
             out[i] = PlacedPick(rows[i][0], trace, spot[0], spot[1], float(d))
@@ -516,22 +528,32 @@ class ParaViewExport:
         return t0, t1
 
     @staticmethod
-    def _zero_memo(key: str, steps: Sequence[dict[str, Any]]) -> tuple[str, str]:
-        return (key, json.dumps(list(steps), sort_keys=True, default=str))
+    def _zero_memo(
+        key: str, steps: Sequence[dict[str, Any]], trims: Sequence[Any] = ()
+    ) -> tuple[str, str]:
+        """The trims are part of the memo: a trim edit moves the first break."""
+        text = json.dumps(list(steps), sort_keys=True, default=str)
+        return (key, text + repr(tuple(trims)) if trims else text)
+
+    def _memo_of(self, key: str, steps: Sequence[dict[str, Any]]) -> tuple[str, str]:
+        try:
+            trims = self.session.line_for_key(key).trims
+        except KeyError:
+            trims = ()  # the read below fails and says so
+        return self._zero_memo(key, steps, trims)
 
     def _zero_of(self, key: str, steps: Sequence[dict[str, Any]]) -> float:
         """Where the preset puts time zero on one line: one read of one file, kept, and a
         failure kept too. It reads the line's first channel, the one the volume is made
         from, whichever channel the Profile panel shows (#218)."""
-        memo = self._zero_memo(key, steps)
+        memo = self._memo_of(key, steps)
         if memo in self._zero_failures:
             # no old traceback: each re-raise would otherwise keep that call's frames alive
             raise self._zero_failures[memo].with_traceback(None)
         if memo not in self._zero_probes:
             try:
                 stack = StepStack.from_dicts([dict(s) for s in steps])
-                profiles = self.session.line_for_key(key).load()
-                stack.source = Radargram.from_profile(profiles[0])
+                stack.source = line_record(self.session.line_for_key(key), channel=0)
                 self._zero_probes[memo] = float(stack.zero_ns())
             except Exception as exc:
                 self._zero_failures[memo] = exc
@@ -540,7 +562,7 @@ class ParaViewExport:
 
     def _zero_or_none(self, key: str, steps: Sequence[dict[str, Any]]) -> float | None:
         """`_zero_of`, or None when it cannot be read, said once per line and preset."""
-        memo = self._zero_memo(key, steps)
+        memo = self._memo_of(key, steps)
         known = memo in self._zero_failures
         try:
             return self._zero_of(key, steps)
@@ -548,6 +570,14 @@ class ParaViewExport:
             if not known:
                 _log(f"3-D view: no time zero for line {key}, its picks are left out: {exc}")
             return None
+
+    def _kept_numbers(self, key: str) -> set[int] | None:
+        """The original numbers of the line's kept traces; None for a line with no trims."""
+        try:
+            line = self.session.line_for_key(key)
+        except KeyError:
+            return None
+        return set(line.kept_index().tolist()) if line.trims else None
 
     def pick_depths(self, grid_id: str, rows: Sequence[tuple[str, Any]]) -> list[float | None]:
         """Each `(line_key, pick)`'s true depth in metres, as `place_picks` gives it, or None
@@ -573,6 +603,9 @@ class ParaViewExport:
                 continue
             if key not in keys:
                 continue
+            kept = self._kept_numbers(key)
+            if kept is not None and int(p.trace) not in kept:
+                continue  # a pick on a trimmed trace is left out, as `place_picks` does
             target = 0.0
             if on_zero:
                 if key not in zeros:

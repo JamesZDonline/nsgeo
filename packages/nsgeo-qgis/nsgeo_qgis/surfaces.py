@@ -141,6 +141,12 @@ class SelectionCheck:
     n: int = 0
 
 
+def _line_source(line: Any, key: str) -> list[str]:
+    """What a line contributes to a surface's source hash: where it sits and, only when it has
+    any, which traces are trimmed out of it (so an untrimmed surface keeps its old hash)."""
+    return [key, repr(line.placement), *([repr(line.trims)] if line.trims else [])]
+
+
 class Surfaces:
     def __init__(
         self,
@@ -410,7 +416,7 @@ class Surfaces:
                     "preset": source.preset,
                     "steps": list(session.site.presets.get(source.preset, [])),
                     "transform": source.transform,
-                    "lines": [[k, repr(session.line_for_key(k).placement)] for k in keys],
+                    "lines": [_line_source(session.line_for_key(k), k) for k in keys],
                     "grid": [list(grid.origin), grid.azimuth, grid.size_x, grid.size_y, grid.crs],
                 }
             ),

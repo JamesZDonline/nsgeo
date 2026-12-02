@@ -67,6 +67,16 @@ re-render of the same line keeps the exact transform object (not an equal
 one), so a stack or display change leaves the zoom alone. The held windows are
 forgotten when the site closes.
 
+Trim traces (#241, spec §4.2): a checkable button after 1:1, enabled while a
+line (not a cut) is the working line. While it is on, the trim strip floats over the
+bottom of the profile (it never resizes the view), the line's suggestions, trims and
+kept rows are outlined on the profile (never a preview's: a preview is not a write
+target), and a GPS line on True distance is drawn by the wheel with its carries kept as
+gaps (D5, changed at the walkthrough: F3). Only the drawing changes: the line's
+source, and so its processing, keeps its Spacing. Trim traces, Pick and Velocity
+are exclusive; `trim_mode_changed` tells the plugin. The suggestion service is
+made when first asked for and closed with the site.
+
 Signal/slot hazard: an exception raised inside a slot connected via
 `connect()` never reaches whatever emitted the signal -- PyQt prints the
 traceback to stderr and `emit()` returns as if the slot had succeeded (see
@@ -94,12 +104,13 @@ from __future__ import annotations
 import datetime as _dt
 import math
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from nsgeo.geometry import TrackPlacement, left_out
+from nsgeo.geometry import TrackPlacement
 from nsgeo.hyperbola_trace import TraceBox, trace_hyperbola
-from nsgeo.model import is_cut_key
+from nsgeo.model import Trim, is_cut_key, move_trim
 from nsgeo.processing import (
     ParamSpec,
     Radargram,
@@ -128,7 +139,7 @@ from nsgeo.velocity_fit import (
 from nsgeo.velocity_source import METHOD_WEIGHTED_MEAN, VelocitySource
 from qgis.core import Qgis, QgsSettings
 from qgis.gui import QgsDockWidget
-from qgis.PyQt.QtCore import QEvent, QPoint, Qt, pyqtSignal
+from qgis.PyQt.QtCore import QEvent, QPoint, QSize, Qt, pyqtSignal
 from qgis.PyQt.QtWidgets import (
     QAction,
     QApplication,
@@ -138,6 +149,7 @@ from qgis.PyQt.QtWidgets import (
     QLabel,
     QMenu,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QToolButton,
     QVBoxLayout,
@@ -149,12 +161,21 @@ from nsgeo_qgis.log import log as _log
 from nsgeo_qgis.render.qimage import RadargramImage, rgba_to_qimage
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.slices_plan import METHOD_LABELS
+from nsgeo_qgis.suggestions import SuggestionService
 from nsgeo_qgis.surface_plan import time_base_of_provenance
 from nsgeo_qgis.ui.gain_strip import GainStrip, Headroom
-from nsgeo_qgis.ui.profile_view import AXIS_UNITS, MARGIN_TOP, ProfileView
-from nsgeo_qgis.ui.ruler import Ruler, metres_to_trace, ruler_for, trace_to_metres
-from nsgeo_qgis.ui.trace_axis import TraceAxis
-from nsgeo_qgis.ui.view_transform import carry_time_window
+from nsgeo_qgis.ui.profile_view import AXIS_UNITS, MARGIN_TOP, ProfileView, TrimRow
+from nsgeo_qgis.ui.ruler import (
+    Ruler,
+    metres_at,
+    metres_to_trace,
+    ruler_for,
+    trace_to_metres,
+    trace_units_at,
+)
+from nsgeo_qgis.ui.trace_axis import TraceAxis, wheel_with_carries
+from nsgeo_qgis.ui.trim_strip import StripRow, TrimStrip, count_text
+from nsgeo_qgis.ui.view_transform import ViewTransform, carry_time_window
 from nsgeo_qgis.velocity_records import applied_now, fit_record, line_label
 
 SLICE_BAND_KEY = "nsgeo/profile/sliceBand"
@@ -177,11 +198,28 @@ SLICE_BAND_GREYED_TIP = (
 )
 
 
+TRIM_TIP = (
+    "Trim traces: suggestions of spin filler on this line, outlined to trim or keep. "
+    "Drag across the profile to trim traces of your own."
+)
+
+
+@dataclass(frozen=True)
+class _TrimEntry:
+    """A strip row and where it came from: its index in the line's trims or kept rows, or,
+    for a suggestion, the suggestion's own (first, last) before any edge was dragged."""
+
+    row: StripRow
+    index: int = -1
+    origin: tuple[int, int] | None = None
+
+
 def profile_settings() -> Any:
     """The one door to the Profile panel's remembered choices (tests swap it)."""
     return QgsSettings()
 
 
+ALL_TRIMMED_TEXT = "Every trace on this line is trimmed"
 STEPS_REFUSED_TEXT = "This line's steps can't run. See the Processing panel."
 PREVIEW_STEPS_REFUSED_TEXT = (
     "{name}'s steps can't run. Select it to see why in the Processing panel."
@@ -214,7 +252,13 @@ def _same_axis(a: TraceAxis | None, b: TraceAxis | None) -> bool:
     """True when two trace axes lay a line out the same way (both None counts)."""
     if a is None or b is None:
         return a is b
-    return a.gap_m == b.gap_m and np.array_equal(a.distance, b.distance)
+    return np.array_equal(a.distance, b.distance) and np.array_equal(a.drawn()[0], b.drawn()[0])
+
+
+def _shows_whole_line(t: ViewTransform) -> bool:
+    """The window spans the whole of the line's extent (Fit, along the line)."""
+    blo, bhi = t.trace_bounds
+    return abs(t.trace_lo - blo) <= 0.5 and abs(t.trace_hi - bhi) <= 0.5
 
 
 def relabel_onto(rg: Radargram, zero_ns: float) -> Radargram:
@@ -238,10 +282,10 @@ def _fit_t0_at_line_zero(session: SiteSession, key: str, line: Any, fit: StoredF
     """`fit`'s t0 measured from the line's current time zero; the stored t0
     when that zero is unknown, equal to the fit's, or the refit fails."""
     zero = session.line_zero(key)
-    if zero is None or zero == fit.zero_ns:
+    if zero is None or (zero == fit.zero_ns and not line.trims):
         return fit.t0_ns
     try:
-        return fit_at_zero(fit, line.distance_along(), zero).t0_ns
+        return fit_at_zero(fit, line.distance_along(), zero, line.trimmed_traces()).t0_ns
     except ValueError:
         return fit.t0_ns
 
@@ -315,15 +359,69 @@ def grid_velocity_label(session: SiteSession, grid_id: str) -> str:
     return f"header ε {line.header.epsr:g}, {line_label(line)}"
 
 
+#: Letters of a palette's name the colormap combo keeps when the bar is squeezed:
+#: `grey_bla…` and `grey_whi…` still tell the two greys apart.
+COMBO_KEEPS = 8
+
+
+class _PaletteCombo(QComboBox):
+    """The colormap combo. It asks for its longest name, but when the bar is squeezed
+    to its minimum (900 px, the walkthrough's docked width) it gives way down to
+    `COMBO_KEEPS` letters and an ellipsis, which Qt draws elided."""
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        hint = super().sizeHint()
+        try:
+            fm = self.fontMetrics()
+            names = [self.itemText(i) for i in range(self.count())]
+            longest = max((fm.horizontalAdvance(n) for n in names), default=0)
+            kept = max((fm.horizontalAdvance(n[:COMBO_KEEPS] + "\u2026") for n in names), default=0)
+            return QSize(max(0, hint.width() - max(0, longest - kept)), hint.height())
+        except Exception as exc:  # an override that raises is a hard crash
+            _log(f"palette combo width: {exc!r}")
+            return hint
+
+
+#: The gain slider's width with room, and the least it gives way to in a squeezed bar.
+SLIDER_PX, SLIDER_MIN_PX = 120, 64
+
+
+class _GainSlider(QSlider):
+    """The display gain slider: `SLIDER_PX` wide while the bar has room, down to
+    `SLIDER_MIN_PX` when it is squeezed to its minimum."""
+
+    def __init__(self) -> None:
+        super().__init__(Qt.Orientation.Horizontal)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, self.sizePolicy().verticalPolicy())
+        self.setMaximumWidth(SLIDER_PX)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(SLIDER_PX, super().sizeHint().height())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(SLIDER_MIN_PX, super().minimumSizeHint().height())
+
+
 class _FitButton(QToolButton):
-    """The Fit split button, holding the width of its widest action label.
-    The width is worked out again on a font or style change, which alter what
-    each label needs."""
+    """The Fit split button. It asks for the width of its widest action label, so
+    picking a fit never moves the buttons after it while the bar has room; squeezed
+    to the bar's minimum it may shrink to its own label, never clipping it. The width
+    is worked out again on a font or style change, which alter what each label needs."""
 
     def __init__(self) -> None:
         super().__init__()
         self._actions: tuple[Any, ...] = ()
         self._busy = False
+        self._widest = 0
+        # A tool button is Fixed across, which pins its minimum to its size hint.
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, self.sizePolicy().verticalPolicy())
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        hint = super().sizeHint()
+        return QSize(max(hint.width(), self._widest), hint.height())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return super().sizeHint()  # the label shown now, whole
 
     def set_actions(self, actions: tuple[Any, ...], default: Any) -> None:
         self._actions = actions
@@ -336,13 +434,13 @@ class _FitButton(QToolButton):
         self._busy = True
         try:
             current = self.defaultAction()
-            self.setMinimumWidth(0)
             widest = 0
             for action in self._actions:
                 self.setDefaultAction(action)
-                widest = max(widest, self.sizeHint().width())
+                widest = max(widest, super().sizeHint().width())
             self.setDefaultAction(current)
-            self.setMinimumWidth(widest)
+            self._widest = widest
+            self.updateGeometry()
         finally:
             self._busy = False
 
@@ -363,6 +461,9 @@ class ProfileDock(QgsDockWidget):
     gain_reset_requested = pyqtSignal()
     difference_cleared = pyqtSignal()
     velocity_mode_requested = pyqtSignal()  # relayed from the view; wired in the plugin
+    trim_mode_changed = pyqtSignal(bool)  # Trim traces on or off
+    #: A line's suggestions are computed (the Survey badges and the map circles follow it).
+    suggestions_ready = pyqtSignal(str)
 
     def __init__(self, session: SiteSession, parent: QWidget | None = None) -> None:
         super().__init__("nsgeo Profile", parent)
@@ -395,6 +496,11 @@ class ProfileDock(QgsDockWidget):
         self._shown_placement: Any = None  # the placement `_show_line` last drew
         self._axes_key: str | None = None  # the line the view's axes were last set for
         self._axes_zero = 0.0  # the zero_ns of the drawing those axes were set for
+        # The true distance of the line those axes were set for, and whether they were set
+        # while trimming (its wheel layout, F3). A window is filed in true metres, whichever
+        # layout is showing, and a toggle keeps the line's own trace window.
+        self._axes_distance: np.ndarray | None = None
+        self._axes_trim = False
         # True when those axes are header-only (`_take_down_picture`): on the radar
         # clock, not one the user zoomed on, so the clock rule skips them.
         self._axes_from_header = False
@@ -430,13 +536,23 @@ class ProfileDock(QgsDockWidget):
         #: (cut key, distance) a Surfaces outlier click asked the cursor to go to, kept until that
         #: cut's section is shown, or another key is.
         self._cut_aim: tuple[str, float] | None = None
+        # Trim traces (#241). The suggestion service is made when first asked for and closed
+        # with the site. The entries are the strip's rows, in its order; the selected one is
+        # remembered by its traces, so it survives a Trim, a Not filler or an Undo of itself.
+        self._trim_mode = False
+        self._suggestions: SuggestionService | None = None
+        self._trim_entries: list[_TrimEntry] = []
+        self._trim_selected: tuple[int, int] | None = None
+        # (line key, first, last) of a suggestion -> the edges dragged onto it. Session only.
+        self._suggestion_edges: dict[tuple[str, int, int], tuple[int, int]] = {}
+        self._trim_refreshing = False
 
         body = QWidget(self)
         layout = QVBoxLayout(body)
         layout.setContentsMargins(4, 2, 4, 4)
         bar = QHBoxLayout()
         bar.addWidget(QLabel("Display gain"))
-        self.percentile_slider = QSlider(Qt.Orientation.Horizontal)
+        self.percentile_slider = _GainSlider()
         self.percentile_slider.setRange(500, 1000)
         self.percentile_slider.setToolTip(
             "How much of the profile may saturate. With a gain curve in the processing "
@@ -460,11 +576,10 @@ class ProfileDock(QgsDockWidget):
         # slider is touched (tests included) for no benefit here.
         self.percentile_slider.setInvertedAppearance(True)
         self.percentile_slider.setValue(990)
-        self.percentile_slider.setFixedWidth(120)
         self.percentile_label = QLabel("99.0 %")
         bar.addWidget(self.percentile_slider)
         bar.addWidget(self.percentile_label)
-        self.colormap_combo = QComboBox()
+        self.colormap_combo = _PaletteCombo()
         # Radargram amplitude is bipolar; the unipolar tables (M10, for
         # horizontal slices) don't belong here -- amp_heat on bipolar data
         # is a configuration error, and amp_black_high/amp_white_high are
@@ -509,8 +624,9 @@ class ProfileDock(QgsDockWidget):
         self.fit_button.setMenu(self.fit_menu)
         # Not remembered between sessions: a new dock starts with Fit.
         # The button's width follows its default action's text, so a pick would
-        # move the buttons after it. It holds the width of its widest state,
-        # recomputed on a font or style change (see `_FitButton`).
+        # move the buttons after it. It asks for the width of its widest state,
+        # recomputed on a font or style change, and gives way only when the bar
+        # is squeezed (see `_FitButton`).
         self.fit_button.set_actions(
             (self.fit_height_action, self.fit_width_action, self.fit_all_action),
             self.fit_all_action,
@@ -519,6 +635,12 @@ class ProfileDock(QgsDockWidget):
         self.one_to_one_button.setText("1:1")
         bar.addWidget(self.fit_button)
         bar.addWidget(self.one_to_one_button)
+        self.trim_button = QToolButton()
+        self.trim_button.setText("Trim traces")
+        self.trim_button.setCheckable(True)
+        self.trim_button.setEnabled(False)  # a line, not a cut, must be open
+        self.trim_button.setToolTip(TRIM_TIP)
+        bar.addWidget(self.trim_button)
         self.channel_combo = QComboBox()
         self.channel_combo.hide()
         bar.addWidget(self.channel_combo)
@@ -578,6 +700,12 @@ class ProfileDock(QgsDockWidget):
             strip.addWidget(button)
         self.velocity_strip.hide()
         layout.addWidget(self.velocity_strip)
+        # The trim strip floats over the bottom of the profile (walkthrough F2), so turning
+        # Trim traces on never resizes the view or changes its scale. It and the velocity
+        # strip never show together.
+        self.trim_strip = TrimStrip(self.view)
+        self.trim_strip.hide()
+        self.view.set_bottom_overlay(self.trim_strip)
         self.setWidget(body)
 
         self.percentile_slider.valueChanged.connect(self._display_changed)
@@ -608,6 +736,14 @@ class ProfileDock(QgsDockWidget):
         self.view.cutoff_dragged.connect(self._on_cutoff_dragged)
         self.gain_strip.points_changed.connect(self.gain_points_changed.emit)
         self.gain_strip.reset_requested.connect(self.gain_reset_requested.emit)
+        self.trim_button.toggled.connect(self._on_trim_toggled)
+        self.trim_strip.trim_row_selected.connect(self._on_strip_row_selected)
+        self.trim_strip.trim_requested.connect(self._on_trim_requested)
+        self.trim_strip.keep_requested.connect(self._on_keep_requested)
+        self.trim_strip.undo_requested.connect(self._on_undo_requested)
+        self.view.trim_row_clicked.connect(self._on_trim_row_clicked)
+        self.view.trim_dragged.connect(self._on_trim_dragged)
+        self.view.trim_edge_moved.connect(self._on_trim_edge_moved)
 
         session.line_opened.connect(self._on_line_opened)
         session.line_loaded.connect(self._on_line_loaded)
@@ -621,6 +757,7 @@ class ProfileDock(QgsDockWidget):
         session.grids_changed.connect(self._on_geometry_changed)
         session.site_closed.connect(self._clear)
         session.preview_changed.connect(self._on_preview_changed)
+        session.trims_changed.connect(self._on_trims_changed)
         self._sync_slice_band_button()
         self._sync_true_scale_button()
 
@@ -719,22 +856,45 @@ class ProfileDock(QgsDockWidget):
             d = self._safe_distance(other)
             if d is not None:
                 distances.append(d)
+        # While trimming the line is drawn by the wheel (F3), which a spin makes longer than
+        # its true distance: the ruler takes that in, so no trace is pushed off its end.
+        if self._trim_mode:
+            true_axis = self._true_distance_axis(line, distance, log=False)
+            wheel = self._wheel_distance(line, true_axis)
+            if wheel is not None:
+                distances.append(wheel[0])
         return ruler_for(grid, axis, distances)
 
-    def _trace_axis_for(self, line: Any, distance: Any) -> TraceAxis | None:
-        """The trace axis `line` is drawn on: a GPS line's walked distance with
-        its Gap over. None for a tape line, a cut, a line set to Even spacing, a
-        line with no distance and any distance that cannot make one (logged); those
-        draw as before."""
+    def _true_distance_axis(
+        self, line: Any, distance: Any, *, log: bool = True
+    ) -> TraceAxis | None:
+        """The trace axis of `line`'s true-distance drawing, whether or not Trim traces is
+        on: a GPS line's walked distance. None for a tape line, a line set to Even spacing,
+        a line with no distance and any distance that cannot make one (logged); those draw
+        one column per trace, with no gaps."""
         if distance is None or not isinstance(line.placement, TrackPlacement):
             return None
         if line.placement.even:
             return None  # Even spacing: one column per trace, as before M17c
         try:
-            return TraceAxis.from_distance(distance, line.placement.gap_m)
+            return TraceAxis.from_distance(distance)
         except ValueError as exc:
-            _log(f"no trace axis for {line.path.name}: {exc}", Qgis.MessageLevel.Warning)
+            if log:
+                _log(f"no trace axis for {line.path.name}: {exc}", Qgis.MessageLevel.Warning)
             return None
+
+    def _wheel_distance(
+        self, line: Any, true_axis: TraceAxis | None
+    ) -> tuple[np.ndarray, np.ndarray] | None:
+        """While Trim traces is on, the distance a GPS line is drawn on: by the wheel, with
+        the carries of its true-distance drawing `true_axis` kept as gaps at their length
+        (walkthrough F3). None while it is off, and for a line whose true-distance drawing is
+        one column per trace (a tape line, a cut, an Even line, a bad distance) or that has no
+        usable traces per metre: those are drawn one column per trace. With the true
+        distance's gap flags, which the wheel axis takes as they are."""
+        if not self._trim_mode or line is None or true_axis is None:
+            return None
+        return wheel_with_carries(true_axis.distance, float(line.header.traces_per_metre))
 
     def _set_axes_holding(
         self,
@@ -779,8 +939,22 @@ class ProfileDock(QgsDockWidget):
         # against its own distance along the path (cut spec call 5).
         line = None if not key or is_cut_key(key) else self.session.line_for_key(key)
         ruler = None if line is None else self._ruler_for(line, distance)
-        axis = None if line is None else self._trace_axis_for(line, distance)
-        view.set_axes(n_traces, n_samples, t0_ns, dt_ns, distance, ruler, axis=axis)
+        true_axis = None if line is None else self._true_distance_axis(line, distance)
+        # D5, as changed at the walkthrough (F3): while trimming, a GPS line is drawn by the
+        # wheel with its carries as gaps, so spin traces spread out and what lines up with
+        # what across a carry still shows. The drawing only: the line's source, and so its
+        # processing, keeps its Spacing. The ruler takes the wheel's length in too
+        # (`_ruler_for`), or a long spin would push the line's end off it.
+        axis, drawn = true_axis, distance
+        if self._trim_mode:
+            axis = None
+            wheel = self._wheel_distance(line, true_axis)
+            if wheel is not None:
+                try:
+                    axis, drawn = TraceAxis.from_distance(wheel[0], gaps=wheel[1]), wheel[0]
+                except ValueError as exc:
+                    _log(f"no wheel axis for {line.path.name}: {exc}", Qgis.MessageLevel.Warning)
+        view.set_axes(n_traces, n_samples, t0_ns, dt_ns, drawn, ruler, axis=axis)
         new = view.transform
         if (
             old is not None
@@ -798,6 +972,24 @@ class ProfileDock(QgsDockWidget):
             and key == old_key
             and not was_header
             and not is_cut_key(key)
+            and self._axes_trim != self._trim_mode
+            and (new.n_traces, new.dt_ns, new.mirrored) == (old.n_traces, old.dt_ns, old.mirrored)
+        ):
+            # Trim traces toggled on this line: its wheel and true layouts put a ruler's ends
+            # at different traces, so keep the line's own trace window (the same traces), or
+            # the new fit where the old one showed the whole line.
+            kept = carry_time_window(old, new, self._axes_zero, zero_ns)
+            if _shows_whole_line(old):
+                kept = kept.with_window(new.trace_lo, new.trace_hi, kept.time_lo, kept.time_hi)
+            view.transform = kept
+            view.view_changed.emit()
+            view.update()
+        elif (
+            old is not None
+            and new is not None
+            and key == old_key
+            and not was_header
+            and not is_cut_key(key)
             and (new.n_traces, new.dt_ns, new.bounds, new.mirrored)
             == (old.n_traces, old.dt_ns, old.bounds, old.mirrored)
         ):
@@ -805,7 +997,7 @@ class ProfileDock(QgsDockWidget):
             view.view_changed.emit()
             view.update()
         elif ruler is not None and ruler.key in self._held:
-            self._apply_held(self._held[ruler.key])
+            self._apply_held(self._held[ruler.key], distance)
         elif (
             old is not None
             and ruler is None
@@ -821,6 +1013,8 @@ class ProfileDock(QgsDockWidget):
             view.transform = old
         self._axes_key = key
         self._axes_zero = zero_ns
+        self._axes_distance = None if distance is None else np.asarray(distance, dtype=float)
+        self._axes_trim = self._trim_mode
         self._axes_from_header = False
 
     def _file_window(self) -> None:
@@ -829,11 +1023,10 @@ class ProfileDock(QgsDockWidget):
         a view at Fit is not a zoom, and filed as numbers it would crop a
         longer record or a grown ruler on the next line."""
         view = self.view
-        t, ruler, m = view.transform, view.ruler, view.window_m()
+        t, ruler, m = view.transform, view.ruler, self._window_true_m()
         if t is None or ruler is None or m is None:
             return
-        blo, bhi = t.trace_bounds
-        whole_x = abs(t.trace_lo - blo) <= 0.5 and abs(t.trace_hi - bhi) <= 0.5
+        whole_x = _shows_whole_line(t)
         whole_t = t.time_lo <= t.t0_ns + t.dt_ns / 2 and t.time_hi >= t.t_end - t.dt_ns / 2
         self._held[ruler.key] = (
             None if whole_x else m[0],
@@ -842,9 +1035,19 @@ class ProfileDock(QgsDockWidget):
             None if whole_t else t.time_hi,
         )
 
-    def _apply_held(self, held: Any) -> None:
+    def _window_true_m(self) -> tuple[float, float] | None:
+        """The view's window in true metres along the grid, ascending: through the shown
+        line's true distance, not the view's, which is the wheel's while trimming (F3)."""
+        t, d = self.view.transform, self._axes_distance
+        if t is None or d is None or d.size < 2 or t.n_traces != d.size:
+            return self.view.window_m()
+        a, b = (float(metres_at(d, u)) for u in (t.trace_lo, t.trace_hi))
+        return (min(a, b), max(a, b))
+
+    def _apply_held(self, held: Any, distance: Any = None) -> None:
         """Put a filed window on the freshly fitted view: a None part keeps
-        the fresh fit on that axis."""
+        the fresh fit on that axis. Metres are true metres along the grid, put on the line
+        through its true `distance` whichever layout is showing."""
         view = self.view
         new = view.transform
         lo_m, hi_m, t_lo, t_hi = held
@@ -854,6 +1057,11 @@ class ProfileDock(QgsDockWidget):
             t_lo, t_hi = new.time_lo, new.time_hi
         if lo_m is None:
             view.transform = new.with_window(new.trace_lo, new.trace_hi, t_lo, t_hi)
+            view.view_changed.emit()
+            view.update()
+        elif distance is not None and len(distance) >= 2 and len(distance) == new.n_traces:
+            a, b = (float(trace_units_at(distance, m)) for m in (lo_m, hi_m))
+            view.transform = new.with_window(min(a, b), max(a, b), t_lo, t_hi)
             view.view_changed.emit()
             view.update()
         else:
@@ -925,6 +1133,7 @@ class ProfileDock(QgsDockWidget):
         if was_diff:
             self.difference_cleared.emit()
         self._working_key = key or None
+        self._sync_trim_button()
         if self._cut_aim is not None and self._cut_aim[0] != key:
             # Another line (or none) became the working one. A preview coming and going
             # does not come through here, so it leaves the target alone.
@@ -1011,6 +1220,7 @@ class ProfileDock(QgsDockWidget):
         """
         if is_cut_key(key):
             self._show_cut(key, is_preview=is_preview)
+            self._refresh_trim_rows()
             return
         self._set_cut_chrome(False)
         line = self.session.line_for_key(key)
@@ -1041,6 +1251,7 @@ class ProfileDock(QgsDockWidget):
             self._take_down_picture(key, line)
             self._refresh_picks()  # no `_render` on this branch to do it
         self._refresh_velocity()
+        self._refresh_trim_rows()
 
     def _take_down_picture(self, key: str, line: Any) -> None:
         """Take down what the last line left: its cutoff, its radargram and
@@ -1064,13 +1275,19 @@ class ProfileDock(QgsDockWidget):
         )
         self._axes_from_header = not from_processed  # also `_show_steps_refused`
         self.view.set_image(None)
+        self.view.set_trimmed([(t.first, t.last) for t in line.trims])
         self._sync_true_scale_button()
 
     def _show_steps_refused(self, key: str, *, is_preview: bool) -> None:
         """The line's samples are here but its steps cannot run: say so
         instead of leaving the last line's picture up. Called when a line is
         shown or its samples arrive, never on a stack edit, where the last
-        picture of the same line staying up is the point (#197)."""
+        picture of the same line staying up is the point (#197).
+
+        A line whose every trace is trimmed has no picture either, but `_render` has
+        already said why (`_show_all_trimmed`): that message stays."""
+        if self._every_trace_trimmed(key):
+            return
         line = self.session.line_for_key(key)
         self._take_down_picture(key, line)
         # After the axes: `set_axes` resets the message to "loading…".
@@ -1093,6 +1310,7 @@ class ProfileDock(QgsDockWidget):
             # A cut is on its cube's clock, not any line's: no line's radargram
             # may leave its zero behind (cut spec call 18).
             self._shown_radargram = None
+            self.view.set_trimmed([])  # a section has no trimmed traces
         self.colormap_combo.setEnabled(not on)
         self.colormap_combo.setToolTip(PALETTE_ON_CUT_TIP if on else "")
         if on:
@@ -1364,6 +1582,9 @@ class ProfileDock(QgsDockWidget):
         # After the clear, which files the departing window: a window in
         # metres means nothing on another site.
         self._held = {}
+        # The service is closed with the site that asked it (and made again for the next).
+        self.close_suggestions()
+        self._suggestion_edges = {}
         if was_diff:
             self.difference_cleared.emit()
 
@@ -1371,6 +1592,8 @@ class ProfileDock(QgsDockWidget):
         self._file_window()  # the next line on this ruler starts from it
         self._axes_key = None
         self._axes_zero = 0.0
+        self._axes_distance = None
+        self._axes_trim = False
         self._axes_from_header = False
         self._shown_radargram = None
         self.image = None
@@ -1386,6 +1609,8 @@ class ProfileDock(QgsDockWidget):
         self._update_velocity_fit()
         self.channel_combo.hide()
         self._sync_true_scale_button()
+        self._sync_trim_button()
+        self._refresh_trim_rows()
 
     # ---- preview (M7, spec §3.3) ----------------------------------------
     def _on_preview_changed(self, key: str, trace: int) -> None:
@@ -1475,12 +1700,19 @@ class ProfileDock(QgsDockWidget):
         anywhere -- a manual tester found it, went looking for a pick
         mode, and concluded the build was broken rather than that the
         feature was unbuilt (spec §1, §6). This is its first consumer.
+
+        Pick, Velocity and Trim traces are exclusive: Pick on turns Trim traces off.
         """
+        if flag and self.trim_button.isChecked():
+            self.trim_button.setChecked(False)
         self.view.set_pick_mode(bool(flag))
 
     def set_velocity_fit_mode(self, flag: bool) -> None:
         """Turn the profile's velocity-fit mode on or off, and show or hide
-        the strip with it."""
+        the strip with it. Velocity on turns Trim traces off: the two strips share a
+        place."""
+        if flag and self.trim_button.isChecked():
+            self.trim_button.setChecked(False)
         self._velocity_mode = bool(flag)
         if not self._velocity_mode:
             self._just_saved = None
@@ -1488,6 +1720,246 @@ class ProfileDock(QgsDockWidget):
         self.view.set_velocity_fit_mode(self._velocity_mode)
         self.velocity_strip.setVisible(self._velocity_mode)
         self._update_velocity_fit()
+
+    # ---- Trim traces (#241, spec §4.2) ----------------------------------------
+    @property
+    def trim_mode(self) -> bool:
+        return self._trim_mode
+
+    @property
+    def suggestion_service(self) -> SuggestionService:
+        """The background suggestions for this site's lines, made when first asked for."""
+        if self._suggestions is None:
+            self._suggestions = SuggestionService(self.session, self)
+            self._suggestions.ready.connect(self._on_suggestions_ready)
+        return self._suggestions
+
+    def close_suggestions(self) -> None:
+        """Stop the suggestion worker (site close, unload). The next ask makes a new one."""
+        service, self._suggestions = self._suggestions, None
+        if service is not None:
+            service.close()
+
+    def set_trim_mode(self, flag: bool) -> None:
+        """Turn Trim traces on or off, as its button does."""
+        self.trim_button.setChecked(bool(flag) and self.trim_button.isEnabled())
+
+    def _sync_trim_button(self) -> None:
+        """Enabled while a line, not a cut, is the working line; turned off when it goes."""
+        key = self._working_key
+        can = key is not None and not is_cut_key(key) and self.session.is_open
+        self.trim_button.setEnabled(can)
+        if not can and self.trim_button.isChecked():
+            self.trim_button.setChecked(False)
+
+    def _on_trim_toggled(self, on: bool) -> None:
+        """The button: the mode, the strip in the velocity strip's place, and the line
+        drawn again (one column per trace while on, D5)."""
+        try:
+            self._trim_mode = bool(on)
+            self._trim_selected = None
+            if on:
+                if self._velocity_mode:
+                    self.set_velocity_fit_mode(False)
+                self.view.set_pick_mode(False)
+            self.view.set_trim_mode(self._trim_mode)
+            self.trim_strip.setVisible(self._trim_mode)
+            key = self._key
+            if key and not is_cut_key(key) and self.session.is_open:
+                self._show_line(key, is_preview=self._preview_key is not None)
+            else:
+                self._refresh_trim_rows()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not switch Trim traces: {exc}", Qgis.MessageLevel.Critical)
+        self.trim_mode_changed.emit(self._trim_mode)
+
+    def _trim_entries_for(self, key: str | None) -> tuple[list[_TrimEntry], str]:
+        """The strip's rows for the working line, ascending, and the header's count. None
+        while Trim traces is off: suggestions show only while it is on (D3)."""
+        if not self._trim_mode or key is None or is_cut_key(key) or not self.session.is_open:
+            return [], ""
+        try:
+            line = self.session.line_for_key(key)
+        except KeyError:
+            return [], ""
+        service = self.suggestion_service
+        found = service.suggestions(key)
+        if found is None:
+            # `ready` can come back at once for a measured file; `_trim_refreshing` keeps
+            # that from re-entering here.
+            service.request([key])
+            found = service.suggestions(key)
+        entries = [
+            _TrimEntry(StripRow(t.first, t.last, "trimmed", t.kind, t.reason), index=i)
+            for i, t in enumerate(line.trims)
+        ]
+        entries += [
+            _TrimEntry(StripRow(k.first, k.last, "kept", k.kind, k.reason), index=i)
+            for i, k in enumerate(line.kept)
+        ]
+        for s in found or []:
+            first, last = self._suggestion_edges.get((key, s.first, s.last), (s.first, s.last))
+            entries.append(
+                _TrimEntry(
+                    StripRow(first, last, "suggested", "spin", s.reason), origin=(s.first, s.last)
+                )
+            )
+        entries.sort(key=lambda e: (e.row.first, e.row.last))
+        return entries, count_text([e.row for e in entries], computed=found is not None)
+
+    def _refresh_trim_rows(self) -> None:
+        """Give the strip and the outlines the working line's rows. A preview shows none: it
+        is never a write target (spec §3.3)."""
+        if self._trim_refreshing:
+            return
+        self._trim_refreshing = True
+        try:
+            entries, count = self._trim_entries_for(self._working_key)
+            self._trim_entries = entries
+            selected = next(
+                (
+                    i
+                    for i, e in enumerate(entries)
+                    if (e.row.first, e.row.last) == self._trim_selected
+                ),
+                None,
+            )
+            if selected is None:
+                self._trim_selected = None
+            own = self._preview_key is None
+            self.view.set_trim_rows(
+                [TrimRow(e.row.first, e.row.last, e.row.state) for e in entries] if own else [],
+                selected if own else None,
+            )
+            self.trim_strip.set_rows([e.row for e in entries], selected, count)
+            self.view.place_overlay()  # its height follows its rows
+        finally:
+            self._trim_refreshing = False
+
+    def _on_suggestions_ready(self, key: str) -> None:
+        self.suggestions_ready.emit(key)
+        if key != self._working_key or not self._trim_mode:
+            return  # another line, or one removed since it was asked for
+        try:
+            self._refresh_trim_rows()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not show the trim suggestions: {exc}", Qgis.MessageLevel.Critical)
+
+    def _on_trims_changed(self, key: str) -> None:
+        """A trim edit. For a line whose samples are here, the session re-attaches its
+        source before this and emits `stack_changed` after it, which draws the picture
+        again; one whose samples have not arrived is shown again here, so its hatch and any
+        "every trace is trimmed" message follow. Then the strip."""
+        if key not in (self._key, self._working_key):
+            return
+        try:
+            if key == self._key and not self.session.profiles_for(key):
+                self._show_line(key, is_preview=self._preview_key is not None)
+            self._refresh_trim_rows()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not follow the trim edit: {exc}", Qgis.MessageLevel.Critical)
+
+    def _trim_entry(self, index: int) -> _TrimEntry | None:
+        if self._preview_key is not None or self._working_key is None:
+            return None
+        return self._trim_entries[index] if 0 <= index < len(self._trim_entries) else None
+
+    def _select_trim_row(self, index: int) -> _TrimEntry | None:
+        entry = self._trim_entry(index)
+        self._trim_selected = None if entry is None else (entry.row.first, entry.row.last)
+        self._refresh_trim_rows()
+        return entry
+
+    def _on_trim_row_clicked(self, index: int) -> None:
+        """A click on an outline selects it; a click off every outline (-1) selects none."""
+        try:
+            self._select_trim_row(index)
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not select the outline: {exc}", Qgis.MessageLevel.Critical)
+
+    def _on_strip_row_selected(self, index: int) -> None:
+        """A row selected in the strip: its outline is selected and scrolled into view."""
+        try:
+            entry = self._select_trim_row(index)
+            if entry is not None:
+                self.view.show_traces(entry.row.first, entry.row.last)
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not show the trim row: {exc}", Qgis.MessageLevel.Critical)
+
+    def _trim_edit(self, what: str, edit: Callable[[str, _TrimEntry], None], index: int) -> None:
+        entry = self._trim_entry(index)
+        key = self._working_key
+        if entry is None or key is None:
+            return
+        try:
+            edit(key, entry)
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not {what}: {exc}", Qgis.MessageLevel.Critical)
+            self.error.emit(f"could not {what}: {exc}")
+
+    def _on_trim_requested(self, index: int) -> None:
+        """Trim a suggestion, at the edges dragged onto it."""
+
+        def edit(key: str, entry: _TrimEntry) -> None:
+            row = entry.row
+            if row.state != "suggested" or entry.origin is None:
+                return
+            self._trim_selected = (row.first, row.last)
+            self._suggestion_edges.pop((key, *entry.origin), None)
+            self.session.trim(key, Trim(row.first, row.last, "spin", row.reason))
+
+        self._trim_edit("trim the traces", edit, index)
+
+    def _on_keep_requested(self, index: int) -> None:
+        """Not filler on a suggestion: the stretch nsgeo suggested is remembered as looked at,
+        so it is not suggested again (C4)."""
+
+        def edit(key: str, entry: _TrimEntry) -> None:
+            if entry.row.state != "suggested" or entry.origin is None:
+                return
+            first, last = entry.origin
+            self._trim_selected = (first, last)
+            self._suggestion_edges.pop((key, first, last), None)
+            self.session.keep(key, Trim(first, last, "spin", entry.row.reason))
+
+        self._trim_edit("keep the traces", edit, index)
+
+    def _on_undo_requested(self, index: int) -> None:
+        def edit(key: str, entry: _TrimEntry) -> None:
+            if entry.row.state == "trimmed":
+                self.session.undo_trim(key, entry.index)
+            elif entry.row.state == "kept":
+                self.session.undo_keep(key, entry.index)
+
+        self._trim_edit("undo it", edit, index)
+
+    def _on_trim_dragged(self, first: int, last: int) -> None:
+        """A drag across clean profile trims those traces at once, as the user's own (C10)."""
+        key = self._working_key
+        if not self._trim_mode or self._preview_key is not None or key is None:
+            return
+        try:
+            self.session.trim(key, Trim(first, last, "yours"))
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not trim the traces: {exc}", Qgis.MessageLevel.Critical)
+            self.error.emit(f"could not trim the traces: {exc}")
+
+    def _on_trim_edge_moved(self, index: int, first: int, last: int) -> None:
+        """An outline's edge dragged: a trim moves (clamped to its neighbours); a suggestion
+        takes the new edges for when it is trimmed."""
+
+        def edit(key: str, entry: _TrimEntry) -> None:
+            if entry.row.state == "trimmed":
+                line = self.session.line_for_key(key)
+                moved = move_trim(line.trims, entry.index, first, last)[entry.index]
+                self._trim_selected = (moved.first, moved.last)
+                self.session.move_trim(key, entry.index, first, last)
+            elif entry.row.state == "suggested" and entry.origin is not None:
+                self._suggestion_edges[(key, *entry.origin)] = (first, last)
+                self._trim_selected = (first, last)
+                self._refresh_trim_rows()
+
+        self._trim_edit("move the edge", edit, index)
 
     def velocity_points(self) -> list[tuple[int, float]]:
         return list(self._velocity_points)
@@ -1512,6 +1984,8 @@ class ProfileDock(QgsDockWidget):
         try:
             if self._refuse_velocity_edit_on_preview():
                 return
+            if self.view.trimmed_run(int(trace)) is not None:
+                return  # a trimmed trace takes no point, as Pick mode refuses it
             self._just_saved = None
             self._reset_box_state()
             self._velocity_points.append(
@@ -1587,19 +2061,17 @@ class ProfileDock(QgsDockWidget):
         # The box and the times are on the drawn axis; the fit's clock is the line's own.
         times = retime_ns(rg.times_ns(), shown, zero)
         data = rg.data
-        keep = None
-        line = self.session.line_for_key(self._working_key)  # type: ignore[arg-type]
-        if isinstance(line.placement, TrackPlacement) and not line.placement.even:
-            # A lift's air traces are left out of the profile (the axis's own
-            # rule), so the tracer never sees them; each trace keeps its distance.
-            out = left_out(np.asarray(distance, dtype=float), line.placement.gap_m)
-            if out.any():
-                keep = np.flatnonzero(~out)
-                data = data[:, keep]
-                distance = np.asarray(distance, dtype=float)[keep]
-                lo, hi = sorted((first_trace, last_trace))
-                first_trace = int(np.searchsorted(keep, lo))
-                last_trace = max(first_trace, int(np.searchsorted(keep, hi, side="right")) - 1)
+        keep = rg.trace_index  # original number of each drawn column; None is every trace
+        if keep is not None:
+            # A record with traces trimmed out: the tracer sees the kept columns only, each
+            # at its own distance, and the box's edges (original numbers) are found among them.
+            numbers = np.asarray(keep, dtype=int)
+            distance = np.asarray(distance, dtype=float)[numbers]
+            lo, hi = sorted((first_trace, last_trace))
+            first_trace = int(np.searchsorted(numbers, lo))
+            last_trace = int(np.searchsorted(numbers, hi, side="right")) - 1
+            if last_trace < first_trace:
+                raise ValueError("the box holds only trimmed traces")
         box = TraceBox(
             first_trace,
             last_trace,
@@ -1713,7 +2185,9 @@ class ProfileDock(QgsDockWidget):
             return []
         if is_cut_key(self._working_key):
             return []
-        fits = self.session.line_for_key(self._working_key).velocity_fits
+        line = self.session.line_for_key(self._working_key)
+        fits = line.velocity_fits
+        trimmed = line.trimmed_traces()  # a point on one is left out of the fit, and is drawn grey
         try:
             distance, _, _ = self._velocity_axis()
         except ValueError:
@@ -1723,7 +2197,7 @@ class ProfileDock(QgsDockWidget):
         curves = []
         for f in fits.values():
             try:
-                at_zero = fit_at_zero(f, distance, zero)
+                at_zero = fit_at_zero(f, distance, zero, trimmed)
             except ValueError:
                 curves.append([])  # keeps the curves aligned with the line's fit order
                 continue
@@ -1742,6 +2216,17 @@ class ProfileDock(QgsDockWidget):
                 )
             )
         return curves
+
+    def _saved_fit_points(self) -> list[tuple[int, float]]:
+        """The clicked points of the working line's saved fits, as (trace, ns on the shown
+        clock). Empty for a cut."""
+        if self._working_key is None or not self.session.is_open:
+            return []
+        if is_cut_key(self._working_key):
+            return []
+        shown = self.shown_zero_ns()
+        fits = self.session.line_for_key(self._working_key).velocity_fits
+        return [(tr, float(retime_ns(t, 0.0, shown))) for f in fits.values() for tr, t in f.points]
 
     def _highlighted_index(self) -> int | None:
         """Where the dialog's selected fit sits in `_saved_velocity_curves`,
@@ -1860,8 +2345,10 @@ class ProfileDock(QgsDockWidget):
                 self.view.set_saved_velocity_fits(
                     self._saved_velocity_curves(zero), self._highlighted_index()
                 )
+                self.view.set_saved_velocity_points(self._saved_fit_points())
             else:
                 self.view.set_saved_velocity_fits([])
+                self.view.set_saved_velocity_points([])
             fit_ok = self._velocity_fit is not None
             can_apply = fit_ok or saved is not None
             self.apply_line_button.setEnabled(can_apply)
@@ -1892,7 +2379,7 @@ class ProfileDock(QgsDockWidget):
                 if zero is None:
                     return stored  # the dialog's rule: an unknown zero shows the fit as stored
                 try:
-                    return fit_at_zero(stored, line.distance_along(), zero)
+                    return fit_at_zero(stored, line.distance_along(), zero, line.trimmed_traces())
                 except ValueError:
                     pass  # not measurable at this zero: never applied
         self._just_saved = None
@@ -1946,7 +2433,10 @@ class ProfileDock(QgsDockWidget):
         fit_id = stored[-1]
         try:
             at_zero = fit_at_zero(
-                line.velocity_fits[fit_id], line.distance_along(), self._line_zero()
+                line.velocity_fits[fit_id],
+                line.distance_along(),
+                self._line_zero(),
+                line.trimmed_traces(),
             )
         except ValueError:
             return None  # not measurable at this zero: the dialog never applies it either
@@ -2313,31 +2803,39 @@ class ProfileDock(QgsDockWidget):
         if self._key is not None and is_cut_key(self._key):
             self._draw_cut()  # a section has no stack: only the display changes
             return
+        if self._key is not None and self._every_trace_trimmed(self._key):
+            self._show_all_trimmed(self._key)
+            return
         rg = self.current_radargram()
         if rg is None:
             self.view.set_cutoff(None)
             self._cutoff_step = None
             return
+        line = None if self._key is None else self.session.line_for_key(self._key)
+        # `_shown_radargram` stays COMPACTED (`_trace_box` maps through its trace_index); only
+        # the picture and the axes see the full width, with a NaN column per trimmed trace.
+        drawn = rg
+        if line is not None and rg.trace_index is not None:
+            drawn = rg.expanded(line.n_traces)
         distance = None
-        if self._key is not None:
-            line = self.session.line_for_key(self._key)
-            if rg.n_traces == line.n_traces:
-                distance = self._safe_distance(line)
+        if line is not None and drawn.n_traces == line.n_traces:
+            distance = self._safe_distance(line)
         self._shown_radargram = rg
         self._set_axes_holding(
             self._key or "",
-            rg.n_traces,
-            rg.n_samples,
-            rg.t0_ns,
-            rg.dt_ns,
+            drawn.n_traces,
+            drawn.n_samples,
+            drawn.t0_ns,
+            drawn.dt_ns,
             distance,
-            zero_ns=rg.zero_ns,
+            zero_ns=drawn.zero_ns,
         )
+        self.view.set_trimmed([] if line is None else [(t.first, t.last) for t in line.trims])
         reference = self._scale_reference(rg)
         self.image = (
-            self.image.with_radargram(rg, reference)
+            self.image.with_radargram(drawn, reference)
             if self.image is not None
-            else RadargramImage(rg, self.percentile, self.colormap_name, reference=reference)
+            else RadargramImage(drawn, self.percentile, self.colormap_name, reference=reference)
         )
         self.view.set_image(self.image.image)
         step_text = ""
@@ -2352,6 +2850,23 @@ class ProfileDock(QgsDockWidget):
         self._push_slice_band()
         self._push_headroom()
         self._sync_true_scale_button()
+
+    def _every_trace_trimmed(self, key: str) -> bool:
+        if is_cut_key(key) or not self.session.is_open:
+            return False
+        line = self.session.line_for_key(key)
+        return bool(line.trims) and line.kept_index().size == 0
+
+    def _show_all_trimmed(self, key: str) -> None:
+        """A line whose every trace is trimmed has no record to draw: say so. The last
+        picture goes too, so a display change (`_display_changed`) has nothing to draw over
+        the message, and the gain strip loses its band (`_push_headroom` with no image)."""
+        self._take_down_picture(key, self.session.line_for_key(key))
+        self.image = None
+        self.gain_strip.set_headroom(None)
+        self.view.set_message(ALL_TRIMMED_TEXT)
+        self.difference_label.setText("")
+        self._refresh_picks()
 
     def shown_zero_ns(self) -> float:
         """The radar-clock time the drawn radargram's axis calls 0 (0.0 when

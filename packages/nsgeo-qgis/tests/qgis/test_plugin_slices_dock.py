@@ -431,6 +431,25 @@ def test_preparing_reports_progress_and_then_reports_prepared(docked):
     assert "prepared" in dock.source_status.text().lower()
 
 
+def test_a_trim_re_prepares_and_the_buttons_wait_for_it(docked):
+    """A trim through the session (#241) re-prepares the dock's engine with no
+    `lines_changed`; Save waits for it, and the prepared line has lost the traces."""
+    from nsgeo.model import Trim
+
+    dock, session = docked
+    assert dock.engine.wait_for_preparation(20_000)
+    assert dock.save_button.isEnabled()
+    key = session.keys()[0]
+    session.trim(key, Trim(20, 29))
+    assert dock.engine.is_running
+    assert not dock.save_button.isEnabled()
+    assert dock.engine.wait_for_preparation(20_000)
+    assert dock.save_button.isEnabled()
+    assert "prepared" in dock.source_status.text().lower()
+    widths = {line.key: line.data.shape[1] for line in dock.engine.prepared_lines()}
+    assert widths[key] == 50
+
+
 def test_changing_the_source_re_prepares_it_rather_than_waiting_to_be_asked(docked):
     """Spec 9.1, explicitly: changing the grid, preset or transform
     re-runs the preparation as a QgsTask. That is not a violation of
