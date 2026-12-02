@@ -136,7 +136,9 @@ release's notes list everything in it.
   trace at its true distance, with a gap where the cart was lifted; picks,
   the velocity fit and migration follow. GPS lines in a grid share the
   grid's ruler, so reversed lines are mirrored like tape lines, and
-  destagger's Measure works on them. Planning, probably in two plans.
+  destagger's Measure works on them. **Plan A** (true distance, gaps and the
+  Spacing switch) is merged ([#260]). **Plan B** (shared rulers and Measure)
+  is still to write.
   **Plan C: Trim traces** ([#241]), built here and awaiting its walkthrough: a
   Trim traces button in the Profile panel finds the spin filler left where a cart
   was carried and spun, as suggestions you trim, keep or undo, or you drag out your
@@ -332,6 +334,7 @@ Grouped by area. The order within a group is not a priority.
 [#232]: https://github.com/JamesZDonline/nsgeo/issues/232
 [#237]: https://github.com/JamesZDonline/nsgeo/issues/237
 [#241]: https://github.com/JamesZDonline/nsgeo/issues/241
+[#260]: https://github.com/JamesZDonline/nsgeo/pull/260
 
 ## Why
 
