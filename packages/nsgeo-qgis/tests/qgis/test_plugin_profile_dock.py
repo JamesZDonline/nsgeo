@@ -725,7 +725,10 @@ def test_the_toolbar_minimum_width_holds_in_any_font(qgis_app):
     after = dock.minimumSizeHint().width()
     assert after >= base + grown  # live: a stale cached reading fails here
     assert after <= base + grown
-    assert base <= 900
+    # Trim traces (#241, D2) adds a button after 1:1. In the offscreen test font the row
+    # measured 839 px before it and 958 px with it (the button alone is 113 px), so the
+    # 900 px of the M7 walkthrough no longer holds here; 960 pins today's width instead.
+    assert base <= 960
     dock.hide()
     dock.deleteLater()
 

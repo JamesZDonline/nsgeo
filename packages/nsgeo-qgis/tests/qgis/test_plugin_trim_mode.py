@@ -1,0 +1,499 @@
+"""Trim traces on the profile (#241): the button, its strip, the outlines and the drags.
+
+The suggestions are faked (`find_repeats` patched) except in the real-data test, which reads
+tests/data/local and asserts only trace numbers and counts.
+"""
+
+from __future__ import annotations
+
+import time
+
+import numpy as np
+import pytest
+from nsgeo.geometry import track_from_log
+from nsgeo.geometry.grid import Grid
+from nsgeo.geometry.placement import GridPlacement
+from nsgeo.io import dzg_for, read_dzg, read_header, trace_count
+from nsgeo.model import Line, Trim
+from nsgeo.processing import build_step
+from nsgeo.suggest import Suggestion
+from nsgeo_qgis import suggestions as suggestions_mod
+from nsgeo_qgis.session import SiteSession, source_radargram
+from nsgeo_qgis.ui.profile_dock import ProfileDock
+from nsgeo_qgis.ui.profile_view import TrimRow
+from nsgeo_qgis.ui.trace_axis import TraceAxis
+from plugin_testing import (
+    CRS,
+    LAT0,
+    LON0,
+    M_PER_DEG,
+    open_gps,
+    send_hover,
+    send_move_while_pressed,
+    synthetic_dzt,
+    synthetic_gps_dzt,
+)
+from qgis.PyQt.QtCore import QCoreApplication, QPoint, Qt
+from qgis.PyQt.QtTest import QTest
+from qgis.PyQt.QtWidgets import QMessageBox
+from tests.dzg_data import local_xy
+from tests.real_data import GPS_LINES
+
+N = 60
+REASON = "10 near-identical traces"
+FAKE = Suggestion(20, 29, REASON)
+LEFT = Qt.MouseButton.LeftButton
+NO_MOD = Qt.KeyboardModifier.NoModifier
+GRID = Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, CRS, 0.5)
+FOOT = (
+    "Drag across the profile to mark traces of your own. Drag an outline's edge to move it; "
+    "it snaps to whole traces."
+)
+ORANGE = (0xE0, 0x8A, 0x00)
+
+
+@pytest.fixture
+def fake_suggestions(monkeypatch):
+    monkeypatch.setattr(suggestions_mod, "find_repeats", lambda *a, **k: [FAKE])
+
+
+@pytest.fixture
+def bare(qgis_app, tmp_path, fake_suggestions):
+    session = SiteSession()
+    dock = ProfileDock(session)
+    dock.resize(900, 460)
+    dock.show()
+    session.new_site(tmp_path)
+    session.set_site_crs(CRS)
+    session.add_grid(GRID)
+    yield session, dock, tmp_path
+    dock.close_suggestions()
+    dock.hide()
+    dock.deleteLater()
+
+
+@pytest.fixture
+def plugin(fake_iface, tmp_path, answer_modal, fake_suggestions):
+    import nsgeo_qgis
+
+    answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
+    plugin = nsgeo_qgis.classFactory(fake_iface)
+    plugin.initGui()
+    s = plugin.session
+    s.new_site(tmp_path)
+    s.add_grid(GRID)
+    _open(s, _tape(tmp_path))
+    try:
+        yield plugin
+    finally:
+        plugin.unload()
+
+
+def _tape(tmp_path, name="FILE__001.DZT"):
+    path = synthetic_dzt(tmp_path / "raw", name, n_traces=N, traces_per_metre=10.0)
+    return Line.open(path, GridPlacement("A", "y", 1.0, 0.0, 1, "one"))
+
+
+def _gps(tmp_path):
+    track = [(t, LAT0 + t * 0.1 / M_PER_DEG, LON0, 4) for t in (0, N - 1)]
+    path = synthetic_gps_dzt(
+        tmp_path / "raw", "FILE__002.DZT", track, n_traces=N, traces_per_metre=10.0
+    )
+    return open_gps(path)
+
+
+def _open(session, line):
+    session.add_lines([line])
+    key = session.keys()[-1]
+    session.open_line(key)
+    session.set_profiles(key, line.load())
+    return key
+
+
+def _settled(dock, key, seconds=60.0):
+    """Wait until the dock's suggestion service has measured `key`."""
+    service = dock.suggestion_service
+    end = time.monotonic() + seconds
+    while service.suggestions(key) is None and time.monotonic() < end:
+        service.settle(0.2)
+        QCoreApplication.processEvents()
+    assert service.suggestions(key) is not None, "the suggestions never landed"
+    QCoreApplication.processEvents()
+
+
+def _trim_on(dock, key):
+    dock.trim_button.click()
+    assert dock.trim_button.isChecked()
+    _settled(dock, key)
+
+
+def _pos(view, x, y):
+    r = view.image_rect()
+    return QPoint(r.left() + round(x), r.top() + round(y))
+
+
+def _x(view, trace):
+    """Local x of a trace boundary (no trace axis while trimming)."""
+    return view.transform.x_of_trace(float(trace))
+
+
+def _drag(view, x0, x1, y=100.0):
+    QTest.mousePress(view, LEFT, NO_MOD, _pos(view, x0, y))
+    mid = (x0 + x1) / 2
+    send_move_while_pressed(view, _pos(view, mid, y), LEFT)
+    send_move_while_pressed(view, _pos(view, x1, y), LEFT)
+    QTest.mouseRelease(view, LEFT, NO_MOD, _pos(view, x1, y))
+
+
+def _orange_pixels(view):
+    shot = view.grab_image()
+    r = view.image_rect()
+    found = 0
+    for x in range(r.left(), r.right(), 1):
+        for y in range(r.top() + 30, r.bottom(), 25):
+            c = shot.pixelColor(x, y)
+            if (c.red(), c.green(), c.blue()) == ORANGE:
+                found += 1
+    return found
+
+
+# ---- modes ---------------------------------------------------------------------------
+
+
+def test_trim_traces_turns_pick_and_velocity_off(plugin):
+    dock = plugin.profile_dock
+    plugin.act_pick.setChecked(True)
+    plugin.act_pick.triggered.emit(True)
+    assert dock.view._pick_mode
+    dock.trim_button.click()
+    assert dock.trim_button.isChecked()
+    assert not plugin.act_pick.isChecked() and not dock.view._pick_mode
+    dock.trim_button.click()
+    plugin.act_velocity.setChecked(True)
+    plugin.act_velocity.triggered.emit(True)
+    assert not dock.velocity_strip.isHidden()
+    dock.trim_button.click()
+    assert not plugin.act_velocity.isChecked() and not dock.view._velocity_mode
+    assert dock.velocity_strip.isHidden() and not dock.trim_strip.isHidden()
+
+
+def test_pick_and_velocity_turn_trim_traces_off(plugin):
+    dock = plugin.profile_dock
+    seen = []
+    dock.trim_mode_changed.connect(seen.append)
+    dock.trim_button.click()
+    assert not dock.trim_strip.isHidden() and dock.view.trim_mode
+    plugin.act_pick.setChecked(True)
+    plugin.act_pick.triggered.emit(True)
+    assert not dock.trim_button.isChecked() and not dock.view.trim_mode
+    assert dock.trim_strip.isHidden()
+    dock.trim_button.click()
+    plugin.act_velocity.setChecked(True)
+    plugin.act_velocity.triggered.emit(True)
+    assert not dock.trim_button.isChecked() and dock.trim_strip.isHidden()
+    assert not dock.velocity_strip.isHidden()
+    assert seen == [True, False, True, False]
+
+
+def test_button_sits_after_one_to_one_and_is_off_with_no_line(bare):
+    session, dock, tmp_path = bare
+    assert dock.trim_button.text() == "Trim traces"
+    assert dock.trim_button.isCheckable()
+    assert not dock.trim_button.isEnabled()
+    layout = dock.widget().layout().itemAt(0).layout()  # the panel's own bar
+    widgets = [layout.itemAt(i).widget() for i in range(layout.count())]
+    assert widgets.index(dock.trim_button) == widgets.index(dock.one_to_one_button) + 1
+    _open(session, _tape(tmp_path))
+    assert dock.trim_button.isEnabled()
+
+
+def test_button_disabled_on_a_cut(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _trim_on(dock, key)
+    cut = session.add_cut("A", [(1.0, 1.0), (4.0, 1.0)])
+    session.open_line(cut)
+    assert not dock.trim_button.isEnabled()
+    assert not dock.trim_button.isChecked()
+    assert dock.trim_strip.isHidden() and dock.view.trim_rows == []
+    session.open_line(key)
+    assert dock.trim_button.isEnabled() and not dock.trim_button.isChecked()
+
+
+# ---- drawing ---------------------------------------------------------------------------
+
+
+def test_a_gps_line_is_one_column_per_trace_while_on(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _gps(tmp_path))
+    assert isinstance(dock.view.transform.axis, TraceAxis)
+    x_m = np.array(session.stack_for(key).source.trace_x_m, dtype=float)
+
+    def unchanged():
+        np.testing.assert_array_equal(session.stack_for(key).source.trace_x_m, x_m)
+        line = session.line_for_key(key)
+        np.testing.assert_array_equal(source_radargram(line, line.load()[0]).trace_x_m, x_m)
+
+    _trim_on(dock, key)
+    assert dock.view.transform.axis is None
+    assert dock.view.transform.n_traces == N
+    unchanged()
+    dock.trim_button.click()
+    assert isinstance(dock.view.transform.axis, TraceAxis)
+    unchanged()
+
+
+def test_outlines_show_only_while_on(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    QCoreApplication.processEvents()
+    assert dock.view.trim_rows == []
+    assert _orange_pixels(dock.view) == 0
+    _trim_on(dock, key)
+    assert dock.view.trim_rows == [TrimRow(20, 29, "suggested")]
+    assert _orange_pixels(dock.view) > 0
+    dock.trim_button.click()
+    assert dock.view.trim_rows == []
+    assert _orange_pixels(dock.view) == 0
+
+
+def test_an_outline_is_at_least_eight_pixels_wide(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    session.trim(key, Trim(40, 40, "yours"))
+    _trim_on(dock, key)
+    rows = dock.view.trim_rows
+    index = rows.index(TrimRow(40, 40, "trimmed"))
+    a, b = dock.view.trim_row_span(index)
+    assert b - a >= 8.0
+
+
+# ---- the strip -------------------------------------------------------------------------
+
+
+def test_strip_rows_and_copy(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _trim_on(dock, key)
+    strip = dock.trim_strip
+    assert strip.title_label.text() == "Traces to trim on this line"
+    assert strip.count_label.text() == "1 to check"
+    assert strip.foot_label.text() == FOOT
+    (row,) = strip.rows()
+    assert row.state_label.text() == "Suggested · Spin filler"
+    assert row.range_label.text() == "traces 20–29"
+    assert row.reason_label.text() == REASON
+    assert [b.text() for b in row.buttons()] == ["Trim", "Keep"]
+    row.button("Trim").click()
+    (row,) = strip.rows()
+    assert row.state_label.text() == "Trimmed · Spin filler"
+    assert [b.text() for b in row.buttons()] == ["Undo"]
+    assert strip.count_label.text() == "all decided"
+    session.trim(key, Trim(45, 45, "yours"))
+    rows = strip.rows()
+    assert [r.state_label.text() for r in rows] == ["Trimmed · Spin filler", "Trimmed · Yours"]
+    assert rows[1].range_label.text() == "trace 45"
+
+
+def test_trim_button_trims_and_undo_restores(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _trim_on(dock, key)
+    dock.trim_strip.rows()[0].button("Trim").click()
+    assert session.line_for_key(key).trims == (Trim(20, 29, "spin", REASON),)
+    assert dock.view.trim_rows == [TrimRow(20, 29, "trimmed")]
+    assert dock._shown_radargram.n_traces == N - 10  # drawn again without the trimmed traces
+    assert dock.view.trimmed_run(25) == (20, 29)
+    dock.trim_strip.rows()[0].button("Undo").click()
+    assert session.line_for_key(key).trims == ()
+    assert dock.view.trim_rows == [TrimRow(20, 29, "suggested")]
+    assert dock._shown_radargram.n_traces == N
+    assert dock.view.trimmed_run(25) is None
+    assert dock.trim_strip.count_label.text() == "1 to check"
+
+
+def test_a_trim_on_a_line_still_loading_is_hatched(bare):
+    session, dock, tmp_path = bare
+    line = _tape(tmp_path)
+    session.add_lines([line])
+    key = session.keys()[-1]
+    session.open_line(key)  # no samples yet: no stack source, so no stack_changed
+    _trim_on(dock, key)
+    dock.trim_strip.rows()[0].button("Trim").click()
+    assert dock.view.trimmed_run(25) == (20, 29)
+    session.set_profiles(key, line.load())
+    assert dock._shown_radargram.n_traces == N - 10
+
+
+def test_keep_moves_the_row_to_kept(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _trim_on(dock, key)
+    dock.trim_strip.rows()[0].button("Keep").click()
+    line = session.line_for_key(key)
+    assert line.kept == (Trim(20, 29, "spin", REASON),) and line.trims == ()
+    (row,) = dock.trim_strip.rows()
+    assert row.state_label.text() == "Kept · Spin filler"
+    assert [b.text() for b in row.buttons()] == ["Undo"]
+    assert dock.trim_strip.count_label.text() == "all decided"
+    assert dock.view.trim_rows == [TrimRow(20, 29, "kept")]
+    row.button("Undo").click()
+    assert session.line_for_key(key).kept == ()
+    assert dock.view.trim_rows == [TrimRow(20, 29, "suggested")]
+
+
+def test_selecting_a_row_scrolls_the_profile_to_it(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _trim_on(dock, key)
+    view = dock.view
+    t = view.transform
+    view.transform = t.with_window(44.0, 58.0, t.time_lo, t.time_hi)
+    (row,) = dock.trim_strip.rows()
+    QTest.mouseClick(row, LEFT, NO_MOD, QPoint(4, row.height() // 2))
+    t = view.transform
+    assert t.trace_lo <= 20.0 and t.trace_hi >= 30.0
+    assert t.trace_hi - t.trace_lo == pytest.approx(14.0)
+    assert view.trim_selected == 0
+    assert dock.trim_strip.selected == 0
+
+
+# ---- gestures --------------------------------------------------------------------------
+
+
+def test_drag_on_clean_profile_trims_as_yours(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _trim_on(dock, key)
+    view = dock.view
+    _drag(view, _x(view, 40.5), _x(view, 49.5))
+    assert session.line_for_key(key).trims == (Trim(40, 49, "yours"),)
+    assert session.selection == (-1, -1)  # a trim drag sets no selection
+    rows = dock.trim_strip.rows()
+    assert [(r.state_label.text(), r.range_label.text()) for r in rows] == [
+        ("Suggested · Spin filler", "traces 20–29"),
+        ("Trimmed · Yours", "traces 40–49"),
+    ]
+
+
+def test_a_click_on_an_outline_selects_it(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _trim_on(dock, key)
+    view = dock.view
+    QTest.mouseClick(view, LEFT, NO_MOD, _pos(view, _x(view, 25.5), 100))
+    assert view.trim_selected == 0 and dock.trim_strip.selected == 0
+    assert session.line_for_key(key).trims == ()
+    QTest.mouseClick(view, LEFT, NO_MOD, _pos(view, _x(view, 45.5), 100))
+    assert view.trim_selected is None
+    assert session.line_for_key(key).trims == ()
+
+
+def test_edge_drag_snaps_to_whole_traces_and_stops_at_a_neighbour(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    session.trim(key, Trim(40, 49, "yours"))
+    _trim_on(dock, key)
+    view = dock.view
+    assert view.trim_rows == [TrimRow(20, 29, "suggested"), TrimRow(40, 49, "trimmed")]
+    QTest.mouseClick(view, LEFT, NO_MOD, _pos(view, _x(view, 45.5), 100))
+    assert view.trim_selected == 1
+    _drag(view, _x(view, 40), _x(view, 35.4))
+    assert session.line_for_key(key).trims == (Trim(35, 49, "yours"),)
+    _drag(view, _x(view, 35), _x(view, 10.2))
+    assert session.line_for_key(key).trims == (Trim(30, 49, "yours"),)  # 20–29 is in the way
+    # A suggestion's edges move too, before it is trimmed.
+    QTest.mouseClick(view, LEFT, NO_MOD, _pos(view, _x(view, 22.5), 100))
+    assert view.trim_selected == 0
+    _drag(view, _x(view, 30), _x(view, 26.3))
+    assert view.trim_rows[0] == TrimRow(20, 25, "suggested")
+    assert dock.trim_strip.rows()[0].range_label.text() == "traces 20–25"
+    dock.trim_strip.rows()[0].button("Trim").click()
+    assert session.line_for_key(key).trims == (
+        Trim(20, 25, "spin", REASON),
+        Trim(30, 49, "yours"),
+    )
+
+
+def test_readout_suffix_over_a_suggestion(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    view = dock.view
+
+    def over(trace):
+        send_hover(view, _pos(view, _x(view, trace + 0.5), 100))
+        return view.readout_text()
+
+    assert "suggested" not in over(25)
+    _trim_on(dock, key)
+    assert over(25).endswith(" · suggested: spin filler")
+    assert "(trace 25) · " in over(25)  # the usual read-out, then the suffix
+    assert "suggested" not in over(45)
+
+
+def test_time_cutoff_line_still_drags_while_trimming(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    session.append_step(key, build_step("time_cutoff", end_ns=60.0))
+    dock.set_selected_step(0)
+    _trim_on(dock, key)
+    view = dock.view
+    assert view.cutoff_ns is not None
+    moved = []
+    view.cutoff_dragged.connect(moved.append)
+    t = view.transform
+    x = _x(view, 45.5)
+    y = t.y_of_time(view.cutoff_ns)
+    QTest.mousePress(view, LEFT, NO_MOD, _pos(view, x, y))
+    send_move_while_pressed(view, _pos(view, x, y + 40), LEFT)
+    QTest.mouseRelease(view, LEFT, NO_MOD, _pos(view, x, y + 40))
+    assert len(moved) == 1 and moved[0] > 60.0
+    assert session.line_for_key(key).trims == ()
+
+
+def test_a_site_close_turns_trim_traces_off(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _trim_on(dock, key)
+    session.close_site()
+    assert not dock.trim_button.isChecked() and not dock.trim_button.isEnabled()
+    assert dock.trim_strip.isHidden()
+
+
+# ---- real data -------------------------------------------------------------------------
+
+needs_gps = pytest.mark.skipif(not GPS_LINES, reason="needs the with-dzg lines in tests/data/local")
+
+
+@needs_gps
+def test_file016_suggestion_appears_and_trims(qgis_app, tmp_path):
+    (path,) = [p for p in GPS_LINES if p.stem == "FILE__016"]
+    header = read_header(path)
+    n = trace_count(path, header)
+    log = read_dzg(dzg_for(path), n)
+    first = next(f for f in log.fixes if f.quality == 4)
+    line = Line.open(path, track_from_log(log, local_xy(first.lat, first.lon), CRS))
+    session = SiteSession()
+    dock = ProfileDock(session)
+    dock.resize(900, 460)
+    dock.show()
+    try:
+        session.new_site(tmp_path)
+        session.set_site_crs(CRS)
+        key = _open(session, line)
+        _trim_on(dock, key)
+        spin = [r for r in dock.view.trim_rows if r.first <= 355 and r.last >= 421]
+        assert spin == [TrimRow(355, 421, "suggested")]
+        index = dock.view.trim_rows.index(spin[0])
+        row = dock.trim_strip.rows()[index]
+        assert row.state_label.text() == "Suggested · Spin filler"
+        row.button("Trim").click()
+        assert [(t.first, t.last, t.kind) for t in session.line_for_key(key).trims] == [
+            (355, 421, "spin")
+        ]
+        assert dock._shown_radargram.n_traces == n - 67
+        assert dock.view.transform.axis is None and dock.view.transform.n_traces == n
+    finally:
+        dock.close_suggestions()
+        dock.hide()
+        dock.deleteLater()

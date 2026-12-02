@@ -1,0 +1,243 @@
+"""The trim strip (#241): the stretches of the open line to trim, under the profile.
+
+It sits where the velocity strip sits, and the two are never shown together. One row per
+stretch: a swatch, its state and kind, its traces, the reason, and Trim and Keep for a
+suggestion or Undo for a decision. The header counts the suggestions still to decide.
+
+The strip only shows and asks: every edit goes through the dock to the session, and the dock
+gives the strip its rows again. A row is named by its index in the rows last given.
+
+Signal/slot hazard: an exception in a Qt-invoked override never reaches the caller (see
+`nsgeo_qgis.ui.profile_view`), so the one override here guards its body.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from qgis.PyQt.QtCore import QRectF, Qt, pyqtSignal
+from qgis.PyQt.QtGui import QBrush, QColor, QPainter, QPen, QPixmap
+from qgis.PyQt.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from nsgeo_qgis.log import log as _log
+from nsgeo_qgis.ui.profile_view import NO_DATA_HATCH, TRIM_OUTLINE
+
+TITLE_TEXT = "Traces to trim on this line"
+FOOT_TEXT = (
+    "Drag across the profile to mark traces of your own. Drag an outline's edge to move it; "
+    "it snaps to whole traces."
+)
+ALL_DECIDED = "all decided"
+STATE_NAMES = {"suggested": "Suggested", "trimmed": "Trimmed", "kept": "Kept"}
+KIND_NAMES = {"spin": "Spin filler", "yours": "Yours"}
+SWATCH_PX = 14
+#: Rows shown before the list scrolls.
+VISIBLE_ROWS = 4
+SELECTED_STYLE = "#trimRow { background: rgba(48, 140, 198, 50); }"
+
+
+@dataclass(frozen=True)
+class StripRow:
+    """One stretch: inclusive original trace numbers, its state (`suggested`, `trimmed` or
+    `kept`), its kind (`spin` or `yours`) and why it was suggested."""
+
+    first: int
+    last: int
+    state: str
+    kind: str
+    reason: str = ""
+
+    @property
+    def title(self) -> str:
+        return f"{STATE_NAMES[self.state]} · {KIND_NAMES.get(self.kind, self.kind)}"
+
+    @property
+    def range_text(self) -> str:
+        if self.last > self.first:
+            return f"traces {self.first}–{self.last}"
+        return f"trace {self.first}"
+
+
+def count_text(rows: Sequence[StripRow], computed: bool) -> str:
+    """`{n} to check` while suggestions are undecided, else `all decided`; empty while the
+    line's suggestions are still being worked out and nothing else is listed."""
+    n = sum(row.state == "suggested" for row in rows)
+    if n:
+        return f"{n} to check"
+    return ALL_DECIDED if computed else ""
+
+
+def swatch(state: str) -> QPixmap:
+    """Dashed orange for a suggestion, the profile's hatch for a trim, white for a kept row."""
+    pixmap = QPixmap(SWATCH_PX, SWATCH_PX)
+    pixmap.fill(QColor(0, 0, 0, 0))
+    p = QPainter(pixmap)
+    try:
+        rect = QRectF(1, 1, SWATCH_PX - 2, SWATCH_PX - 2)
+        if state == "suggested":
+            p.setPen(QPen(TRIM_OUTLINE, 2.0, Qt.PenStyle.DashLine))
+            p.drawRect(rect)
+        elif state == "trimmed":
+            p.fillRect(rect, QColor(221, 221, 221))
+            p.fillRect(rect, QBrush(NO_DATA_HATCH.darker(140), Qt.BrushStyle.BDiagPattern))
+            p.setPen(QPen(QColor(136, 136, 136), 1.0))
+            p.drawRect(rect)
+        else:
+            p.fillRect(rect, QColor(255, 255, 255))
+            p.setPen(QPen(QColor(187, 187, 187), 1.0))
+            p.drawRect(rect)
+    finally:
+        p.end()
+    return pixmap
+
+
+class TrimStripRow(QFrame):
+    """One row. A press anywhere on it but its buttons selects it."""
+
+    def __init__(self, row: StripRow, on_press: Callable[[], None], parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setObjectName("trimRow")
+        self.row = row
+        self._on_press = on_press
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(6, 2, 6, 2)
+        self.swatch = QLabel()
+        self.swatch.setPixmap(swatch(row.state))
+        self.state_label = QLabel(row.title)
+        self.state_label.setMinimumWidth(150)
+        self.range_label = QLabel(row.range_text)
+        self.range_label.setMinimumWidth(100)
+        self.reason_label = QLabel(row.reason)
+        self.reason_label.setToolTip(row.reason)
+        self.reason_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        layout.addWidget(self.swatch)
+        layout.addWidget(self.state_label)
+        layout.addWidget(self.range_label)
+        layout.addWidget(self.reason_label, 1)
+        names = ("Trim", "Keep") if row.state == "suggested" else ("Undo",)
+        self._buttons = [QPushButton(name, self) for name in names]
+        for button in self._buttons:
+            layout.addWidget(button)
+
+    def buttons(self) -> list[QPushButton]:
+        return list(self._buttons)
+
+    def button(self, text: str) -> QPushButton:
+        (found,) = [b for b in self._buttons if b.text() == text]
+        return found
+
+    def set_selected(self, flag: bool) -> None:
+        self.setStyleSheet(SELECTED_STYLE if flag else "")
+
+    def mousePressEvent(self, event: Any) -> None:  # noqa: N802
+        try:
+            if event.button() == Qt.MouseButton.LeftButton:
+                self._on_press()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not select the trim row: {exc}")
+        super().mousePressEvent(event)
+
+
+class TrimStrip(QWidget):
+    """Title and count, the rows, and the foot text."""
+
+    trim_row_selected = pyqtSignal(int)
+    trim_requested = pyqtSignal(int)
+    keep_requested = pyqtSignal(int)
+    undo_requested = pyqtSignal(int)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._rows: list[TrimStripRow] = []
+        self._selected: int | None = None
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 2, 0, 0)
+        outer.setSpacing(0)
+        frame = QFrame(self)
+        frame.setFrameShape(QFrame.Shape.StyledPanel)
+        box = QVBoxLayout(frame)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        head = QHBoxLayout()
+        head.setContentsMargins(6, 3, 6, 3)
+        self.title_label = QLabel(TITLE_TEXT)
+        font = self.title_label.font()
+        font.setBold(True)
+        self.title_label.setFont(font)
+        self.count_label = QLabel("")
+        head.addWidget(self.title_label, 1)
+        head.addWidget(self.count_label)
+        box.addLayout(head)
+        self._scroll = QScrollArea(frame)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._list = QWidget()
+        self._list_layout = QVBoxLayout(self._list)
+        self._list_layout.setContentsMargins(0, 0, 0, 0)
+        self._list_layout.setSpacing(0)
+        self._list_layout.addStretch(1)
+        self._scroll.setWidget(self._list)
+        box.addWidget(self._scroll)
+        self.foot_label = QLabel(FOOT_TEXT)
+        self.foot_label.setWordWrap(True)
+        self.foot_label.setContentsMargins(6, 3, 6, 3)
+        box.addWidget(self.foot_label)
+        outer.addWidget(frame)
+
+    @property
+    def selected(self) -> int | None:
+        return self._selected
+
+    def rows(self) -> list[TrimStripRow]:
+        return list(self._rows)
+
+    def set_rows(self, rows: Sequence[StripRow], selected: int | None, count: str) -> None:
+        """Show `rows` (the dock's order), `selected` (an index into them, or None) and the
+        header's count. Unchanged rows are kept as they are."""
+        if selected is not None and not 0 <= selected < len(rows):
+            selected = None
+        self.count_label.setText(count)
+        if [w.row for w in self._rows] != list(rows):
+            for widget in self._rows:
+                self._list_layout.removeWidget(widget)
+                widget.hide()
+                widget.deleteLater()  # a button of it may be mid-click
+            self._rows = []
+            for index, row in enumerate(rows):
+                widget = TrimStripRow(
+                    row, lambda i=index: self.trim_row_selected.emit(i), self._list
+                )
+                for button in widget.buttons():
+                    signal = {
+                        "Trim": self.trim_requested,
+                        "Keep": self.keep_requested,
+                        "Undo": self.undo_requested,
+                    }[button.text()]
+                    button.clicked.connect(lambda _=False, i=index, s=signal: s.emit(i))
+                self._list_layout.insertWidget(index, widget)
+                self._rows.append(widget)
+            self._fit_height()
+        self._selected = selected
+        for index, widget in enumerate(self._rows):
+            widget.set_selected(index == selected)
+        if selected is not None:
+            self._scroll.ensureWidgetVisible(self._rows[selected])
+
+    def _fit_height(self) -> None:
+        """Room for the rows, up to `VISIBLE_ROWS` of them; the list scrolls past that."""
+        if not self._rows:
+            self._scroll.setFixedHeight(0)
+            return
+        each = max(w.sizeHint().height() for w in self._rows)
+        self._scroll.setFixedHeight(each * min(len(self._rows), VISIBLE_ROWS) + 2)
