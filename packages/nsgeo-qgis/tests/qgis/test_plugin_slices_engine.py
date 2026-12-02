@@ -2150,7 +2150,6 @@ def test_this_grids_status_counts_the_cached_north_up_plans(sourced):
 
 
 def test_slices_build_a_gps_lines_record_with_its_walked_distance(qgis_app, tmp_path, monkeypatch):
-    from nsgeo_qgis import session as session_module
     from plugin_testing import CRS, LAT0, LON0, M_PER_DEG, open_gps, synthetic_gps_dzt
 
     session = SiteSession()
@@ -2168,13 +2167,13 @@ def test_slices_build_a_gps_lines_record_with_its_walked_distance(qgis_app, tmp_
     session.site.presets["p"] = list(PRESET)
     key = session.keys()[0]
     calls = []
-    real = session_module.source_radargram
+    real = slices_engine.line_record
 
-    def spy(line, profile):
+    def spy(line, *args, **kwargs):
         calls.append(line)
-        return real(line, profile)
+        return real(line, *args, **kwargs)
 
-    monkeypatch.setattr(session_module, "source_radargram", spy)
+    monkeypatch.setattr(slices_engine, "line_record", spy)
     engine = SliceEngine(session, on_prepared=lambda: None, on_error=lambda msg: None)
     try:
         engine.set_source(

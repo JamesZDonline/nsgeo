@@ -131,7 +131,11 @@ def left_out(distance: np.ndarray, gap_m: float | None = None) -> np.ndarray:
 
 
 def resample_even(
-    data: np.ndarray, x_m: np.ndarray, gap_m: float | None = None
+    data: np.ndarray,
+    x_m: np.ndarray,
+    gap_m: float | None = None,
+    *,
+    gap_after: np.ndarray | None = None,
 ) -> tuple[np.ndarray, float, float]:
     """Put a GPS line's drawn traces on an even grid, for migration.
 
@@ -142,6 +146,10 @@ def resample_even(
     trace, inside a gap, is 0: nothing is invented there. A falling distance
     gives the same columns as its reverse. `ValueError` when the distance turns
     back, the line has no usual step or fewer than 2 drawn traces.
+
+    `gap_after[i]` True forces the step from trace i to i + 1 to be a gap, whatever
+    its length: a record with traces trimmed out joins across the cut, and nothing
+    may be invented between the two sides.
     """
     d = np.asarray(data, dtype=float)
     x = np.asarray(x_m, dtype=float)
@@ -151,7 +159,15 @@ def resample_even(
     if np.any(np.diff(x) * (1.0 if x[-1] >= x[0] else -1.0) < 0):
         raise ValueError("a line whose distance turns back cannot be put on an even grid")
     gaps = gap_steps(x, gap_m)
-    drawn = np.flatnonzero(~left_out(x, gap_m))
+    if gap_after is not None:
+        forced = np.asarray(gap_after, dtype=bool)
+        if forced.shape != gaps.shape:
+            raise ValueError(f"gap_after needs one flag per step: {forced.size} for {gaps.size}")
+        gaps = gaps | forced
+    out = np.zeros(x.size, dtype=bool)
+    if x.size >= 3:
+        out[1:-1] = gaps[:-1] & gaps[1:]
+    drawn = np.flatnonzero(~out)
     # Per pair of neighbouring drawn traces: does a gap lie between them?
     # (The pair across a left-out trace always does.)
     ahead = np.concatenate([[0], np.cumsum(gaps)])

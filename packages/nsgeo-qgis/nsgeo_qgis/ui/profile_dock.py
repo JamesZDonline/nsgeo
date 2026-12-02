@@ -97,7 +97,7 @@ from collections.abc import Callable
 from typing import Any
 
 import numpy as np
-from nsgeo.geometry import TrackPlacement, left_out
+from nsgeo.geometry import TrackPlacement
 from nsgeo.hyperbola_trace import TraceBox, trace_hyperbola
 from nsgeo.model import is_cut_key
 from nsgeo.processing import (
@@ -1587,19 +1587,17 @@ class ProfileDock(QgsDockWidget):
         # The box and the times are on the drawn axis; the fit's clock is the line's own.
         times = retime_ns(rg.times_ns(), shown, zero)
         data = rg.data
-        keep = None
-        line = self.session.line_for_key(self._working_key)  # type: ignore[arg-type]
-        if isinstance(line.placement, TrackPlacement) and not line.placement.even:
-            # A lift's air traces are left out of the profile (the axis's own
-            # rule), so the tracer never sees them; each trace keeps its distance.
-            out = left_out(np.asarray(distance, dtype=float), line.placement.gap_m)
-            if out.any():
-                keep = np.flatnonzero(~out)
-                data = data[:, keep]
-                distance = np.asarray(distance, dtype=float)[keep]
-                lo, hi = sorted((first_trace, last_trace))
-                first_trace = int(np.searchsorted(keep, lo))
-                last_trace = max(first_trace, int(np.searchsorted(keep, hi, side="right")) - 1)
+        keep = rg.trace_index  # original number of each drawn column; None is every trace
+        if keep is not None:
+            # A record with traces trimmed out: the tracer sees the kept columns only, each
+            # at its own distance, and the box's edges (original numbers) are found among them.
+            numbers = np.asarray(keep, dtype=int)
+            distance = np.asarray(distance, dtype=float)[numbers]
+            lo, hi = sorted((first_trace, last_trace))
+            first_trace = int(np.searchsorted(numbers, lo))
+            last_trace = int(np.searchsorted(numbers, hi, side="right")) - 1
+            if last_trace < first_trace:
+                raise ValueError("the box holds only trimmed traces")
         box = TraceBox(
             first_trace,
             last_trace,

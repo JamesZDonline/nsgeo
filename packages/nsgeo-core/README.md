@@ -55,6 +55,7 @@ The survey data model.
 | `Trim` | A row of traces, by original trace number, taken out of a line or kept against a suggestion. |
 | `clear_profile_cache` | Drop the cached profiles. |
 | `cut_key` | A cut's key from its id. |
+| `cut_record` | A cut's section as a record (a cut has no trims). |
 | `is_cut_key` | Whether a key names a cut rather than a line. |
 | `kept_radargram` | A profile as a record of the line's kept traces, each column's original trace number in `trace_index`. |
 | `line_record` | The gate: the record a product runs on, with a line's placement rules applied and its trimmed traces left out. |

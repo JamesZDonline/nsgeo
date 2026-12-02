@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from nsgeo.geometry import Grid, GridPlacement, TrackPlacement
-from nsgeo.model import Cut, Line, Profile, Site, is_cut_key, line_record
+from nsgeo.model import Cut, Line, Profile, Site, cut_record, is_cut_key, line_record
 from nsgeo.processing import Radargram, StepStack, retime_ns
 from nsgeo.project import ProjectError, line_key, load_site, save_site
 from nsgeo.slices import NORMALISATION_METHODS
@@ -1294,9 +1294,9 @@ class SiteSession(QObject):
                 return float(stack.zero_ns())
             if not load:
                 return None
-            profiles = self.line_for_key(key).load()
             probe = StepStack.from_dicts(stack.to_dicts())
-            probe.source = Radargram.from_profile(profiles[self.channel(key)])
+            # Through the gate: a trimmed trace must not move the first break.
+            probe.source = line_record(self.line_for_key(key), channel=self.channel(key))
             return float(probe.zero_ns())
         except Exception as exc:  # noqa: BLE001 -- a read must not raise; the caller falls back
             _log(f"could not find where line {key} has its time zero: {exc}")
@@ -1312,9 +1312,7 @@ class SiteSession(QObject):
             return
         profile = profiles[self._channel.get(key, 0)]
         line = self._lines_by_key.get(key)  # a cut has no line: its record is as before
-        stack.source = (
-            source_radargram(line, profile) if line is not None else Radargram.from_profile(profile)
-        )
+        stack.source = source_radargram(line, profile) if line is not None else cut_record(profile)
 
     def _touch_stack(self, key: str) -> None:
         self._set_dirty(True)

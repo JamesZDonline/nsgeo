@@ -47,3 +47,9 @@ def line_record(line: Line, profile: Any | None = None, channel: int = 0) -> Rad
     if isinstance(placement, TrackPlacement) and not placement.even:
         return kept_radargram(line, profile, trace_x_m=line.distance_along(), gap_m=placement.gap_m)
     return kept_radargram(line, profile)
+
+
+def cut_record(profile: Any) -> Radargram:
+    """A cut's section as a record. A cut is not a line, so it has no trims to
+    apply; it comes through here so that no product builds a record by hand."""
+    return Radargram.from_profile(profile)

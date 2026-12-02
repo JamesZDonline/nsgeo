@@ -715,7 +715,9 @@ class EditLinesDialog(QDialog):
             lines = []
             for key, placement in snapshot.items():
                 line = self.session.line_for_key(key)
-                lines.append(JobLine(key, self._label_of(key), line.path, line.header, placement))
+                lines.append(
+                    JobLine(key, self._label_of(key), line.path, line.header, placement, line)
+                )
         except (KeyError, ProjectError) as exc:
             self._say(self._unavailable(exc))
             return
@@ -732,8 +734,13 @@ class EditLinesDialog(QDialog):
             self._say(" ".join(parts))
             return
         labels = {k: self._label_of(k) for k in self._order}
-        # Cached by the file, not the row key: keys repeat from site to site.
-        paths = {ln.key: str(ln.path.resolve()) for ln in lines}
+        # Cached by the file, not the row key: keys repeat from site to site. The line's
+        # trims are part of it: a trim edit changes which traces were binned.
+        paths = {
+            ln.key: str(ln.path.resolve()) + (repr(ln.line.trims) if ln.line.trims else "")
+            for ln in lines
+            if ln.line is not None
+        }
         cached = {k: self._bins[p] for k, p in paths.items() if p in self._bins}
         job = MeasureJob(lines, cached)
         self._run = run = _MeasureRun(site, snapshot, targets, labels, job, paths, gps_note)

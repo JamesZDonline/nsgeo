@@ -164,3 +164,16 @@ def test_every_step_preserves_trace_index():
         step = build_step(name, **{**default_params(name), **params})
         out = step.apply(rg)
         np.testing.assert_array_equal(out.trace_index, want, err_msg=name)
+
+
+def test_migration_treats_a_trim_as_a_gap_and_stays_on_the_kept_traces():
+    """A compacted record's trace_index marks where traces were cut out; the
+    migration puts nothing across the cut, and the result keeps the record's shape."""
+    rng = np.random.default_rng(1)
+    n = 40
+    rg = Radargram(data=rng.normal(size=(64, n)), dt_ns=0.5, t0_ns=0.0, dx_m=0.05)
+    rg = rg.replace(trace_x_m=np.arange(n) * 0.05).compact(np.r_[0:15, 21:n])
+    out = build_step("migrate_fk", velocity_m_ns=0.1).apply(rg)
+    assert out.data.shape == rg.data.shape
+    np.testing.assert_array_equal(out.trace_index, rg.trace_index)
+    assert np.isfinite(out.data).all()

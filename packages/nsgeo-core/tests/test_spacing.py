@@ -225,6 +225,26 @@ def test_resample_even_treats_a_short_run_as_ordinary_steps():
     assert (even == 1.0).all()  # nothing zeroed
 
 
+def test_resample_even_forced_gap():
+    # Traces 2 cm apart, a one-trace jump of 4 cm (a trimmed trace), then 2 cm again.
+    x = np.concatenate([np.arange(6) * 0.02, 0.10 + 0.04 + np.arange(6) * 0.02])
+    data = np.ones((3, x.size))
+    plain, _x0, _step = resample_even(data, x)
+    assert (plain == 1.0).all()  # 4 cm is no gap: the span is interpolated
+    forced = np.zeros(x.size - 1, dtype=bool)
+    forced[5] = True
+    even, x0, step = resample_even(data, x, gap_after=forced)
+    middle = int(round((0.12 - x0) / step))  # the column in the middle of the jump
+    assert (even[:, middle] == 0.0).all()
+    assert (np.delete(even, middle, axis=1) == 1.0).all()
+
+
+def test_resample_even_forced_gap_needs_one_flag_per_step():
+    x = np.arange(6) * 0.02
+    with pytest.raises(ValueError):
+        resample_even(np.ones((3, 6)), x, gap_after=np.zeros(3, dtype=bool))
+
+
 def test_a_half_metre_step_that_floats_a_hair_short_is_still_a_gap():
     d = np.concatenate([np.arange(10) * 0.02, 0.18 + 0.5 + np.arange(10) * 0.02])
     assert gap_steps(d)[9]
