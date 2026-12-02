@@ -165,3 +165,82 @@ All commands were run from the worktree root, as global-constraints gives them.
 2. **A narrowed suggestion that is then trimmed.** If an edge drag shrinks a suggestion to half its length or less and it is then trimmed, `mostly_covered` no longer hides the original suggestion, so it is offered again beside the trim. Keep is not affected, because it records the suggestion's own range. A fix would record the original range somewhere, for example as a kept row or as part of the Trim. That changes the model's meaning, so I left it.
 3. **No count while measuring.** The strip shows no count while a line's suggestions are still being measured. No copy exists for "measuring", so I added none. On FILE__016 the measure took well under a second.
 4. **Edges dragged onto a suggestion are session-only.** They live in the dock and are dropped on site close. They are not saved (C5).
+
+## Fix round 1
+
+Commit 1fc91151. It addresses the coordinator's two rulings. Commands were run from the worktree root with `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD/packages/nsgeo-core/src`, and QGIS files through `packages/nsgeo-qgis/scripts/qgis_tests.sh <files> -q -p no:cacheprovider`.
+
+### 1. Width: the Profile bar is back within 900 px
+- **The test.** In `test_the_toolbar_minimum_width_holds_in_any_font`, `assert base <= 900` is restored. The test also builds the dock again with its font 6% larger (CI's QGIS 3.44 measured 723 against 684). It checks `minimumSizeHint().width() <= 900` there, both as opened and with **Fit height**, the widest Fit label, picked.
+- **The new test**, `test_squeezed_the_bar_still_names_its_palette_and_fit`, checks:
+  - with room, the combo, the Fit button and the slider keep their full widths;
+  - Fit holds its widest width across picks;
+  - squeezed, the combo keeps at least `grey_bla…`.
+- **What gave way.** No control was removed and no copy changed. All three controls keep their old width while the bar has room. Each gives way only when the bar is squeezed toward its minimum:
+
+  | Control | Width with room | Least it gives way to | Saved at the minimum |
+  |---|---|---|---|
+  | Colormap combo (`_PaletteCombo`) | longest name, 170 px | 8 letters and an ellipsis (`grey_bla…`, `grey_whi…`, `seismic`), 125 px; Qt draws the name elided | 45 px |
+  | Fit button (`_FitButton`) | widest label, 110 px, so picking a fit doesn't move the buttons after it | its current label, whole (50 px for `Fit`) | up to 60 px |
+  | Gain slider (`_GainSlider`) | 120 px, as before | 64 px | 56 px |
+
+  The Fit button's horizontal policy is now `Preferred`, because a `QToolButton` is `Fixed`, which pinned its minimum to its hint.
+- **Minimum widths, offscreen test font (12 pt):**
+
+  | State | Before fix | After fix | 6% wider font |
+  |---|---|---|---|
+  | As opened (`Fit`) | 958 px | 797 px | 827 px |
+  | `Fit height` picked | 958 px | 857 px | 890 px |
+
+  At a 900 px dock in the test font the controls sit at: slider 101, combo 150, Fit 91. At 1361 px they are back to 120, 170 and 110.
+- **Trade-off.** At 900 px the Fit button sits between its label and its widest label: 91 px against 110. Picking **Fit height** there can nudge the buttons after it by a few pixels. With room, as in the existing `test_picking_a_fit_does_not_move_the_buttons_after_it` at 1361 px, nothing moves.
+
+### 2. A narrowed suggestion, once trimmed, stays decided
+`SuggestionService.suggestions()` now also leaves out any suggestion that overlaps a `kind == "spin"` trim, beside the existing `mostly_covered` filters. A trim of the user's own (`yours`) still hides a suggestion only when it mostly covers it. Tests:
+- `test_plugin_trim_mode.py::test_a_narrowed_suggestion_once_trimmed_is_not_offered_again`: narrows 20–29 to 20–22, a third, by an edge drag, then trims it. The strip shows only `Trimmed · Spin filler`, the count reads `all decided`, and the outlines are `[TrimRow(20, 22, "trimmed")]`.
+- `test_plugin_trim_session.py::test_a_suggestion_touched_by_a_spin_trim_is_decided`: a `yours` trim of 10–14 leaves 10–29 suggested, and a `spin` trim of 10–14 hides it.
+
+### RED
+These four tests were run against the round-0 code:
+
+```
+qgis_tests.sh "…/test_plugin_profile_dock.py::test_the_toolbar_minimum_width_holds_in_any_font" \
+  "…/test_plugin_profile_dock.py::test_squeezed_the_bar_still_names_its_palette_and_fit" \
+  "…/test_plugin_trim_mode.py::test_a_narrowed_suggestion_once_trimmed_is_not_offered_again" \
+  "…/test_plugin_trim_session.py::test_a_suggestion_touched_by_a_spin_trim_is_decided" -q -p no:cacheprovider
+E       assert 958 <= 900
+E       assert 170 < 170            (combo minimumSizeHint == sizeHint)
+E       AssertionError: assert ['Trimmed · S... Spin filler'] == ['Trimmed · Spin filler']
+E         Left contains one more item: 'Suggested · Spin filler'
+E       AssertionError: assert [Suggestion(f...Spin filler')] == []
+```
+
+- **First GREEN attempt, combo and Fit `minimumSizeHint` only:** `assert 913 <= 900`, because the Fit button's `Fixed` policy still pinned it at 110. Fixed with `Preferred`, then 6 passed.
+- **A second RED, after extending the width test to the Fit height state:** `assert 946 <= 900` at the 6% wider font, and `assert (120 < 120)` for the slider's minimum width. Fixed with `_GainSlider`.
+
+### GREEN
+
+```
+qgis_tests.sh …/test_plugin_profile_dock.py …/test_plugin_trim_mode.py …/test_plugin_trim_session.py -q -p no:cacheprovider
+228 passed in 31.94s
+qgis_tests.sh (same files) -q -p no:cacheprovider -m real_data
+7 passed, 221 deselected in 3.12s
+qgis_tests.sh …/test_plugin_gain_strip.py …/test_plugin_profile_view.py …/test_plugin_profile_trims.py -q -p no:cacheprovider
+254 passed in 47.57s
+.venv-tools/bin/ruff check . && .venv-tools/bin/ruff format --check .
+All checks passed!  341 files already formatted
+.venv-tools/bin/mypy --config-file packages/nsgeo-core/pyproject.toml --follow-imports=silent packages/nsgeo-core/src/nsgeo
+Success: no issues found in 60 source files
+```
+
+### Files changed in this round
+- packages/nsgeo-qgis/nsgeo_qgis/ui/profile_dock.py
+- packages/nsgeo-qgis/nsgeo_qgis/suggestions.py
+- packages/nsgeo-qgis/tests/qgis/test_plugin_profile_dock.py (900 restored; one test added)
+- packages/nsgeo-qgis/tests/qgis/test_plugin_trim_mode.py (one test)
+- packages/nsgeo-qgis/tests/qgis/test_plugin_trim_session.py (one test)
+
+### Concerns after this round
+- Concerns 1 and 2 of round 0 are resolved.
+- What remains is the small trade-off above: in a squeezed bar the Fit button no longer fully holds its width.
+- `progress.md` was already modified in the worktree before this round. It is not mine and I did not commit it.
