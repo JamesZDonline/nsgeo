@@ -831,9 +831,13 @@ class SiteSession(QObject):
 
     def undo_trim(self, key: str, index: int) -> None:
         """Remove the line's trim row number `index` (`IndexError` if none)."""
-        self._edit_trims(
-            key, lambda line: dataclasses.replace(line, trims=remove_trim(line.trims, index))
-        )
+
+        def edit(line: Line) -> Line:
+            if not 0 <= index < len(line.trims):
+                raise IndexError(f"no trim row {index}")
+            return dataclasses.replace(line, trims=remove_trim(line.trims, index))
+
+        self._edit_trims(key, edit)
 
     def undo_keep(self, key: str, index: int) -> None:
         """Remove the line's kept row number `index` (`IndexError` if none)."""
@@ -856,7 +860,8 @@ class SiteSession(QObject):
         self._require_site()
         line = self.line_for_key(key)
         new = edit(line)
-        if new == line:
+        # `Line` compares by identity, so the trim and kept rows are what say "no change".
+        if (new.trims, new.kept) == (line.trims, line.kept):
             return
         self._replace_line(key, new)
         self._set_dirty(True)

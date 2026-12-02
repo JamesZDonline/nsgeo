@@ -8,7 +8,14 @@ touches no Qt object. The service never writes to the site: it keeps a cache and
 `suggestions(key)` filters it by the line's own trims and kept rows.
 
 The cache key is the file's `(path, size, mtime_ns)`, so a replaced file is
-measured again and an unchanged one never is, however often it is asked for.
+measured again and an unchanged one never is, however often it is asked for. A
+GPS line's key also carries its placement, because its squeezed stretches
+depend on it; a tape line's does not.
+
+One line is measured at a time, in the order asked for with the newest request
+first, so the open line never waits behind its grid. Asking again never cancels
+the job that is running (`find_repeats` cannot be stopped). A line that cannot
+be read is logged and cached as having no suggestions; the others still run.
 """
 
 from __future__ import annotations
@@ -24,16 +31,18 @@ from qgis.PyQt.QtCore import QObject, pyqtSignal
 from nsgeo_qgis.log import log
 from nsgeo_qgis.refine import Refiner
 
-FileSignature = tuple[str, int, int]
+FileSignature = tuple[str, int, int, str]
 
 
 def file_signature(line: Line) -> FileSignature | None:
-    """`(path, size, mtime_ns)` of the line's file, or None if it cannot be read."""
+    """`(path, size, mtime_ns, placement)` of the line's file, or None if it cannot
+    be read. The placement is only part of a GPS line's key."""
     try:
         st = line.path.stat()
     except OSError:
         return None
-    return (str(line.path), st.st_size, st.st_mtime_ns)
+    placement = repr(line.placement) if isinstance(line.placement, TrackPlacement) else ""
+    return (str(line.path), st.st_size, st.st_mtime_ns, placement)
 
 
 class SuggestionJob:
@@ -44,8 +53,16 @@ class SuggestionJob:
         self.signature = signature
         self._line = line
         self.result: list[Suggestion] = []
+        self.error: str | None = None
 
     def run(self, should_stop: Callable[[], bool]) -> None:
+        try:
+            self._measure(should_stop)
+        except Exception as exc:  # noqa: BLE001 -- one bad file must not end the others
+            self.result = []
+            self.error = f"{type(exc).__name__}: {exc}"
+
+    def _measure(self, should_stop: Callable[[], bool]) -> None:
         line = self._line
         data = raw_record(line)
         try:
@@ -70,13 +87,17 @@ class SuggestionService(QObject):
         super().__init__(parent or session)
         self._session = session
         self._cache: dict[FileSignature, list[Suggestion]] = {}
-        self._wanted: dict[str, FileSignature] = {}
+        #: Keys still to measure, next first.
+        self._order: list[str] = []
+        self._running: SuggestionJob | None = None
         self._refiner = Refiner(self, thread_name_prefix="nsgeo-suggest")
 
     def request(self, keys: Sequence[str]) -> None:
-        """Measure the lines under `keys` in the background. A line already
-        measured (same file) is answered at once with `ready`; the rest run in
-        order, together with any still pending from an earlier request."""
+        """Measure the lines under `keys` in the background, `keys` first in the
+        order given, ahead of anything still waiting from earlier. A line already
+        measured is answered at once with `ready`. The running job is never
+        cancelled."""
+        fresh = []
         for key in dict.fromkeys(keys):
             try:
                 line = self._session.line_for_key(key)
@@ -87,41 +108,58 @@ class SuggestionService(QObject):
                 continue
             if sig in self._cache:
                 self.ready.emit(key)
-            else:
-                self._wanted[key] = sig
-        self._start()
+            elif self._running is None or self._running.key != key:
+                fresh.append(key)
+        self._order = [*fresh, *(k for k in self._order if k not in fresh)]
+        self._pump()
 
-    def _start(self) -> None:
-        jobs = []
-        for key, sig in list(self._wanted.items()):
+    def _pump(self) -> None:
+        """Start the next waiting line, if nothing is running."""
+        while self._running is None and self._order:
+            key = self._order.pop(0)
             try:
                 line = self._session.line_for_key(key)
             except KeyError:
-                del self._wanted[key]
                 continue
-            if sig not in self._cache:
-                jobs.append(SuggestionJob(key, line, sig))
-        if jobs:
-            # Starting a list cancels the one running, so the pending lines ride along.
-            self._refiner.start(jobs, self._landed, self._failed)
+            sig = file_signature(line)
+            if sig is None:
+                continue
+            if sig in self._cache:
+                self.ready.emit(key)
+                continue
+            self._running = SuggestionJob(key, line, sig)
+            self._refiner.start([self._running], self._landed, self._failed)
 
     def settle(self, timeout_s: float) -> bool:
         """Wait up to `timeout_s` for the running measure to land (see `Refiner.settle`)."""
         return self._refiner.settle(timeout_s)
 
     def _landed(self, job: SuggestionJob) -> None:
+        self._running = None
+        if job.error is not None:
+            log(f"trim suggestions: {job.key} could not be measured ({job.error})")
         self._cache[job.signature] = job.result
-        for key in [k for k, sig in self._wanted.items() if sig == job.signature]:
-            del self._wanted[key]
+        # Every waiting line on the same file shares the answer.
+        for key in [k for k in self._order if self._signature_of(k) == job.signature]:
+            self._order.remove(key)
             self.ready.emit(key)
+        self.ready.emit(job.key)
+        self._pump()
 
     def _failed(self, message: str) -> None:
         log(f"trim suggestions failed: {message}")
-        self._wanted.clear()
+        self._running = None
+        self._pump()
+
+    def _signature_of(self, key: str) -> FileSignature | None:
+        try:
+            return file_signature(self._session.line_for_key(key))
+        except KeyError:
+            return None
 
     def suggestions(self, key: str) -> list[Suggestion] | None:
-        """The line's suggestions, or None when not computed yet. Ranges already
-        trimmed, and ranges mostly covered by a kept row, are left out."""
+        """The line's suggestions, or None when not computed yet. Ranges mostly
+        covered by a trim or by a kept row are left out."""
         try:
             line = self._session.line_for_key(key)
         except KeyError:
@@ -130,11 +168,10 @@ class SuggestionService(QObject):
         found = self._cache.get(sig) if sig is not None else None
         if found is None:
             return None
-        trimmed = line.trimmed_traces()
         return [
             s
             for s in found
-            if not all(i in trimmed for i in range(s.first, s.last + 1))
+            if not mostly_covered(s.first, s.last, line.trims)
             and not mostly_covered(s.first, s.last, line.kept)
         ]
 

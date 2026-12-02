@@ -34,3 +34,26 @@ Honest note: I wrote the implementation before the test file, so there is no rec
 - The cache ignores placement, so a travel-shift change does not refresh GPS squeeze suggestions (per the brief's cache key).
 - `Line.load()` runs on the worker thread; it uses the shared profile cache, as the loader does, but I did not audit it for races.
 - Task 8 must call `service.request` and `close()` on site close.
+
+## Fix round 1
+
+Each test was written first and run against the unfixed code (RED), then the fix was made (GREEN). All commands are from the worktree root, with `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD/packages/nsgeo-core/src`.
+
+RED run: `packages/nsgeo-qgis/scripts/qgis_tests.sh packages/nsgeo-qgis/tests/qgis/test_plugin_trim_session.py -v -p no:cacheprovider` gave 6 failed, 8 passed. The 6 failures were the new tests for I-1, I-2, I-3 (open line first), I-3 (no cancel), I-5 and I-6. The new I-4 tests passed at RED: the session already kept trims and re-attached the source, so they are regression guards, not fixes. (An earlier RED attempt hung because my wait loops had no deadline; I added `_until` with an 8 s limit.)
+
+| Finding | RED | Fix | GREEN |
+| --- | --- | --- | --- |
+| I-1 | `test_a_trimmed_suggestion_stays_hidden_after_its_trim_moves_inward` failed: the 10-29 suggestion came back after the trim moved to 12-29 | `suggestions()` hides a suggestion `mostly_covered` by `line.trims`, as for `kept` | pass |
+| I-2 | `test_no_op_edits_neither_emit_nor_dirty` failed on `session.dirty` (and an unraised IndexError) | `_edit_trims` compares `(new.trims, new.kept)` with the old; `undo_trim` raises `IndexError` for a bad index | pass |
+| I-3 | `test_the_open_line_is_computed_before_the_rest_of_its_grid` failed (open line was last of four); `test_a_repeated_request_does_not_cancel_the_running_job` failed (extra `find_repeats` calls) | One job at a time, queue with the newest request in front, `request` never restarts the running job, the next starts when one lands | both pass; calls == 3 |
+| I-4 | passed (regression guards) | `test_trims_survive_edit_lines` now uses `edit_lines` with a `LineEdit`; new `test_trims_survive_a_travel_shift` (GPS, `set_travel_shift`); new `test_a_trim_re_attaches_the_stack_source_without_the_trimmed_traces` (60 to 55 columns, no trimmed trace in `trace_index`) | pass |
+| I-5 | `test_one_unreadable_line_does_not_end_the_batch` failed: the other lines stayed None | The job catches per-line errors, caches an empty result, and the service logs it through `nsgeo_qgis.log.log` | pass |
+| I-6 | `test_a_travel_shift_recomputes_a_gps_line_but_not_a_tape_line` failed: `suggestions()` still returned `[]` after the shift, not None | The signature adds `repr(line.placement)` for `TrackPlacement` lines only | pass (2 calls after the shift, 1 before) |
+
+GREEN results:
+- `test_plugin_trim_session.py`: 14 passed.
+- Touched QGIS files plus `test_plugin_session*.py` and `test_plugin_trim_products.py`: 233 passed; `-m real_data` on the same: 2 passed, 231 deselected.
+- `test_pure_gate_invariant.py` and `test_no_orphan_signals.py`: 6 passed.
+- `ruff check` and `ruff format --check`: clean (339 files). `mypy`: no issues in 60 files.
+
+Note: the I-4 "Move to grid" test uses an offset edit through `edit_lines`, the same call the Move to grid path makes with a new grid placement. I did not drive the dialog.
