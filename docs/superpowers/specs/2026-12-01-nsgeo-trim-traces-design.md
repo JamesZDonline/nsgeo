@@ -11,6 +11,24 @@ is independent of this.
 Paths below are under `packages/nsgeo-qgis/nsgeo_qgis/` (written `qgis/`) or
 `packages/nsgeo-core/src/nsgeo/` (written `core/`).
 
+**Changed at the walkthrough (2026-12-02).** The sections below still read as designed; these win:
+
+- **F1. A spin is at least as long as the shortest carry.** Every suggestion, a repeat or a GPS
+  squeeze, spans at least `ceil(MIN_GAP_M × traces_per_metre)` traces (30 at 60 traces/m), judged on
+  its final edges; never fewer than `REPEAT_MIN_TRACES`, which is also the whole rule on a line with
+  no usable traces per metre (`core/suggest.py`, `min_spin_traces`). The author kept every 11–19
+  trace suggestion; every real spin was 67–80 traces.
+- **F2. The strip floats over the profile.** It covers the bottom of the image instead of taking room
+  in the panel's layout, so turning Trim traces on or off never changes the view's size or scale.
+- **F3. Carries stay marked while trimming.** With one column per trace (D5), a GPS line's gap steps
+  (`gap_steps`, the steps its true-distance drawing leaves empty) are each marked by a thin line in
+  the gap hatch's colour on the boundary between the two traces, the full record height. Tape, Even
+  and cut drawings have none.
+- **F4. Wording.** The **Keep** button is **Not filler**, and a kept row reads **Not filler · Spin
+  filler**. Tooltips: Trim "Trim these traces: leave them out of everything"; Not filler "These
+  traces are real data: keep them and stop suggesting them". Code and saved-file names (`kept`,
+  `keep`) are unchanged.
+
 ## 1. Why
 
 The radar records by the wheel. FILE__016's header gives 60 traces per metre. When a crew meets an obstacle, they:

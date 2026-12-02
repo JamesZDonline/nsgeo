@@ -412,7 +412,12 @@ def test_strip_rows_and_copy(bare):
     assert row.state_label.text() == "Suggested · Spin filler"
     assert row.range_label.text() == "traces 20–29"
     assert row.reason_label.text() == REASON
-    assert [b.text() for b in row.buttons()] == ["Trim", "Keep"]
+    assert [b.text() for b in row.buttons()] == ["Trim", "Not filler"]
+    # Walkthrough F4: the buttons say what they mean.
+    assert row.button("Trim").toolTip() == "Trim these traces: leave them out of everything"
+    assert row.button("Not filler").toolTip() == (
+        "These traces are real data: keep them and stop suggesting them"
+    )
     row.button("Trim").click()
     (row,) = strip.rows()
     assert row.state_label.text() == "Trimmed · Spin filler"
@@ -458,11 +463,11 @@ def test_keep_moves_the_row_to_kept(bare):
     session, dock, tmp_path = bare
     key = _open(session, _tape(tmp_path))
     _trim_on(dock, key)
-    dock.trim_strip.rows()[0].button("Keep").click()
+    dock.trim_strip.rows()[0].button("Not filler").click()
     line = session.line_for_key(key)
     assert line.kept == (Trim(20, 29, "spin", REASON),) and line.trims == ()
     (row,) = dock.trim_strip.rows()
-    assert row.state_label.text() == "Kept · Spin filler"
+    assert row.state_label.text() == "Not filler · Spin filler"
     assert [b.text() for b in row.buttons()] == ["Undo"]
     assert dock.trim_strip.count_label.text() == "all decided"
     assert dock.view.trim_rows == [TrimRow(20, 29, "kept")]
@@ -558,7 +563,7 @@ def test_a_trims_edge_passes_kept_and_suggested_rows(bare):
     session.trim(key, Trim(40, 49, "yours"))
     _trim_on(dock, key)
     view = dock.view
-    dock.trim_strip.rows()[0].button("Keep").click()
+    dock.trim_strip.rows()[0].button("Not filler").click()
     assert TrimRow(20, 29, "kept") in view.trim_rows
     QTest.mouseClick(view, LEFT, NO_MOD, _pos(view, _x(view, 45.5), 100))
     assert view.trim_rows[view.trim_selected] == TrimRow(40, 49, "trimmed")

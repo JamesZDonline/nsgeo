@@ -652,17 +652,25 @@ While **Trim traces** is on:
   the record, each with a chip such as `spin? 355–421`. nsgeo looks for traces that
   barely change from one to the next, and moves an edge onto an operator mark
   (a mark pressed on the radar) when one is within three traces. On a GPS line, a
-  stretch the GPS squeezed into a short distance is suggested too. Suggestions do not
+  stretch the GPS squeezed into a short distance is suggested too. A suggestion is at
+  least half a metre of the wheel's traces long (30 traces at 60 traces a metre), the
+  shortest carry nsgeo calls a gap, so a short pause is not offered. Suggestions do not
   depend on your processing steps. Nothing is trimmed until you say so.
-- A strip under the profile, titled **Traces to trim on this line**, lists the
-  stretches, one row each, with its state, its trace numbers and its reason. The
-  header counts the rows still to decide (**2 to check**, or **all decided**).
-  Click a row to select its outline; the profile scrolls to it.
+- On a GPS line, a thin light grey line marks each carry, between the last trace before
+  it and the first after it, because one column per trace no longer leaves the carry
+  empty.
+- A strip over the bottom of the profile, titled **Traces to trim on this line**,
+  lists the stretches, one row each, with its state, its trace numbers and its reason.
+  It covers the bottom of the picture rather than shrinking it, so the profile keeps its
+  size and scale when you turn **Trim traces** on or off. The header counts the rows
+  still to decide (**2 to check**, or **all decided**). Click a row to select its
+  outline; the profile scrolls to it.
 - The states are **Suggested · Spin filler**, **Trimmed · Spin filler**,
-  **Trimmed · Yours** and **Kept · Spin filler**. A suggestion has two buttons.
-  **Trim** cuts it out. **Keep** says you looked and it is real data, and nsgeo does
-  not suggest it again. A trimmed or kept row has **Undo**, which puts the row back
-  as it was: a kept stretch is suggested again, and a trimmed one is data again.
+  **Trimmed · Yours** and **Not filler · Spin filler**. A suggestion has two buttons.
+  **Trim** cuts it out. **Not filler** says you looked and it is real data, and nsgeo
+  does not suggest it again. A trimmed or **Not filler** row has **Undo**, which puts
+  the row back as it was: a **Not filler** stretch is suggested again, and a trimmed
+  one is data again.
 - To move an edge, click an outline, which turns solid with a handle on each side,
   and drag a handle. It snaps to whole traces, and stops at a neighbouring trimmed
   stretch. A trimmed stretch never overlaps another.
@@ -676,7 +684,8 @@ While **Trim traces** is on:
 With **Trim traces** off, nothing about suggestions shows anywhere. Trimmed traces
 are still drawn, as the same hatch as no data, and the read-out over them says
 "(trimmed: traces 355–421)", or "(trimmed: trace 355)" for one. On the map, every
-line's trimmed stretches are dashed, whichever line is open.
+line's trimmed stretches are drawn grey, in short dashes over the line (the survey
+line's own dash is long), whichever line is open.
 
 Trace numbers never change. A trimmed trace keeps its number, so picks, operator
 marks and the numbers in the read-out mean what they did before.

@@ -3,8 +3,9 @@
 It floats over the bottom of the profile view (`ProfileView.set_bottom_overlay`) with its own
 background, so showing it never resizes the view; it and the velocity strip are never shown
 together. One row per
-stretch: a swatch, its state and kind, its traces, the reason, and Trim and Keep for a
-suggestion or Undo for a decision. The header counts the suggestions still to decide.
+stretch: a swatch, its state and kind, its traces, the reason, and Trim and Not filler for a
+suggestion or Undo for a decision. Not filler is the user's word for a kept row (`kept` and
+`keep` in the code and the saved file). The header counts the suggestions still to decide.
 
 The strip only shows and asks: every edit goes through the dock to the session, and the dock
 gives the strip its rows again. A row is named by its index in the rows last given.
@@ -41,7 +42,14 @@ FOOT_TEXT = (
     "it snaps to whole traces."
 )
 ALL_DECIDED = "all decided"
-STATE_NAMES = {"suggested": "Suggested", "trimmed": "Trimmed", "kept": "Kept"}
+STATE_NAMES = {"suggested": "Suggested", "trimmed": "Trimmed", "kept": "Not filler"}
+TRIM_BUTTON = "Trim"
+KEEP_BUTTON = "Not filler"
+UNDO_BUTTON = "Undo"
+BUTTON_TIPS = {
+    TRIM_BUTTON: "Trim these traces: leave them out of everything",
+    KEEP_BUTTON: "These traces are real data: keep them and stop suggesting them",
+}
 KIND_NAMES = {"spin": "Spin filler", "yours": "Yours"}
 SWATCH_PX = 14
 #: Rows shown before the list scrolls.
@@ -127,9 +135,10 @@ class TrimStripRow(QFrame):
         layout.addWidget(self.state_label)
         layout.addWidget(self.range_label)
         layout.addWidget(self.reason_label, 1)
-        names = ("Trim", "Keep") if row.state == "suggested" else ("Undo",)
+        names = (TRIM_BUTTON, KEEP_BUTTON) if row.state == "suggested" else (UNDO_BUTTON,)
         self._buttons = [QPushButton(name, self) for name in names]
         for button in self._buttons:
+            button.setToolTip(BUTTON_TIPS.get(button.text(), ""))
             layout.addWidget(button)
 
     def buttons(self) -> list[QPushButton]:
@@ -227,9 +236,9 @@ class TrimStrip(QWidget):
                 )
                 for button in widget.buttons():
                     signal = {
-                        "Trim": self.trim_requested,
-                        "Keep": self.keep_requested,
-                        "Undo": self.undo_requested,
+                        TRIM_BUTTON: self.trim_requested,
+                        KEEP_BUTTON: self.keep_requested,
+                        UNDO_BUTTON: self.undo_requested,
                     }[button.text()]
                     button.clicked.connect(lambda _=False, i=index, s=signal: s.emit(i))
                 self._list_layout.insertWidget(index, widget)
