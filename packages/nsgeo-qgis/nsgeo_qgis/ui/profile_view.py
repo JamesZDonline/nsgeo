@@ -47,6 +47,7 @@ the one `drawImage`, never a mirrored copy of the image.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -64,6 +65,7 @@ from nsgeo_qgis.ui.ruler import (
     metres_at,
     trace_units_at,
 )
+from nsgeo_qgis.ui.trace_axis import TraceAxis
 from nsgeo_qgis.ui.view_transform import ViewTransform, nice_ticks, true_scale_window
 
 # The axis captions ("ns" / "m") get a row of their own above the image,
@@ -93,6 +95,13 @@ DRAG_THRESHOLD_PX = 3
 SLICE_BAND_COLOUR = QColor(80, 200, 255, 48)
 SLICE_BAND_EDGE = QColor(80, 200, 255, 170)
 MIN_BAND_PX = 2.0
+# A stretch where the GPS barely moved while the wheel turned (squeezed): a crimson
+# band along the top edge, apart from the grey hatch, the cyan slice band, the magenta
+# cutoff, the orange cursor and the orange-red pick dots, and dark enough to read on
+# both themes.
+SQUEEZE_COLOUR = QColor(210, 20, 50)
+SQUEEZE_BAND_PX = 5
+SQUEEZE_MIN_PX = 8.0
 
 # The time-cutoff line (late-time clip). Magenta, so it reads as neither the
 # cyan slice band, the blue selection nor the orange cursor; the dim veil
@@ -111,6 +120,16 @@ def cutoff_label(end_ns: float, velocity: VelocityModel | None) -> str:
         depth = float(velocity.depth_at(np.array([end_ns]))[0])
         label += f" \u00b7 {depth:.2f} m"
     return label
+
+
+def _centres(t: ViewTransform, points: Sequence[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Local (x, y) of (trace, time) points at their column centres. With a
+    trace axis the trace -> x map runs as one array pass; without, today's
+    per-point code."""
+    if t.axis is None or not points:
+        return [(t.x_of_trace(trace + 0.5), t.y_of_time(time_ns)) for trace, time_ns in points]
+    xs = t.x_of_traces(np.array([trace for trace, _ in points], dtype=float) + 0.5)
+    return [(float(x), t.y_of_time(time_ns)) for x, (_, time_ns) in zip(xs, points, strict=True)]
 
 
 class ProfileView(QWidget):
@@ -196,6 +215,8 @@ class ProfileView(QWidget):
         dt_ns: float,
         distance_along: np.ndarray | None = None,
         ruler: Ruler | None = None,
+        *,
+        axis: TraceAxis | None = None,
     ) -> None:
         # C1c: `ViewTransform.__post_init__` checks `dt_ns` for finiteness only,
         # not positivity -- `dt_ns == 0.0` is finite and constructs a transform
@@ -227,6 +248,14 @@ class ProfileView(QWidget):
                     f"expected ({n_traces},); ignoring it"
                 )
                 distance_along = None
+        # M17c: a trace axis lays a GPS line out in metres. One of the wrong
+        # length is dropped here, as a wrong-length distance is above.
+        if axis is not None and axis.distance.size != n_traces:
+            _log(
+                f"set_axes: trace axis has {axis.distance.size} traces, "
+                f"expected {n_traces}; ignoring it"
+            )
+            axis = None
         r = self.image_rect()
         # A ruler needs a distance axis of at least two traces to place
         # anything on it; without one the view is today's.
@@ -257,10 +286,11 @@ class ProfileView(QWidget):
                 r.height(),
                 bounds=bounds,
                 mirrored=is_reversed(distance_along),
+                axis=axis,
             )
         else:
             self.transform = ViewTransform.fit(
-                n_traces, n_samples, t0_ns, dt_ns, r.width(), r.height()
+                n_traces, n_samples, t0_ns, dt_ns, r.width(), r.height(), axis=axis
             )
         self._ruler = ruler
         self._message = "loading…"
@@ -480,6 +510,7 @@ class ProfileView(QWidget):
             r.height(),
             bounds=t.bounds,
             mirrored=t.mirrored,
+            axis=t.axis,
         )
         self.view_changed.emit()
         self.update()
@@ -631,7 +662,9 @@ class ProfileView(QWidget):
                 # rect, then draw only the part of the window that has traces.
                 painter.fillRect(r, QBrush(NO_DATA_HATCH, Qt.BrushStyle.BDiagPattern))
                 x, y, w, h = t.source_rect()
-                if w > 0:
+                if t.axis is not None:
+                    self._paint_spans(painter, r, t, sx, sy)
+                elif w > 0:
                     x0, x1 = t.target_span()
                     target = QRectF(r.left() + x0, r.top(), x1 - x0, r.height())
                     src = QRectF(x * sx, y * sy, w * sx, h * sy)
@@ -649,6 +682,7 @@ class ProfileView(QWidget):
                 painter.setPen(AXIS_COLOUR)
                 painter.drawText(r, int(Qt.AlignmentFlag.AlignCenter), self._message)
             painter.setClipRect(r)
+            self._paint_squeezed(painter, r, t)
             self._paint_slice_band(painter, r, t)
             self._paint_cutoff(painter, r, t)
             self._paint_selection(painter, r, t)
@@ -663,6 +697,56 @@ class ProfileView(QWidget):
             _log(f"could not paint the profile view: {exc}")
         finally:
             painter.end()
+
+    def _paint_spans(self, p: QPainter, r: QRect, t: ViewTransform, sx: float, sy: float) -> None:
+        """A GPS line's runs of equal columns, each at its own metres; what lies
+        between them is the hatch already laid down. Each span is flipped about
+        its own target when the view is mirrored."""
+        _, y, _, h = t.source_rect()
+        for x0, x1, c0, c1 in t.paint_spans():
+            target = QRectF(r.left() + x0, r.top(), x1 - x0, r.height())
+            src = QRectF(c0 * sx, y * sy, (c1 - c0) * sx, h * sy)
+            if t.mirrored:
+                p.save()
+                p.translate(target.left() + target.right(), 0)
+                p.scale(-1, 1)
+                p.drawImage(target, self._image, src)
+                p.restore()
+            else:
+                p.drawImage(target, self._image, src)
+
+    def _squeeze_bands(self, t: ViewTransform) -> list[tuple[float, float, int, float]]:
+        """Each squeezed stretch as `(x0, x1, n_traces, length_m)`: its marker band in
+        local pixels, at least `SQUEEZE_MIN_PX` wide, centred on the stretch."""
+        if t.axis is None:
+            return []
+        bands = []
+        for _a, _b, lo, hi, n, length in t.axis.squeezed():
+            xa, xb = sorted((t.x_of_walk(lo), t.x_of_walk(hi)))
+            if xb - xa < SQUEEZE_MIN_PX:
+                mid = 0.5 * (xa + xb)
+                xa, xb = mid - SQUEEZE_MIN_PX / 2, mid + SQUEEZE_MIN_PX / 2
+            bands.append((xa, xb, n, length))
+        return bands
+
+    def _paint_squeezed(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
+        for xa, xb, _n, _length in self._squeeze_bands(t):
+            p.fillRect(QRectF(r.left() + xa, r.top(), xb - xa, SQUEEZE_BAND_PX), SQUEEZE_COLOUR)
+
+    def _squeeze_note(self, t: ViewTransform, x: float, y: float) -> str:
+        """` · squeezed: ...` when the pointer is over a squeezed stretch's drawn
+        columns or its marker band; else ''."""
+        if t.axis is None:
+            return ""
+        w = t.walk_of_x(x)
+        for (xa, xb, n, length), (_a, _b, lo, hi, _n, _l) in zip(
+            self._squeeze_bands(t), t.axis.squeezed(), strict=True
+        ):
+            on_columns = lo <= w < hi
+            on_band = xa <= x < xb and y < SQUEEZE_BAND_PX
+            if on_columns or on_band:
+                return f" \u00b7 squeezed: {n} traces in {length * 100:.0f} cm"
+        return ""
 
     def readout_text(self) -> str:
         """What is under the pointer, in the axes' units; "" off the image, over
@@ -686,7 +770,20 @@ class ProfileView(QWidget):
             return ""
         i = t.trace_at(x)
         if i is None:
-            return ""
+            if t.axis is None:
+                return ""
+            lo, hi = t.axis.drawn()
+            if not lo[0] <= t.walk_of_x(x) < hi[-1]:
+                return ""  # blank ruler space past the line, not a gap in it
+            m = self.metres_at_trace_units(t.trace_of_x(x))
+            if m is None:
+                return ""
+            out = t.axis.left_out_between(t.walk_of_x(x))
+            if out is None:
+                return f"{float(m):.2f} m along (gap)"
+            a, b = out
+            names = f"trace {a} left out" if a == b else f"traces {a}\u2013{b} left out"
+            return f"{float(m):.2f} m along (gap; {names})"
         s = t.sample_index_at(y)
         time_ns = t.t0_ns + s * t.dt_ns
         m = self.metres_at_trace_units(i + 0.5)
@@ -703,7 +800,7 @@ class ProfileView(QWidget):
             elif self._velocity is not None and time_ns >= 0:
                 depth = float(self._velocity.depth_at(np.array(time_ns)))
                 parts.append(f"{depth:.2f} m deep")
-        return " \u00b7 ".join(parts)
+        return " \u00b7 ".join(parts) + self._squeeze_note(t, x, y)
 
     def _paint_readout(self, p: QPainter, r: QRect) -> None:
         text = self.readout_text()
@@ -871,7 +968,7 @@ class ProfileView(QWidget):
         """Local (unoffset) (x, y) of each pick marker's centre. Factored
         out the same way `_selection_bounds` is, and for the same reason:
         a plain list of coordinates a test can assert on directly."""
-        return [(t.x_of_trace(trace + 0.5), t.y_of_time(time_ns)) for trace, time_ns in self._picks]
+        return _centres(t, self._picks)
 
     def _paint_picks(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
         p.setPen(QPen(QColor(255, 255, 255), 1))
@@ -901,10 +998,7 @@ class ProfileView(QWidget):
     def _velocity_positions(self, t: ViewTransform) -> list[tuple[float, float]]:
         """Local (x, y) of each working fit point, in list order, so an
         index into this list is the index `velocity_point_discarded` emits."""
-        return [
-            (t.x_of_trace(trace + 0.5), t.y_of_time(time_ns))
-            for trace, time_ns in self._velocity_points
-        ]
+        return _centres(t, self._velocity_points)
 
     def _paint_velocity_fit(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
         faint = QColor(CURSOR_COLOUR)
@@ -914,10 +1008,7 @@ class ProfileView(QWidget):
             lit = None
 
         def _draw(curve: list[tuple[float, float]]) -> None:
-            pts = [
-                QPointF(r.left() + t.x_of_trace(trace + 0.5), r.top() + t.y_of_time(time_ns))
-                for trace, time_ns in curve
-            ]
+            pts = [QPointF(r.left() + x, r.top() + y) for x, y in _centres(t, curve)]
             for a, b in zip(pts, pts[1:], strict=False):
                 p.drawLine(a, b)
 

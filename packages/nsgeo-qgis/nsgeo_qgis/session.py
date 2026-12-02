@@ -118,6 +118,18 @@ def _log(message: str, level: Qgis.MessageLevel = Qgis.MessageLevel.Warning) -> 
 COLOUR_SCOPES = ("grid", "site")
 
 
+def source_radargram(line: Line, profile: Profile) -> Radargram:
+    """The record a stack runs on. A GPS line carries its walked distance and
+    Gap over, so migration runs at its true spacing, unless the line is set to
+    Even spacing; a tape line is as before."""
+    placement = line.placement
+    if isinstance(placement, TrackPlacement) and not placement.even:
+        return Radargram.from_profile(
+            profile, trace_x_m=line.distance_along(), gap_m=placement.gap_m
+        )
+    return Radargram.from_profile(profile)
+
+
 def _check_colour_scope(scope: str) -> None:
     if scope not in COLOUR_SCOPES:
         raise ValueError(f"unknown slice scope {scope!r}; expected one of {COLOUR_SCOPES}")
@@ -791,7 +803,26 @@ class SiteSession(QObject):
             placement = dataclasses.replace(line.placement, travel_shift=metres)  # type: ignore[type-var]
             self._replace_line(key, dataclasses.replace(line, placement=placement))
         self._set_dirty(True)
+        # Before the signal, so a view told the line moved never draws the old
+        # record under the new axis; `stack_changed` follows the signal.
+        reattached = self._reattach_gps_sources([key for key, _ in changing])
         self.lines_changed.emit()
+        for key in reattached:
+            self.stack_changed.emit(key)
+
+    def _reattach_gps_sources(self, keys: Iterable[str]) -> list[str]:
+        """A GPS line's source carries its walked distance, so a changed
+        destagger or Gap over re-attaches it. Call after the site is dirty and
+        before `lines_changed`; returns the keys re-attached, for the caller to
+        emit `stack_changed` for afterwards. A line with no stack, or a stack
+        with no source, has nothing to attach."""
+        done = []
+        for key in keys:
+            stack = self._require_site().stacks.get(key)
+            if stack is not None and stack.source is not None:
+                self._attach_source(key, stack)
+                done.append(key)
+        return done
 
     def _drop_lines(self, keys: list[str]) -> tuple[bool, bool]:
         """Take `keys` (all known) out of the site and every per-line
@@ -864,7 +895,7 @@ class SiteSession(QObject):
         longer the one the table saw (`CHANGED_ELSEWHERE`), when its new
         grid no longer exists, or (a GPS line's `TrackEdit`) when its new
         grid is in another CRS than the line's track. The rest still apply.
-        A `TrackEdit` changes only a GPS line's grid, label and destagger.
+        A `TrackEdit` changes only a GPS line's grid, label, destagger and Gap over.
 
         A key is the file path, so editing never changes one: the current
         and preview lines, stacks, profiles, velocity, fits and channels all
@@ -962,9 +993,27 @@ class SiteSession(QObject):
         rebuilt = {key_of[id(ln)]: ln for ln in site.lines}
         self._lines_by_key.clear()
         self._lines_by_key.update(rebuilt)
+        reattached: list[str] = []
         if applied or reordered:
             self._set_dirty(True)
+            # Only a changed destagger, Gap over or Spacing changes what the record is;
+            # re-attach before the signal (see `set_travel_shift`).
+            reattached = self._reattach_gps_sources(
+                [
+                    key
+                    for key, old, new in applied
+                    if isinstance(old, TrackPlacement)
+                    and isinstance(new, TrackPlacement)
+                    and (
+                        old.travel_shift != new.travel_shift
+                        or old.gap_m != new.gap_m
+                        or old.even != new.even
+                    )
+                ]
+            )
             self.lines_changed.emit()
+        for key in reattached:
+            self.stack_changed.emit(key)
         return EditOutcome(
             changed=tuple(key for key, _, _ in applied),
             reordered=reordered,
@@ -1268,7 +1317,11 @@ class SiteSession(QObject):
             # still current.
             stack.source = None
             return
-        stack.source = Radargram.from_profile(profiles[self._channel.get(key, 0)])
+        profile = profiles[self._channel.get(key, 0)]
+        line = self._lines_by_key.get(key)  # a cut has no line: its record is as before
+        stack.source = (
+            source_radargram(line, profile) if line is not None else Radargram.from_profile(profile)
+        )
 
     def _touch_stack(self, key: str) -> None:
         self._set_dirty(True)
