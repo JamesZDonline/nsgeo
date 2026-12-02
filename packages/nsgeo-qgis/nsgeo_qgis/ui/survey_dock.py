@@ -554,7 +554,8 @@ class SurveyDock(QgsDockWidget):
         found = self._trim_dock.suggestion_service.suggestions(key)
         if found:
             return str(len(found)), False
-        if found is not None and line.trims:
+        # Nothing undecided, or nothing measured yet: the line's trims still count.
+        if line.trims:
             return f"{len(line.trims)} trimmed", True
         return "", False
 

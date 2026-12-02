@@ -675,8 +675,8 @@ While **Trim traces** is on:
 
 With **Trim traces** off, nothing about suggestions shows anywhere. Trimmed traces
 are still drawn, as the same hatch as no data, and the read-out over them says
-"(trimmed: traces 355–421)", or "(trimmed: trace 355)" for one. On the map, a
-trimmed stretch of the open line is dashed.
+"(trimmed: traces 355–421)", or "(trimmed: trace 355)" for one. On the map, every
+line's trimmed stretches are dashed, whichever line is open.
 
 Trace numbers never change. A trimmed trace keeps its number, so picks, operator
 marks and the numbers in the read-out mean what they did before.

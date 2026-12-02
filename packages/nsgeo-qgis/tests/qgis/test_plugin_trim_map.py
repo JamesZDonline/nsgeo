@@ -124,6 +124,23 @@ def test_badge_reads_n_trimmed_when_all_decided(rig):
     assert item.text(1) == ""
 
 
+def test_badge_reads_n_trimmed_before_the_suggestions_are_measured(rig, monkeypatch):
+    """A line with trims shows its grey count while its suggestions are still being worked
+    out (or could not be), not nothing."""
+    session, survey, profile, layers, link, canvas, keys = rig
+    monkeypatch.setattr(profile.suggestion_service, "suggestions", lambda key: None)
+    session.trim(keys[1], Trim(5, 9))
+    session.trim(keys[1], Trim(50, 59))
+    profile.set_trim_mode(True)
+    QCoreApplication.processEvents()
+    item = survey.item_for_key(keys[1])
+    assert item.text(1) == "2 trimmed"
+    assert item.foreground(1).color().red() == item.foreground(1).color().green() < 200
+    assert _badge(survey, keys[0]) == ""  # no trims, nothing measured: nothing to say
+    profile.set_trim_mode(False)
+    assert item.text(1) == ""
+
+
 def test_badges_fill_in_for_the_grid_in_the_background(rig):
     session, survey, profile, layers, link, canvas, keys = rig
     assert session.current_key == keys[0]
