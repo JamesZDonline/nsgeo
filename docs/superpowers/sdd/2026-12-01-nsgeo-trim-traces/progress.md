@@ -54,3 +54,91 @@ Per task, the text agrees with itself:
   are published with the Artifact tool, which implementers don't have. Cost: none.
 
 ## Tasks
+- Task 1: dispatched (sonnet), BASE 7ae472cd
+- Task 1: implemented ca134ab1 (sonnet). Review: spec ❌ / Needs fixes. 1 Important: `mostly_covered` double-counts overlapping kept rows, and the docstrings wrongly say kept rows never overlap.
+- Task 1: minor (deferred): `_load_trims` accepts overlapping trims from a hand-edited file (could fold the loaded rows through `add_trim`)
+- Task 1: minor (deferred): `Trim.from_dict` coerces silently (2.7→2, True→1); other loaders reject bools
+- Task 1: minor (deferred): the load note reads "1 trims row(s)"
+- Task 1: minor (deferred): the clip-on-load test only checks that some note contains "trim"
+- Task 1: minor (deferred): `trace_coords_kept` has no test
+- Task 1: fix round 1/5 (1 addressed, 0 open — mostly_covered counts the union; commits ca134ab1..7a883769)
+- Task 1: minor (deferred): `mostly_covered` raises on `last < first` (old code returned a bool); no valid caller passes that
+- Task 1: complete (commits 7ae472cd..7a883769, review clean)
+- Task 2: dispatched (sonnet), BASE 7a883769
+- Task 2: implemented c04059b1 (sonnet), DONE_WITH_CONCERNS. The plugin boundary test bans `nsgeo.model.gate` imports, so the gate is exported from `nsgeo.model`, and **Task 3 imports `line_record` from `nsgeo.model`**. README rows were added for Trim/TRIM_KINDS too. `trace_x_m` stays None when `dx_m` is None.
+- Task 2: review Approved. Spec ✅.
+- Task 2: minor (deferred): `kept_radargram` runs `from_profile` twice on a trimmed line (gate.py:31,33); build once and `replace(trace_x_m=…)`
+- Task 2: minor (deferred): `Radargram.compact` silently accepts a bool mask (base.py:228)
+- Task 2: minor (deferred): `expanded` forces float64 (base.py:240)
+- Task 2: minor (deferred): the channel test doesn't use a 2-channel file (test_gate.py:131)
+- Task 2: minor (deferred): `profile: Any` where R1 says `Profile | None` (gate.py:21,40)
+- Task 2: note for the final review: run the full core+pure suite once (the last full run predates the re-export/README fix)
+- Task 2: complete (commits 7a883769..c04059b1, review clean)
+- Task 3: dispatched (sonnet), BASE c04059b1. Carried: import `line_record` from `nsgeo.model`; the slices worker pairs a compacted record with full-length coords until this task fixes it.
+- Task 3: implemented 63961030 (sonnet), DONE_WITH_CONCERNS.
+  - `cut_record(profile)` was added to the gate for the cut fallback.
+  - The left-out velocity-box test was deleted, so **Task 4 should not look for it**.
+  - Spies and read-counters in existing tests were edited.
+  - A trimmed line's profile shows the compacted record until Task 5.
+  - The zero memo, the Edit lines envelope cache and the slices fingerprint include trims.
+  - Core+pure was not re-run in full after the last fixes.
+- Task 3: review Needs fixes, spec ❌. There are 4 Important:
+  - (1) 3-D picks: `pick_depths` ignores trims.
+  - (2) The invariant misses `line_for_key(k).load()` and other `.load()` shapes. This is partly plan-mandated.
+  - (3) No test of the tracer's trim mapping in `_trace_box`.
+  - (4) Surfaces don't go stale on a trim (`surfaces.py:413` hash).
+- Task 3: Ruling (I2, plan-mandated): flag every zero-argument `.load()` outside the allowed list. The brief's narrow receiver rule is weaker than the constraint "a test enforces it", and the spec binds. Cost if wrong: one test's strictness.
+- Task 3: Ruling (I4, the plan is silent): fix it in Task 3. A trim changes a product's inputs like a move does; append trims to the surface source hash only when present. Cost: none for untrimmed lines.
+- Task 3: carry to Task 5: `_trace_box` assumes `_shown_radargram` is COMPACTED, so Task 5 must keep it compacted and expand only for the image.
+- Task 3: minor (deferred): a trimmed pick is reported as WHY_NO_DEPTH in surfaces (surfaces.py:680); "their traces are trimmed" would be truer
+- Task 3: minor (deferred): `test_gate` migration-gap test doesn't prove `gap_after` is passed (asserts shape only)
+- Task 3: minor (deferred): the line_zero test asserts only "closer", not `<= dt`
+- Task 3: minor (deferred): no direct `_measure_axis` test with `trace_index`
+- Task 3: minor (deferred): `MigrateFk`'s fallback (growth >4×, or `trace_x_m` None) migrates the compacted record as contiguous: wrong geometry across a cut, no leak
+- Task 3: minor (deferred): the fingerprint includes `Trim.kind`, so a relabel re-prepares needlessly (slices_engine.py:1274)
+- Task 3: minor (deferred): `PreparedLine` takes `trace_index` from the source, not `result` (slices_engine.py:983)
+- Task 2 note: its review missed the `counting_from_profile(**kwargs)` test failure, which Task 3 fixed
+- Task 3: fix round 1/5 (4 addressed, 0 open; commits 63961030..7889b171)
+- Task 3: minor (deferred): `pick_depths`' `_kept_numbers` calls `kept_index()` once per pick row (no per-key cache)
+- Task 3: complete (commits c04059b1..7889b171, review clean)
+- Task 4: dispatched (sonnet), BASE 7889b171. Carried: Task 3 already deleted the left-out velocity-box test and dropped `left_out` from `_trace_box`.
+- Task 4: implemented 53439942 + report 4c4522f7/982c2106 (sonnet).
+  - FILE__016: one carry, 354–363.
+  - FILE__028: 4 windows, including (842, 856), the spin traces spread after the first carry.
+  - Grid2 lines with a gap went from 3 to 7 (walkthrough check).
+  - QGIS absence tests were written after the removal, not seen red.
+- Task 4: review Needs fixes. Spec compliant. 1 Important: `resample_even` still drops a trace with gap steps on both sides, which `TraceAxis` now draws. On FILE__028 trace 1270, migration zeroes a drawn trace.
+- Task 4: minor (deferred): stale "left-out" wording (view_transform.py:364, spacing.py:151,179)
+- Task 4: minor (deferred): no off-axis or backwards carry test
+- Task 4: minor (deferred): `carry_windows` signature is loose (`Sequence[float]` cast to int; `bridged` length unchecked)
+- Task 4: minor (deferred): no comment on the zero-length and same-point window guards
+- Task 4: minor (deferred): `_place_carries` calls `bridges()` on every `positions()` call
+- Task 4: minor (deferred): the QGIS absence tests were never seen red
+- Task 4: fix round 1/5 (1 addressed, 0 open; commits 982c2106..0ffb225a)
+- Task 4: minor (deferred): `drawn = np.arange` in `resample_even` is now a dead variable
+- Task 4: complete (commits 7889b171..0ffb225a, review clean)
+- Task 5: dispatched (sonnet), BASE 0ffb225a. Carried: keep `_shown_radargram` COMPACTED, since `_trace_box` relies on it; expand only for the image.
+- Task 5: implemented f5738b13 (sonnet).
+  - **Carry to Task 7 and 8:** nothing re-renders the profile on a trim change; call `dock._render()` after re-attaching.
+  - Core `refit` and `fit_at_zero` gained `left_out`.
+  - Unsaved working velocity points are not greyed.
+- Task 5: review Needs fixes. There are 2 Important:
+  - (1) The view's trims are set only on `_render`'s success path. On an all-trimmed line a click picks; cuts and loading lines get stale hatch.
+  - (2) Trimmed saved-fit points still reach the dialog and Apply (`fit_at_zero` callers).
+- Task 5: Ruling: the reviewer's Minor 2 is raised to the loop. A Velocity-mode click or box on a trimmed column adds a working point that reaches a fit, so it breaks "no trimmed value reaches any product". Cost: small.
+- Task 5: Ruling: on Minor 1 (saved-fit dots now drawn on every line), "lines without trims behave exactly as before" binds. Draw a saved fit's clicked point only when it is on a trimmed trace, in grey; otherwise draw nothing new. The brief's "the fit's other points still draw" is read as the curve still draws. Cost: if the user wants all fit points shown, that's a later choice.
+- Task 5: minor (deferred): the read-out test uses `endswith`, not exact
+- Task 5: minor (deferred): the display-gain test passed at RED (the gate already drops the sentinel)
+- Task 5: minor (deferred): no core tests for `refit`/`fit_at_zero` `left_out`
+- Task 5: minor (deferred): `_show_all_trimmed` leaves a stale `self.image` (headroom push)
+- Task 5: minor (deferred): `_trimmed_spans` binds `lo`/`hi` conditionally (readability)
+- Task 5: minor (deferred): the duplicate `_retrim`/`_retrim_with` test helpers
+- Task 5: fix round 1/5 (4 addressed, 0 open; commits f5738b13..a393644a). The box path on a trimmed column is covered by Task 3's `test_a_velocity_box_on_a_trimmed_line_traces_kept_columns_by_original_number` (kept columns only, and a box inside a trim raises).
+- Task 5: minor (deferred): `fits_at_line_zero` calls `trimmed_traces()` inside the per-fit loop
+- Task 5: complete (commits 0ffb225a..a393644a, review clean)
+- Task 6: dispatched (sonnet), BASE a393644a
+- Task 6: implemented d5105ac4 (sonnet), DONE_WITH_CONCERNS.
+  - FILE__016: 355–421 (marks 354/421).
+  - FILE__028: 842–921. Its second spin is found only as the GPS squeeze, 1282–1353.
+  - FILE__011: 31–41, not 31–42. Skip rows below break+10 add a false run on FILE__028.
+  - Snapping: the start snaps to mark+1, the end to the mark.
