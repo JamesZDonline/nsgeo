@@ -20,9 +20,11 @@ from nsgeo.processing import build_step
 from nsgeo.suggest import Suggestion
 from nsgeo_qgis import suggestions as suggestions_mod
 from nsgeo_qgis.session import SiteSession, source_radargram
+from nsgeo_qgis.ui import profile_dock as profile_dock_mod
 from nsgeo_qgis.ui.profile_dock import ProfileDock
-from nsgeo_qgis.ui.profile_view import NO_DATA_HATCH, TrimRow
+from nsgeo_qgis.ui.profile_view import NO_DATA_HATCH, ProfileView, TrimRow
 from nsgeo_qgis.ui.trace_axis import TraceAxis
+from nsgeo_qgis.ui.trim_strip import StripRow, TrimStrip
 from plugin_testing import (
     CRS,
     LAT0,
@@ -34,7 +36,8 @@ from plugin_testing import (
     synthetic_dzt,
     synthetic_gps_dzt,
 )
-from qgis.PyQt.QtCore import QCoreApplication, QEvent, QPoint, Qt
+from qgis.PyQt.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
+from qgis.PyQt.QtGui import QMouseEvent, QWheelEvent
 from qgis.PyQt.QtTest import QTest
 from qgis.PyQt.QtWidgets import QMessageBox
 from tests.dzg_data import local_xy
@@ -303,6 +306,162 @@ def test_the_strip_follows_its_rows_and_the_view(bare):
         r.width(),
         r.bottom(),
     )
+
+
+def _send_wheel(widget, local, dy=120):
+    """A wheel notch at `local` on `widget`, through the application so it propagates."""
+    pos = QPointF(local)
+    glob = QPointF(widget.mapToGlobal(local))
+    event = QWheelEvent(
+        pos,
+        glob,
+        QPoint(0, 0),
+        QPoint(0, dy),
+        Qt.MouseButton.NoButton,
+        NO_MOD,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    QCoreApplication.sendEvent(widget, event)
+
+
+def _send_mouse(widget, kind, local, button, buttons):
+    glob = QPointF(widget.mapToGlobal(local))
+    event = QMouseEvent(kind, QPointF(local), glob, button, buttons, NO_MOD)
+    QCoreApplication.sendEvent(widget, event)
+
+
+def test_a_wheel_over_a_short_strip_zooms_the_profile(bare):
+    # Fix round 1: the strip covers up to half the picture, so zoom-at-pointer must still
+    # work over it while its list has nothing to scroll. Qt hands a real wheel on a label or
+    # the frame up to the strip when they do not use it, so the strip is where it arrives
+    # (Qt does not propagate a synthetic wheel, so the test sends it there).
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _trim_on(dock, key)
+    QCoreApplication.processEvents()
+    view, strip = dock.view, dock.trim_strip
+    old = view.transform
+    at = strip.title_label.mapTo(strip, QPoint(40, 5))
+    x = strip.mapTo(view, at).x() - view.image_rect().left()
+    _send_wheel(strip, at)
+    t = view.transform
+    assert t.trace_hi - t.trace_lo < old.trace_hi - old.trace_lo
+    assert t.time_hi - t.time_lo < old.time_hi - old.time_lo
+    # Zoomed at the pointer: the trace under it stays under it.
+    assert t.trace_of_x(x) == pytest.approx(old.trace_of_x(x))
+
+
+def test_a_long_strip_list_keeps_the_wheel(bare, monkeypatch):
+    monkeypatch.setattr(
+        suggestions_mod,
+        "find_repeats",
+        lambda *a, **k: [Suggestion(2 + 8 * i, 6 + 8 * i, REASON) for i in range(6)],
+    )
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _trim_on(dock, key)
+    QCoreApplication.processEvents()
+    view, strip = dock.view, dock.trim_strip
+    bar = strip._scroll.verticalScrollBar()
+    assert bar.maximum() > 0
+    t = view.transform
+    _send_wheel(strip._scroll.viewport(), QPoint(20, 10), dy=-120)
+    assert bar.value() > 0
+    assert view.transform is t
+
+
+def test_a_middle_drag_over_the_strip_pans_the_profile(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _trim_on(dock, key)
+    QCoreApplication.processEvents()
+    view, strip = dock.view, dock.trim_strip
+    t = view.transform
+    view.transform = t.with_window(20.0, 40.0, t.time_lo, t.time_hi)
+    lo = view.transform.trace_lo
+    label = strip.title_label
+    mid, none = Qt.MouseButton.MiddleButton, Qt.MouseButton.NoButton
+    _send_mouse(label, QEvent.Type.MouseButtonPress, QPoint(200, 5), mid, mid)
+    _send_mouse(label, QEvent.Type.MouseMove, QPoint(120, 5), none, mid)
+    _send_mouse(label, QEvent.Type.MouseButtonRelease, QPoint(120, 5), mid, none)
+    assert view.transform.trace_lo != lo
+
+
+def test_a_left_press_on_the_strip_never_reaches_the_profile(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _trim_on(dock, key)
+    QCoreApplication.processEvents()
+    dock.view.set_trim_rows(dock.view.trim_rows, 0)
+    left = Qt.MouseButton.LeftButton
+    _send_mouse(dock.trim_strip.foot_label, QEvent.Type.MouseButtonPress, QPoint(5, 5), left, left)
+    _send_mouse(
+        dock.trim_strip.foot_label,
+        QEvent.Type.MouseButtonRelease,
+        QPoint(5, 5),
+        left,
+        Qt.MouseButton.NoButton,
+    )
+    assert dock.view.trim_selected == 0
+
+
+def _overlaid(qgis_app, width, height, rows):
+    """A bare view with a strip of `rows` rows over it, shown at `width` x `height`."""
+    view = ProfileView()
+    strip = TrimStrip(view)
+    view.set_bottom_overlay(strip)
+    strip.set_rows(
+        [StripRow(10 * i, 10 * i + 5, "suggested", "spin", REASON) for i in range(rows)], None, ""
+    )
+    view.resize(width, height)
+    view.show()
+    strip.show()
+    view.place_overlay()
+    QCoreApplication.processEvents()
+    return view, strip
+
+
+@pytest.mark.parametrize("width", [400, 1400])
+def test_the_foot_text_is_never_clipped(qgis_app, width):
+    view, strip = _overlaid(qgis_app, width, 700, 1)
+    try:
+        foot = strip.foot_label
+        assert foot.height() >= foot.heightForWidth(foot.width())
+        assert foot.geometry().bottom() < strip.height()
+        # No more room than it needs: at most a line of slack.
+        assert strip.height() <= strip.heightForWidth(strip.width()) + 1
+    finally:
+        view.deleteLater()
+
+
+def test_the_strip_is_at_most_half_the_image_and_its_rows_scroll(qgis_app):
+    view, strip = _overlaid(qgis_app, 900, 360, 4)
+    try:
+        r = view.image_rect()
+        assert strip.height() <= r.height() // 2
+        foot = strip.foot_label
+        assert foot.height() >= foot.heightForWidth(foot.width())  # the foot still reads
+        scroll = strip._scroll
+        assert scroll.height() >= strip.rows()[0].sizeHint().height()  # at least a row
+        assert scroll.verticalScrollBar().maximum() > 0  # the rest scroll
+    finally:
+        view.deleteLater()
+
+
+def test_a_carry_marks_nothing_when_the_line_has_no_trace_axis(bare, monkeypatch):
+    # Fix round 1: a distance no trace axis can be made from draws with no gaps, so there
+    # is nothing to mark.
+    session, dock, tmp_path = bare
+
+    def refuse(distance):
+        raise ValueError("a trace axis needs a distance that never turns back")
+
+    monkeypatch.setattr(profile_dock_mod.TraceAxis, "from_distance", staticmethod(refuse))
+    key = _open(session, _carried(tmp_path))
+    assert dock.view.transform.axis is None
+    _trim_on(dock, key)
+    assert dock.view.carry_marks == []
 
 
 def test_the_readout_clears_when_the_pointer_enters_the_strip(bare):

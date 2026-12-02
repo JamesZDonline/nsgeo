@@ -11,7 +11,7 @@ The strip only shows and asks: every edit goes through the dock to the session, 
 gives the strip its rows again. A row is named by its index in the rows last given.
 
 Signal/slot hazard: an exception in a Qt-invoked override never reaches the caller (see
-`nsgeo_qgis.ui.profile_view`), so the one override here guards its body.
+`nsgeo_qgis.ui.profile_view`), so the overrides that do real work guard their bodies.
 """
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from qgis.PyQt.QtCore import QRectF, Qt, pyqtSignal
-from qgis.PyQt.QtGui import QBrush, QColor, QPainter, QPen, QPixmap
+from qgis.PyQt.QtCore import QCoreApplication, QPointF, QRectF, Qt, pyqtSignal
+from qgis.PyQt.QtGui import QBrush, QColor, QPainter, QPen, QPixmap, QWheelEvent
 from qgis.PyQt.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -34,6 +34,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from nsgeo_qgis.log import log as _log
+from nsgeo_qgis.qtcompat import event_pos
 from nsgeo_qgis.ui.profile_view import NO_DATA_HATCH, TRIM_OUTLINE
 
 TITLE_TEXT = "Traces to trim on this line"
@@ -170,11 +171,14 @@ class TrimStrip(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        # It floats over the radargram: its own background keeps the rows readable, and no
-        # press, drag or wheel on it reaches the profile underneath.
+        # It floats over the radargram: its own background keeps the rows readable. A left
+        # or right press on it stays here (see the mouse handlers below); the wheel and the
+        # middle button go on to the profile, so zoom and pan work over the strip.
         self.setAutoFillBackground(True)
-        self.setAttribute(Qt.WidgetAttribute.WA_NoMousePropagation, True)
         self._rows: list[TrimStripRow] = []
+        #: The list's height for all its rows (up to `VISIBLE_ROWS`), and for one.
+        self._list_wanted = 0
+        self._list_least = 0
         self._selected: int | None = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 2, 0, 0)
@@ -253,11 +257,78 @@ class TrimStrip(QWidget):
     def _fit_height(self) -> None:
         """Room for the rows, up to `VISIBLE_ROWS` of them; the list scrolls past that."""
         if not self._rows:
-            self._scroll.setFixedHeight(0)
+            self._list_wanted = self._list_least = 0
         else:
             each = max(w.sizeHint().height() for w in self._rows)
-            self._scroll.setFixedHeight(each * min(len(self._rows), VISIBLE_ROWS) + 2)
-        # The strip is in no layout (it floats over the profile), so its size hint must be
-        # right at once for the view to place it: refresh the frame's now, not on a later
-        # layout pass.
+            self._list_wanted = each * min(len(self._rows), VISIBLE_ROWS) + 2
+            self._list_least = each + 2
+        self._set_list_height(self._list_wanted)
+
+    def _set_list_height(self, h: int) -> None:
+        if self._scroll.maximumHeight() == h:
+            return  # unchanged: no layout pass, so placing the strip cannot loop
+        self._scroll.setFixedHeight(h)
+        # The strip is in no layout (it floats over the profile), so its height for a width
+        # must be right at once for the view to place it: refresh the frame's now, not on a
+        # later layout pass.
         self._frame.updateGeometry()
+
+    def height_for(self, width: int, cap: int) -> int:
+        """The strip's height at `width`, at most `cap`: the word-wrapped foot in full, and
+        the rows; when they do not all fit, the list shrinks (to one row at the least) and
+        scrolls."""
+        current = self._scroll.maximumHeight()
+        hfw = self.heightForWidth(width) if self.hasHeightForWidth() else -1
+        natural = hfw if hfw > 0 else self.sizeHint().height()
+        others = natural - current
+        wanted = self._list_wanted
+        if others + wanted > cap:
+            wanted = max(min(self._list_wanted, self._list_least), cap - others)
+        self._set_list_height(wanted)
+        return min(others + wanted, cap)
+
+    def wheelEvent(self, event: Any) -> None:  # noqa: N802
+        """A wheel no child used (the list has nothing to scroll) zooms the profile under
+        the pointer, as it would without the strip. Handed on explicitly, at the view's
+        position, rather than left to Qt's propagation, which skips a synthetic event."""
+        try:
+            view = self.parentWidget()
+            if view is None:
+                event.ignore()
+                return
+            pos = QPointF(self.mapTo(view, event_pos(event).toPoint()))
+            handed = QWheelEvent(
+                pos,
+                QPointF(view.mapToGlobal(pos.toPoint())),
+                event.pixelDelta(),
+                event.angleDelta(),
+                event.buttons(),
+                event.modifiers(),
+                event.phase(),
+                event.inverted(),
+            )
+            QCoreApplication.sendEvent(view, handed)
+            event.setAccepted(handed.isAccepted())
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not pass the wheel to the profile: {exc}")
+
+    # A left or right press, a drag or a release on the strip is the strip's: passed on, a
+    # click on a row would reach the profile and deselect it. The middle button pans the
+    # profile, so it carries on to the view.
+    def _keep_unless_middle(self, event: Any) -> None:
+        if (event.button() | event.buttons()) & Qt.MouseButton.MiddleButton:
+            event.ignore()
+        else:
+            event.accept()
+
+    def mousePressEvent(self, event: Any) -> None:  # noqa: N802
+        self._keep_unless_middle(event)
+
+    def mouseReleaseEvent(self, event: Any) -> None:  # noqa: N802
+        self._keep_unless_middle(event)
+
+    def mouseDoubleClickEvent(self, event: Any) -> None:  # noqa: N802
+        self._keep_unless_middle(event)
+
+    def mouseMoveEvent(self, event: Any) -> None:  # noqa: N802
+        self._keep_unless_middle(event)

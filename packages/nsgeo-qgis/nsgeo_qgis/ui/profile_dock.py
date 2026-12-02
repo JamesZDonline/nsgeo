@@ -839,41 +839,28 @@ class ProfileDock(QgsDockWidget):
                 distances.append(d)
         return ruler_for(grid, axis, distances)
 
-    def _trace_axis_for(self, line: Any, distance: Any) -> TraceAxis | None:
-        """The trace axis `line` is drawn on: a GPS line's walked distance.
-        None for a tape line, a cut, a line set to Even spacing, any line while
-        Trim traces is on, a line with no distance and any distance that cannot
-        make one (logged); those draw one column per trace."""
+    def _true_distance_axis(self, line: Any, distance: Any) -> TraceAxis | None:
+        """The trace axis of `line`'s true-distance drawing, whether or not Trim traces is
+        on: a GPS line's walked distance. None for a tape line, a line set to Even spacing,
+        a line with no distance and any distance that cannot make one (logged); those draw
+        one column per trace, with no gaps."""
         if distance is None or not isinstance(line.placement, TrackPlacement):
             return None
         if line.placement.even:
             return None  # Even spacing: one column per trace, as before M17c
-        if self._trim_mode:
-            # D5: one column per trace while trimming, so spin traces show. The drawing
-            # only: the line's source, and so its processing, keeps its Spacing.
-            return None
         try:
             return TraceAxis.from_distance(distance)
         except ValueError as exc:
             _log(f"no trace axis for {line.path.name}: {exc}", Qgis.MessageLevel.Warning)
             return None
 
-    def _carry_marks_for(self, line: Any, distance: Any, n_traces: int) -> list[int]:
-        """While Trim traces is on, the trace boundaries of a GPS line's gaps (walkthrough
-        F3): `i + 1` for each gap step `i`, the steps its true-distance drawing leaves empty.
-        None for a tape line, a cut or an Even line, whose drawing has no gaps."""
-        if (
-            not self._trim_mode
-            or line is None
-            or distance is None
-            or not isinstance(line.placement, TrackPlacement)
-            or line.placement.even
-        ):
+    def _carry_marks_for(self, axis: TraceAxis | None, n_traces: int) -> list[int]:
+        """While Trim traces is on, the trace boundaries of the gaps in the true-distance
+        drawing `axis` (walkthrough F3): `i + 1` for each gap step `i`. None for a line whose
+        drawing has no gaps (no axis: a tape line, a cut, an Even line, a bad distance)."""
+        if not self._trim_mode or axis is None or axis.distance.size != n_traces:
             return []
-        d = np.asarray(distance, dtype=float)
-        if d.ndim != 1 or d.size != n_traces or d.size < 2:
-            return []
-        return [int(i) + 1 for i in np.flatnonzero(gap_steps(d))]
+        return [int(i) + 1 for i in np.flatnonzero(gap_steps(axis.distance))]
 
     def _set_axes_holding(
         self,
@@ -918,9 +905,13 @@ class ProfileDock(QgsDockWidget):
         # against its own distance along the path (cut spec call 5).
         line = None if not key or is_cut_key(key) else self.session.line_for_key(key)
         ruler = None if line is None else self._ruler_for(line, distance)
-        axis = None if line is None else self._trace_axis_for(line, distance)
+        true_axis = None if line is None else self._true_distance_axis(line, distance)
+        # D5: one column per trace while trimming, so spin traces show. The drawing only:
+        # the line's source, and so its processing, keeps its Spacing. The true-distance
+        # axis still says where the carries are.
+        axis = None if self._trim_mode else true_axis
         view.set_axes(n_traces, n_samples, t0_ns, dt_ns, distance, ruler, axis=axis)
-        view.set_carry_marks(self._carry_marks_for(line, distance, n_traces))
+        view.set_carry_marks(self._carry_marks_for(true_axis, n_traces))
         new = view.transform
         if (
             old is not None

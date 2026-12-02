@@ -22,10 +22,11 @@ the dock gives the view each gap's trace boundaries (`set_carry_marks`), drawn a
 in the gap hatch's colour, the full record height.
 
 The trim strip floats over the bottom of the image (`set_bottom_overlay`): the image's width,
-above the distance axis, its height its own, so showing or hiding it never resizes the view or
-changes its scale, and every axis stays visible. A selected outline's handles sit in the middle
-of the part of the image the strip leaves uncovered, and the pointer entering the strip clears
-the read-out.
+above the distance axis, its own height for that width but at most half the image's (its rows
+scroll), so showing or hiding it never resizes the view or changes its scale, and every axis
+stays visible. The wheel and the middle button pass through it to the view. A selected
+outline's handles sit in the middle of the part of the image the strip leaves uncovered, and
+the pointer entering the strip clears the read-out.
 
 Measured: drawing a sub-rectangle of the cached image costs about 3 ms per
 frame at any zoom, so pan and zoom never touch numpy.
@@ -266,8 +267,9 @@ class ProfileView(QWidget):
     # ---- the bottom overlay -------------------------------------------------
     def set_bottom_overlay(self, widget: QWidget) -> None:
         """Float `widget` over the bottom of the image, the image's width, at its own
-        height (never more than the image's). It becomes the view's child; showing, hiding or
-        resizing it never changes the view's size or its transform."""
+        height for that width, never more than half the image's (a widget with a
+        `height_for(width, cap)` fits itself into that). It becomes the view's child;
+        showing, hiding or resizing it never changes the view's size or its transform."""
         if self._overlay is not None:
             self._overlay.removeEventFilter(self)
         self._overlay = widget
@@ -286,7 +288,14 @@ class ProfileView(QWidget):
         if w is None:
             return
         r = self.image_rect()
-        h = max(1, min(w.sizeHint().height(), r.height()))
+        cap = max(1, r.height() // 2)  # half the picture, and the handles, stay in sight
+        fit = getattr(w, "height_for", None)
+        if callable(fit):
+            h = fit(r.width(), cap)
+        else:
+            hfw = w.heightForWidth(r.width()) if w.hasHeightForWidth() else -1
+            h = min(hfw if hfw > 0 else w.sizeHint().height(), cap)
+        h = max(1, h)
         w.setGeometry(r.left(), r.bottom() + 1 - h, r.width(), h)
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
