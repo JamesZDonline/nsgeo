@@ -351,3 +351,19 @@ Streaming VTK XML writers, numpy only, for files ParaView opens directly.
 | `write_image_data` | Writes float32 point arrays on a regular grid (`.vti`), each array fed as chunks so a volume never sits in memory whole. Written to a `.part` file and renamed; an array of the wrong length raises `ValueError` and leaves no file. Returns the bytes written. |
 | `write_poly_data` | Writes points, point arrays and vertex, line and polygon cells (`.vtp`). An empty point set is a valid file. Returns the bytes written. |
 | `image_data_bytes` | The exact payload `write_image_data` will write for a shape and array count, plus a fixed 4096-byte header allowance. |
+
+### `nsgeo.suggest`
+
+Finds the traces a crew's wheel spin leaves behind, from the raw record alone, numpy only.
+
+| Name | Purpose |
+|---|---|
+| `Suggestion` | A stretch `first`..`last` (inclusive, original trace numbers) that looks like spin filler, with the `reason` to show. |
+| `find_repeats` | The suggestions for a raw record: runs of quiet steps (each change between neighbouring traces under `REPEAT_FACTOR` of the median), bridged, with edges snapped to operator marks and overlapping GPS squeezes merged in. A squeeze on its own is a suggestion too. |
+| `step_change` | Per step, `‖xᵢ₊₁ − xᵢ‖ / ‖xᵢ‖` over the rows from `skip_rows` down with the mean trace removed; `n_traces - 1` long. |
+| `skip_rows_for` | The rows to skip: the raw record's first break plus `SKIP_BELOW_BREAK`. |
+| `REPEAT_FACTOR` | 0.35: a step is quiet under this fraction of the median change. |
+| `REPEAT_MIN_TRACES` | 10: the quiet steps a run needs. |
+| `REPEAT_BRIDGE` | 2: loud steps a run may bridge. |
+| `MARK_SNAP` | 3: an edge this close (in traces) to an operator mark snaps to it. |
+| `SKIP_BELOW_BREAK` | 10 rows below the first break are kept out of the measure too. |
