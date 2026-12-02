@@ -472,6 +472,10 @@ class SliceEngine(QObject):
         # and emits both, and the re-preparation `grids_changed` starts
         # leaves nothing for this one to do (line editing spec §4.5).
         session.lines_changed.connect(self._on_lines_changed)
+        # A trim, an Undo or an edge move changes a line's columns, not its placement, and
+        # the session says so with `trims_changed` alone (trim spec §3: no trimmed value
+        # reaches a product). The fingerprint holds the trims, so the same path re-prepares.
+        session.trims_changed.connect(self._on_trims_changed)
 
     # ---- state ------------------------------------------------------------
     @property
@@ -1352,6 +1356,20 @@ class SliceEngine(QObject):
         except Exception as exc:  # noqa: BLE001 -- a slot must report, never raise
             self._report(f"could not follow the line change: {exc}")
 
+    def _on_trims_changed(self, key: str) -> None:
+        """React to `trims_changed`: a line this source holds lost or regained traces, so
+        it is re-prepared as a moved line is (`_on_lines_changed`). A line this source does
+        not hold, or a kept-row edit (the trims as they were), changes nothing. A slot: it
+        reports, never raises."""
+        try:
+            choice = self._choice
+            if choice is None or key not in choice.line_keys:
+                return
+        except Exception as exc:  # noqa: BLE001 -- a slot must report, never raise
+            self._report(f"could not follow the trim: {exc}")
+            return
+        self._on_lines_changed()
+
     def _hand_over_the_move(self, grid_id: str) -> None:
         """R-P2 (M12): the chosen grid moved and an owner re-prepares.
 
@@ -2132,6 +2150,8 @@ class SliceEngine(QObject):
             self.session.grids_changed.disconnect(self._on_grids_changed)
         with contextlib.suppress(TypeError, RuntimeError):
             self.session.lines_changed.disconnect(self._on_lines_changed)
+        with contextlib.suppress(TypeError, RuntimeError):
+            self.session.trims_changed.disconnect(self._on_trims_changed)
         self.clear()
         self.on_prepared = None
         self.on_error = None
@@ -2157,6 +2177,7 @@ class SliceEngine(QObject):
             (self.session.site_closed, self.clear),
             (self.session.grids_changed, self._on_grids_changed),
             (self.session.lines_changed, self._on_lines_changed),
+            (self.session.trims_changed, self._on_trims_changed),
         ):
             with contextlib.suppress(TypeError, RuntimeError):
                 signal.disconnect(slot)

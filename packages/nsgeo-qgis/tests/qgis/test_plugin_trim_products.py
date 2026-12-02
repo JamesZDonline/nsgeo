@@ -140,13 +140,79 @@ def test_slices_leave_out_trimmed_traces_in_paraview(two_lines, tmp_path):
     assert np.nanmax(values) < 1e8
 
 
-def test_a_trim_edit_reprepares_slices(two_lines, engine_of):
+def _columns(engine):
+    """Each prepared line's column count, by key."""
+    return {line.key: line.data.shape[1] for line in engine.prepared_lines()}
+
+
+def test_a_trim_through_the_session_reprepares_slices_and_undo_brings_them_back(
+    two_lines, engine_of
+):
+    """`SiteSession.trim` is what the strip and a drag call: the engine follows it, with no
+    `lines_changed`, and the cube loses the trimmed traces. Undo puts them back."""
     _prepare(engine_of, two_lines)
-    key = two_lines.keys()[0]
-    assert not engine_of.placements_changed([key])
-    two_lines._replace_line(key, _trimmed(two_lines.line_for_key(key), TRIM))
-    assert engine_of.placements_changed([key])
-    assert not engine_of.placements_changed([two_lines.keys()[1]])
+    assert _cube_max(engine_of.cube()) > 1e8
+    first, second = two_lines.keys()
+
+    two_lines.trim(first, TRIM)
+    assert engine_of.is_running, "a trim did not start a re-preparation"
+    assert engine_of.wait_for_preparation(20_000)
+    assert _columns(engine_of) == {first: N - TRIM.n, second: N}
+    (prepared,) = [p for p in engine_of.prepared_lines() if p.key == first]
+    assert not set(range(TRIM.first, TRIM.last + 1)) & set(prepared.trace_index.tolist())
+
+    two_lines.trim(second, TRIM)
+    assert engine_of.wait_for_preparation(20_000)
+    assert _columns(engine_of) == {first: N - TRIM.n, second: N - TRIM.n}
+    assert _cube_max(engine_of.cube()) < 1e8, "the cube still holds a trimmed trace"
+
+    two_lines.undo_trim(first, 0)
+    assert engine_of.wait_for_preparation(20_000)
+    assert _columns(engine_of) == {first: N, second: N - TRIM.n}, "Undo left the cube short"
+    assert _cube_max(engine_of.cube()) > 1e8  # the first line's traces are back
+    assert engine_of.errors == []
+
+
+def test_a_kept_row_does_not_reprepare_slices(two_lines, engine_of):
+    """Only the trims decide the columns: keeping a suggestion re-prepares nothing."""
+    _prepare(engine_of, two_lines)
+    two_lines.keep(two_lines.keys()[0], Trim(20, 30, "spin"))
+    assert not engine_of.is_running
+
+
+def test_a_paraview_pick_on_a_trimmed_trace_is_left_out_after_a_session_trim(two_lines):
+    """The export and a surface build reuse the panel engine's prepared lines: after a trim
+    through the session they must be the trimmed ones, so a pick on a trimmed trace is left
+    out (`place_picks` maps through `trace_index`)."""
+    dock = Dock(two_lines)
+    try:
+        export = ParaViewExport(two_lines, dock)
+        choice = dataclasses.replace(export.defaults("A"), cell=0.25, transform="amp_envelope")
+        source = export.source_choice("A", choice)
+        dock.engine.set_source(source)
+        assert dock.engine.wait_for_preparation(20_000)
+        key = two_lines.keys()[0]
+        rows = [(key, _pick_on(key, t)) for t in (5, 25, 40)]
+
+        def placed():
+            got = export.fill("A", choice, progress=lambda done, total: True)
+            frame = CubeFrame.for_grid(GRID, 0.25)
+            return place_picks(rows, got.lines, got.prov, frame, VelocityModel.constant(0.1))
+
+        before = placed()
+        assert all(p is not None for p in before)
+
+        two_lines.trim(key, TRIM)
+        assert dock.engine.wait_for_preparation(20_000)
+        after = placed()
+        assert after[1] is None, "a pick on a trimmed trace reached the export"
+        assert after[0] is not None and after[2] is not None
+
+        two_lines.undo_trim(key, 0)
+        assert dock.engine.wait_for_preparation(20_000)
+        assert all(p is not None for p in placed())
+    finally:
+        dock.dispose()
 
 
 def _placed_line(trace_index):
