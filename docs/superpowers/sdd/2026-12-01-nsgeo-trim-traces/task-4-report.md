@@ -16,10 +16,8 @@ Commit: 53439942 (code, tests, guide). This report is committed after it.
 
 Anchor windows that are carries (i, j, GPS metres between the anchors; 60 traces/m):
 - FILE__016: (354, 363) 2.09 m. One gap step, 362 -> 363, 1.95 m. Traces 354-362 sit 1/60 m apart.
-- FILE__028: (841, 842) 1.54 m; (842, 856) 1.17 m; (1268, 1270) 1.53 m; (1271, 1276) 0.64 m. Gap steps 841, 855, 1269, 1270, 1275 (1.54, 0.96, 1.51, 0.22 is not a gap, 0.58 m for 1275; see note below).
+- FILE__028: (841, 842) 1.54 m; (842, 856) 1.17 m; (1268, 1270) 1.53 m; (1271, 1276) 0.64 m. Gap steps 841 (1.54 m), 855 (0.96 m), 1269 (1.51 m), 1270 (0.22 m, over 10 usual steps and in the same run as 1269), 1275 (0.58 m).
 - FILE__011 (extra): (652, 654) 0.68 m; gap step 653 only (0.66 m).
-
-Note: on FILE__028 the step 1270 -> 1271 is 0.22 m, a long step but under 10 usual steps; actual gap steps are 841, 855, 1269, 1275 plus 1270 as measured by `gap_steps`: the list `[841, 855, 1269, 1270, 1275]` is what the test asserts and passes.
 
 Counts: GPS lines with a gap 8 of 60 (unchanged); grid2 lines with a gap 3 -> 7 of 60 (carries are now gaps where before they were stretched). Squeezed stretches unchanged (016: 363-419; 028: from 856).
 
