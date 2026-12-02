@@ -1194,7 +1194,12 @@ class ProfileDock(QgsDockWidget):
         """The line's samples are here but its steps cannot run: say so
         instead of leaving the last line's picture up. Called when a line is
         shown or its samples arrive, never on a stack edit, where the last
-        picture of the same line staying up is the point (#197)."""
+        picture of the same line staying up is the point (#197).
+
+        A line whose every trace is trimmed has no picture either, but `_render` has
+        already said why (`_show_all_trimmed`): that message stays."""
+        if self._every_trace_trimmed(key):
+            return
         line = self.session.line_for_key(key)
         self._take_down_picture(key, line)
         # After the axes: `set_axes` resets the message to "loading…".

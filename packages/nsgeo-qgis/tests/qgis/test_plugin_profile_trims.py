@@ -237,6 +237,22 @@ def test_every_trace_trimmed_shows_the_message(bare):
     assert dock.gain_strip.headroom is not None
 
 
+def test_opening_a_line_already_all_trimmed_shows_the_trim_message(bare):
+    """Not "steps can't run": the line has no picture because every trace is trimmed,
+    both when its samples arrive after it opens and when it opens with them loaded."""
+    session, dock, tmp_path = bare
+    line = dataclasses.replace(_tape(tmp_path), trims=(Trim(0, N - 1),))
+    key = _open(session, line)  # opens, then its samples arrive (`_on_line_loaded`)
+    assert dock.view._message == "Every trace on this line is trimmed"
+    other_path = synthetic_dzt(tmp_path / "raw", "FILE__003.DZT", n_traces=N, traces_per_metre=10.0)
+    other = Line.open(other_path, GridPlacement("A", "y", 2.0, 0.0, 1, "two"))
+    _open(session, other)
+    assert dock.view._image is not None
+    session.open_line(key)  # its samples are already here (`_show_line`)
+    assert dock.view._image is None
+    assert dock.view._message == "Every trace on this line is trimmed"
+
+
 def test_a_saved_velocity_fit_point_on_a_trimmed_trace_is_greyed_and_left_out_of_a_refit(bare):
     session, dock, tmp_path = bare
     key = _open(session, _tape(tmp_path))

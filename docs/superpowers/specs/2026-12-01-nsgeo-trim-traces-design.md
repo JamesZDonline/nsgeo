@@ -102,7 +102,8 @@ reference for this section.
 - **Removed:** Plan A's red squeezed band and its ` · squeezed:` read-out. They were suggestions, and
   D3 keeps suggestions out of normal use. The gap read-out `(gap)` stays. Plan A's
   `(gap; traces a–b left out)` goes, because nothing is left out (§6).
-- **The map**: the open line is drawn dashed over trimmed stretches (my call: C7).
+- **The map**: every line is drawn dashed over its trimmed stretches, not only the open one (my call:
+  C7; changed in the build so a site's trims can be seen at a glance).
 - **The Survey panel**: unchanged.
 
 ### 4.2 Trim traces on
@@ -145,7 +146,8 @@ user-confirmed trimmed range and "suggestion" means one nsgeo proposed.
   - `kind`: `spin` (from a suggestion) or `yours` (dragged by hand);
   - `reason`: the suggestion's reason text, empty for `yours`.
 - **No overlaps.** Trims never overlap one another. An edge drag stops at a neighbouring trim, and a
-  new drag over an existing trim extends nothing: the overlap is clipped off the new row. Kept rows
+  new drag over an existing trim extends nothing: the overlap is clipped off the new row. A drag
+  across an existing trim leaves two pieces, one either side, and each becomes its own row. Kept rows
   may overlap anything.
 - **Saved in the site file** on the line, beside its placement, and written only when non-empty.
   Schema 4 (GPS lines) is unreleased per the README, so there is no new schema number. If a release
