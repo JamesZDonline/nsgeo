@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from nsgeo.geometry.spacing import gap_steps, squeezed
+from nsgeo.geometry.spacing import gap_steps, resample_even, sample_back, squeezed
 from nsgeo.geometry.track import track_from_log
 from nsgeo.io import dzg_for, read_dzg, read_header, trace_count
 
@@ -84,3 +84,13 @@ def test_squeezed_stretches_on_the_real_lines():
     assert len(s16) == 1 and s16[0][0] == 363 and s16[0][1] - s16[0][0] + 1 >= 50
     s28 = squeezed(_distance(_named(GPS_LINES, "FILE__028")))
     assert 856 in [a for a, _ in s28]
+
+
+@pytest.mark.skipif(not GPS_LINES, reason="no real GPS surveys")
+def test_file028_trace_1270_between_two_gaps_survives_the_resample():
+    d = _distance(_named(GPS_LINES, "FILE__028"))
+    g = gap_steps(d)
+    assert g[1269] and g[1270]  # trace 1270 has a gap on both sides
+    even, x0, step = resample_even(np.ones((2, d.size)), d)
+    back = sample_back(even, x0, step, d)
+    assert back[:, 1270] == pytest.approx(1.0)

@@ -77,29 +77,27 @@ def test_nothing_is_invented_inside_a_gap():
     assert (even[:, near] > 0).all()
 
 
-def test_left_out_traces_do_not_feed_the_resample():
+def test_a_lone_trace_between_two_gaps_survives_the_round_trip():
     x = _with_gap()
-    x = np.insert(x, 51, 1.5)  # a lift in the middle of the gap: gaps on both sides
+    x = np.insert(x, 51, 1.5)  # alone in the middle of the gap: gaps on both sides
     data = np.ones((3, x.size))
-    data[:, 51] = 1e6
     g = gap_steps(x)
     assert g[50] and g[51]  # gaps on both sides of trace 51
-    even, _, _ = resample_even(data, x)
-    assert even.max() <= 1.0
+    even, x0, step = resample_even(data, x)
+    back = sample_back(even, x0, step, x)
+    np.testing.assert_allclose(back[:, 51], 1.0, atol=1e-9)
+    np.testing.assert_allclose(back, 1.0, atol=1e-9)
 
 
 def test_sample_back_returns_each_trace_at_its_own_distance():
     x = _with_gap()
-    x = np.insert(x, 51, 1.5)  # a left-out trace as well
+    x = np.insert(x, 51, 1.5)  # a lone trace in the gap as well
     x = np.insert(x, 10, x[10])  # and a repeated distance: the cart stood still
     rows = np.array([[1.0], [3.0]])
     data = rows + 0.7 * x[None, :]
     even, x0, step = resample_even(data, x)
     back = sample_back(even, x0, step, x)
-    g = gap_steps(x)
-    drawn = np.ones(x.size, dtype=bool)
-    drawn[1:-1] = ~(g[:-1] & g[1:])  # resample_even skips a trace with gaps on both sides
-    np.testing.assert_allclose(back[:, drawn], data[:, drawn], atol=1e-9)
+    np.testing.assert_allclose(back, data, atol=1e-9)
     assert np.isfinite(back).all()
 
 

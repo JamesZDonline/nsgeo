@@ -144,15 +144,15 @@ def resample_even(
     *,
     gap_after: np.ndarray | None = None,
 ) -> tuple[np.ndarray, float, float]:
-    """Put a GPS line's drawn traces on an even grid, for migration.
+    """Put a GPS line's traces on an even grid, for migration.
 
     Returns `(even, x0, step)`: columns at `x0 + k * step`, `step` the usual
-    step, from the first drawn trace to the one past the last. Each column is
-    linearly interpolated from the two nearest drawn traces; left-out traces
-    never feed it. A column at least one usual step from the nearest drawn
+    step, from the first trace to the one past the last. Each column is
+    linearly interpolated from the two nearest traces; every trace feeds it,
+    even one alone between two gaps. A column at least one usual step from the nearest
     trace, inside a gap, is 0: nothing is invented there. A falling distance
     gives the same columns as its reverse. `ValueError` when the distance turns
-    back, the line has no usual step or fewer than 2 drawn traces.
+    back, the line has no usual step or fewer than 2 traces.
 
     `gap_after[i]` True forces the step from trace i to i + 1 to be a gap, whatever
     its length: a record with traces trimmed out joins across the cut, and nothing
@@ -171,12 +171,8 @@ def resample_even(
         if forced.shape != gaps.shape:
             raise ValueError(f"gap_after needs one flag per step: {forced.size} for {gaps.size}")
         gaps = gaps | forced
-    out = np.zeros(x.size, dtype=bool)
-    if x.size >= 3:
-        out[1:-1] = gaps[:-1] & gaps[1:]
-    drawn = np.flatnonzero(~out)
-    # Per pair of neighbouring drawn traces: does a gap lie between them?
-    # (The pair across a left-out trace always does.)
+    drawn = np.arange(x.size)
+    # Per pair of neighbouring traces: does a gap lie between them?
     ahead = np.concatenate([[0], np.cumsum(gaps)])
     pair_gap = ahead[drawn[1:]] - ahead[drawn[:-1]] > 0
     falling = x[-1] < x[0]
@@ -185,7 +181,7 @@ def resample_even(
     order = order[np.argsort(x[order], kind="stable")]
     xs = x[order]
     if xs.size < 2:
-        raise ValueError("fewer than 2 drawn traces cannot be put on an even grid")
+        raise ValueError("fewer than 2 traces cannot be put on an even grid")
     ds = d[:, order]
     x0 = float(xs[0])
     n = max(int(math.ceil((xs[-1] - x0) / step - 1e-9)) + 1, 2)

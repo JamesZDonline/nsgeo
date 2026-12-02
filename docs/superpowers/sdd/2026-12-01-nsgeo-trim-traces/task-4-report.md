@@ -76,3 +76,17 @@ Core: `geometry/spacing.py`, `geometry/track.py`, `geometry/__init__.py`, `model
 - `TraceAxis.squeezed()` and `spacing.squeezed` are kept with no drawing caller until Task 6.
 - Guide mentions Trim traces before that button exists (as the brief asked).
 - Unrelated: `git status` still shows the pre-existing `progress.md` modification, which I left alone.
+
+## Fix round 1: a lone trace between two gaps feeds the resample
+
+Issue: `resample_even` still zeroed a trace with gap steps on both sides (FILE__028 trace 1270, an anchor), while the profile now draws it, so Migrate (F-K) at true spacing showed a blank column the profile drew as real.
+
+What changed:
+- `geometry/spacing.py::resample_even`: the skip is gone. Every trace feeds the grid and `sample_back`. I checked whether `gap_after` needs a skip: trimmed traces are already absent from the compacted record, and a kept trace alone between two forced joins should survive too, so nothing needs it. Stale "left-out" and "drawn" wording in the docstring fixed (and in `ui/view_transform.py` `paint_spans`).
+- Tests: `test_left_out_traces_do_not_feed_the_resample` replaced by `test_a_lone_trace_between_two_gaps_survives_the_round_trip` (field of ones, round trip is 1 everywhere, trace 51 included). `test_sample_back_returns_each_trace_at_its_own_distance` now expects every trace back (it had masked the lone trace out). New real-data `test_file028_trace_1270_between_two_gaps_survives_the_resample` (gap steps 1269 and 1270, round trip at trace 1270 is 1).
+- RED before the fix: those three tests failed. GREEN after.
+
+Commands and output:
+- `pytest test_spacing.py test_spacing_real_files.py test_gate.py` plus `-k "spacing or gate or migrat"` over core tests: 132 passed, 1 skipped (not in the real-file test; `test_spacing_real_files.py` alone: 7 passed, none skipped).
+- QGIS `test_plugin_profile_true_distance.py`: 6 passed; with `-m real_data`: 6 passed.
+- `ruff check` all passed, `ruff format` unchanged, `mypy` no issues in 59 files.
