@@ -380,3 +380,16 @@ def test_a_cut_gets_no_trace_axis(profile):
     key = session.add_cut("A", [(5.0, 1.0), (1.0, 1.0)])
     session.open_line(key)
     assert pd.view.transform is not None and pd.view.transform.axis is None
+
+
+def test_a_cut_shown_after_a_trimmed_line_has_no_hatch_and_no_trimmed_readout(profile):
+    pd, dock, session, sections = profile
+    pd.view.set_trimmed([(0, 2)])  # what the line shown before left behind
+    key = session.add_cut("A", [(5.0, 1.0), (1.0, 1.0)])
+    session.open_line(key)
+    assert pd.view._image is not None
+    assert pd.view._trimmed == []
+    t = pd.view.transform
+    r = pd.view.image_rect()
+    send_hover(pd.view, QPoint(r.left() + int(t.x_of_trace(0.5)), r.top() + 20))
+    assert "trimmed" not in pd.view.readout_text()

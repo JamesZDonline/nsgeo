@@ -119,7 +119,8 @@ def fits_at_line_zero(
     """Each stored fit of line `key` measured from the line's current time
     zero, and the reasons any could not be. Without a known zero or a
     distance calibration, the stored fits as they are."""
-    stored = dict(session.line_for_key(key).velocity_fits)
+    line = session.line_for_key(key)
+    stored = dict(line.velocity_fits)
     if not stored:
         return {}, {}
     zero = session.line_zero(key, load=True)
@@ -133,7 +134,7 @@ def fits_at_line_zero(
     failed: dict[str, str] = {}
     for fit_id, fit in stored.items():
         try:
-            fits[fit_id] = fit_at_zero(fit, distance, zero)
+            fits[fit_id] = fit_at_zero(fit, distance, zero, line.trimmed_traces())
         except ValueError as exc:
             fits[fit_id] = fit
             failed[fit_id] = str(exc)

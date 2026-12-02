@@ -141,6 +141,10 @@ class Line:
         """Original numbers of the traces that are not trimmed, ascending."""
         return kept_index(self.n_traces, self.trims)
 
+    def trimmed_traces(self) -> frozenset[int]:
+        """Original numbers of the trimmed traces."""
+        return frozenset(i for t in self.trims for i in range(t.first, t.last + 1))
+
     def distance_along_kept(self) -> np.ndarray:
         return self.distance_along()[self.kept_index()]
 

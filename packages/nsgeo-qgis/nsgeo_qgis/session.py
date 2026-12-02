@@ -1888,6 +1888,8 @@ class SiteSession(QObject):
             raise ValueError(f"a pick needs a finite time zero, not {zero_ns!r}")
         line = self.line_for_key(key)
         index = max(0, min(int(trace), line.n_traces - 1))
+        if index in line.trimmed_traces():
+            raise ValueError(f"trace {index} is trimmed; a pick cannot go on it")
         # The view emits a pick for any left click in the widget, and
         # ViewTransform.time_of_y does not clamp -- a click in the top
         # margin yields a time before the record starts. Clamped into the

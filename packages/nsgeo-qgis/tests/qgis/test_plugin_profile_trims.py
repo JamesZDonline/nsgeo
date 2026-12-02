@@ -236,13 +236,16 @@ def test_a_saved_velocity_fit_point_on_a_trimmed_trace_is_greyed_and_left_out_of
     fit = StoredFit(t0, v, 0.001, 0.1, 30, pts, "2026-10-23T00:00:00+00:00")
     session.add_velocity_fit(key, fit)
     dock._render()
+    assert _point_colour(dock, 22, pts[1][1] - dock.shown_zero_ns()) != (150, 150, 150)
     saved = dock._saved_velocity_curves()
     assert len(saved) == 1 and len(saved[0]) > 2
     shown = dock.shown_zero_ns()
     grey = (TRIMMED_COLOUR.red(), TRIMMED_COLOUR.green(), TRIMMED_COLOUR.blue())
     _retrim(session, dock, key, Trim(20, 24))  # the point at trace 22
     drawn = dock.view._saved_velocity_points
-    assert [tr for tr, _ in drawn] == [30, 22, 38, 45, 15]  # the others still draw
+    assert [tr for tr, _ in drawn] == [30, 22, 38, 45, 15]
+    # Only the trimmed point is marked; the others show as the curve, as before.
+    assert _point_colour(dock, 38, pts[2][1] - shown) != grey
     assert dock.view.trimmed_run(22) is not None and dock.view.trimmed_run(38) is None
     trimmed_curve = dock._saved_velocity_curves()
     assert len(trimmed_curve) == 1 and len(trimmed_curve[0]) > 2  # refitted from four points
@@ -261,3 +264,94 @@ def _point_colour(dock, trace, time_ns):
         int(r.left() + t.x_of_trace(trace + 0.5)), int(r.top() + t.y_of_time(time_ns))
     )
     return (c.red(), c.green(), c.blue())
+
+
+def test_a_click_on_an_all_trimmed_line_picks_nothing_and_picks_are_grey(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    session.add_pick(key, 30, 10.0)
+    _retrim(session, dock, key, Trim(0, N - 1))
+    view = dock.view
+    assert view.trimmed_run(30) == (0, N - 1)
+    view.set_pick_mode(True)
+    got = []
+    view.pick_requested.connect(lambda tr, ns: got.append(tr))
+    t = view.transform
+    r = view.image_rect()
+    p = QPoint(r.left() + int(t.x_of_trace(30.5)), r.top() + 100)
+    QTest.mouseClick(view, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p)
+    assert got == []
+    assert _pick_colour(dock, 30, 10.0) == (
+        TRIMMED_COLOUR.red(),
+        TRIMMED_COLOUR.green(),
+        TRIMMED_COLOUR.blue(),
+    )
+
+
+def test_a_line_loading_after_a_trimmed_one_keeps_none_of_its_trims(bare):
+    session, dock, tmp_path = bare
+    first = _open(session, _tape(tmp_path))
+    _retrim(session, dock, first, Trim(20, 29))
+    assert dock.view.trimmed_run(25) is not None
+    second_path = synthetic_dzt(
+        tmp_path / "raw", "FILE__003.DZT", n_traces=N, traces_per_metre=10.0
+    )
+    second = Line.open(second_path, GridPlacement("A", "y", 2.0, 0.0, 1, "two"))
+    session.add_lines([second])
+    key = session.keys()[-1]
+    session.open_line(key)  # its samples have not arrived
+    assert dock.view.trimmed_run(25) is None
+    view = dock.view
+    view.set_pick_mode(True)
+    got = []
+    view.pick_requested.connect(lambda tr, ns: got.append(tr))
+    t = view.transform
+    r = view.image_rect()
+    p = QPoint(r.left() + int(t.x_of_trace(25.5)), r.top() + 100)
+    QTest.mouseClick(view, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p)
+    assert got == [25]
+
+
+def test_the_session_refuses_a_pick_on_a_trimmed_trace(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _retrim(session, dock, key, Trim(20, 29))
+    with pytest.raises(ValueError, match="trimmed"):
+        session.add_pick(key, 25, 10.0)
+    session.add_pick(key, 40, 10.0)
+
+
+def test_a_velocity_click_on_a_trimmed_column_adds_no_point(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _retrim(session, dock, key, Trim(20, 29))
+    dock.view.set_velocity_fit_mode(True)
+    view = dock.view
+    t = view.transform
+    r = view.image_rect()
+    for trace in (25, 40):
+        p = QPoint(r.left() + int(t.x_of_trace(trace + 0.5)), r.top() + 100)
+        QTest.mouseClick(view, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p)
+    assert [tr for tr, _ in dock.velocity_points()] == [40]
+
+
+def test_the_dialog_applies_the_fit_the_profile_draws_when_a_point_is_trimmed(bare):
+    from nsgeo_qgis.ui.velocity_dialog import fits_at_line_zero
+
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    v, t0 = 0.1, 20.0
+    # The point on trace 22 is off the hyperbola, so leaving it out changes the velocity.
+    pts = tuple(
+        (tr, float(np.sqrt(t0**2 + (2 * (tr - 30) * 0.1 / v) ** 2)) + (5.0 if tr == 22 else 0.0))
+        for tr in (30, 22, 38, 45, 15)
+    )
+    session.add_velocity_fit(
+        key, StoredFit(t0, 0.2, 0.001, 0.1, 30, pts, "2026-10-23T00:00:00+00:00")
+    )
+    _retrim(session, dock, key, Trim(20, 24))
+    fits, failed = fits_at_line_zero(session, key)
+    (applied,) = fits.values()
+    assert not failed
+    assert applied.v_m_ns == pytest.approx(0.1, rel=1e-6)  # the four true points only
+    assert applied.t0_ns == pytest.approx(20.0, rel=1e-6)

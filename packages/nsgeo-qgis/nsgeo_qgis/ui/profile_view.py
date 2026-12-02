@@ -215,6 +215,7 @@ class ProfileView(QWidget):
         *,
         axis: TraceAxis | None = None,
     ) -> None:
+        self._trimmed = []  # the caller sets the new line's trims with `set_trimmed`
         # C1c: `ViewTransform.__post_init__` checks `dt_ns` for finiteness only,
         # not positivity -- `dt_ns == 0.0` is finite and constructs a transform
         # that only explodes later, inside `source_rect()` (`(time_lo - t0_ns) /
@@ -1045,10 +1046,13 @@ class ProfileView(QWidget):
             p.setPen(QPen(SELECTION_EDGE, 2, Qt.PenStyle.DashLine))
             _draw(self._saved_velocity_curves[lit])
         p.setPen(QPen(QColor(255, 255, 255), 1))
+        # Only a saved fit's point on a trimmed trace is drawn: it is left out of the fit.
         for (trace, _), (x, y) in zip(
             self._saved_velocity_points, _centres(t, self._saved_velocity_points), strict=True
         ):
-            p.setBrush(TRIMMED_COLOUR if self.trimmed_run(trace) else faint)
+            if self.trimmed_run(trace) is None:
+                continue
+            p.setBrush(TRIMMED_COLOUR)
             p.drawEllipse(QPointF(r.left() + x, r.top() + y), 3.0, 3.0)
         p.setBrush(SELECTION_EDGE)
         for x, y in self._velocity_positions(t):
@@ -1468,7 +1472,7 @@ class ProfileView(QWidget):
             t = self.transform
             if box is None:
                 trace = t.trace_at(px)
-                if trace is not None:
+                if trace is not None and self.trimmed_run(trace) is None:
                     self.velocity_point_requested.emit(trace, t.time_of_y(py))
             else:
                 a, b = t.trace_index_at(box.left()), t.trace_index_at(box.right())

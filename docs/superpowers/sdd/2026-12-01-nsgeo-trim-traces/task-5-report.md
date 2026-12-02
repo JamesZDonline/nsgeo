@@ -33,3 +33,20 @@
 - Nothing yet re-renders when trims change (Task 8's Trim mode must call `dock._render()` after re-attaching the source). The tests do this by hand: `session.set_profiles(...)` then `dock._render()`.
 - `set_profiles` on an all-trimmed line attaches an empty compacted source without raising; the dock never reads it.
 - The read-out prefix `{m} m along` is my choice; the brief fixes only the parenthesised text.
+
+## Fix round 1
+
+### What changed
+1. Stale trims: `ProfileView.set_axes` now resets `_trimmed`. `_take_down_picture` (and so `_show_all_trimmed`, loading and refused lines) sets that line's trims. `_set_cut_chrome(True)` sets `[]`, and the cut message path goes through `view.clear()`. On an all-trimmed line every click picks nothing and every pick is grey. `session.add_pick` refuses a trimmed trace (`ValueError`).
+2. Saved-fit points: new `Line.trimmed_traces()` is the one helper. Every `fit_at_zero` caller passes it: `velocity_dialog.fits_at_line_zero`, `_fit_t0_at_line_zero`, `_saved_fit_now`, `_stored_twin_record` (so `_saved_record` and Apply to line), and the profile's saved curves. The dock's private `_trimmed_traces` is gone.
+3. A Velocity-mode click on a trimmed column adds no working point (the view refuses it; the dock also guards).
+4. Lines without trims look as before: a saved fit's clicked point is drawn only when it is on a trimmed trace (grey). The test is adjusted.
+
+### Tests
+- New in `test_plugin_profile_trims.py`: an all-trimmed click and grey picks; a loading line after a trimmed one; the session refusing a trimmed pick; a Velocity click on a trimmed column; the dialog's applied fit equal to the trimmed refit (the stored v is wrong on purpose, so it must be refitted). New in `test_plugin_profile_cut.py`: a cut after a trimmed line has no hatch and no `(trimmed:` read-out. The saved-fit test now also asserts that an untrimmed point has no dot.
+- RED (sources at the previous commit): the all-trimmed click, loading-line, session-refusal, Velocity-click and cut tests failed (5 failed, 32 passed). The dialog test was tightened afterwards, to make the stored velocity differ, and passed in GREEN only.
+- Commands, from the worktree root. Run 1 is the first group below and run 2 the second; each lists its files, then the result.
+  - `qgis_tests.sh` on trims, dock, view, velocity_dialog, velocity_fit, trim_products, true_distance and `test_plugin_cut*.py`, with `-q -p no:cacheprovider`: `1 failed, 643 passed in 398.30s`. The one failure is the known `test_an_open_cut_shows_the_message_when_its_engine_goes_away`.
+  - The same files with `-m real_data`: `14 passed, 630 deselected`.
+  - Core and pure (`nsgeo-core/tests` + `nsgeo-qgis/tests/pure`): `2330 passed, 11 skipped, 3 xfailed`.
+  - `ruff check .`: all checks passed. `ruff format --check`: clean. `mypy`: no issues found in 59 source files.

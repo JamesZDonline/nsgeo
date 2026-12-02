@@ -239,10 +239,10 @@ def _fit_t0_at_line_zero(session: SiteSession, key: str, line: Any, fit: StoredF
     """`fit`'s t0 measured from the line's current time zero; the stored t0
     when that zero is unknown, equal to the fit's, or the refit fails."""
     zero = session.line_zero(key)
-    if zero is None or zero == fit.zero_ns:
+    if zero is None or (zero == fit.zero_ns and not line.trims):
         return fit.t0_ns
     try:
-        return fit_at_zero(fit, line.distance_along(), zero).t0_ns
+        return fit_at_zero(fit, line.distance_along(), zero, line.trimmed_traces()).t0_ns
     except ValueError:
         return fit.t0_ns
 
@@ -355,11 +355,6 @@ class _FitButton(QToolButton):
         except Exception as exc:  # an override that raises is a hard crash
             _log(f"fit button width: {exc!r}")
         return handled
-
-
-def _trimmed_traces(line: Any) -> frozenset[int]:
-    """The original numbers of the line's trimmed traces."""
-    return frozenset(i for t in line.trims for i in range(t.first, t.last + 1))
 
 
 class ProfileDock(QgsDockWidget):
@@ -1070,6 +1065,7 @@ class ProfileDock(QgsDockWidget):
         )
         self._axes_from_header = not from_processed  # also `_show_steps_refused`
         self.view.set_image(None)
+        self.view.set_trimmed([(t.first, t.last) for t in line.trims])
         self._sync_true_scale_button()
 
     def _show_steps_refused(self, key: str, *, is_preview: bool) -> None:
@@ -1099,6 +1095,7 @@ class ProfileDock(QgsDockWidget):
             # A cut is on its cube's clock, not any line's: no line's radargram
             # may leave its zero behind (cut spec call 18).
             self._shown_radargram = None
+            self.view.set_trimmed([])  # a section has no trimmed traces
         self.colormap_combo.setEnabled(not on)
         self.colormap_combo.setToolTip(PALETTE_ON_CUT_TIP if on else "")
         if on:
@@ -1518,6 +1515,8 @@ class ProfileDock(QgsDockWidget):
         try:
             if self._refuse_velocity_edit_on_preview():
                 return
+            if self.view.trimmed_run(int(trace)) is not None:
+                return  # a trimmed trace takes no point, as Pick mode refuses it
             self._just_saved = None
             self._reset_box_state()
             self._velocity_points.append(
@@ -1719,7 +1718,7 @@ class ProfileDock(QgsDockWidget):
             return []
         line = self.session.line_for_key(self._working_key)
         fits = line.velocity_fits
-        trimmed = _trimmed_traces(line)  # a point on one is left out of the fit, and is drawn grey
+        trimmed = line.trimmed_traces()  # a point on one is left out of the fit, and is drawn grey
         try:
             distance, _, _ = self._velocity_axis()
         except ValueError:
@@ -1911,7 +1910,7 @@ class ProfileDock(QgsDockWidget):
                 if zero is None:
                     return stored  # the dialog's rule: an unknown zero shows the fit as stored
                 try:
-                    return fit_at_zero(stored, line.distance_along(), zero)
+                    return fit_at_zero(stored, line.distance_along(), zero, line.trimmed_traces())
                 except ValueError:
                     pass  # not measurable at this zero: never applied
         self._just_saved = None
@@ -1965,7 +1964,10 @@ class ProfileDock(QgsDockWidget):
         fit_id = stored[-1]
         try:
             at_zero = fit_at_zero(
-                line.velocity_fits[fit_id], line.distance_along(), self._line_zero()
+                line.velocity_fits[fit_id],
+                line.distance_along(),
+                self._line_zero(),
+                line.trimmed_traces(),
             )
         except ValueError:
             return None  # not measurable at this zero: the dialog never applies it either
