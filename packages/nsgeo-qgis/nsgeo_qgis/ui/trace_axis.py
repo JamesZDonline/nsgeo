@@ -31,6 +31,9 @@ from nsgeo_qgis.ui.ruler import metres_at, trace_units_at
 @dataclass(frozen=True, eq=False)
 class TraceAxis:
     distance: np.ndarray
+    #: Per step, whether it is a gap; None derives them from `distance` (`gap_steps`). The
+    #: Trim traces drawing passes its true distance's flags (`wheel_with_carries`).
+    gaps: np.ndarray | None = None
     _lo: np.ndarray = field(init=False, repr=False)
     _hi: np.ndarray = field(init=False, repr=False)
     _runs: tuple[tuple[int, int, float, float], ...] = field(init=False, repr=False)
@@ -41,8 +44,10 @@ class TraceAxis:
     )
 
     @classmethod
-    def from_distance(cls, distance: Any) -> TraceAxis:
-        return cls(np.array(distance, dtype=float))
+    def from_distance(cls, distance: Any, gaps: Any = None) -> TraceAxis:
+        return cls(
+            np.array(distance, dtype=float), None if gaps is None else np.array(gaps, dtype=bool)
+        )
 
     def __post_init__(self) -> None:
         d = np.array(self.distance, dtype=float)  # a copy: never the caller's array
@@ -61,7 +66,14 @@ class TraceAxis:
         object.__setattr__(self, "distance", d)
         w = d * sign
         usual = usual_step(d)
-        gaps = gap_steps(d)
+        if self.gaps is None:
+            gaps = gap_steps(d)
+        else:
+            gaps = np.array(self.gaps, dtype=bool)
+            if gaps.shape != (d.size - 1,):
+                raise ValueError(f"a trace axis needs {d.size - 1} gap flags, got {gaps.shape}")
+            gaps.flags.writeable = False
+            object.__setattr__(self, "gaps", gaps)
         half = 0.5 * np.diff(w)
         # Reach toward the next trace (right) and the previous one (left).
         right = np.append(np.where(gaps, np.minimum(half, usual / 2), half), 0.0)
@@ -167,10 +179,15 @@ class TraceAxis:
         return list(self._squeezed)
 
 
-def wheel_with_carries(distance: Any, traces_per_metre: float) -> np.ndarray | None:
-    """`distance` laid out by the wheel: each step `1 / traces_per_metre`, except each gap
-    step (`gap_steps`), which keeps its length in `distance`. It starts where `distance`
-    starts and runs the same way. None without a usable traces per metre or distance."""
+def wheel_with_carries(
+    distance: Any, traces_per_metre: float
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """`distance` laid out by the wheel, and its gap flags: each step `1 / traces_per_metre`,
+    except each gap step of `distance` (`gap_steps`), which keeps its length. It starts where
+    `distance` starts and runs the same way. Build the axis with those flags
+    (`TraceAxis.from_distance(wheel, gaps=flags)`): re-deriving them on the wheel would drop
+    a gap step shorter than ten wheel steps. None without a usable traces per metre or
+    distance."""
     d = np.asarray(distance, dtype=float)
     if not (math.isfinite(traces_per_metre) and traces_per_metre > 0):
         return None
@@ -180,4 +197,4 @@ def wheel_with_carries(distance: Any, traces_per_metre: float) -> np.ndarray | N
     steps = np.full(d.size - 1, 1.0 / traces_per_metre)
     steps[gaps] = np.abs(np.diff(d))[gaps]
     sign = 1.0 if d[-1] >= d[0] else -1.0
-    return d[0] + sign * np.concatenate(([0.0], np.cumsum(steps)))
+    return d[0] + sign * np.concatenate(([0.0], np.cumsum(steps))), gaps

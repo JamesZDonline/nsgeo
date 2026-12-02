@@ -151,27 +151,28 @@ def _spun_and_carried() -> np.ndarray:
 
 def test_the_wheel_spaces_every_step_but_the_carries():
     d = _spun_and_carried()
-    w = wheel_with_carries(d, 50.0)
+    w, gaps = wheel_with_carries(d, 50.0)
     expected = np.full(30, 0.02)
     expected[20] = 0.8
     assert np.diff(w) == pytest.approx(expected)
     assert w[0] == d[0]
-    assert np.flatnonzero(gap_steps(w)).tolist() == np.flatnonzero(gap_steps(d)).tolist() == [20]
+    assert gaps.tolist() == gap_steps(d).tolist()
+    assert np.flatnonzero(gaps).tolist() == [20]
 
 
 def test_a_falling_line_falls_on_the_wheel_too():
     d = _spun_and_carried()[::-1].copy()
-    w = wheel_with_carries(d, 50.0)
+    w, gaps = wheel_with_carries(d, 50.0)
     assert w[0] == d[0] and np.all(np.diff(w) < 0)
-    assert np.flatnonzero(gap_steps(w)).tolist() == [9]
+    assert np.flatnonzero(gaps).tolist() == [9]
 
 
 def test_two_gap_steps_with_a_trace_between_stay_two_gaps():
     steps = np.full(30, 0.02)
     steps[10], steps[11] = 0.6, 0.25
     d = np.concatenate([[0.0], np.cumsum(steps)])
-    w = wheel_with_carries(d, 50.0)
-    assert np.flatnonzero(gap_steps(w)).tolist() == [10, 11]
+    w, gaps = wheel_with_carries(d, 50.0)
+    assert np.flatnonzero(gaps).tolist() == [10, 11]
     assert np.diff(w)[[10, 11]] == pytest.approx([0.6, 0.25])
 
 
@@ -183,3 +184,25 @@ def test_no_wheel_without_a_usable_traces_per_metre(tpm):
 def test_no_wheel_for_a_distance_too_short_or_not_finite():
     assert wheel_with_carries(np.array([1.0]), 50.0) is None
     assert wheel_with_carries(np.array([0.0, np.nan, 1.0]), 50.0) is None
+
+
+def test_the_wheel_axis_keeps_every_true_gap_step_even_one_under_ten_wheel_steps():
+    # A run of gap steps at true distance (0.6 then 0.1 m, the GPS's usual step 0.005 m): the
+    # 0.1 m step is a gap there (> 10 x 0.005 and in a run of >= 0.5 m) but is under ten wheel
+    # steps (0.2 m at 50/m), so gap_steps on the wheel array would drop it. The axis takes
+    # the true flags instead, so the lone trace between the two keeps only its own width.
+    steps = np.full(40, 0.005)
+    steps[20], steps[21] = 0.6, 0.1
+    d = np.concatenate([[0.0], np.cumsum(steps)])
+    assert np.flatnonzero(gap_steps(d)).tolist() == [20, 21]
+    w, gaps = wheel_with_carries(d, 50.0)
+    assert np.flatnonzero(gap_steps(w)).tolist() == [20]  # what re-deriving would give
+    ax = TraceAxis.from_distance(w, gaps=gaps)
+    lo, hi = ax.drawn()
+    assert hi[21] - lo[21] == pytest.approx(0.02)  # one wheel step: a gap on both sides
+    assert hi[22] - lo[22] == pytest.approx(0.02)
+
+
+def test_gap_flags_of_the_wrong_length_are_refused():
+    with pytest.raises(ValueError):
+        TraceAxis.from_distance(np.arange(10) * 0.1, gaps=np.zeros(3, dtype=bool))

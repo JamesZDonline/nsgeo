@@ -165,10 +165,17 @@ from nsgeo_qgis.suggestions import SuggestionService
 from nsgeo_qgis.surface_plan import time_base_of_provenance
 from nsgeo_qgis.ui.gain_strip import GainStrip, Headroom
 from nsgeo_qgis.ui.profile_view import AXIS_UNITS, MARGIN_TOP, ProfileView, TrimRow
-from nsgeo_qgis.ui.ruler import Ruler, metres_to_trace, ruler_for, trace_to_metres
+from nsgeo_qgis.ui.ruler import (
+    Ruler,
+    metres_at,
+    metres_to_trace,
+    ruler_for,
+    trace_to_metres,
+    trace_units_at,
+)
 from nsgeo_qgis.ui.trace_axis import TraceAxis, wheel_with_carries
 from nsgeo_qgis.ui.trim_strip import StripRow, TrimStrip, count_text
-from nsgeo_qgis.ui.view_transform import carry_time_window
+from nsgeo_qgis.ui.view_transform import ViewTransform, carry_time_window
 from nsgeo_qgis.velocity_records import applied_now, fit_record, line_label
 
 SLICE_BAND_KEY = "nsgeo/profile/sliceBand"
@@ -245,7 +252,13 @@ def _same_axis(a: TraceAxis | None, b: TraceAxis | None) -> bool:
     """True when two trace axes lay a line out the same way (both None counts)."""
     if a is None or b is None:
         return a is b
-    return np.array_equal(a.distance, b.distance)
+    return np.array_equal(a.distance, b.distance) and np.array_equal(a.drawn()[0], b.drawn()[0])
+
+
+def _shows_whole_line(t: ViewTransform) -> bool:
+    """The window spans the whole of the line's extent (Fit, along the line)."""
+    blo, bhi = t.trace_bounds
+    return abs(t.trace_lo - blo) <= 0.5 and abs(t.trace_hi - bhi) <= 0.5
 
 
 def relabel_onto(rg: Radargram, zero_ns: float) -> Radargram:
@@ -483,6 +496,11 @@ class ProfileDock(QgsDockWidget):
         self._shown_placement: Any = None  # the placement `_show_line` last drew
         self._axes_key: str | None = None  # the line the view's axes were last set for
         self._axes_zero = 0.0  # the zero_ns of the drawing those axes were set for
+        # The true distance of the line those axes were set for, and whether they were set
+        # while trimming (its wheel layout, F3). A window is filed in true metres, whichever
+        # layout is showing, and a toggle keeps the line's own trace window.
+        self._axes_distance: np.ndarray | None = None
+        self._axes_trim = False
         # True when those axes are header-only (`_take_down_picture`): on the radar
         # clock, not one the user zoomed on, so the clock rule skips them.
         self._axes_from_header = False
@@ -840,9 +858,11 @@ class ProfileDock(QgsDockWidget):
                 distances.append(d)
         # While trimming the line is drawn by the wheel (F3), which a spin makes longer than
         # its true distance: the ruler takes that in, so no trace is pushed off its end.
-        wheel = self._wheel_distance(line, self._true_distance_axis(line, distance, log=False))
-        if wheel is not None:
-            distances.append(wheel)
+        if self._trim_mode:
+            true_axis = self._true_distance_axis(line, distance, log=False)
+            wheel = self._wheel_distance(line, true_axis)
+            if wheel is not None:
+                distances.append(wheel[0])
         return ruler_for(grid, axis, distances)
 
     def _true_distance_axis(
@@ -863,12 +883,15 @@ class ProfileDock(QgsDockWidget):
                 _log(f"no trace axis for {line.path.name}: {exc}", Qgis.MessageLevel.Warning)
             return None
 
-    def _wheel_distance(self, line: Any, true_axis: TraceAxis | None) -> np.ndarray | None:
+    def _wheel_distance(
+        self, line: Any, true_axis: TraceAxis | None
+    ) -> tuple[np.ndarray, np.ndarray] | None:
         """While Trim traces is on, the distance a GPS line is drawn on: by the wheel, with
         the carries of its true-distance drawing `true_axis` kept as gaps at their length
         (walkthrough F3). None while it is off, and for a line whose true-distance drawing is
         one column per trace (a tape line, a cut, an Even line, a bad distance) or that has no
-        usable traces per metre: those are drawn one column per trace."""
+        usable traces per metre: those are drawn one column per trace. With the true
+        distance's gap flags, which the wheel axis takes as they are."""
         if not self._trim_mode or line is None or true_axis is None:
             return None
         return wheel_with_carries(true_axis.distance, float(line.header.traces_per_metre))
@@ -928,7 +951,7 @@ class ProfileDock(QgsDockWidget):
             wheel = self._wheel_distance(line, true_axis)
             if wheel is not None:
                 try:
-                    axis, drawn = TraceAxis.from_distance(wheel), wheel
+                    axis, drawn = TraceAxis.from_distance(wheel[0], gaps=wheel[1]), wheel[0]
                 except ValueError as exc:
                     _log(f"no wheel axis for {line.path.name}: {exc}", Qgis.MessageLevel.Warning)
         view.set_axes(n_traces, n_samples, t0_ns, dt_ns, drawn, ruler, axis=axis)
@@ -949,6 +972,24 @@ class ProfileDock(QgsDockWidget):
             and key == old_key
             and not was_header
             and not is_cut_key(key)
+            and self._axes_trim != self._trim_mode
+            and (new.n_traces, new.dt_ns, new.mirrored) == (old.n_traces, old.dt_ns, old.mirrored)
+        ):
+            # Trim traces toggled on this line: its wheel and true layouts put a ruler's ends
+            # at different traces, so keep the line's own trace window (the same traces), or
+            # the new fit where the old one showed the whole line.
+            kept = carry_time_window(old, new, self._axes_zero, zero_ns)
+            if _shows_whole_line(old):
+                kept = kept.with_window(new.trace_lo, new.trace_hi, kept.time_lo, kept.time_hi)
+            view.transform = kept
+            view.view_changed.emit()
+            view.update()
+        elif (
+            old is not None
+            and new is not None
+            and key == old_key
+            and not was_header
+            and not is_cut_key(key)
             and (new.n_traces, new.dt_ns, new.bounds, new.mirrored)
             == (old.n_traces, old.dt_ns, old.bounds, old.mirrored)
         ):
@@ -956,7 +997,7 @@ class ProfileDock(QgsDockWidget):
             view.view_changed.emit()
             view.update()
         elif ruler is not None and ruler.key in self._held:
-            self._apply_held(self._held[ruler.key])
+            self._apply_held(self._held[ruler.key], distance)
         elif (
             old is not None
             and ruler is None
@@ -972,6 +1013,8 @@ class ProfileDock(QgsDockWidget):
             view.transform = old
         self._axes_key = key
         self._axes_zero = zero_ns
+        self._axes_distance = None if distance is None else np.asarray(distance, dtype=float)
+        self._axes_trim = self._trim_mode
         self._axes_from_header = False
 
     def _file_window(self) -> None:
@@ -980,11 +1023,10 @@ class ProfileDock(QgsDockWidget):
         a view at Fit is not a zoom, and filed as numbers it would crop a
         longer record or a grown ruler on the next line."""
         view = self.view
-        t, ruler, m = view.transform, view.ruler, view.window_m()
+        t, ruler, m = view.transform, view.ruler, self._window_true_m()
         if t is None or ruler is None or m is None:
             return
-        blo, bhi = t.trace_bounds
-        whole_x = abs(t.trace_lo - blo) <= 0.5 and abs(t.trace_hi - bhi) <= 0.5
+        whole_x = _shows_whole_line(t)
         whole_t = t.time_lo <= t.t0_ns + t.dt_ns / 2 and t.time_hi >= t.t_end - t.dt_ns / 2
         self._held[ruler.key] = (
             None if whole_x else m[0],
@@ -993,9 +1035,19 @@ class ProfileDock(QgsDockWidget):
             None if whole_t else t.time_hi,
         )
 
-    def _apply_held(self, held: Any) -> None:
+    def _window_true_m(self) -> tuple[float, float] | None:
+        """The view's window in true metres along the grid, ascending: through the shown
+        line's true distance, not the view's, which is the wheel's while trimming (F3)."""
+        t, d = self.view.transform, self._axes_distance
+        if t is None or d is None or d.size < 2 or t.n_traces != d.size:
+            return self.view.window_m()
+        a, b = (float(metres_at(d, u)) for u in (t.trace_lo, t.trace_hi))
+        return (min(a, b), max(a, b))
+
+    def _apply_held(self, held: Any, distance: Any = None) -> None:
         """Put a filed window on the freshly fitted view: a None part keeps
-        the fresh fit on that axis."""
+        the fresh fit on that axis. Metres are true metres along the grid, put on the line
+        through its true `distance` whichever layout is showing."""
         view = self.view
         new = view.transform
         lo_m, hi_m, t_lo, t_hi = held
@@ -1005,6 +1057,11 @@ class ProfileDock(QgsDockWidget):
             t_lo, t_hi = new.time_lo, new.time_hi
         if lo_m is None:
             view.transform = new.with_window(new.trace_lo, new.trace_hi, t_lo, t_hi)
+            view.view_changed.emit()
+            view.update()
+        elif distance is not None and len(distance) >= 2 and len(distance) == new.n_traces:
+            a, b = (float(trace_units_at(distance, m)) for m in (lo_m, hi_m))
+            view.transform = new.with_window(min(a, b), max(a, b), t_lo, t_hi)
             view.view_changed.emit()
             view.update()
         else:
@@ -1535,6 +1592,8 @@ class ProfileDock(QgsDockWidget):
         self._file_window()  # the next line on this ruler starts from it
         self._axes_key = None
         self._axes_zero = 0.0
+        self._axes_distance = None
+        self._axes_trim = False
         self._axes_from_header = False
         self._shown_radargram = None
         self.image = None

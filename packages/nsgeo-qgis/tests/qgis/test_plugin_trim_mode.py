@@ -23,6 +23,7 @@ from nsgeo_qgis.session import SiteSession, source_radargram
 from nsgeo_qgis.ui import profile_dock as profile_dock_mod
 from nsgeo_qgis.ui.profile_dock import ProfileDock
 from nsgeo_qgis.ui.profile_view import NO_DATA_HATCH, ProfileView, TrimRow
+from nsgeo_qgis.ui.ruler import Ruler, metres_at
 from nsgeo_qgis.ui.trace_axis import TraceAxis
 from nsgeo_qgis.ui.trim_strip import StripRow, TrimStrip
 from plugin_testing import (
@@ -506,14 +507,14 @@ TPM = 10.0
 CARRY = 2.1  # metres of GPS between traces 39 and 40, for one wheel step
 
 
-def _carried(tmp_path, *, even=False):
+def _carried(tmp_path, *, even=False, name="FILE__003.DZT", spin=True):
     """A GPS line carried between traces 39 and 40 (2.1 m of GPS for one wheel step), whose
-    GPS barely moves over traces 10-25 (a spin: 0.05 m for 15 wheel steps)."""
-    metres = {0: 0.0, 10: 1.0, 25: 1.05, 39: 2.45, 40: 2.45 + CARRY, N - 1: 2.45 + CARRY + 1.9}
+    GPS barely moves over traces 10-25 (a spin: 0.05 m for 15 wheel steps). Without `spin`
+    the GPS moves 0.1 m a trace there too."""
+    s = 2.45 if spin else 3.9
+    metres = {0: 0.0, 10: 1.0, 25: s - 1.4, 39: s, 40: s + CARRY, N - 1: s + CARRY + 1.9}
     track = [(t, LAT0 + m / M_PER_DEG, LON0, 4) for t, m in metres.items()]
-    path = synthetic_gps_dzt(
-        tmp_path / "raw", "FILE__003.DZT", track, n_traces=N, traces_per_metre=TPM
-    )
+    path = synthetic_gps_dzt(tmp_path / "raw", name, track, n_traces=N, traces_per_metre=TPM)
     line = open_gps(path)
     if even:
         line = dataclasses.replace(line, placement=dataclasses.replace(line.placement, even=True))
@@ -593,6 +594,106 @@ def test_a_drag_across_a_carry_trims_only_real_traces(bare):
     in_gap = (t.x_of_walk(float(hi[39])) + t.x_of_walk(float(lo[40]))) / 2
     _drag(view, in_gap, _centres_px(t)[44])
     assert [(x.first, x.last) for x in session.line_for_key(key).trims] == [(40, 44)]
+
+
+def _ruled(monkeypatch):
+    """Rule every line on one grid ruler, as M17c Plan B will for GPS lines (today only a
+    tape line has one), wide enough for any layout of these lines."""
+    monkeypatch.setattr(
+        ProfileDock, "_ruler_for", lambda self, line, distance: Ruler("A", "y", -1.0, 12.0)
+    )
+
+
+def _true_window(dock, key):
+    """The view's window in true metres along the shown line."""
+    t = dock.view.transform
+    d = dock.session.line_for_key(key).distance_along()
+    return sorted(float(metres_at(d, u)) for u in (t.trace_lo, t.trace_hi))
+
+
+def test_toggling_trim_keeps_the_trace_window_on_a_ruled_gps_line(bare, monkeypatch):
+    # Fix round (F3 redo): the wheel and the true layout put the ruler's ends at different
+    # traces, so a toggle must keep the line's own trace window, not re-read it in metres.
+    _ruled(monkeypatch)
+    session, dock, tmp_path = bare
+    key = _open(session, _carried(tmp_path))
+    view = dock.view
+    t = view.transform
+    view.transform = t.with_window(42.0, 55.0, t.time_lo, t.time_hi)  # past the spin
+    _trim_on(dock, key)
+    assert (view.transform.trace_lo, view.transform.trace_hi) == pytest.approx((42.0, 55.0))
+    dock.trim_button.click()
+    assert (view.transform.trace_lo, view.transform.trace_hi) == pytest.approx((42.0, 55.0))
+
+
+def test_a_held_window_lands_on_the_same_true_metres_while_trimming(bare, monkeypatch):
+    # The window carried from line to line on a grid is filed in true metres, whichever
+    # layout is showing, so the next line opens on the same ground.
+    _ruled(monkeypatch)
+    session, dock, tmp_path = bare
+    spun = _open(session, _carried(tmp_path))
+    plain_line = _carried(tmp_path, name="FILE__004.DZT", spin=False)
+    _trim_on(dock, spun)
+    view = dock.view
+    t = view.transform
+    # Past the spin and before the carry, so the same ground is real traces on both lines.
+    view.transform = t.with_window(27.0, 37.0, t.time_lo, t.time_hi)
+    before = _true_window(dock, spun)
+    plain = _open(session, plain_line)
+    assert dock.trim_mode
+    assert _true_window(dock, plain) == pytest.approx(before, abs=1e-6)
+
+
+def test_scrolling_to_a_row_keeps_the_zoom_in_metres_on_a_carried_line(bare, monkeypatch):
+    monkeypatch.setattr(suggestions_mod, "find_repeats", lambda *a, **k: [Suggestion(2, 6, REASON)])
+    session, dock, tmp_path = bare
+    key = _open(session, _carried(tmp_path))
+    _trim_on(dock, key)
+    view = dock.view
+    t = view.transform
+    view.transform = t.with_window(35.0, 45.0, t.time_lo, t.time_hi)  # across the carry
+    wlo, whi = view.transform._wwin
+    (row,) = dock.trim_strip.rows()
+    QTest.mouseClick(row, LEFT, NO_MOD, QPoint(4, row.height() // 2))
+    t = view.transform
+    lo, hi = t.axis.drawn()
+    assert t._wwin[0] <= lo[2] and hi[6] <= t._wwin[1]  # the row is in sight
+    assert t._wwin[1] - t._wwin[0] == pytest.approx(whi - wlo)  # at the same zoom
+
+
+def test_dragging_an_edge_into_a_carry_stops_at_its_boundary(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _carried(tmp_path))
+    session.trim(key, Trim(30, 35, "yours"))
+    session.trim(key, Trim(45, 50, "yours"))
+    _trim_on(dock, key)
+    view = dock.view
+    t = view.transform
+    lo, hi = t.axis.drawn()
+    gap = [t.x_of_walk(float(hi[39])), t.x_of_walk(float(lo[40]))]
+
+    def select(trace):
+        QTest.mouseClick(view, LEFT, NO_MOD, _pos(view, _centres_px(view.transform)[trace], 100))
+
+    select(32)
+    for f in (0.1, 0.5, 0.9):  # anywhere in the gap
+        _drag(view, t.x_of_walk(float(hi[35])), gap[0] + f * (gap[1] - gap[0]))
+        assert session.line_for_key(key).trims[0] == Trim(30, 39, "yours"), f
+        session.move_trim(key, 0, 30, 35)
+        select(32)
+    select(47)
+    _drag(view, t.x_of_walk(float(lo[45])), (gap[0] + gap[1]) / 2)
+    assert session.line_for_key(key).trims[1] == Trim(40, 50, "yours")
+
+
+def test_the_ruler_builds_no_trace_axis_with_trim_traces_off(bare, monkeypatch):
+    session, dock, tmp_path = bare
+    line = _tape(tmp_path)
+    _open(session, line)
+    calls = []
+    monkeypatch.setattr(ProfileDock, "_true_distance_axis", lambda self, *a, **k: calls.append(1))
+    assert dock._ruler_for(line, line.distance_along()) is not None
+    assert calls == []
 
 
 def test_no_carry_gaps_on_a_tape_line_or_an_even_one(bare):

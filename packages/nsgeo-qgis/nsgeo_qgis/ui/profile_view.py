@@ -737,7 +737,24 @@ class ProfileView(QWidget):
         t = self.transform
         if t is None:
             return
-        # In trace units, which a trace axis (a GPS line while trimming) maps to metres.
+        if t.axis is not None:
+            # A GPS line while trimming: keep the zoom in metres, not in traces, which a carry
+            # in or out of the window would change.
+            lo_w, hi_w = t.axis.drawn()
+            n = t.n_traces
+            wa = float(lo_w[min(max(first, 0), n - 1)])
+            wb = float(hi_w[min(max(last, 0), n - 1)])
+            wlo, whi = sorted(t._walk_window())
+            if wlo <= wa and wb <= whi:
+                return
+            span = max(whi - wlo, (wb - wa) * 1.2)
+            centre = (wa + wb) / 2
+            self.transform = t.with_walk_window(
+                centre - span / 2, centre + span / 2, t.time_lo, t.time_hi
+            )
+            self.view_changed.emit()
+            self.update()
+            return
         lo, hi = float(first), float(last + 1)
         if t.trace_lo <= lo and hi <= t.trace_hi:
             return
