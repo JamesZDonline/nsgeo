@@ -32,3 +32,9 @@ suggest.py, test_suggest.py, test_suggest_real_files.py, README.md, test_public_
 - A zero median (flat record) returns no content suggestions.
 - Marks list is unsorted-safe; two marks could both be near one edge: nearest used.
 - progress.md was already modified before this task; not committed by me.
+
+## Fix round 1: nothing outside the line
+Problem: a mark past the end (or below 0) could snap an edge outside `[0, n_traces-1]` (e.g. run 35-49, mark 51 gave 35-51).
+Change: `find_repeats` drops marks outside `[0, n-1]` before snapping (no snap, no mention in the reason), and clips squeezed stretches to the line (dropping any wholly outside). The snap's existing "do not invert" guard now also rejects an out-of-line start (mark+1 beyond the end).
+Tests first (RED: 3 of the 4 new tests failed; the start-snap guard test is a guard that cannot be reached with a 10-step run): mark beyond the end, negative mark, start snap cannot leave the line, squeezes clipped.
+Command: `pytest packages/nsgeo-core/tests/test_suggest.py packages/nsgeo-core/tests/test_suggest_real_files.py packages/nsgeo-core/tests/test_public_api.py -q` -> `42 passed in 0.59s`. ruff check: all passed; ruff format: 337 files already formatted; mypy: no issues in 60 source files. Real-data results unchanged.

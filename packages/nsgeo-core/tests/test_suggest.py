@@ -107,3 +107,24 @@ def test_skip_rows_for_is_ten_below_the_first_break() -> None:
     data[30:, :] = 1.0
     assert skip_rows_for(data) == 40
     assert skip_rows_for(np.zeros((100, 20))) == 10
+
+
+def test_a_mark_beyond_the_end_is_ignored() -> None:
+    got = find_repeats(_record(50, [(35, 49)]), skip_rows=0, marks=[51])
+    assert got == [Suggestion(35, 49, "15 near-identical traces")]
+
+
+def test_a_negative_mark_is_ignored() -> None:
+    got = find_repeats(_record(50, [(1, 15)]), skip_rows=0, marks=[-2])
+    assert got == [Suggestion(1, 15, "15 near-identical traces")]
+
+
+def test_a_start_snap_cannot_leave_the_line() -> None:
+    # A mark on the last trace would put the start at trace 50.
+    got = find_repeats(_record(50, [(35, 49)]), skip_rows=0, marks=[49])
+    assert all(0 <= s.first <= s.last <= 49 for s in got)
+
+
+def test_squeezes_outside_the_line_are_clipped() -> None:
+    got = find_repeats(_record(50, []), skip_rows=0, squeezed=[(40, 60), (70, 80)])
+    assert got == [Suggestion(40, 49, "squeezed by the GPS")]

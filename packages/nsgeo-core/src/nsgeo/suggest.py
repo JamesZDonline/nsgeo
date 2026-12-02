@@ -141,7 +141,7 @@ def _snap(first: int, last: int, marks: Sequence[int]) -> tuple[int, int, list[i
         m = min(near_last, key=lambda m: abs(m - last))
         new_last = m
         used.append(m)
-    if new_first > new_last:  # a snap must not invert the stretch
+    if new_first > new_last:  # a snap must not invert the stretch (or leave the line)
         return first, last, []
     return new_first, new_last, used
 
@@ -156,6 +156,11 @@ def find_repeats(
     """The stretches of `data` (rows x traces, raw) that look like spin filler,
     in trace order. `marks` are the operator's DZX scans; `squeezed` the GPS
     line's `(first, last)` squeezed stretches."""
+    n = data.shape[1]
+    # Nothing outside the line: marks beyond it are ignored, squeezes clipped.
+    marks = [m for m in marks if 0 <= m < n]
+    squeezed = [(max(a, 0), min(b, n - 1)) for a, b in squeezed if a < n and b >= 0]
+    squeezed = [(a, b) for a, b in squeezed if a <= b]
     d = step_change(data, skip_rows)
     repeats: list[tuple[int, int]] = []
     if d.size:
