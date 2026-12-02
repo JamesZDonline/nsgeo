@@ -449,6 +449,28 @@ def test_the_strip_is_at_most_half_the_image_and_its_rows_scroll(qgis_app):
         view.deleteLater()
 
 
+def test_a_capped_list_still_shows_the_selected_row(qgis_app):
+    # Fix round 2: rows rebuilt with the last one selected (a Trim or Undo, an edge drag) are
+    # laid out at the list's full height, then the cap shrinks the list; the selected row
+    # must still be in sight.
+    view, strip = _overlaid(qgis_app, 900, 360, 4)
+    try:
+        rows = [
+            StripRow(10 * i, 10 * i + 5, "trimmed" if i == 0 else "suggested", "spin", REASON)
+            for i in range(4)
+        ]
+        strip.set_rows(rows, 3, "")
+        view.place_overlay()
+        QCoreApplication.processEvents()
+        port = strip._scroll.viewport()
+        row = strip.rows()[3]
+        top = row.mapTo(port, QPoint(0, 0)).y()
+        assert strip._scroll.verticalScrollBar().maximum() > 0  # the list is capped
+        assert top >= 0 and top + row.height() <= port.height()
+    finally:
+        view.deleteLater()
+
+
 def test_a_carry_marks_nothing_when_the_line_has_no_trace_axis(bare, monkeypatch):
     # Fix round 1: a distance no trace axis can be made from draws with no gaps, so there
     # is nothing to mark.

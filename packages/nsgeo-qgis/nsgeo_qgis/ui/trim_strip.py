@@ -246,13 +246,27 @@ class TrimStrip(QWidget):
                     }[button.text()]
                     button.clicked.connect(lambda _=False, i=index, s=signal: s.emit(i))
                 self._list_layout.insertWidget(index, widget)
+                # Shown now, not on the queued show a layout gives a new child: a row still
+                # hidden takes no room, so the list could not be scrolled to it yet.
+                widget.show()
                 self._rows.append(widget)
             self._fit_height()
         self._selected = selected
         for index, widget in enumerate(self._rows):
             widget.set_selected(index == selected)
-        if selected is not None:
-            self._scroll.ensureWidgetVisible(self._rows[selected])
+        self._reveal_selected()
+
+    def _reveal_selected(self) -> None:
+        """Scroll the list so the selected row shows. The layouts are brought up to date
+        first: rows just rebuilt, or a list the view has just shrunk to its cap, have not been
+        laid out yet, and scrolling to their old places would leave the row out of sight."""
+        selected = self._selected
+        if selected is None or not 0 <= selected < len(self._rows):
+            return
+        for layout in (self.layout(), self._frame.layout(), self._list_layout):
+            if layout is not None:
+                layout.activate()
+        self._scroll.ensureWidgetVisible(self._rows[selected])
 
     def _fit_height(self) -> None:
         """Room for the rows, up to `VISIBLE_ROWS` of them; the list scrolls past that."""
@@ -272,6 +286,8 @@ class TrimStrip(QWidget):
         # must be right at once for the view to place it: refresh the frame's now, not on a
         # later layout pass.
         self._frame.updateGeometry()
+        # A list shrunk to the view's cap can hide the selected row.
+        self._reveal_selected()
 
     def height_for(self, width: int, cap: int) -> int:
         """The strip's height at `width`, at most `cap`: the word-wrapped foot in full, and
