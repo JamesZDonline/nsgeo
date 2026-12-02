@@ -365,11 +365,12 @@ Finds the traces a crew's wheel spin leaves behind, from the raw record alone, n
 | Name | Purpose |
 |---|---|
 | `Suggestion` | A stretch `first`..`last` (inclusive, original trace numbers) that looks like spin filler, with the `reason` to show. |
-| `find_repeats` | The suggestions for a raw record: runs of quiet steps (each change between neighbouring traces under `REPEAT_FACTOR` of the median), bridged, with edges snapped to operator marks and overlapping GPS squeezes merged in. A squeeze on its own is a suggestion too. |
+| `find_repeats` | The suggestions for a raw record: runs of quiet steps (each change between neighbouring traces under `REPEAT_FACTOR` of the median), bridged, with edges snapped to operator marks and overlapping GPS squeezes merged in. A squeeze on its own is a suggestion too. Given the header's `traces_per_metre`, every suggestion spans at least `min_spin_traces` of them. |
+| `min_spin_traces` | The fewest traces a suggestion may span: `MIN_GAP_M` of the wheel's traces, rounded up (30 at 60 traces/m), never fewer than `REPEAT_MIN_TRACES`, which is the whole rule for a line with no usable traces per metre. A spin fills a carry, and a carry is a gap only at `MIN_GAP_M`. |
 | `step_change` | Per step, `‖xᵢ₊₁ − xᵢ‖ / ‖xᵢ‖` over the rows from `skip_rows` down with the mean trace removed; `n_traces - 1` long. |
 | `skip_rows_for` | The rows to skip: the raw record's first break plus `SKIP_BELOW_BREAK`. |
 | `REPEAT_FACTOR` | 0.35: a step is quiet under this fraction of the median change. |
-| `REPEAT_MIN_TRACES` | 10: the quiet steps a run needs. |
+| `REPEAT_MIN_TRACES` | 10: the quiet steps a run needs, and the fewest traces a suggestion may span. |
 | `REPEAT_BRIDGE` | 2: loud steps a run may bridge. |
 | `MARK_SNAP` | 3: an edge this close (in traces) to an operator mark snaps to it. |
 | `SKIP_BELOW_BREAK` | 10 rows below the first break are kept out of the measure too. |
