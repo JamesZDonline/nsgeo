@@ -139,10 +139,10 @@ release's notes list everything in it.
   destagger's Measure works on them. **Plan A** (true distance, gaps and the
   Spacing switch) is merged ([#260]). **Plan B** (shared rulers and Measure)
   is still to write.
-  **Plan C: Trim traces** ([#241]), built here and awaiting its walkthrough: a
+  **Plan C: Trim traces** ([#241]), walked through on 2026-12-02 ([#261]): a
   Trim traces button in the Profile panel finds the spin filler left where a cart
-  was carried and spun, as suggestions you trim, keep or undo, or you drag out your
-  own; trimmed traces leave the profile, slices, cuts, the 3D view, ParaView and
+  was carried and spun, as suggestions you trim, mark Not filler or undo, or you
+  drag out your own; carries stay as gaps while you trim; trimmed traces leave the profile, slices, cuts, the 3D view, ParaView and
   surfaces, and the DZT is never changed; a GPS carry is drawn empty by itself. A
   site with trims saves in a newer schema, which 0.4.0 cannot open.
 
@@ -335,6 +335,7 @@ Grouped by area. The order within a group is not a priority.
 [#237]: https://github.com/JamesZDonline/nsgeo/issues/237
 [#241]: https://github.com/JamesZDonline/nsgeo/issues/241
 [#260]: https://github.com/JamesZDonline/nsgeo/pull/260
+[#261]: https://github.com/JamesZDonline/nsgeo/pull/261
 
 ## Why
 

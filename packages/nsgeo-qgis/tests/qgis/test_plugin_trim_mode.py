@@ -427,6 +427,20 @@ def _overlaid(qgis_app, width, height, rows):
     return view, strip
 
 
+def _overlaid_one_row_short(qgis_app, rows):
+    """`_overlaid`, then the view shrunk until half its image is a row short of the strip's
+    whole height, so the list has to scroll. Sized from the strip itself, not a fixed number
+    of pixels: row heights follow the fonts, which differ between machines."""
+    view, strip = _overlaid(qgis_app, 900, 1200, rows)
+    natural = strip.height()  # every row shows: half of 1200 is room enough
+    row = strip.rows()[0].sizeHint().height()
+    margin = view.height() - view.image_rect().height()
+    view.resize(900, 2 * (natural - row) + margin)
+    view.place_overlay()
+    QCoreApplication.processEvents()
+    return view, strip
+
+
 @pytest.mark.parametrize("width", [400, 1400])
 def test_the_foot_text_is_never_clipped(qgis_app, width):
     view, strip = _overlaid(qgis_app, width, 700, 1)
@@ -441,7 +455,7 @@ def test_the_foot_text_is_never_clipped(qgis_app, width):
 
 
 def test_the_strip_is_at_most_half_the_image_and_its_rows_scroll(qgis_app):
-    view, strip = _overlaid(qgis_app, 900, 360, 4)
+    view, strip = _overlaid_one_row_short(qgis_app, 4)
     try:
         r = view.image_rect()
         assert strip.height() <= r.height() // 2
@@ -458,7 +472,7 @@ def test_a_capped_list_still_shows_the_selected_row(qgis_app):
     # Fix round 2: rows rebuilt with the last one selected (a Trim or Undo, an edge drag) are
     # laid out at the list's full height, then the cap shrinks the list; the selected row
     # must still be in sight.
-    view, strip = _overlaid(qgis_app, 900, 360, 4)
+    view, strip = _overlaid_one_row_short(qgis_app, 4)
     try:
         rows = [
             StripRow(10 * i, 10 * i + 5, "trimmed" if i == 0 else "suggested", "spin", REASON)
