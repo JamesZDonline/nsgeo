@@ -15,13 +15,12 @@ from nsgeo.suggest import Suggestion, find_repeats, skip_rows_for
 from tests.dzg_data import local_xy
 from tests.real_data import CAMPUS_LINES, GPS_LINES
 
+pytestmark = pytest.mark.skipif(not GPS_LINES, reason="no real GPS surveys")
+
 
 def _named(stem, lines=GPS_LINES):
-    found = [p for p in lines if p.stem == stem]
-    if not found:
-        pytest.skip(f"{stem} is not in tests/data/local")
-    (path,) = found
-    return path
+    (found,) = [p for p in lines if p.stem == stem]
+    return found
 
 
 def _raw(dzt):
@@ -76,6 +75,7 @@ def test_file011_pause_is_too_short_to_be_a_spin() -> None:
     assert _find("FILE__011") == []
 
 
+@pytest.mark.skipif(not CAMPUS_LINES, reason="no campus lines")
 def test_tape_file008_pause_is_too_short_to_be_a_spin() -> None:
     # The campus tape line's quiet 39-49 (11 traces), kept at the walkthrough.
     assert _find("FILE__008", lines=CAMPUS_LINES) == []

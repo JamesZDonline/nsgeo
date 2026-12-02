@@ -6,11 +6,12 @@ tests/data/local and asserts only trace numbers and counts.
 
 from __future__ import annotations
 
+import dataclasses
 import time
 
 import numpy as np
 import pytest
-from nsgeo.geometry import track_from_log
+from nsgeo.geometry import gap_steps, track_from_log
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
 from nsgeo.io import dzg_for, read_dzg, read_header, trace_count
@@ -20,7 +21,7 @@ from nsgeo.suggest import Suggestion
 from nsgeo_qgis import suggestions as suggestions_mod
 from nsgeo_qgis.session import SiteSession, source_radargram
 from nsgeo_qgis.ui.profile_dock import ProfileDock
-from nsgeo_qgis.ui.profile_view import TrimRow
+from nsgeo_qgis.ui.profile_view import NO_DATA_HATCH, TrimRow
 from nsgeo_qgis.ui.trace_axis import TraceAxis
 from plugin_testing import (
     CRS,
@@ -314,6 +315,61 @@ def test_the_readout_clears_when_the_pointer_enters_the_strip(bare):
     assert view.readout_text() != ""
     QCoreApplication.sendEvent(dock.trim_strip, QEvent(QEvent.Type.Enter))
     assert view.readout_text() == ""
+
+
+def _carried(tmp_path, *, even=False):
+    """A GPS line carried between traces 39 and 40: 2.1 m of GPS for one wheel step."""
+    metres = {0: 0.0, 39: 3.9, 40: 6.0, N - 1: 7.9}
+    track = [(t, LAT0 + m / M_PER_DEG, LON0, 4) for t, m in metres.items()]
+    path = synthetic_gps_dzt(
+        tmp_path / "raw", "FILE__003.DZT", track, n_traces=N, traces_per_metre=10.0
+    )
+    line = open_gps(path)
+    if even:
+        line = dataclasses.replace(line, placement=dataclasses.replace(line.placement, even=True))
+    return line
+
+
+def _gap_boundaries(line):
+    return [int(i) + 1 for i in np.flatnonzero(gap_steps(line.distance_along()))]
+
+
+def test_carries_stay_marked_while_trimming(bare):
+    # Walkthrough F3: one column per trace hides the carry's gap, so a thin marker in the gap
+    # hatch's colour sits on the boundary between the traces either side of each gap step.
+    session, dock, tmp_path = bare
+    line = _carried(tmp_path)
+    marks = _gap_boundaries(line)
+    assert marks == [40]
+    key = _open(session, line)
+    view = dock.view
+    assert view.carry_marks == []  # drawn at true distance: the gap shows as a gap
+    _trim_on(dock, key)
+    QCoreApplication.processEvents()
+    assert view.carry_marks == marks
+    shot = view.grab_image()
+    r = view.image_rect()
+    x = r.left() + round(view.transform.x_of_trace(40.0))
+    hatch = (NO_DATA_HATCH.red(), NO_DATA_HATCH.green(), NO_DATA_HATCH.blue())
+    for y in (r.top() + 2, r.top() + 40, r.top() + 120):  # full height, above the strip
+        c = shot.pixelColor(x, y)
+        assert (c.red(), c.green(), c.blue()) == hatch, (x, y)
+    # Thin: a column two pixels off is the radargram, not the marker.
+    c = shot.pixelColor(x + 3, r.top() + 40)
+    assert (c.red(), c.green(), c.blue()) != hatch
+    dock.trim_button.click()
+    assert view.carry_marks == []
+
+
+def test_no_carry_marks_on_a_tape_line_or_an_even_one(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _trim_on(dock, key)
+    assert dock.view.carry_marks == []
+    dock.trim_button.click()
+    key = _open(session, _carried(tmp_path, even=True))
+    _trim_on(dock, key)
+    assert dock.view.carry_marks == []
 
 
 def test_outlines_show_only_while_on(bare):
@@ -613,6 +669,32 @@ def test_file016_suggestion_appears_and_trims(qgis_app, tmp_path):
         ]
         assert dock._shown_radargram.n_traces == n - 67
         assert dock.view.transform.axis is None and dock.view.transform.n_traces == n
+    finally:
+        dock.close_suggestions()
+        dock.hide()
+        dock.deleteLater()
+
+
+@needs_gps
+def test_file028s_carries_are_marked_while_trimming(qgis_app, tmp_path):
+    # Walkthrough F3: traces 1271-1275 sit between two of FILE__028's long steps; with one
+    # column per trace only the markers say so.
+    (path,) = [p for p in GPS_LINES if p.stem == "FILE__028"]
+    header = read_header(path)
+    log = read_dzg(dzg_for(path), trace_count(path, header))
+    first = next(f for f in log.fixes if f.quality == 4)
+    line = Line.open(path, track_from_log(log, local_xy(first.lat, first.lon), CRS))
+    session = SiteSession()
+    dock = ProfileDock(session)
+    dock.resize(900, 460)
+    dock.show()
+    try:
+        session.new_site(tmp_path)
+        session.set_site_crs(CRS)
+        key = _open(session, line)
+        assert dock.view.carry_marks == []
+        _trim_on(dock, key)
+        assert dock.view.carry_marks == [842, 856, 1270, 1271, 1276]
     finally:
         dock.close_suggestions()
         dock.hide()

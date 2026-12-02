@@ -17,6 +17,10 @@ only at a neighbouring trim (`trim_edge_moved`). A drag across clean profile mar
 (`trim_dragged`) instead of setting the selection. The handle line is grabbed first, as in
 every mode. The view only draws and reports: the dock decides what an outline is.
 
+While trimming, a GPS line is one column per trace, so its carries no longer show as gaps:
+the dock gives the view each gap's trace boundaries (`set_carry_marks`), drawn as thin lines
+in the gap hatch's colour, the full record height.
+
 The trim strip floats over the bottom of the image (`set_bottom_overlay`): the image's width,
 above the distance axis, its height its own, so showing or hiding it never resizes the view or
 changes its scale, and every axis stays visible. A selected outline's handles sit in the middle
@@ -132,6 +136,8 @@ TRIM_MIN_PX = 8.0
 TRIM_HANDLE_PX = 8.0
 TRIM_HANDLE_H = 36.0
 TRIM_STATES = ("suggested", "trimmed", "kept")
+#: A carry's marker while trimming: the gap hatch's colour, thin enough never to hide a trace.
+CARRY_MARK_PX = 1.5
 SUGGESTED_SUFFIX = " \u00b7 suggested: spin filler"
 
 
@@ -210,6 +216,8 @@ class ProfileView(QWidget):
         self._picks: list[tuple[int, float]] = []
         # Trimmed traces as merged, ascending (first, last) runs of original trace numbers.
         self._trimmed: list[tuple[int, int]] = []
+        # Trace boundaries `i` (between traces i - 1 and i) with a carry's gap step on them.
+        self._carry_marks: list[int] = []
         self._saved_velocity_points: list[tuple[int, float]] = []
         self._slice_band: tuple[float, float] | None = None
         self._cutoff_ns: float | None = None
@@ -327,6 +335,7 @@ class ProfileView(QWidget):
         axis: TraceAxis | None = None,
     ) -> None:
         self._trimmed = []  # the caller sets the new line's trims with `set_trimmed`
+        self._carry_marks = []  # and its carries with `set_carry_marks`
         # C1c: `ViewTransform.__post_init__` checks `dt_ns` for finiteness only,
         # not positivity -- `dt_ns == 0.0` is finite and constructs a transform
         # that only explodes later, inside `source_rect()` (`(time_lo - t0_ns) /
@@ -558,6 +567,19 @@ class ProfileView(QWidget):
                 merged.append((first, last))
         if merged != self._trimmed:
             self._trimmed = merged
+            self.update()
+
+    @property
+    def carry_marks(self) -> list[int]:
+        return list(self._carry_marks)
+
+    def set_carry_marks(self, boundaries: Sequence[int]) -> None:
+        """Mark a carry on each trace boundary `i` (between traces i - 1 and i): a thin line
+        in the gap hatch's colour, the full record height. For a line drawn one column per
+        trace, where the gap itself is not drawn."""
+        marks = sorted({int(b) for b in boundaries})
+        if marks != self._carry_marks:
+            self._carry_marks = marks
             self.update()
 
     def trimmed_run(self, trace: int) -> tuple[int, int] | None:
@@ -992,6 +1014,7 @@ class ProfileView(QWidget):
                 painter.setPen(AXIS_COLOUR)
                 painter.drawText(r, int(Qt.AlignmentFlag.AlignCenter), self._message)
             painter.setClipRect(r)
+            self._paint_carry_marks(painter, r, t)
             self._paint_slice_band(painter, r, t)
             self._paint_cutoff(painter, r, t)
             self._paint_selection(painter, r, t)
@@ -1030,6 +1053,15 @@ class ProfileView(QWidget):
                 QRectF(r.left() + a, r.top(), b - a, r.height()).intersected(QRectF(r)),
                 QBrush(NO_DATA_HATCH, Qt.BrushStyle.BDiagPattern),
             )
+
+    def _paint_carry_marks(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
+        if self._image is None or t.n_traces <= 0:
+            return
+        p.setPen(QPen(NO_DATA_HATCH, CARRY_MARK_PX))
+        for b in self._carry_marks:
+            if 0 < b < t.n_traces:
+                x = r.left() + t.x_of_trace(float(b))
+                p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()))
 
     def _paint_trim_rows(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
         """The trim strip's stretches, the full record height: a suggestion dashed orange with

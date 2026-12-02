@@ -107,7 +107,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from nsgeo.geometry import TrackPlacement
+from nsgeo.geometry import TrackPlacement, gap_steps
 from nsgeo.hyperbola_trace import TraceBox, trace_hyperbola
 from nsgeo.model import Trim, is_cut_key, move_trim
 from nsgeo.processing import (
@@ -858,6 +858,23 @@ class ProfileDock(QgsDockWidget):
             _log(f"no trace axis for {line.path.name}: {exc}", Qgis.MessageLevel.Warning)
             return None
 
+    def _carry_marks_for(self, line: Any, distance: Any, n_traces: int) -> list[int]:
+        """While Trim traces is on, the trace boundaries of a GPS line's gaps (walkthrough
+        F3): `i + 1` for each gap step `i`, the steps its true-distance drawing leaves empty.
+        None for a tape line, a cut or an Even line, whose drawing has no gaps."""
+        if (
+            not self._trim_mode
+            or line is None
+            or distance is None
+            or not isinstance(line.placement, TrackPlacement)
+            or line.placement.even
+        ):
+            return []
+        d = np.asarray(distance, dtype=float)
+        if d.ndim != 1 or d.size != n_traces or d.size < 2:
+            return []
+        return [int(i) + 1 for i in np.flatnonzero(gap_steps(d))]
+
     def _set_axes_holding(
         self,
         key: str,
@@ -903,6 +920,7 @@ class ProfileDock(QgsDockWidget):
         ruler = None if line is None else self._ruler_for(line, distance)
         axis = None if line is None else self._trace_axis_for(line, distance)
         view.set_axes(n_traces, n_samples, t0_ns, dt_ns, distance, ruler, axis=axis)
+        view.set_carry_marks(self._carry_marks_for(line, distance, n_traces))
         new = view.transform
         if (
             old is not None
