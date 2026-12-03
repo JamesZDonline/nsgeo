@@ -40,13 +40,19 @@ class Radargram:
     zero_ns: float = 0.0
     #: True once a Time zero step has set the clock.
     zero_set: bool = False
-    #: Metres along the line of each trace, for a GPS line whose traces are not
-    #: evenly spaced (M17c). None for a tape line: it keeps `dx_m` alone.
+    #: Metres along the line of each trace, for a GPS line on True distance:
+    #: the wheel's, with each carry at its GPS length (M17c, #262). None for a
+    #: tape line: it keeps `dx_m` alone.
     trace_x_m: np.ndarray | None = None
     #: The original trace number of each column, when traces were trimmed out
     #: of the line. None means every trace, in order. Steps keep the trace
     #: count, so `replace()` carries it through a stack untouched.
     trace_index: np.ndarray | None = None
+    #: One flag per step between neighbouring traces: True where the step after
+    #: trace i is a carry, where the cart was lifted (#262). A GPS line's
+    #: record carries them beside its wheel distance in `trace_x_m`, so
+    #: migration leaves each carry empty however short it is. None: no carries.
+    gap_after: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         if np.asarray(self.data).ndim != 2:
@@ -62,6 +68,12 @@ class Radargram:
             raise ValueError(
                 f"trace_index needs one number per trace: {np.asarray(self.trace_index).size} "
                 f"for {self.data.shape[1]} traces"
+            )
+        n_steps = max(self.data.shape[1] - 1, 0)
+        if self.gap_after is not None and np.asarray(self.gap_after).shape != (n_steps,):
+            raise ValueError(
+                f"gap_after needs one flag per step: {np.asarray(self.gap_after).size} "
+                f"for {n_steps} steps"
             )
         if not self.dt_ns > 0:
             raise ValueError(f"dt_ns must be positive, got {self.dt_ns}")
@@ -91,22 +103,29 @@ class Radargram:
 
     def compact(self, keep: np.ndarray) -> Radargram:
         """The columns `keep` (positions in this record), with the original
-        trace numbers recorded in `trace_index`."""
+        trace numbers recorded in `trace_index`. The step between two kept
+        neighbours is flagged in `gap_after` if any step between them was."""
         keep = np.asarray(keep, dtype=int)
         was = np.arange(self.n_traces) if self.trace_index is None else self.trace_index
+        gap_after = None
+        if self.gap_after is not None:
+            ahead = np.concatenate([[0], np.cumsum(np.asarray(self.gap_after, dtype=bool))])
+            lo, hi = np.minimum(keep[:-1], keep[1:]), np.maximum(keep[:-1], keep[1:])
+            gap_after = ahead[hi] - ahead[lo] > 0
         return self.replace(
             data=self.data[:, keep],
             trace_x_m=None if self.trace_x_m is None else np.asarray(self.trace_x_m)[keep],
             trace_index=np.asarray(was)[keep],
+            gap_after=gap_after,
         )
 
     def expanded(self, n_traces: int) -> Radargram:
         """Full width again, NaN in every column with no kept trace. The
-        result has no `trace_x_m` and no `trace_index`."""
+        result has no `trace_x_m`, no `trace_index` and no `gap_after`."""
         was = np.arange(self.n_traces) if self.trace_index is None else self.trace_index
         data = np.full((self.n_samples, n_traces), np.nan)
         data[:, np.asarray(was, dtype=int)] = self.data
-        return self.replace(data=data, trace_x_m=None, trace_index=None)
+        return self.replace(data=data, trace_x_m=None, trace_index=None, gap_after=None)
 
     @classmethod
     def from_profile(cls, profile: Any, *, trace_x_m: np.ndarray | None = None) -> Radargram:

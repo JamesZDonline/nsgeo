@@ -13,6 +13,9 @@ from nsgeo.model.gate import kept_radargram, line_record
 from nsgeo.processing import Radargram, available_steps, build_step, default_params, required_params
 
 from tests.synthetic import write_dzt
+from tests.test_measuring_axis import CARRY_AT
+from tests.test_measuring_axis import _gps as _lagging_gps
+from tests.test_measuring_axis import _line as _axis_line
 
 N = 30
 
@@ -136,6 +139,43 @@ def test_line_record_gps_even_is_plain(tmp_path):
     line = _line(tmp_path, _gps(even=True))
     rg = line_record(line)
     assert rg.trace_x_m is None
+
+
+def test_a_gps_line_record_carries_the_wheel_and_its_carries(tmp_path):
+    line = _axis_line(tmp_path, _lagging_gps())
+    axis = line.measuring_axis()
+    assert axis.carries.any()
+    rg = line_record(line)
+    np.testing.assert_array_equal(rg.trace_x_m, axis.metres)
+    np.testing.assert_array_equal(rg.gap_after, axis.carries)
+    assert rg.trace_index is None
+
+
+def test_an_even_gps_line_record_is_as_before(tmp_path):
+    line = _axis_line(tmp_path, _lagging_gps(even=True))
+    rg = line_record(line)
+    assert rg.trace_x_m is None
+    assert rg.gap_after is None
+
+
+def test_a_trimmed_gps_line_record_keeps_its_carry_beside_the_trim(tmp_path):
+    # The carry is the step 300 -> 301; traces 298-300 are trimmed out of the line.
+    line = dataclasses.replace(_axis_line(tmp_path, _lagging_gps()), trims=(Trim(298, CARRY_AT),))
+    axis = line.measuring_axis()
+    rg = line_record(line)
+    keep = line.kept_index()
+    np.testing.assert_array_equal(rg.trace_index, keep)
+    np.testing.assert_array_equal(rg.trace_x_m, axis.metres[keep])
+    # The step between kept traces 297 and 301 carries both the trim and the carry.
+    assert np.flatnonzero(rg.gap_after).tolist() == [int(np.flatnonzero(keep == 297)[0])]
+
+
+def test_kept_radargram_takes_gap_after_along(tmp_path):
+    line = _line(tmp_path, _tape(), trims=[Trim(5, 9)])
+    flags = np.zeros(N - 1, dtype=bool)
+    flags[[2, 7, 20]] = True
+    rg = kept_radargram(line, line.load()[0], gap_after=flags)
+    assert np.flatnonzero(rg.gap_after).tolist() == [2, 4, 15]
 
 
 def test_line_record_gps_with_trims_compacts_distance(tmp_path):

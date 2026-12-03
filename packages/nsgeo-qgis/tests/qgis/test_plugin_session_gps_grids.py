@@ -202,13 +202,15 @@ def test_a_gps_line_is_not_moved_into_a_grid_in_another_crs_and_the_reason_is_na
     assert s.line_for_key(IN_A).placement == before
 
 
-def test_a_gps_lines_source_carries_its_walked_distance(site):
+def test_a_gps_lines_source_carries_its_measuring_axis(site):
     s = site
     s.set_profiles(IN_A, s.line_for_key(IN_A).load())
     s.set_profiles(TAPE, s.line_for_key(TAPE).load())
     line = s.line_for_key(IN_A)
     source = s.stack_for(IN_A).source
-    np.testing.assert_array_equal(source.trace_x_m, line.distance_along())
+    axis = line.measuring_axis()
+    np.testing.assert_array_equal(source.trace_x_m, axis.metres)
+    np.testing.assert_array_equal(source.gap_after, axis.carries)
     assert s.stack_for(TAPE).source.trace_x_m is None
 
 
@@ -225,7 +227,7 @@ def test_a_destagger_edit_reattaches_a_gps_lines_source(site):
     assert dirty_at_emit == [True]
     after = s.stack_for(IN_A).source.trace_x_m
     np.testing.assert_allclose(after - before, 0.2)
-    np.testing.assert_array_equal(after, s.line_for_key(IN_A).distance_along())
+    np.testing.assert_array_equal(after, s.line_for_key(IN_A).measuring_axis().metres)
     assert spy.calls == [(IN_A,)]
     assert s.stack_for(TAPE).source is tape_source
 
