@@ -43,14 +43,17 @@ rule that meets the decision without either:
 
 So the rebased change keeps only what #264 did not cover: tests that pin #161's behaviour on a
 Scale change (the dialog list, the drawn curve, the applied flag and re-Apply, the strip's
-read-out and both Applies, a fit saved on a rescaled line not stretched twice, and the exact
-core stretch: velocity and error × k, t0, rms and apex unchanged), and the guide paragraph.
+read-out and both Applies, a fit saved on a rescaled line not stretched twice, and the core
+stretch: velocity × k, t0 and apex unchanged), and the guide paragraph. Use average and the
+grid dialog's list go through the same `fit_at_zero` and are not tested for Scale separately.
+The stretch is close, not exact: the apex is searched on a grid of fixed metres around the
+first click, which does not stretch with k (about 1.5e-4 relative at k = 1.03).
 `StoredFit.scale`, `SourceFit.scale` and `SourceFit.moved` are dropped: with every fit refitted
 and no cause named, nothing reads them.
 
 ## Unchanged limits
 
 - Migration still takes its trace spacing from the file header, not the Scale (#134).
-- With a line's time zero unknown (it has a Time zero step and its file cannot be read), the
-  dialog lists the stored fits as they are, as #264 left it; they follow the Scale again once
-  the line is read.
+- With a line's time zero unknown (it has a Time zero step and its file cannot be read or
+  its stack fails), the dialog lists the stored fits as they are, as #264 left it; they follow
+  the Scale again once the line is read.

@@ -400,12 +400,12 @@ out before you click **OK**.
 A saved velocity fit follows its line's **Scale**: it is measured again from the
 traces you clicked at the line's new spacing, so its curve stays on its points
 and its velocity changes with the scale. A velocity you have already applied is
-never changed for you: the line's **Set velocity override…** dialog says so
-beside the fit, for example `applied 0.0950; now measures 0.0998`, and you can
-click the fit and **Apply** to take the new value. Migration still uses the
-trace spacing recorded in the file, not the fitted one. A site with corrections
-opened in nsgeo 0.3.0 draws the lines
-uncorrected, and drops the corrections if that version saves it.
+never changed for you: the line's **Set velocity override…** dialog says so, for
+example `applied 0.0950; now measures 0.0998` beside the fit it came from, and
+you can click the fit and **Apply** to take the new value. Migration still uses
+the trace spacing recorded in the file, not the fitted Scale. A site with
+corrections opened in nsgeo 0.3.0 draws the lines uncorrected, and drops the
+corrections if that version saves it.
 
 Stagger shows as a feature that jumps back and forth between lines walked out
 and back. **Destagger (m)** moves every trace of a line forward along that
