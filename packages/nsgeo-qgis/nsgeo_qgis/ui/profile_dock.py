@@ -286,18 +286,18 @@ def curve_param_name(step: Any) -> str | None:
     return None
 
 
-def _fit_t0_at_line_zero(session: SiteSession, key: str, line: Any, fit: StoredFit) -> float:
+def _fit_t0_at_line_zero(session: SiteSession, key: str, line: Any, fit: StoredFit) -> float | None:
     """`fit`'s t0 measured from the line's current time zero with its measuring
-    axis; the stored t0 when that zero is unknown or the fit cannot be measured
-    (a carry between its points, among others)."""
+    axis; None when its points lie either side of a carry; the stored t0 when
+    that zero is unknown or the fit cannot be measured for another reason."""
     zero = session.line_zero(key)
     if zero is None:
         return fit.t0_ns
     try:
         axis = line.measuring_axis()
         return fit_at_zero(fit, axis.metres, zero, line.trimmed_traces(), axis.carries).t0_ns
-    except ValueError:
-        return fit.t0_ns
+    except ValueError as exc:
+        return None if str(exc) == CROSSES_CARRY_FIT else fit.t0_ns
 
 
 def velocity_source(session: SiteSession, key: str) -> str:
@@ -341,7 +341,10 @@ def velocity_source(session: SiteSession, key: str) -> str:
             return f"line override, {record.summary()}"
         fit = line.velocity_fits.get(line.velocity_from_fit) if line.velocity_from_fit else None
         if fit is not None:
-            return f"line override (fit at {_fit_t0_at_line_zero(session, key, line, fit):.1f} ns)"
+            t0 = _fit_t0_at_line_zero(session, key, line, fit)
+            if t0 is None:
+                return f"line override (its fit {CROSSES_CARRY_FIT})"
+            return f"line override (fit at {t0:.1f} ns)"
         return "line override"
     if grid is not None and resolved == grid.velocity:
         if grid.velocity_source is not None:

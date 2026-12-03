@@ -878,6 +878,48 @@ def walked_gps_line(folder, name, metres, *, n_traces, traces_per_metre, even=Fa
     return line
 
 
+#: GPS lines for the velocity dialogs (#262): 120 traces at 60 a metre, walked due
+#: north, with a hyperbola at trace 60 made by the wheel (t0 20 ns, 0.1 m/ns).
+WALK_N = 120
+WALK_TPM = 60.0
+WALK_APEX = 60
+_STEP = 1.0 / WALK_TPM
+#: Over traces 20-100 the GPS covers 0.4 of the wheel's distance: a squeeze.
+SQUEEZED_WALK = {0: 0.0, 20: 20 * _STEP, 100: 20 * _STEP + 0.4 * 80 * _STEP}
+SQUEEZED_WALK[WALK_N - 1] = SQUEEZED_WALK[100] + 19 * _STEP
+#: Carried 1.5 m between traces 59 and 60 (one wheel step).
+CARRIED_WALK = {0: 0.0, 59: 59 * _STEP, 60: 59 * _STEP + 1.5, WALK_N - 1: 118 * _STEP + 1.5}
+#: Clicks either side of the apex; on CARRIED_WALK they lie either side of the carry.
+WALK_CLICKS = (WALK_APEX, 45, 75, 35, 85, 30, 90)
+
+
+def fit_saved_on(
+    ruler: Any, traces: Any = WALK_CLICKS, fitted_at: str = "2026-11-20T00:00:00Z"
+) -> Any:
+    """A fit saved before the wheel was the ruler: clicks on the wheel's
+    hyperbola (`WALK_*`), its numbers measured with `ruler` (metres at each
+    trace), as the profile measured them then -- the GPS for a line on True
+    distance, the plain wheel for one set to Even."""
+    import nsgeo.geometry  # noqa: F401 -- nsgeo.velocity_fit cannot be imported first
+    from nsgeo.velocity_fit import StoredFit, fit_hyperbola
+
+    traces = list(traces)
+    wheel = (np.array(traces, dtype=float) - WALK_APEX) * _STEP
+    t = np.sqrt(20.0**2 + (4.0 / 0.1**2) * wheel**2)
+    x = np.asarray(ruler, dtype=float)[traces]
+    fitted = fit_hyperbola(x, t, float(x[0]))
+    points = tuple((tr, float(ti)) for tr, ti in zip(traces, t, strict=True))
+    return StoredFit(
+        fitted.t0_ns,
+        fitted.v_m_ns,
+        fitted.v_stderr_m_ns,
+        fitted.rms_ns,
+        traces[0],
+        points,
+        fitted_at,
+    )
+
+
 def wheel_event(dy: int = -120) -> Any:
     """A plain vertical wheel notch, built as it works on Qt 5 and Qt 6."""
     from qgis.PyQt.QtCore import QPoint, QPointF, Qt
