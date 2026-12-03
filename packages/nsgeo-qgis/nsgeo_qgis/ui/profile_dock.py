@@ -108,7 +108,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from nsgeo.geometry import MeasuringAxis, TrackPlacement
+from nsgeo.geometry import Grid, MeasuringAxis, TrackPlacement
 from nsgeo.hyperbola_trace import TraceBox, trace_hyperbola
 from nsgeo.model import Trim, is_cut_key, move_trim
 from nsgeo.processing import (
@@ -354,9 +354,7 @@ def velocity_source(session: SiteSession, key: str) -> str:
             return f"line override (fit at {t0:.1f} ns)"
         return "line override"
     if grid is not None and resolved == grid.velocity:
-        if grid.velocity_source is not None:
-            return f"Grid {grid.id}, {grid.velocity_source.summary()}"
-        return f"Grid {grid.id}"
+        return _grid_label(grid)
     if resolved == VelocityModel.from_dielectric(line.header.epsr):
         return f"header ε {line.header.epsr:g}"
     return "unknown source"
@@ -367,16 +365,19 @@ def grid_velocity_label(session: SiteSession, grid_id: str) -> str:
     ", average of 6 fits" or ", fit on FILE__003" when it remembers its fits,
     else the header dielectric of the grid's first line, named, the line
     `SiteSession.grid_depth_velocity` takes it from. `KeyError` as that does."""
-    grid = session.grid(grid_id)
-    if grid.velocity is not None:
-        if grid.velocity_source is not None:
-            return f"Grid {grid.id}, {grid.velocity_source.summary()}"
-        return f"Grid {grid.id}"
-    keys = session.keys_on_grid(grid_id)
-    if not keys:
-        raise KeyError(f"grid {grid_id!r} has no velocity and no line to take one from")
-    line = session.line_for_key(keys[0])
+    key = session.grid_depth_line(grid_id)
+    if key is None:
+        return _grid_label(session.grid(grid_id))
+    line = session.line_for_key(key)
     return f"header ε {line.header.epsr:g}, {line_label(line)}"
+
+
+def _grid_label(grid: Grid) -> str:
+    """A grid's own velocity, named: "Grid G2", with ", average of 6 fits"
+    or ", fit on FILE__003" when it remembers its fits."""
+    if grid.velocity_source is not None:
+        return f"Grid {grid.id}, {grid.velocity_source.summary()}"
+    return f"Grid {grid.id}"
 
 
 #: Letters of a palette's name the colormap combo keeps when the bar is squeezed:

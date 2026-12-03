@@ -1301,13 +1301,23 @@ class SiteSession(QObject):
         velocity of the grid's first line in survey order. That line's own
         override is ignored: a line override must never move a cut pick or a
         slice's depths. `KeyError` when the grid has neither."""
-        grid = self.grid(grid_id)
-        if grid.velocity is not None:
-            return grid.velocity
+        key = self.grid_depth_line(grid_id)
+        if key is not None:
+            return VelocityModel.from_dielectric(self.line_for_key(key).header.epsr)
+        velocity = self.grid(grid_id).velocity
+        assert velocity is not None  # grid_depth_line returns None only then
+        return velocity
+
+    def grid_depth_line(self, grid_id: str) -> str | None:
+        """The key of the line whose header `grid_depth_velocity` uses for
+        `grid_id`: its first line in survey order, or None when the grid has
+        a velocity of its own. `KeyError` as `grid_depth_velocity` raises."""
+        if self.grid(grid_id).velocity is not None:
+            return None
         keys = self.keys_on_grid(grid_id)
         if not keys:
             raise KeyError(f"grid {grid_id!r} has no velocity and no line to take one from")
-        return VelocityModel.from_dielectric(self.line_for_key(keys[0]).header.epsr)
+        return keys[0]
 
     # ---- stacks -----------------------------------------------------------
     def stack_for(self, key: str, *, insert: bool = True) -> StepStack:

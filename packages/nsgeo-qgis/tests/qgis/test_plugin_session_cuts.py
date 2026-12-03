@@ -125,6 +125,21 @@ def test_grid_depth_velocity_takes_the_first_lines_header_when_dielectrics_diffe
     assert session.grid_depth_velocity("A") != VelocityModel.from_dielectric(25.0)
 
 
+def test_grid_depth_line_is_the_line_whose_header_the_grid_falls_back_to(session, tmp_path):
+    session.add_grid(GRID)
+    with pytest.raises(KeyError):
+        session.grid_depth_line("A")  # no velocity and no line: as grid_depth_velocity
+    with pytest.raises(KeyError):
+        session.grid_depth_line("nope")
+    session.add_lines(_lines(tmp_path, 3))
+    keys = session.keys_on_grid("A")
+    assert session.grid_depth_line("A") == keys[0]
+    session.remove_line(keys[0])
+    assert session.grid_depth_line("A") == keys[1]
+    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    assert session.grid_depth_line("A") is None  # the grid's own velocity: no line
+
+
 def test_cuts_survive_save_and_reopen(session, tmp_path):
     session.add_grid(GRID)
     key = session.add_cut("A", [(1.0, 1.0), (6.0, 2.0), (7.0, 4.0)])
