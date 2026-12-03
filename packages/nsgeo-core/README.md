@@ -95,6 +95,8 @@ Coordinate frames and trace placement.
 | `SQUEEZE_FACTOR`, `SQUEEZE_MIN_TRACES` | 0.25 usual steps and 10 traces: the size of a squeezed stretch. |
 | `squeezed` | Stretches `(first, last)` of at least 10 traces whose steps are each under a quarter of the usual step: the GPS barely moved while the wheel turned. |
 | `usual_step` | The median step between neighbouring traces along a line. |
+| `wheel_with_carries` | A GPS line's distance laid out by the wheel, one trace every 1 / traces per metre, with each gap step kept at its GPS length; and the gap flags. `None` without a usable traces per metre. |
+| `MeasuringAxis` | Metres along a line as fits, the tracer and migration measure them (`Line.measuring_axis()`): `metres` per trace, `carries` per step (a break no measurement reaches across, `crosses_carry(first, last)`), and `by_gps` for a GPS line measured by its GPS for want of traces per metre. |
 | `ToXY` | The projection a track is placed with: `(lon, lat)` arrays in degrees to `(x, y)` arrays in metres. |
 | `END_LIMIT_M` | A start or end run longer than this many metres (2.0) is flagged. |
 

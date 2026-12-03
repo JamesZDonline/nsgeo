@@ -10,10 +10,12 @@ from nsgeo.geometry.spacing import (
     MIN_GAP_M,
     SQUEEZE_FACTOR,
     SQUEEZE_MIN_TRACES,
+    MeasuringAxis,
     carry_windows,
     gap_steps,
     squeezed,
     usual_step,
+    wheel_with_carries,
 )
 from nsgeo.geometry.track import (
     END_LIMIT_M,
@@ -43,6 +45,7 @@ __all__ = [
     "GridPlacement",
     "MIN_GAP_M",
     "MIN_VOTE_M",
+    "MeasuringAxis",
     "Placement",
     "SQUEEZE_FACTOR",
     "SQUEEZE_MIN_TRACES",
@@ -60,4 +63,5 @@ __all__ = [
     "squeezed",
     "track_from_log",
     "usual_step",
+    "wheel_with_carries",
 ]
