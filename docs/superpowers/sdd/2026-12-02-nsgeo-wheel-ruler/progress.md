@@ -30,3 +30,10 @@ review packages go to the git-ignored .superpowers/sdd/ workspace.
 - Ruling R1: when a line's time zero is unknown, `fits_at_line_zero` keeps returning the stored fits as they are (GPS-measured for old GPS fits) — a line whose zero cannot be found cannot be loaded or processed either, so there is nothing to apply it to — cost if wrong: an old GPS fit shows its GPS velocity in that rare case.
 
 ## Tasks
+
+- Task 1: dispatched (BASE 9aa01719), Opus implementer.
+- Task 1: implementer DONE_WITH_CONCERNS (0584729f). Concerns accepted: public API/README table additions (required by boundary tests); trace_axis re-exports wheel_with_carries; reversed test uses a flipping TrackPlacement subclass. Ruling R2: an Even GPS line with no traces per metre falls back to its GPS distance with by_gps=True — spec §4.1's no-calibration rule applies to every GPS line — cost if wrong: one message wording. Review dispatched (Opus).
+- Task 1 review (Opus): ✅ spec, Approved, 0 Critical/Important, 4 Minor. Controller sent Minor 1 (by_gps true on degenerate lines with valid tpm; Task 4's message depends on it) and Minor 2 (Even branch, duplicated sign rule) back to the implementer; Minor 3 (fixture is a lag, not a squeeze) optional; Minor 4 (nested clamps) parked as cosmetic.
+- Task 1 fix round 1 (a0eb3829): re-review (Sonnet) Approved, all 3 fixed, no new issues.
+- Task 1: complete (commits 9aa0171..a0eb382, review clean; Minor 4 cosmetic parked)
+- Task 2: dispatched (BASE a0eb3829), Opus implementer.
