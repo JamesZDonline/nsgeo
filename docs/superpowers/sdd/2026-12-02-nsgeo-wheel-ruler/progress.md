@@ -55,3 +55,15 @@ review packages go to the git-ignored .superpowers/sdd/ workspace.
 - Task 4: fix round 1/5 (1 addressed, 0 open — vacuous cache test now counts only the cache's calls and fails with trims left out of the key; commits 9fab832..fa3d347). Re-review (Sonnet) Approved.
 - Task 4: complete (commits a124e08..fa3d347, review clean; 5 Minor deferred, 1 of them to Task 5)
 - Task 5: dispatched, Opus implementer. Carried in: R3 (both dialog test files' 36 failures; rebuild `_stored` from real hyperbola points first), the dialog's fallback must not show a carry-crossing fit's stored numbers as usable, the override label's stored t0 for a carry-crossing applied fit.
+- Task 5: implementer DONE_WITH_CONCERNS (40418319 fixtures, b240a023 dialog). 39 pre-existing failures, not 36 (3 more in the line dialog file); zero-σ test now injects a measured σ of 0. Concern 2 (unknown zero: stored fit shown/appliable) is R1. Concern 1 (core `applied_fit_note` says "measured from the current time zero") left to the reviewer against spec §4.3's "neutral about the cause". Review dispatched (Opus).
+- Task 5 review (Opus): ✅ spec, Needs fixes — Important 1: the flag cell's core `applied_fit_note` ("measured from the current time zero") names the wrong cause when only the ruler changed. Ruling R5: fix it in core velocity_fit.py (outside the brief's files) — spec §4.3 says neutral about the cause — cost if wrong: one string.
+- Ruling R1 revised (R6): even when a line's time zero is unknown, a saved fit whose points span a carry is marked unusable (`crosses a carry, so it cannot be measured`) in the dialog and dock label — the carry check needs no zero, and §4.3 says "cannot be applied" without exception — cost if wrong: one more branch. Stored numbers of other fits stay as they are when the zero is unknown.
+- Task 5: minor (deferred): disagreement-exclusion branch, carry delete-prompt wording and the rms "—" cell untested.
+- Task 5: minor (deferred): stale comments at velocity_dialog.py ~443, ~684 ("belong to another time zero").
+- Task 5: minor (deferred): sorting by v/rms orders a carry fit by its hidden stored numbers.
+- Task 5: minor (deferred): `synthetic_metres` relies on fixtures' GridPlacement matching, unasserted.
+- Task 5: fix round 1/5 (2 addressed, 0 open — applied-fit note neutral ("now measures"); carry found without a zero via core `fit_crosses_carry`, shared with refit; commits b240a02..be30501). Re-review (Sonnet) Approved.
+- Task 5: minor (deferred): the dock's read-out right after Save fit shows the stored fit when the zero is unknown (outside R6's dialog + label scope).
+- Controller check after Task 5's fix: core + pure 2408 passed, 11 skipped, 3 xfailed.
+- Task 5: complete (commits 222bbd0..be30501, review clean; 5 Minor deferred)
+- Task 6: dispatched, Opus implementer.
