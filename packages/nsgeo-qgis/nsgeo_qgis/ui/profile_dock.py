@@ -2176,8 +2176,10 @@ class ProfileDock(QgsDockWidget):
 
     def _curve_traces(self, distance: Any) -> Any:
         """The trace positions a fit curve is sampled at, ascending: evenly in
-        trace index, except on a GPS line (a trace axis), where a drawn trace is
-        wider or narrower with its step, so evenly in metres."""
+        trace index, except on a GPS line (a trace axis), where evenly in
+        `distance`, its measuring axis's metres. Those step by the wheel, so
+        the samples are even in traces there too except at a carry: its one
+        step holds as many samples as its metres."""
         last = len(distance) - 1
         key = self._working_key
         placed = (
@@ -2349,7 +2351,9 @@ class ProfileDock(QgsDockWidget):
             curve: list[tuple[float, float]] = []
             zero = self._line_zero()  # once per repaint: a broken stack logs once
             try:
-                axis: MeasuringAxis | None = self._velocity_axis()  # once per repaint too
+                # Built again below by the saved-fit state or the radar-clock note,
+                # and by the saved curves: up to three times a repaint.
+                axis: MeasuringAxis | None = self._velocity_axis()
             except ValueError:
                 axis = None  # no fit can be made; the branches below say why
             saved, saved_reason = (None, "") if self._velocity_points else self._saved_fit_state()
