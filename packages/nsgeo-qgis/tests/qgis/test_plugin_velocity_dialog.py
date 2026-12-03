@@ -1111,7 +1111,7 @@ def test_an_unrefittable_fit_is_listed_but_never_applied(plugin, drive_dialog):
     seeded = dialog.spin.value()
     dialog.select_fit(fit_id)
 
-    assert "cannot be fitted at this time zero" in dialog.flag_text(0)
+    assert "cannot be measured: " in dialog.flag_text(0)
     assert dialog.table.item(0, 2).text().startswith(f"{bad.v_m_ns:.4f}")  # stored values shown
     assert dialog.delete_button.isEnabled()
     assert dialog.highlighted_fit_id() == fit_id

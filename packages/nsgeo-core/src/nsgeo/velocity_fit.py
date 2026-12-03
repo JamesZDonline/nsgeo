@@ -305,5 +305,6 @@ def applied_fit_note(applied_v: float, current_v: float) -> str:
 
 
 def unusable_fit_note(reason: str) -> str:
-    """Why a stored fit cannot be used at the line's current time zero."""
-    return f"cannot be fitted at this time zero: {reason}"
+    """Why a stored fit cannot be used now. Neutral about the cause: every fit is
+    refitted, so one can fail with no new time zero (#262)."""
+    return f"cannot be measured: {reason}"

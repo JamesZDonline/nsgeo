@@ -447,7 +447,7 @@ class VelocityDialog(QDialog):
                 fit = self._by_ref[ref]
                 tick = QTableWidgetItem()
                 if ref in self._unusable:
-                    # An unusable fit's numbers belong to another time zero.
+                    # An unusable fit's stored numbers no longer measure: never ticked.
                     tick.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                 else:
                     tick.setFlags(
@@ -625,7 +625,7 @@ class VelocityDialog(QDialog):
                 lines.append(f"{who}: {CROSSES_CARRY_FIT}")
                 continue
             if ref in self._unusable:
-                lines.append(f"{who}: cannot be measured at the current time zero")
+                lines.append(f"{who}: cannot be measured")
                 continue
             fit = self._by_ref.get(ref)
             # Neutral about why: a new time zero, or the wheel now measuring a GPS line.
@@ -688,7 +688,7 @@ class VelocityDialog(QDialog):
         velocity -- then the number is the user's own."""
         ref = self._selected
         if ref is None or self._cleared or ref in self._unusable:
-            # An unusable fit's numbers belong to another time zero: never applied.
+            # An unusable fit's stored numbers no longer measure: never applied.
             return None
         if round(self.spin.value(), 4) != round(self._by_ref[ref].v_m_ns, 4):
             return None

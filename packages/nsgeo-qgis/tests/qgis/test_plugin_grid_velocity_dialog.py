@@ -571,8 +571,9 @@ def test_grid_dialog_the_note_names_a_member_that_cannot_be_measured(plugin, mes
 
     note = _dialog(plugin).source_note_text()
 
-    assert f"{record.members[0].line_label}'s fit at {bad.t0_ns:.1f} ns: " in note
-    assert note.endswith("cannot be measured at the current time zero")
+    assert note.endswith(
+        f"{record.members[0].line_label}'s fit at {bad.t0_ns:.1f} ns: cannot be measured"
+    )
     assert message_log == []
 
 
@@ -657,8 +658,8 @@ def test_grid_dialog_an_unusable_fit_on_one_line_leaves_another_lines_fit_1_usab
     dialog = _dialog(plugin)
 
     assert _rows(dialog) == [(k1, "fit-1"), (k2, "fit-1")]
-    assert "cannot be fitted at this time zero" in dialog.flag_text(0)
-    assert "cannot be fitted" not in dialog.flag_text(1)
+    assert "cannot be measured: " in dialog.flag_text(0)
+    assert "cannot be measured" not in dialog.flag_text(1)
     assert dialog.ticked_refs() == [(k2, "fit-1")]
     assert dialog.table.item(1, 0).flags() & Qt.ItemFlag.ItemIsUserCheckable
     assert not dialog.table.item(0, 0).flags() & Qt.ItemFlag.ItemIsUserCheckable

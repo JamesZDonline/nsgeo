@@ -803,7 +803,7 @@ def test_a_saved_fit_that_cannot_be_measured_at_a_new_time_zero_is_never_applied
     plugin, message_log
 ):
     # A zero late enough that the refit fails: the velocity dialog flags the
-    # fit "cannot be fitted at this time zero" and never applies it. The
+    # fit "cannot be measured" and never applies it. The
     # strip must not apply the stored number behind its back.
     s, dock, key, fit_id = _saved(plugin)
     stored = s.line_for_key(key).velocity_fits[fit_id]

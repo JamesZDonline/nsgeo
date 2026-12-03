@@ -362,4 +362,5 @@ def test_applied_fit_note_is_quiet_when_the_velocities_agree_at_4dp():
 
 
 def test_unusable_fit_note_carries_the_reason():
-    assert unusable_fit_note("too flat") == "cannot be fitted at this time zero: too flat"
+    # Neutral about the cause: fits always refit, so one can fail with no new time zero (#262).
+    assert unusable_fit_note("too flat") == "cannot be measured: too flat"
