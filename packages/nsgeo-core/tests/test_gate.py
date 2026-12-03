@@ -128,10 +128,12 @@ def test_line_record_tape_with_trims(tmp_path):
     np.testing.assert_allclose(rg.trace_x_m, line.kept_index() * rg.dx_m)
 
 
-def test_line_record_gps_not_even_carries_distance(tmp_path):
-    line = _line(tmp_path, _gps())
+def test_line_record_gps_not_even_carries_the_measuring_axis(tmp_path):
+    # The squeezed GPS differs from the wheel, so the record cannot match by coincidence.
+    line = _axis_line(tmp_path, _lagging_gps())
+    assert not np.allclose(line.distance_along(), line.measuring_axis().metres)
     rg = line_record(line, line.load()[0])
-    np.testing.assert_allclose(rg.trace_x_m, line.distance_along())
+    np.testing.assert_allclose(rg.trace_x_m, line.measuring_axis().metres)
     assert rg.trace_index is None
 
 
@@ -178,11 +180,14 @@ def test_kept_radargram_takes_gap_after_along(tmp_path):
     assert np.flatnonzero(rg.gap_after).tolist() == [2, 4, 15]
 
 
-def test_line_record_gps_with_trims_compacts_distance(tmp_path):
-    line = _line(tmp_path, _gps(), trims=[Trim(10, 19)])
+def test_line_record_gps_with_trims_compacts_the_wheel(tmp_path):
+    # Traces 150-159 are trimmed out of the squeeze, where the GPS lags the wheel.
+    line = dataclasses.replace(_axis_line(tmp_path, _lagging_gps()), trims=(Trim(150, 159),))
+    keep = line.kept_index()
+    assert not np.allclose(line.distance_along()[keep], line.measuring_axis().metres[keep])
     rg = line_record(line)
-    np.testing.assert_allclose(rg.trace_x_m, line.distance_along_kept())
-    np.testing.assert_array_equal(rg.trace_index, line.kept_index())
+    np.testing.assert_allclose(rg.trace_x_m, line.measuring_axis().metres[keep])
+    np.testing.assert_array_equal(rg.trace_index, keep)
 
 
 def test_line_record_channel_loads_that_channel(tmp_path):
