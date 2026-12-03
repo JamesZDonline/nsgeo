@@ -1039,29 +1039,6 @@ def test_a_pick_is_kept_when_an_unusable_row_is_then_selected(plugin, message_lo
     assert message_log == []
 
 
-@pytest.fixture
-def shown(qgis_app):
-    """`show(dialog)`: the dialog shown at a fixed size, so real clicks land
-    on real cell geometry; hidden and deleted after the test."""
-    from qgis.PyQt.QtWidgets import QApplication
-
-    dialogs = []
-
-    def show(dialog):
-        dialogs.append(dialog)
-        dialog.resize(700, 500)
-        dialog.show()
-        QApplication.processEvents()
-        return dialog
-
-    yield show
-    for dialog in dialogs:
-        dialog.hide()
-        dialog.deleteLater()
-    QApplication.processEvents()
-
-
-
 def test_a_real_click_in_a_tick_cell_off_the_box_does_not_pick(plugin, shown, message_log):
     # The click selects the row (an unselected one), which is what used to
     # pick: a selection made from the tick column must not fill the box.

@@ -2016,6 +2016,29 @@ def test_deleting_a_member_keeps_the_record_and_the_velocity(session, tmp_path):
     assert session.member_fit(m) is None
 
 
+def test_a_grid_record_survives_its_members_lines_moving_going_and_rezeroing(session, tmp_path):
+    # Spec 7.3: the record copies its members' numbers, so it holds "in every case".
+    a, _ = _zigzag(session, tmp_path)
+    members = []
+    for key in a[:3]:
+        members.append(_member(session, key, session.add_velocity_fit(key, _fit())))
+    source = VelocitySource.from_fits(members, "2026-11-12T00:00:00Z")
+    velocity = VelocityModel.constant(source.v_m_ns)
+    session.apply_grid_velocity("A", velocity, source)
+
+    session.move_lines([a[0]], "B")
+    session.remove_line(a[1])
+    session.append_step(a[2], build_step("time_zero", mode="sample", sample=51))
+
+    assert session.grid("A").velocity_source == source
+    assert session.grid("A").velocity == velocity
+    assert [session.member_state(m, "A") for m in members] == [
+        "line moved to grid B",
+        "line removed",
+        "present",
+    ]
+
+
 def test_a_bare_velocity_drops_the_record(session, tmp_path):
     session.add_grid(GRID)
     session.add_lines(_lines(tmp_path, 1))
@@ -2044,7 +2067,8 @@ def test_apply_sets_velocity_and_record_with_one_signal(session, tmp_path):
     assert session.line_for_key(key).velocity_source == source
     lines.calls.clear()
     session.apply_grid_velocity("A", VelocityModel.constant(0.09), source)
-    assert len(grids.calls) == 1  # replace_grid also announces lines, as set_grid_velocity does
+    assert len(grids.calls) == 1
+    assert len(lines.calls) == 1  # replace_grid always announces lines too, once
     assert session.grid("A").velocity == VelocityModel.constant(0.09)
     assert session.grid("A").velocity_source == source
     session.apply_line_velocity(key, None, None)

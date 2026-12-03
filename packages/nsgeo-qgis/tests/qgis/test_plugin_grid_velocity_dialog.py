@@ -159,28 +159,6 @@ def test_grid_dialog_lists_every_fit_on_the_grids_lines_only(plugin, message_log
     assert message_log == []
 
 
-@pytest.fixture
-def shown(qgis_app):
-    """`show(dialog)`: the dialog shown at a fixed size, so real clicks land
-    on real cell geometry; hidden and deleted after the test."""
-    from qgis.PyQt.QtWidgets import QApplication
-
-    dialogs = []
-
-    def show(dialog):
-        dialogs.append(dialog)
-        dialog.resize(800, 500)
-        dialog.show()
-        QApplication.processEvents()
-        return dialog
-
-    yield show
-    for dialog in dialogs:
-        dialog.hide()
-        dialog.deleteLater()
-    QApplication.processEvents()
-
-
 def test_grid_dialog_sorts_by_a_clicked_column_and_keeps_ticks_and_selection(
     plugin, shown, message_log
 ):
