@@ -46,7 +46,7 @@ from nsgeo.velocity_source import (
     weighted_mean,
 )
 from qgis.core import Qgis, QgsMessageLog
-from qgis.PyQt.QtCore import Qt, pyqtSignal
+from qgis.PyQt.QtCore import QEvent, QObject, Qt, pyqtSignal
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -60,12 +60,14 @@ from qgis.PyQt.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QStyle,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
+from nsgeo_qgis.qtcompat import event_pos
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.finish_panel import busy_cursor
 from nsgeo_qgis.velocity_records import applied_now, fit_record, line_label
@@ -221,6 +223,9 @@ class VelocityDialog(QDialog):
         self._cleared = False
         self._selected: Ref | None = None
         self._quiet_select = False
+        # The column a mouse button went down in, until it comes up: a row
+        # selected by a press in its tick cell is being ticked, not picked.
+        self._pressed_column: int | None = None
         # The column the rows are sorted by, and which way (a header click).
         self._sort_kind = "line" if grid_id is not None else "t0"
         self._sort_descending = False
@@ -265,8 +270,12 @@ class VelocityDialog(QDialog):
         header = self.table.horizontalHeader()
         header.setSectionsClickable(True)
         header.setSortIndicatorShown(True)
-        # Just wide enough for the box: most of a row is for picking.
-        header.setSectionResizeMode(_TICK_COLUMN, QHeaderView.ResizeMode.ResizeToContents)
+        # Just wide enough for the box, as `_fill_table` sizes it: most of a
+        # row is for picking. Neither the header's minimum section size (36
+        # to 51 px, by style) nor its hint, which keeps room for a sort arrow,
+        # may widen it.
+        header.setMinimumSectionSize(self.style().pixelMetric(QStyle.PixelMetric.PM_IndicatorWidth))
+        header.setSectionResizeMode(_TICK_COLUMN, QHeaderView.ResizeMode.Fixed)
         layout.addWidget(self.table)
         self._starred_label = QLabel()
         self._starred_label.setWordWrap(True)
@@ -325,6 +334,7 @@ class VelocityDialog(QDialog):
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
         self.table.itemChanged.connect(self._on_item_changed)
         self.table.cellClicked.connect(self._on_cell_clicked)
+        self.table.viewport().installEventFilter(self)
         header.sectionClicked.connect(self._on_header_clicked)
         self.all_check.stateChanged.connect(self._on_all_changed)
         self.use_average_button.clicked.connect(self._on_use_average)
@@ -476,6 +486,11 @@ class VelocityDialog(QDialog):
                     self.table.setItem(row, self._column[kind], QTableWidgetItem(text))
         finally:
             self.table.blockSignals(False)
+        header = self.table.horizontalHeader()
+        header.resizeSection(
+            _TICK_COLUMN,
+            max(self.table.sizeHintForColumn(_TICK_COLUMN), header.minimumSectionSize()),
+        )
 
     def _line_text(self, key: str) -> str:
         """The line's label, starred when it has its own velocity (§4)."""
@@ -759,8 +774,7 @@ class VelocityDialog(QDialog):
         self.select_row(self._refs.index((self.key, fit_id)))  # type: ignore[arg-type]
 
     def select_row(self, row: int) -> None:
-        """Select a row as a click on its numbers would: from a column that
-        is not the tick (`selectRow` makes the first column current)."""
+        """Select a row as a click on its numbers would."""
         self.table.setCurrentCell(row, _TICK_COLUMN + 1)
 
     def _select_quietly(self, ref: Ref) -> None:
@@ -789,13 +803,27 @@ class VelocityDialog(QDialog):
             self.delete_button.setEnabled(bool(rows))
             self._selected = self._refs[rows[0].row()] if rows else None
             self.fit_highlighted.emit(self._selected)
-            # A row selected from its tick cell (a click beside the box) is
-            # being ticked, not picked: Qt makes the clicked cell current
-            # before it selects the row.
-            if not self._quiet_select and self.table.currentColumn() != _TICK_COLUMN:
+            # A row selected by a press in its tick cell (a click beside the
+            # box) is being ticked, not picked. The keyboard picks from any
+            # column, the tick column it starts in too.
+            if not self._quiet_select and self._pressed_column != _TICK_COLUMN:
                 self._pick(self._selected)
         except Exception:  # noqa: BLE001 -- a slot must not raise into Qt
             QgsMessageLog.logMessage(traceback.format_exc(), "nsgeo", Qgis.MessageLevel.Critical)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        """Note the column of a mouse press on the table, for the selection
+        it makes; never consumes the event."""
+        try:
+            if watched is self.table.viewport():
+                kind = event.type()
+                if kind == QEvent.Type.MouseButtonPress:
+                    self._pressed_column = self.table.columnAt(round(event_pos(event).x()))
+                elif kind == QEvent.Type.MouseButtonRelease:
+                    self._pressed_column = None
+        except Exception:  # noqa: BLE001 -- an override that raises is a hard crash
+            QgsMessageLog.logMessage(traceback.format_exc(), "nsgeo", Qgis.MessageLevel.Critical)
+        return super().eventFilter(watched, event)
 
     def _pick(self, ref: Ref | None) -> None:
         """Put a usable fit's velocity in the box and remember it as the fill.

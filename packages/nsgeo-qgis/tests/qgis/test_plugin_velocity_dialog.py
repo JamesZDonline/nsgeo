@@ -1061,6 +1061,7 @@ def shown(qgis_app):
     QApplication.processEvents()
 
 
+
 def test_a_real_click_in_a_tick_cell_off_the_box_does_not_pick(plugin, shown, message_log):
     # The click selects the row (an unselected one), which is what used to
     # pick: a selection made from the tick column must not fill the box.
@@ -1084,6 +1085,42 @@ def test_a_real_click_in_a_tick_cell_off_the_box_does_not_pick(plugin, shown, me
     assert dialog.spin.value() == pytest.approx(0.0910)
     source = dialog.chosen_source()
     assert source.method == METHOD_FIT and source.members[0].fit_id == ids[1]
+    assert message_log == []
+
+
+def test_arrow_keys_in_the_tick_column_pick_the_fit_they_reach(plugin, shown, message_log):
+    # Tab lands the keyboard on the tick column; Up and Down there must pick
+    # as they do in any other column (#189). Only a mouse press on the tick
+    # cell ticks without picking.
+    from nsgeo.velocity_source import METHOD_FIT
+    from qgis.PyQt.QtTest import QTest
+
+    ids = _save_three(plugin)
+    dialog = shown(_dialog(plugin))
+    dialog.table.setFocus()
+    dialog.table.setCurrentCell(0, 0)
+    assert dialog.table.currentColumn() == 0
+
+    QTest.keyClick(dialog.table, Qt.Key.Key_Down)
+
+    assert dialog.table.currentRow() == 1 and dialog.table.currentColumn() == 0
+    assert dialog.spin.value() == pytest.approx(0.0910)
+    source = dialog.chosen_source()
+    assert source.method == METHOD_FIT and source.members[0].fit_id == ids[1]
+
+    QTest.keyClick(dialog.table, Qt.Key.Key_Down)
+    assert dialog.spin.value() == pytest.approx(0.0920)
+    assert message_log == []
+
+
+def test_the_tick_column_is_only_as_wide_as_its_box(plugin, shown, message_log):
+    # Most of a row is for picking: a click beside the box in a tick cell
+    # ticks instead, so the cell must not run past what it holds (#189).
+    _save_three(plugin)
+    dialog = shown(_dialog(plugin))
+    table = dialog.table
+    # The header's minimum section size (36 to 51 px by style) once won.
+    assert table.columnWidth(0) == table.sizeHintForColumn(0)
     assert message_log == []
 
 
