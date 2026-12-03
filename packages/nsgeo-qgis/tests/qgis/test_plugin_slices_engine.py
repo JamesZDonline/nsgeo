@@ -1080,26 +1080,53 @@ def test_a_grid_move_before_any_resolution_still_re_prepares(sourced):
     assert errors == []
 
 
-def test_a_velocity_edit_drops_a_resident_cube_rather_than_serving_stale_provenance(sourced):
+def test_a_velocity_edit_relabels_a_resident_cube_rather_than_serving_stale_provenance(sourced):
     """`provenance()` reads `resolved_velocity` LIVE, but `cube()` freezes
     a `Provenance` snapshot into the `SliceCube` the moment it is built --
     so a resident cube built before a velocity edit would export the
-    STALE velocity forever if nothing dropped it (Ruling Q). Only the
-    cube is dropped: the prepared lines and the plans do not depend on
-    velocity at all, so dropping them would pay 0.9 s for nothing."""
+    STALE velocity forever if nothing relabelled it (Ruling Q, as changed by
+    #171 §1). Velocity moves only the depth labels and the provenance, never
+    a value, so the held cube is relabelled in place: same blocks, no copy, no
+    rebuild, and `cube_generation` holds so a cut's solve is kept. The
+    prepared lines and the plans stay too."""
     engine, session, _, prepared = sourced
     _prepare(engine, session)
     engine.set_always_resident(True)
     engine.slice_at(SliceWindow(4, 14))  # builds the resident cube
-    assert engine.has_cube
+    old = engine.cube()
+    generation = engine.cube_generation
     line_count = engine.line_count
     count = len(prepared)
+    time.sleep(1.1)  # `built_utc` is to the second: a relabel must not move it
 
     session.set_grid_velocity("A", VelocityModel.constant(0.09))
     assert engine.wait_for_preparation(2_000)
     assert len(prepared) == count, "a velocity edit re-prepared the lines"
     assert engine.line_count == line_count
-    assert not engine.has_cube, "a velocity edit left a stale cube in place"
+    assert engine.has_cube, "a velocity edit dropped a cube whose values still hold"
+    relabelled = engine.cube()
+    assert relabelled.provenance.velocity == VelocityModel.constant(0.09).to_dict()
+    assert old.provenance.velocity != relabelled.provenance.velocity
+    assert relabelled.blocks is old.blocks, "the values were copied or rebuilt"
+    # Only the label moves: the cube was still built when it was, of what it was.
+    assert dataclasses.replace(relabelled.provenance, velocity=old.provenance.velocity) == (
+        old.provenance
+    )
+    assert (relabelled.frame, relabelled.z) == (old.frame, old.z)
+    assert engine.cube_generation == generation, "a relabel passed for new values"
+
+
+def test_a_velocity_edit_with_no_cube_held_builds_none(sourced):
+    """Nothing to relabel: a streaming engine reads the velocity live, and a velocity
+    edit must not build a cube behind its back."""
+    engine, session, _, _ = sourced
+    _prepare(engine, session)
+    assert not engine.has_cube
+    generation = engine.cube_generation
+    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    assert not engine.has_cube
+    assert engine.cube_generation == generation
+    assert engine.provenance().velocity == VelocityModel.constant(0.09).to_dict()
 
 
 def test_a_raising_on_prepared_still_reports_and_does_not_hang(sourced):

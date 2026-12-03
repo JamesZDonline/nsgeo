@@ -70,7 +70,8 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
-from collections.abc import Callable
+import math
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -151,6 +152,16 @@ class CutSection:
     solved: tuple[int, int]  # (depths done, depths in all) of the real minimum-curvature solve
     source: CutSource
     provenance_json: str
+    #: The solve failed and waits for the cut to be reopened or its inputs to change (#171 §5).
+    stopped: bool = False
+
+
+def _solved_provenance(provenance_json: str) -> str:
+    """A kriging stand-in's provenance, relabelled as the minimum curvature it stood in for."""
+    doc = json.loads(provenance_json)
+    doc["finish"]["method"] = "min_curvature"
+    doc.pop("standing_in_for", None)
+    return json.dumps(doc)
 
 
 @dataclass
@@ -275,8 +286,9 @@ class CutSections(QObject):
         self.slices_dock = slices_dock
         self._cache: dict[str, _Entry] = {}
         #: Cuts last answered with a message, and what they wait for: "source"
-        #: (no engine shows their grid), "cube" (a preview with none built) or
-        #: "failed" (a build that failed, waiting for its inputs to change).
+        #: (no engine shows their grid), "cube" (a preview with none built),
+        #: "too_big" (a streaming engine over the residency budget) or "failed"
+        #: (a build that failed, waiting for its inputs to change).
         #: A cut with nothing cached would never be announced otherwise.
         self._waiting: dict[str, str] = {}
         #: Cuts opened on a streaming engine, and the engine whose cube each one built (or
@@ -293,6 +305,10 @@ class CutSections(QObject):
         #: section's values stamp it was armed for.
         self._working: str | None = None
         self._stamp: tuple[Any, ...] | None = None
+        #: The last solve that failed, as (key, values stamp, `open_serial`): it is not armed
+        #: again until the cut's rows change or it is opened again (#171 §5). `open_serial`
+        #: moves before `line_opened` is emitted, so a reopen retries whichever slot runs first.
+        self._solve_failed: tuple[str, tuple[Any, ...], int] | None = None
         self._band: tuple[float, float] | None = None
         #: The centre depth the running solve was ordered outward from, None until it starts.
         self._ordered_centre: int | None = None
@@ -377,14 +393,18 @@ class CutSections(QObject):
         engine = source.engine
         if not engine.has_cube:
             if not build_cube:
+                # Only the cut on screen needs telling when a cube is held, so a hover over
+                # many cuts leaves one entry, not one per cut ever previewed (#171 §5).
+                for other in [k for k, why in self._waiting.items() if why == "cube"]:
+                    del self._waiting[other]
                 self._waiting[key] = "cube"
                 return NO_CUBE_TEXT.format(name=cut.name, grid=cut.grid_id)
-            if engine.mode == "streaming" and engine.estimate.total_bytes > DEFAULT_BUDGET_BYTES:
+            if self._too_big(source):
                 # The engine chose to stream because the cube does not fit the budget; a cut
                 # would build it on the GUI thread and hold it while the status says
                 # "streaming" (M15 final review, I2).
                 self._drop(key)
-                self._waiting[key] = "source"
+                self._waiting[key] = "too_big"
                 return TOO_BIG_TEXT.format(name=cut.name, grid=cut.grid_id)
             failed = self._failure_for(key, engine)
             if failed is not None:
@@ -427,10 +447,15 @@ class CutSections(QObject):
         else:
             self._relabel(entry, cut, source, shown)
             self._sync_count(entry)
-        section = entry.section
-        if build_cube and section.standing_in:
-            self._arm(key, stamp)
-        return section
+        if build_cube and entry.section.standing_in:
+            self._arm(key, stamp)  # may clear `stopped`, so the section is read after it
+        return entry.section
+
+    @staticmethod
+    def _too_big(source: CutSource) -> bool:
+        """Whether the source's engine streams because its cube would not fit the budget."""
+        engine = source.engine
+        return engine.mode == "streaming" and engine.estimate.total_bytes > DEFAULT_BUDGET_BYTES
 
     def _failure_for(self, key: str, engine: SliceEngine) -> str | None:
         """The reason a build failed for this cut on this engine, while neither the
@@ -541,11 +566,13 @@ class CutSections(QObject):
     @staticmethod
     def _relabel(entry: _Entry, cut: Cut, source: CutSource, shown: tuple[Any, ...]) -> bool:
         """Bring a section's labels up to date without touching its rows: a
-        new palette, or a new name in its provenance. True when it changed."""
+        new palette, or a new name or grid velocity in its provenance (a velocity
+        moves the depth labels, never the values: #171 §1). True when it changed."""
         if entry.shown == shown:
             return False
         doc = json.loads(entry.section.provenance_json)
         doc["cut_name"] = cut.name
+        doc["cube"]["velocity"] = shown[-1]
         entry.section = dataclasses.replace(
             entry.section, source=source, provenance_json=json.dumps(doc)
         )
@@ -560,12 +587,39 @@ class CutSections(QObject):
         if section.standing_in and section.solved[0] != len(entry.levels):
             entry.section = dataclasses.replace(section, solved=(len(entry.levels), section.z.nz))
 
+    def pick_provenance(self, section: CutSection, time_ns: float) -> str:
+        """The provenance a pick at `time_ns` on `section` records (#171 §3).
+
+        The section's own, except while its solve is landing: a pick on a depth
+        whose row is already solved says minimum curvature, not the kriging
+        that still stands in for the rest. The rows are shared with the cached
+        section, so a landed row is what the pick was made on even before the
+        throttled redraw shows it.
+        """
+        if not section.standing_in:
+            return section.provenance_json
+        entry = self._cache.get(section.key)
+        if entry is None or entry.section.values is not section.values:
+            return section.provenance_json
+        z = section.z
+        # The row the profile draws under the click: row k spans t0 + k*dz to
+        # t0 + (k + 1)*dz, so floor, as `ViewTransform.sample_index_at` does.
+        level = min(max(math.floor((time_ns - z.t0_ns) / z.dz_ns), 0), z.nz - 1)
+        if level not in entry.levels:
+            return section.provenance_json
+        return _solved_provenance(section.provenance_json)
+
     def column_at(self, key: str, distance_m: float) -> int | None:
         """The index of the column nearest `distance_m` along the cut (cut spec call 14).
 
         Columns are fixed by the cut and the cell, so this needs no section
         and no cube; None when the cut has no source.
         """
+        columns = self.columns_at(key, [distance_m])
+        return None if columns is None else columns[0]
+
+    def columns_at(self, key: str, distances_m: Sequence[float]) -> list[int] | None:
+        """`column_at` for each of `distances_m`, resolving the source once."""
         cut = self._cut(key)
         if cut is None:
             return None
@@ -575,7 +629,7 @@ class CutSections(QObject):
         frame = source.engine.frame
         assert frame is not None  # source_for checked
         along = column_distances(cut.length_m, frame.cell / 2.0)
-        return int(np.argmin(np.abs(along - distance_m)))
+        return [int(np.argmin(np.abs(along - d))) for d in distances_m]
 
     def _cut(self, key: str) -> Cut | None:
         """The cut, or None when it is gone or the site is closed."""
@@ -590,25 +644,50 @@ class CutSections(QObject):
     def _arm(self, key: str, stamp: tuple[Any, ...]) -> None:
         """The working cut's section stands in for minimum curvature: solve it
         once it has rested. Already armed for this very section, nothing
-        moves, so a redraw of it never restarts the rest."""
+        moves, so a redraw of it never restarts the rest. A solve that failed for
+        this very section, in this very open, is not tried again (#171 §5)."""
         if self._working == key and self._stamp == stamp:
             return
+        if self._solve_failed == (key, stamp, self.session.open_serial):
+            return
+        # Armed for anything else: a failure no longer blocks (going back to the failed
+        # inputs later solves them again), and the section no longer says it stopped.
+        self._solve_failed = None
         self._cancel()
         self._working = key
         self._stamp = stamp
+        entry = self._cache.get(key)
+        if entry is not None and entry.section.stopped:
+            entry.section = dataclasses.replace(entry.section, stopped=False)
         self._rest.start(CUT_SOLVE_REST_MS)
 
-    def _cancel(self) -> None:
-        """Stop the solve and the rest; nothing more lands. Safe at any time."""
+    def _cancel(self, *, failed: bool = False) -> None:
+        """Stop the solve and the rest; nothing more lands. Safe at any time.
+
+        `failed` is for a stop that leaves the cut on screen: its count is brought up to
+        the rows that landed since the last redraw, the section is marked stopped, and the
+        profile is told so its title says both. Any other stop is for a cut leaving the
+        screen, or one whose section is dropped, and tells nobody (#171 §5)."""
         self._rest.stop()
         self._redraw.stop()
         self._refiner.cancel()
-        entry = None if self._working is None else self._cache.get(self._working)
+        key = self._working
+        entry = None if key is None else self._cache.get(key)
         if entry is not None:
             self._sync_count(entry)  # rows that landed since the last redraw count
         self._working = None
         self._stamp = None
         self._ordered_centre = None
+        if failed and key is not None and entry is not None and entry.section.standing_in:
+            entry.section = dataclasses.replace(entry.section, stopped=True)
+            self.section_changed.emit(key)
+
+    def _fail_solve(self) -> None:
+        """The working cut's solve cannot go on: remember it so the redraw that tells the
+        profile, and any later one, does not arm it again, then stop it."""
+        if self._working is not None and self._stamp is not None:
+            self._solve_failed = (self._working, self._stamp, self.session.open_serial)
+        self._cancel(failed=True)
 
     def _on_window_changed(self, lo_ns: float, hi_ns: float) -> None:
         """Remember the slice band: the next solve starts at its centre. A solve
@@ -715,7 +794,7 @@ class CutSections(QObject):
             self._refiner.start(jobs, self._on_landed, self._on_failed)
         except Exception as exc:  # noqa: BLE001 -- a slot on a timer
             _log(f"could not start a cut's minimum curvature: {exc}", Qgis.MessageLevel.Critical)
-            self._cancel()
+            self._fail_solve()
 
     def _on_landed(self, job: Any) -> None:
         """A depth is solved: its row replaces the kriging row, if the section
@@ -742,7 +821,7 @@ class CutSections(QObject):
     def _on_failed(self, message: str) -> None:
         try:
             _log(f"a cut's minimum curvature failed: {message}", Qgis.MessageLevel.Critical)
-            self._cancel()
+            self._fail_solve()
         except Exception as exc:  # noqa: BLE001 -- a refine callback
             _log(f"could not report a cut's failure: {exc}", Qgis.MessageLevel.Critical)
 
@@ -768,15 +847,12 @@ class CutSections(QObject):
         nz = section.z.nz
         done = nz if finished else len(entry.levels)
         if finished:
-            doc = json.loads(section.provenance_json)
-            doc["finish"]["method"] = "min_curvature"
-            doc.pop("standing_in_for", None)
             section = dataclasses.replace(
                 section,
                 method="min_curvature",
                 standing_in=False,
                 solved=(nz, nz),
-                provenance_json=json.dumps(doc),
+                provenance_json=_solved_provenance(section.provenance_json),
             )
         else:
             section = dataclasses.replace(section, solved=(done, nz))
@@ -788,10 +864,12 @@ class CutSections(QObject):
         """(what the rows are made from, what only labels them). Cheap: it builds nothing.
 
         The rows follow cut spec §4.4's list: the source (preset, transform,
-        lines, cell: the engine and its cube), the method, max distance,
-        smoothing and scope, and the cut's path on the grid. The palette and
-        the cut's name are not on it, so a recolour or a rename leaves a
-        solved section, and a solve under way, alone.
+        lines, cell: the engine and its cube's values), the method, max distance,
+        smoothing and scope, and the cut's path on the grid. The palette, the
+        cut's name and the grid's velocity are not on it, so a recolour, a rename
+        or a velocity edit leaves a solved section, and a solve under way, alone:
+        a velocity edit relabels the engine's cube without moving its
+        `cube_generation` (Ruling Q, #171 §1).
         """
         engine = source.engine
         grid = self.session.grid(cut.grid_id)
@@ -807,7 +885,14 @@ class CutSections(QObject):
             cut.grid_id,
             (grid.origin, grid.azimuth, grid.size_x, grid.size_y, grid.crs, grid.default_spacing),
         )
-        return rows, (source.palette, source.unipolar, cut.name)
+        return rows, (source.palette, source.unipolar, cut.name, self._velocity(cut.grid_id))
+
+    def _velocity(self, grid_id: str) -> dict[str, Any] | None:
+        """The grid's velocity as a cube's provenance records it (`SliceEngine.provenance`),
+        None when there is none to read. Last in `shown`, where `_relabel` reads it."""
+        with contextlib.suppress(KeyError, RuntimeError):
+            return self.session.grid_depth_velocity(grid_id).to_dict()
+        return None
 
     def _build(self, key: str, cut: Cut, source: CutSource) -> CutSection:
         engine = source.engine
@@ -830,22 +915,35 @@ class CutSections(QObject):
             standing_in=standing_in,
             solved=(0, nz) if standing_in else (nz, nz),
             source=source,
-            provenance_json=self._provenance_json(cut, source, cube.provenance, cube, method),
+            provenance_json=self._provenance_json(
+                cut, source, cube.provenance, cube, method, self._velocity(cut.grid_id)
+            ),
         )
 
     @staticmethod
     def _provenance_json(
-        cut: Cut, source: CutSource, cube_provenance: Any, cube: Any, method: str
+        cut: Cut,
+        source: CutSource,
+        cube_provenance: Any,
+        cube: Any,
+        method: str,
+        velocity: dict[str, Any] | None,
     ) -> str:
-        """What a reader needs to trust the section (cut spec call 2)."""
+        """What a reader needs to trust the section (cut spec call 2).
+
+        The velocity is the grid's as it is now, the one `shown` records, never a
+        cube's frozen copy: whichever of the engine and this cache hears a velocity
+        edit first, the section is labelled with the new velocity (#171 §1)."""
         settings = source.settings
+        cube_doc = cube_provenance.to_dict()
+        cube_doc["velocity"] = velocity
         doc: dict[str, Any] = {
             "kind": "cut",
             "cut_id": cut.id,
             "cut_name": cut.name,
             "grid_id": cut.grid_id,
             "scope": SCOPE_LABELS[source.scope],
-            "cube": cube_provenance.to_dict(),
+            "cube": cube_doc,
             # The clock every time on this cut is on (cut spec call 18): a pick
             # made on another clock is left out of the profile, not converted.
             "time_base": time_base_of(cube_provenance.steps),
@@ -875,6 +973,7 @@ class CutSections(QObject):
         try:
             if not self.session.is_open:
                 self._cancel()
+                self._solve_failed = None
                 self._release_cubes()
                 self._cache.clear()
                 self._waiting.clear()
@@ -900,6 +999,10 @@ class CutSections(QObject):
                 ready = source is not None and (reason == "source" or source.engine.has_cube)
                 if reason == "cube" and source is None:
                     ready = True  # the message changes to "show the grid"
+                if reason == "too_big":
+                    # Announced again only once the answer may differ, never on every slice
+                    # tick while the cube is still too big to hold (#171 §4).
+                    ready = source is None or source.engine.has_cube or not self._too_big(source)
                 if reason == "failed":
                     # A failed build is announced again only when it may be tried again.
                     ready = (
@@ -940,6 +1043,7 @@ class CutSections(QObject):
                 signal.disconnect(slot)
         self._connections = []
         self._cancel()
+        self._solve_failed = None
         self._refiner.shutdown()
         self._release_cubes(only="")
         self._cache.clear()
