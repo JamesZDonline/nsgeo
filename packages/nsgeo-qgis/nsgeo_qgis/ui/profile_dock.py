@@ -108,7 +108,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from nsgeo.geometry import TrackPlacement
+from nsgeo.geometry import MeasuringAxis, TrackPlacement
 from nsgeo.hyperbola_trace import TraceBox, trace_hyperbola
 from nsgeo.model import Trim, is_cut_key, move_trim
 from nsgeo.processing import (
@@ -129,9 +129,11 @@ from nsgeo.render import (
 )
 from nsgeo.velocity import VelocityModel, resolve_velocity
 from nsgeo.velocity_fit import (
+    CROSSES_CARRY_FIT,
     HyperbolaFit,
     StoredFit,
     fit_at_zero,
+    fit_crosses_carry,
     fit_hyperbola,
     hyperbola_time,
     radar_clock_note,
@@ -233,6 +235,13 @@ NO_DISTANCE_CALIBRATION = (
     "This line has no distance calibration (no traces per metre, as with time-triggered "
     "collection), so a hyperbola cannot be fitted."
 )
+# A carry is a break in the measuring axis: the cart was lifted, and the distance
+# across it is not the distance the radar travelled (#262).
+CROSSES_CARRY_POINTS = (
+    "These points cross a carry, where the cart was lifted; a fit stays on one side of it."
+)
+CROSSES_CARRY_BOX = "This box crosses a carry, where the cart was lifted; draw it on one side."
+MEASURED_BY_GPS = "Measured by the GPS: this line has no traces per metre."
 
 
 def handle_spec(step: Any) -> ParamSpec | None:
@@ -278,16 +287,20 @@ def curve_param_name(step: Any) -> str | None:
     return None
 
 
-def _fit_t0_at_line_zero(session: SiteSession, key: str, line: Any, fit: StoredFit) -> float:
-    """`fit`'s t0 measured from the line's current time zero; the stored t0
-    when that zero is unknown, equal to the fit's, or the refit fails."""
+def _fit_t0_at_line_zero(session: SiteSession, key: str, line: Any, fit: StoredFit) -> float | None:
+    """`fit`'s t0 measured from the line's current time zero with its measuring
+    axis; None when its points lie either side of a carry (found with or
+    without a zero); the stored t0 when that zero is unknown or the fit cannot
+    be measured for another reason."""
     zero = session.line_zero(key)
-    if zero is None or (zero == fit.zero_ns and not line.trims):
-        return fit.t0_ns
     try:
-        return fit_at_zero(fit, line.distance_along(), zero, line.trimmed_traces()).t0_ns
-    except ValueError:
-        return fit.t0_ns
+        axis = line.measuring_axis()
+        if zero is None:
+            crosses = fit_crosses_carry(fit, axis.carries, line.trimmed_traces())
+            return None if crosses else fit.t0_ns
+        return fit_at_zero(fit, axis.metres, zero, line.trimmed_traces(), axis.carries).t0_ns
+    except ValueError as exc:
+        return None if str(exc) == CROSSES_CARRY_FIT else fit.t0_ns
 
 
 def velocity_source(session: SiteSession, key: str) -> str:
@@ -331,7 +344,10 @@ def velocity_source(session: SiteSession, key: str) -> str:
             return f"line override, {record.summary()}"
         fit = line.velocity_fits.get(line.velocity_from_fit) if line.velocity_from_fit else None
         if fit is not None:
-            return f"line override (fit at {_fit_t0_at_line_zero(session, key, line, fit):.1f} ns)"
+            t0 = _fit_t0_at_line_zero(session, key, line, fit)
+            if t0 is None:
+                return f"line override (its fit {CROSSES_CARRY_FIT})"
+            return f"line override (fit at {t0:.1f} ns)"
         return "line override"
     if grid is not None and resolved == grid.velocity:
         if grid.velocity_source is not None:
@@ -490,6 +506,10 @@ class ProfileDock(QgsDockWidget):
         self._box_note = ""
         self._velocity_fit: HyperbolaFit | None = None
         self._velocity_mode = False
+        # The working line's saved fits measured again (`fit_at_zero`, None for one
+        # that cannot be), with what that measuring read: a repaint with the same
+        # inputs reuses them instead of refitting every fit (#262).
+        self._remeasured: tuple[Any, list[StoredFit | None]] | None = None
         # (line key, fit id) the velocity dialog has selected, drawn bold.
         self._highlighted_fit: tuple[str, str] | None = None
         self._working_key: str | None = None
@@ -2051,8 +2071,12 @@ class ProfileDock(QgsDockWidget):
         self, first_trace: int, last_trace: int, top_ns: float, bottom_ns: float
     ) -> None:
         """Replace the working dots with the hyperbola traced in the box. Raises
-        `ValueError` with the reason, leaving the dots as they were."""
-        distance, _, _ = self._velocity_axis()
+        `ValueError` with the reason, leaving the dots as they were. A box across
+        a carry is refused before anything is traced."""
+        axis = self._velocity_axis()
+        if axis.crosses_carry(first_trace, last_trace):
+            raise ValueError(CROSSES_CARRY_BOX)
+        distance = axis.metres
         rg = self._shown_radargram
         if rg is None:
             raise ValueError("no radargram is drawn")
@@ -2101,29 +2125,38 @@ class ProfileDock(QgsDockWidget):
 
     # ---- velocity fit: the unit boundary --------------------------------
     # The view speaks (trace, ns) and the core speaks (metres, ns); this is
-    # the only place the two meet. `Line.distance_along()` carries the
-    # traces-per-metre, start and direction, so nothing here re-derives them.
+    # the only place the two meet. `Line.measuring_axis()` carries the
+    # traces-per-metre, start, direction and carries, so nothing here
+    # re-derives them: a GPS line is measured by its wheel (#262).
     _CURVE_SAMPLES = 200
 
-    def _velocity_axis(self) -> tuple[Any, float, float]:
-        """(metres at each trace, metres at trace 0, metres per trace) for
-        the working line. Raises `ValueError` for a line with no distance
-        calibration, and for one too short to have a trace spacing."""
-        if self._working_key is None:
+    def _velocity_axis(self) -> MeasuringAxis:
+        """The working line's measuring axis: metres at each trace, and its
+        carries. Raises `ValueError` for no open line (or site), a cut, a line
+        with no distance calibration, and one too short to have a trace spacing."""
+        if self._working_key is None or not self.session.is_open:
             raise ValueError("no line is open")
         if is_cut_key(self._working_key):
             raise ValueError("a cut has no velocity fit")
-        distance = self.session.line_for_key(self._working_key).distance_along()
-        if len(distance) < 2:
+        axis = self.session.line_for_key(self._working_key).measuring_axis()
+        if len(axis.metres) < 2:
             raise ValueError("this line has fewer than two traces, so it has no trace spacing")
-        return distance, float(distance[0]), float(distance[1] - distance[0])
+        return axis
 
-    def velocity_points_in_metres(self, zero: float | None = None) -> tuple[Any, Any]:
+    def velocity_points_in_metres(
+        self, zero: float | None = None, axis: MeasuringAxis | None = None
+    ) -> tuple[Any, Any]:
         """The working points as (metres along the line, two-way ns) arrays,
         in click order, so the first is still the apex guess. The times are on
         the line's own clock, the one its stack calls 0 (`zero`, when the
-        caller already has it)."""
-        distance, _, _ = self._velocity_axis()
+        caller already has it; `axis` likewise). Raises `ValueError`
+        (`CROSSES_CARRY_POINTS`) for points either side of a carry."""
+        if axis is None:
+            axis = self._velocity_axis()
+        traces = [t for t, _ in self._velocity_points]
+        if traces and axis.crosses_carry(min(traces), max(traces)):
+            raise ValueError(CROSSES_CARRY_POINTS)
+        distance = axis.metres
         last = len(distance) - 1
         x_m = np.array([distance[min(max(t, 0), last)] for t, _ in self._velocity_points])
         if zero is None:
@@ -2143,8 +2176,10 @@ class ProfileDock(QgsDockWidget):
 
     def _curve_traces(self, distance: Any) -> Any:
         """The trace positions a fit curve is sampled at, ascending: evenly in
-        trace index, except on a GPS line (a trace axis), where a drawn trace is
-        wider or narrower with its step, so evenly in metres."""
+        trace index, except on a GPS line (a trace axis), where evenly in
+        `distance`, its measuring axis's metres. Those step by the wheel, so
+        the samples are even in traces there too except at a carry: its one
+        step holds as many samples as its metres."""
         last = len(distance) - 1
         key = self._working_key
         placed = (
@@ -2164,10 +2199,11 @@ class ProfileDock(QgsDockWidget):
     ) -> list[tuple[float, float]]:
         """`fit`, which is on the line's clock, sampled across the line's traces
         as (trace, ns) pairs on the shown radargram's clock. `distance` is the
-        line's axis when the caller already has it, so a loop over several fits
-        does not rebuild it for each, and `zero` is the line's zero likewise."""
+        line's measuring axis's metres when the caller already has them, so a
+        loop over several fits does not rebuild them for each, and `zero` is the
+        line's zero likewise."""
         if distance is None:
-            distance, _, _ = self._velocity_axis()
+            distance = self._velocity_axis().metres
         if zero is None:
             zero = self._line_zero()
         traces = self._curve_traces(distance)
@@ -2178,27 +2214,55 @@ class ProfileDock(QgsDockWidget):
         )
         return [(float(a), float(b)) for a, b in zip(traces, t, strict=True)]
 
+    def _remeasured_fits(self, axis: MeasuringAxis, zero: float) -> list[StoredFit | None]:
+        """The working line's stored fits, in the line's fit order, each measured
+        with `axis` from `zero` (`fit_at_zero`), or None for one that cannot be
+        (a carry between its points, among others). Measured again only when
+        the line, its fits, its trimmed traces, the zero or the axis changed."""
+        key = self._working_key
+        assert key is not None
+        line = self.session.line_for_key(key)
+        trimmed = line.trimmed_traces()  # a point on one is left out of the fit, and is drawn grey
+        fits = tuple(line.velocity_fits.items())
+        inputs = (
+            key,
+            fits,
+            trimmed,
+            zero,
+            axis.metres.tobytes(),
+            axis.carries.tobytes(),
+        )
+        cached = self._remeasured
+        if cached is not None and cached[0] == inputs:
+            return cached[1]
+        out: list[StoredFit | None] = []
+        for _, f in fits:
+            try:
+                out.append(fit_at_zero(f, axis.metres, zero, trimmed, axis.carries))
+            except ValueError:
+                out.append(None)
+        self._remeasured = (inputs, out)
+        return out
+
     def _saved_velocity_curves(self, zero: float | None = None) -> list[list[tuple[float, float]]]:
-        """The working line's stored fits as (trace, ns) curves. Empty for a
-        line with no distance calibration, which could not have been fitted."""
+        """The working line's stored fits as (trace, ns) curves, an empty one for
+        a fit that cannot be measured (so the curves keep the line's fit order).
+        Empty for a line with no distance calibration, which could not have been
+        fitted."""
         if self._working_key is None or not self.session.is_open:
             return []
         if is_cut_key(self._working_key):
             return []
-        line = self.session.line_for_key(self._working_key)
-        fits = line.velocity_fits
-        trimmed = line.trimmed_traces()  # a point on one is left out of the fit, and is drawn grey
         try:
-            distance, _, _ = self._velocity_axis()
+            axis = self._velocity_axis()
         except ValueError:
             return []
+        distance = axis.metres
         if zero is None:
             zero = self._line_zero()
         curves = []
-        for f in fits.values():
-            try:
-                at_zero = fit_at_zero(f, distance, zero, trimmed)
-            except ValueError:
+        for at_zero in self._remeasured_fits(axis, zero):
+            if at_zero is None:
                 curves.append([])  # keeps the curves aligned with the line's fit order
                 continue
             curves.append(
@@ -2286,11 +2350,26 @@ class ProfileDock(QgsDockWidget):
             self._velocity_fit = None
             curve: list[tuple[float, float]] = []
             zero = self._line_zero()  # once per repaint: a broken stack logs once
-            saved = None if self._velocity_points else self._saved_fit_now()
+            try:
+                # Built again below by the saved-fit state or the radar-clock note,
+                # and by the saved curves: up to three times a repaint.
+                axis: MeasuringAxis | None = self._velocity_axis()
+            except ValueError:
+                axis = None  # no fit can be made; the branches below say why
+            saved, saved_reason = (None, "") if self._velocity_points else self._saved_fit_state()
             if not self._velocity_points:
                 if saved is not None:
                     self.velocity_readout.setText(
                         f"Fit saved: v = {saved.v_m_ns:6.4f} ± {saved.v_stderr_m_ns:6.4f} m/ns."
+                        " Find it in the line's Set velocity override\u2026 dialog"
+                        " (right-click the line in the Survey panel)."
+                        " Click the profile to start the next hyperbola."
+                    )
+                elif saved_reason:
+                    # Named, never shown with its stored numbers: they are not this
+                    # line's measurement, and nothing applies them.
+                    self.velocity_readout.setText(
+                        f"The saved fit {saved_reason}."
                         " Find it in the line's Set velocity override\u2026 dialog"
                         " (right-click the line in the Survey panel)."
                         " Click the profile to start the next hyperbola."
@@ -2303,9 +2382,11 @@ class ProfileDock(QgsDockWidget):
                     )
             else:
                 try:
-                    x_m, t_ns = self.velocity_points_in_metres(zero)
+                    if axis is None:
+                        axis = self._velocity_axis()  # raises, with the reason
+                    x_m, t_ns = self.velocity_points_in_metres(zero, axis)
                     fit = fit_hyperbola(x_m, t_ns, float(x_m[0]))
-                    curve = self.velocity_curve_points(fit, zero=zero)
+                    curve = self.velocity_curve_points(fit, axis.metres, zero)
                     self._velocity_fit = fit
                     readout = (
                         f"v = {fit.v_m_ns:6.4f} ± {fit.v_stderr_m_ns:6.4f} m/ns"
@@ -2327,7 +2408,10 @@ class ProfileDock(QgsDockWidget):
             time_zero_note = self._velocity_time_zero_note(
                 None if self._velocity_fit is None else self._velocity_fit.v_m_ns, zero
             )
-            self.velocity_note.setText(" ".join(n for n in (self._box_note, time_zero_note) if n))
+            gps_note = MEASURED_BY_GPS if axis is not None and axis.by_gps else ""
+            self.velocity_note.setText(
+                " ".join(n for n in (self._box_note, gps_note, time_zero_note) if n)
+            )
             if self._preview_key is None and self._velocity_mode:
                 shown = self.shown_zero_ns()
                 self.view.set_velocity_fit(
@@ -2358,18 +2442,27 @@ class ProfileDock(QgsDockWidget):
             _log(f"could not update the velocity fit: {exc}", Qgis.MessageLevel.Critical)
 
     def _saved_fit_now(self) -> StoredFit | None:
-        """The fit Save fit just stored, measured from the line's current time
-        zero, if it is still the working line's and still in the store.
+        """The fit Save fit just stored, measured as `_saved_fit_state` says;
+        None when there is none to apply."""
+        return self._saved_fit_state()[0]
+
+    def _saved_fit_state(self) -> tuple[StoredFit | None, str]:
+        """The fit Save fit just stored, measured with the line's measuring
+        axis from its current time zero, if it is still the working line's and
+        still in the store: `(fit, "")`.
 
         The store is asked rather than remembered, so a fit deleted from the
-        velocity dialog meanwhile ends the state. The zero is asked too: a Time
-        zero step added after the save moves the fit's numbers, and this is the
-        number the read-out shows and Apply applies -- the same one the velocity
-        dialog shows and applies (`fit_at_zero`). A fit that can no longer be
-        measured at the current zero ends the state, as the dialog never applies
-        one."""
+        velocity dialog meanwhile ends the state. The zero and the axis are
+        asked too: a Time zero step added after the save moves the fit's
+        numbers, and this is the number the read-out shows and Apply applies --
+        the same one the velocity dialog shows and applies (`fit_at_zero`).
+
+        A fit that now crosses a carry (saved while the line was Even, say)
+        keeps the state, so the read-out can name why it is not applied:
+        `(None, CROSSES_CARRY_FIT)`. Any other fit that can no longer be
+        measured ends the state, as the dialog never applies one: `(None, "")`."""
         if self._just_saved is None:
-            return None
+            return None, ""
         key, fit_id = self._just_saved
         if key == self._working_key and self.session.is_open and not is_cut_key(key):
             line = self.session.line_for_key(key)
@@ -2377,13 +2470,20 @@ class ProfileDock(QgsDockWidget):
             if stored is not None:
                 zero = self.session.line_zero(key)
                 if zero is None:
-                    return stored  # the dialog's rule: an unknown zero shows the fit as stored
+                    # The dialog's rule: an unknown zero shows the fit as stored.
+                    return stored, ""
                 try:
-                    return fit_at_zero(stored, line.distance_along(), zero, line.trimmed_traces())
-                except ValueError:
-                    pass  # not measurable at this zero: never applied
+                    axis = self._velocity_axis()
+                    return (
+                        fit_at_zero(stored, axis.metres, zero, line.trimmed_traces(), axis.carries),
+                        "",
+                    )
+                except ValueError as exc:
+                    if str(exc) == CROSSES_CARRY_FIT:
+                        return None, CROSSES_CARRY_FIT
+                    # otherwise not measurable at this zero: never applied
         self._just_saved = None
-        return None
+        return None, ""
 
     def _line_has_no_distance_calibration(self) -> bool:
         if self._working_key is None or not self.session.is_open:
@@ -2432,11 +2532,13 @@ class ProfileDock(QgsDockWidget):
             return None
         fit_id = stored[-1]
         try:
+            axis = self._velocity_axis()
             at_zero = fit_at_zero(
                 line.velocity_fits[fit_id],
-                line.distance_along(),
+                axis.metres,
                 self._line_zero(),
                 line.trimmed_traces(),
+                axis.carries,
             )
         except ValueError:
             return None  # not measurable at this zero: the dialog never applies it either
@@ -2488,7 +2590,7 @@ class ProfileDock(QgsDockWidget):
             key = self._working_key  # once: the store call below emits lines_changed
             if fit is None or key is None:
                 return
-            distance, _, _ = self._velocity_axis()
+            distance = self._velocity_axis().metres
             stored = StoredFit(
                 t0_ns=fit.t0_ns,
                 v_m_ns=fit.v_m_ns,

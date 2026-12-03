@@ -7,6 +7,7 @@ object with no cycles.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -17,6 +18,7 @@ import numpy as np
 
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import Placement
+from nsgeo.geometry.spacing import MeasuringAxis, gap_steps, walk_sign, wheel_with_carries
 from nsgeo.geometry.track import TrackPlacement
 from nsgeo.io.dzt import DztHeader, read_header, read_samples, trace_count
 from nsgeo.model.cut import Cut
@@ -133,6 +135,34 @@ class Line:
 
     def distance_along(self) -> np.ndarray:
         return self.placement.distance_along(self.n_traces, self.header)
+
+    def measuring_axis(self) -> MeasuringAxis:
+        """Metres along the line as fits, the tracer and migration measure them (#262).
+
+        A GPS line on True distance: the wheel, with each carry (a gap of
+        `distance_along()`) kept at its GPS length and flagged. A GPS line set to
+        Even: the plain wheel from its first distance, the same way, no carries.
+        A GPS line with no usable traces per metre: its GPS distance, gaps as
+        carries, `by_gps`. Any other line: `distance_along()`, already the wheel.
+        Raises `ValueError` where `distance_along()` does.
+        """
+        distance = self.distance_along()
+        placement = self.placement
+        if not isinstance(placement, TrackPlacement):
+            return MeasuringAxis(distance, np.zeros(max(distance.size - 1, 0), dtype=bool))
+        tpm = float(self.header.traces_per_metre)
+        if not (math.isfinite(tpm) and tpm > 0):
+            return MeasuringAxis(distance, gap_steps(distance), by_gps=True)
+        n = distance.size
+        if placement.even:
+            start = distance[0] if n else 0.0
+            plain = start + walk_sign(distance) * np.arange(n) / tpm
+            return MeasuringAxis(plain, np.zeros(max(n - 1, 0), dtype=bool))
+        wheel = wheel_with_carries(distance, tpm)
+        if wheel is None:  # under 2 traces, or a distance not finite: measured as placed
+            return MeasuringAxis(distance, np.zeros(max(n - 1, 0), dtype=bool))
+        metres, carries = wheel
+        return MeasuringAxis(metres, carries)
 
     def end_runs(self) -> tuple[float, float]:
         """Metres placed before the first anchor and after the last (a GPS line only)."""

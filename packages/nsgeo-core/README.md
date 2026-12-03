@@ -95,6 +95,8 @@ Coordinate frames and trace placement.
 | `SQUEEZE_FACTOR`, `SQUEEZE_MIN_TRACES` | 0.25 usual steps and 10 traces: the size of a squeezed stretch. |
 | `squeezed` | Stretches `(first, last)` of at least 10 traces whose steps are each under a quarter of the usual step: the GPS barely moved while the wheel turned. |
 | `usual_step` | The median step between neighbouring traces along a line. |
+| `wheel_with_carries` | A GPS line's distance laid out by the wheel, one trace every 1 / traces per metre, with each gap step kept at its GPS length; and the gap flags. `None` without a usable traces per metre. |
+| `MeasuringAxis` | Metres along a line as fits, the tracer and migration measure them (`Line.measuring_axis()`): `metres` per trace, `carries` per step (a break no measurement reaches across, `crosses_carry(first, last)`), and `by_gps` for a GPS line measured by its GPS for want of traces per metre. |
 | `ToXY` | The projection a track is placed with: `(lon, lat)` arrays in degrees to `(x, y)` arrays in metres. |
 | `END_LIMIT_M` | A start or end run longer than this many metres (2.0) is flagged. |
 
@@ -331,11 +333,13 @@ Radar velocity from a diffraction hyperbola, with its standard error.
 | `fit_hyperbola` | Least-squares hyperbola through points in metres and nanoseconds; scans the apex near a guess. Raises `ValueError` when no physical fit exists. |
 | `hyperbola_time` | Two-way time in nanoseconds of a fitted hyperbola at given positions in metres; the one statement of the model outside the solver, for drawing a fit. |
 | `StoredFit` | A fit as persisted on a `Line`: trace indices not metres, with the clicked points (radar-clock times), the zero its numbers were measured from, and a UTC timestamp, so several fits can later feed a Dix conversion. `to_dict` and `from_dict` give the survey-JSON form. |
-| `refit` | A stored fit's clicked points fitted again with times measured from a given radar-clock zero. Raises `ValueError` as `fit_hyperbola` does. |
-| `fit_at_zero` | A stored fit measured from a given zero: the fit itself when that is its own zero, else its points refitted. |
+| `refit` | A stored fit's clicked points fitted again with times measured from a given radar-clock zero. Raises `ValueError` as `fit_hyperbola` does, and `CROSSES_CARRY_FIT` when the points lie either side of a carry. |
+| `CROSSES_CARRY_FIT` | Why a saved fit across a carry gives no velocity: "crosses a carry, so it cannot be measured". |
+| `fit_crosses_carry` | Whether a stored fit's points (less any left out) lie either side of a carry, given the line's carry flags; needs no time zero. The rule `refit` refuses by. |
+| `fit_at_zero` | A stored fit measured from a given zero with a given ruler: always its points refitted, so a fit made on one ruler reads true on another. Raises `ValueError` when the refit fails or the points cross a carry. |
 | `radar_clock_note` | The note for a fit made on the radar's own clock when the first break is more than half a sample from zero; says what the velocity would be from the first break. |
 | `applied_fit_note` | Says so when a velocity applied from a fit is no longer what that fit measures. |
-| `unusable_fit_note` | The text for a stored fit that cannot be fitted again at the line's current time zero, with the reason. |
+| `unusable_fit_note` | The text for a stored fit that cannot be measured again, with the reason. |
 
 ### `nsgeo.velocity_source`
 

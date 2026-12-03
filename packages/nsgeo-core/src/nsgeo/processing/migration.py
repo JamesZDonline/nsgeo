@@ -258,6 +258,21 @@ def _needs_resample(trace_x_m: np.ndarray | None) -> bool:
     return bool(np.ptp(steps) > 1e-9 * usual)
 
 
+def _forced_gaps(rg: Radargram) -> np.ndarray | None:
+    """The steps of `rg` that must be gaps whatever their length, or None.
+
+    Traces trimmed out of the line leave a jump in `trace_index`: a gap, however
+    short. A carry is flagged in `gap_after`: on the wheel's distance it is one
+    step of about its own length, which the gap rule misses below about 18
+    traces per metre, so it is not found again but taken as flagged (#262).
+    """
+    forced = None if rg.trace_index is None else np.diff(rg.trace_index) > 1
+    if rg.gap_after is not None:
+        carries = np.asarray(rg.gap_after, dtype=bool)
+        forced = carries if forced is None else forced | carries
+    return forced
+
+
 @register
 class MigrateFk:
     """Stolt f-k migration as a processing step.
@@ -316,13 +331,12 @@ class MigrateFk:
     def apply(self, rg: Radargram) -> Radargram:
         x = rg.trace_x_m
         if x is not None and _needs_resample(x) and _even_columns(x) <= MAX_EVEN_GROWTH * x.size:
-            # A GPS line at its true spacing: onto an even grid at the usual
-            # step (nothing in gaps), migrate, read each trace back. A line whose
+            # Traces not evenly spaced (a GPS line's carries on the wheel, or a
+            # trim): onto an even grid at the usual step (nothing in gaps),
+            # migrate, read each trace back. A line whose
             # even grid would be more than MAX_EVEN_GROWTH times its trace count
             # (a huge jump) takes the plain path below instead.
-            # Traces trimmed out of the line leave a jump in the numbers: a gap, however short.
-            joined = None if rg.trace_index is None else np.diff(rg.trace_index) > 1
-            even, x0, step = resample_even(rg.data, x, gap_after=joined)
+            even, x0, step = resample_even(rg.data, x, gap_after=_forced_gaps(rg))
             migrated = migrate_fk(
                 even,
                 dt_ns=rg.dt_ns,

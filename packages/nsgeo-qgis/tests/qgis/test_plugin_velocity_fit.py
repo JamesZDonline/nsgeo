@@ -14,8 +14,22 @@ from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo.processing import build_step
 from nsgeo.velocity import VelocityModel
-from nsgeo.velocity_fit import StoredFit, fit_at_zero, fit_hyperbola
-from plugin_testing import apply_fit, send_move_while_pressed, synthetic_dzt
+from nsgeo.velocity_fit import CROSSES_CARRY_FIT, StoredFit, fit_at_zero, fit_hyperbola
+from nsgeo_qgis.line_edit import TrackEdit
+from nsgeo_qgis.session import SiteSession
+from nsgeo_qgis.ui import profile_dock as profile_dock_mod
+from nsgeo_qgis.ui.profile_dock import CROSSES_CARRY_POINTS, MEASURED_BY_GPS, ProfileDock
+from plugin_testing import (
+    CRS,
+    LAT0,
+    LON0,
+    M_PER_DEG,
+    apply_fit,
+    open_gps,
+    send_move_while_pressed,
+    synthetic_dzt,
+    walked_gps_line,
+)
 from qgis.PyQt.QtCore import QPoint, Qt
 from qgis.PyQt.QtTest import QTest
 from qgis.PyQt.QtWidgets import QMessageBox
@@ -793,7 +807,7 @@ def test_a_saved_fit_that_cannot_be_measured_at_a_new_time_zero_is_never_applied
     plugin, message_log
 ):
     # A zero late enough that the refit fails: the velocity dialog flags the
-    # fit "cannot be fitted at this time zero" and never applies it. The
+    # fit "cannot be measured" and never applies it. The
     # strip must not apply the stored number behind its back.
     s, dock, key, fit_id = _saved(plugin)
     stored = s.line_for_key(key).velocity_fits[fit_id]
@@ -1249,7 +1263,7 @@ def test_a_saved_curve_is_drawn_on_the_shown_clock(plugin, monkeypatch):
     _click_hyperbola(plugin)
     fit = dock.velocity_fit_result()
     assert fit is not None
-    distance, _, _ = dock._velocity_axis()
+    distance = dock._velocity_axis().metres
     z = s.line_zero(key)
     before = dock.velocity_curve_points(fit, distance, zero=z)
     monkeypatch.setattr(dock, "shown_zero_ns", lambda: z + 1.0)
@@ -1258,3 +1272,233 @@ def test_a_saved_curve_is_drawn_on_the_shown_clock(plugin, monkeypatch):
     for (tr_b, t_b), (tr_a, t_a) in zip(before, after, strict=True):
         assert tr_a == tr_b
         assert t_a == pytest.approx(t_b - 1.0, abs=1e-9)
+
+
+# ---- GPS lines: measured by the wheel, and never across a carry (#262) -----
+#
+# The profile dock alone on a site in the GPS lines' CRS. Each line is 120 traces
+# at 60 traces a metre, walked due north; the hyperbolas are made by the wheel.
+
+GPS_GRID = Grid("G", (0.0, 0.0), 0.0, 10.0, 15.0, CRS, 0.5)
+GPS_N = 120
+GPS_APEX = 60
+WHEEL = 1.0 / TRACES_PER_M
+# Over traces 20-100 the GPS covers 0.4 of the wheel's distance: a squeeze.
+SQUEEZED = {0: 0.0, 20: 20 * WHEEL, 100: 20 * WHEEL + 0.4 * 80 * WHEEL}
+SQUEEZED[GPS_N - 1] = SQUEEZED[100] + 19 * WHEEL
+# The same, the GPS covering 0.2 of the wheel's distance (as the core's lagging line).
+# Measured by its GPS, a 0.1 m/ns hyperbola here would read 0.02 m/ns, below the
+# slowest the tracer looks for: only the wheel finds it.
+HARD_SQUEEZED = {0: 0.0, 20: 20 * WHEEL, 100: 20 * WHEEL + 0.2 * 80 * WHEEL}
+HARD_SQUEEZED[GPS_N - 1] = HARD_SQUEEZED[100] + 19 * WHEEL
+# Carried 1.5 m between traces 59 and 60 (one wheel step).
+CARRIED = {0: 0.0, 59: 59 * WHEEL, 60: 59 * WHEEL + 1.5, GPS_N - 1: 118 * WHEEL + 1.5}
+ACROSS = (GPS_APEX, 45, 75, 35, 85)  # either side of the carry
+ONE_SIDE = (50, 40, 30, 20, 10)  # all before it
+
+
+def _wheel_ns(trace: int) -> float:
+    """The hyperbola at 0.1 m/ns with its apex at trace 60, by the wheel."""
+    dx = (trace - GPS_APEX) * WHEEL
+    return math.sqrt(TRUE_T0**2 + (4.0 / TRUE_V**2) * dx**2)
+
+
+@pytest.fixture
+def gps_dock(qgis_app, tmp_path):
+    session = SiteSession()
+    dock = ProfileDock(session)
+    dock.resize(900, 360)
+    dock.show()
+    session.new_site(tmp_path)
+    session.set_site_crs(CRS)
+    session.add_grid(GPS_GRID)
+    dock.set_velocity_fit_mode(True)
+    raw = tmp_path / "raw"
+
+    def show(metres, name="FILE__001.DZT", **kw):
+        kw.setdefault("traces_per_metre", TRACES_PER_M)
+        line = walked_gps_line(raw, name, metres, n_traces=GPS_N, grid_id="G", **kw)
+        session.add_lines([line])
+        key = session.line_key(line)
+        session.open_line(key)
+        session.set_profiles(key, line.load())
+        return key
+
+    yield session, dock, show
+    dock.hide()
+    dock.deleteLater()
+
+
+def _dots(dock, traces):
+    for tr in traces:
+        dock.view.velocity_point_requested.emit(tr, _wheel_ns(tr))
+
+
+@pytest.mark.parametrize("even", [False, True])
+def test_dots_on_a_squeezed_gps_line_read_the_wheel_velocity(gps_dock, even):
+    session, dock, show = gps_dock
+    key = show(SQUEEZED, even=even)
+    d = session.line_for_key(key).distance_along()
+    assert np.diff(d)[GPS_APEX] == pytest.approx(0.4 * WHEEL, rel=0.01)  # the GPS lags here
+    _dots(dock, (GPS_APEX, 40, 80, 30, 90, 25, 95))
+    fit = dock.velocity_fit_result()
+    assert fit is not None
+    assert fit.v_m_ns == pytest.approx(TRUE_V, rel=0.02)
+    assert re.search(r"v = (\S+)", dock.velocity_readout.text()).group(1) == f"{fit.v_m_ns:6.4f}"
+
+
+def _planted_walked_line(folder, name, metres):
+    """`walked_gps_line`, but its DZT holds the wheel's hyperbola (apex at trace 60,
+    TRUE_T0 at TRUE_V) planted on noise, for the tracer to find."""
+    from tests.dzg_data import write_dzg
+    from tests.planted import REAL_DT_NS, REAL_NOISE_RATIO, Planted, plant
+    from tests.synthetic import write_dzt
+
+    data, _, _ = plant(
+        GPS_N,
+        512,
+        [Planted(GPS_APEX, TRUE_T0, TRUE_V)],
+        noise_ratio=REAL_NOISE_RATIO,
+        seed=3,
+        dx_m=WHEEL,
+    )
+    # The header starts the radar's clock at -11.086 ns: 51 rows put the planted
+    # times on it, as the velocity-box tests do.
+    data = (np.vstack([np.zeros((51, GPS_N)), data]) * 1e8).astype(np.int32)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    write_dzt(path, data, traces_per_metre=TRACES_PER_M, range_ns=data.shape[0] * REAL_DT_NS)
+    write_dzg(
+        path.with_suffix(".DZG"),
+        [(t, LAT0 + m / M_PER_DEG, LON0, 4) for t, m in sorted(metres.items())],
+    )
+    return open_gps(path, grid_id="G")
+
+
+def test_a_box_on_a_squeezed_gps_line_traces_the_wheel_velocity(gps_dock, tmp_path):
+    # The tracer measures a GPS line by the wheel (spec §6). The read-out refits the
+    # dots on the wheel whatever placed them, so the squeeze is one the GPS cannot
+    # trace at all (HARD_SQUEEZED): by the GPS the box finds no hyperbola.
+    session, dock, _ = gps_dock
+    line = _planted_walked_line(tmp_path / "planted", "FILE__001.DZT", HARD_SQUEEZED)
+    session.add_lines([line])
+    key = session.line_key(line)
+    session.open_line(key)
+    session.set_profiles(key, line.load())
+    d = session.line_for_key(key).distance_along()
+    assert np.diff(d)[GPS_APEX] == pytest.approx(0.2 * WHEEL, rel=0.01)  # the GPS lags here
+    dock.view.velocity_box_drawn.emit(30, 90, 15.0, 32.0)
+    assert len(dock.velocity_points()) >= 4
+    v = float(re.search(r"v = (\S+)", dock.velocity_readout.text()).group(1))
+    assert v == pytest.approx(TRUE_V, rel=0.02)
+
+
+def test_dots_across_a_carry_are_refused(gps_dock):
+    session, dock, show = gps_dock
+    show(CARRIED)
+    _dots(dock, ONE_SIDE)  # on one side, a fit as usual
+    assert dock.velocity_fit_result() is not None
+    assert dock.apply_line_button.isEnabled() and dock.apply_grid_button.isEnabled()
+    dock._clear_velocity_points()
+    _dots(dock, ACROSS)
+    assert dock.velocity_readout.text() == CROSSES_CARRY_POINTS
+    assert dock.velocity_fit_result() is None
+    assert dock.view._velocity_curve == []
+    assert not dock.apply_line_button.isEnabled()
+    assert not dock.apply_grid_button.isEnabled()
+    assert not dock.save_fit_button.isEnabled()
+
+
+def test_a_saved_fit_across_a_carry_is_shown_flagged(gps_dock):
+    # Saved while the line was Even (no carries), then set to True distance: the
+    # fit now crosses its carry. It stays, is named, and is never applied.
+    session, dock, show = gps_dock
+    key = show(CARRIED, even=True)
+    _dots(dock, ACROSS)
+    assert dock.save_fit_button.isEnabled()
+    dock.save_fit_button.click()
+    (fit_id,) = session.line_for_key(key).velocity_fits
+    assert dock.velocity_readout.text().startswith("Fit saved: v = ")
+    session.edit_lines([TrackEdit(key, session.line_for_key(key).placement, even=False)])
+    assert session.line_for_key(key).placement.even is False
+    text = dock.velocity_readout.text()
+    assert CROSSES_CARRY_FIT in text
+    assert "v = " not in text and "±" not in text  # never its stored numbers
+    assert not dock.apply_line_button.isEnabled()
+    assert not dock.apply_grid_button.isEnabled()
+    assert list(session.line_for_key(key).velocity_fits) == [fit_id]
+    dock._apply_velocity_to_line()  # even if reached, nothing is applied
+    dock._apply_velocity_to_grid()
+    assert session.line_for_key(key).velocity is None
+    assert session.grid("G").velocity is None
+
+
+def test_a_gps_line_with_no_traces_per_metre_says_it_is_measured_by_gps(gps_dock):
+    session, dock, show = gps_dock
+    track = {t: t * 0.1 for t in range(0, GPS_N, 10)} | {GPS_N - 1: (GPS_N - 1) * 0.1}
+    key = show(track, traces_per_metre=0.0)
+    assert session.line_for_key(key).measuring_axis().by_gps
+    assert MEASURED_BY_GPS in dock.velocity_note.text()
+
+
+def test_a_wheel_measured_gps_line_says_nothing_of_the_gps(gps_dock):
+    session, dock, show = gps_dock
+    show(SQUEEZED)
+    assert MEASURED_BY_GPS not in dock.velocity_note.text()
+
+
+def _counting_fit_at_zero(monkeypatch):
+    calls = []
+    real = profile_dock_mod.fit_at_zero
+
+    def counted(*a, **kw):
+        calls.append(1)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(profile_dock_mod, "fit_at_zero", counted)
+    return calls
+
+
+def test_a_repaint_with_unchanged_inputs_does_not_measure_the_saved_fits_again(plugin, monkeypatch):
+    s, dock = plugin.session, _velocity_on(plugin)
+    key = s.keys()[0]
+    for traces in ((APEX_TRACE, 15, 45, 5, 55), (APEX_TRACE, 20, 40, 10, 50)):
+        _click_hyperbola(plugin, traces)
+        dock.save_fit_button.click()
+    dock._clear_velocity_points()  # ends the saved state: only the curves measure fits
+    calls = _counting_fit_at_zero(monkeypatch)
+    curves = list(_view(plugin)._saved_velocity_curves)
+    dock._update_velocity_fit()
+    assert calls == []
+    assert _view(plugin)._saved_velocity_curves == curves
+    s.append_step(key, build_step("time_zero", mode="sample", sample=80))  # a new zero
+    assert len(calls) == 2
+    calls.clear()
+    dock._update_velocity_fit()
+    assert calls == []
+
+
+def test_the_remeasured_saved_fits_follow_a_new_fit_and_a_trim(plugin, monkeypatch):
+    from nsgeo.model import Trim
+
+    s, dock = plugin.session, _velocity_on(plugin)
+    key = s.keys()[0]
+    _click_hyperbola(plugin)  # trace 5 among its points
+    dock.save_fit_button.click()
+    _click_hyperbola(plugin, (APEX_TRACE, 20, 40, 10, 50))
+    dock.save_fit_button.click()
+    # Ends the saved state, so every fit_at_zero counted below is the curves' own.
+    dock._clear_velocity_points()
+    assert len(_view(plugin)._saved_velocity_curves) == 2
+    calls = _counting_fit_at_zero(monkeypatch)
+    dock._update_velocity_fit()
+    assert calls == []  # unchanged: nothing measured
+    s.trim(key, Trim(0, 6))  # leaves trace 5 out of the first fit
+    dock._update_velocity_fit()
+    assert len(calls) == 2  # both fits measured again, once, for the new trimmed traces
+    calls.clear()
+    s.add_velocity_fit(
+        key, s.line_for_key(key).velocity_fits[next(iter(s.line_for_key(key).velocity_fits))]
+    )
+    dock._update_velocity_fit()
+    assert len(calls) == 3  # a new fit: all three measured again, once

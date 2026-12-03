@@ -30,7 +30,14 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any, TypeVar
 
 from nsgeo.velocity import VelocityModel
-from nsgeo.velocity_fit import StoredFit, applied_fit_note, fit_at_zero, unusable_fit_note
+from nsgeo.velocity_fit import (
+    CROSSES_CARRY_FIT,
+    StoredFit,
+    applied_fit_note,
+    fit_at_zero,
+    fit_crosses_carry,
+    unusable_fit_note,
+)
 from nsgeo.velocity_source import (
     METHOD_FIT,
     METHOD_WEIGHTED_MEAN,
@@ -116,25 +123,33 @@ def disagreeing_fit_ids(fits: Mapping[_K, StoredFit]) -> frozenset[_K]:
 def fits_at_line_zero(
     session: SiteSession, key: str
 ) -> tuple[dict[str, StoredFit], dict[str, str]]:
-    """Each stored fit of line `key` measured from the line's current time
-    zero, and the reasons any could not be. Without a known zero or a
-    distance calibration, the stored fits as they are."""
+    """Each stored fit of line `key` measured from its points with the line's
+    measuring axis (the wheel, on a GPS line) and its current time zero, and
+    the reasons any could not be: `CROSSES_CARRY_FIT` for one whose points lie
+    either side of a carry. Without a distance calibration, the stored fits as
+    they are; without a known zero too, except that one across a carry is
+    still refused (finding a carry needs no zero)."""
     line = session.line_for_key(key)
     stored = dict(line.velocity_fits)
     if not stored:
         return {}, {}
     zero = session.line_zero(key, load=True)
-    if zero is None:
-        return stored, {}
     try:
-        distance = session.line_for_key(key).distance_along()
+        axis = line.measuring_axis()
     except ValueError:
         return stored, {}
+    if zero is None:
+        left_out = line.trimmed_traces()
+        return stored, {
+            fit_id: CROSSES_CARRY_FIT
+            for fit_id, fit in stored.items()
+            if fit_crosses_carry(fit, axis.carries, left_out)
+        }
     fits: dict[str, StoredFit] = {}
     failed: dict[str, str] = {}
     for fit_id, fit in stored.items():
         try:
-            fits[fit_id] = fit_at_zero(fit, distance, zero, line.trimmed_traces())
+            fits[fit_id] = fit_at_zero(fit, axis.metres, zero, line.trimmed_traces(), axis.carries)
         except ValueError as exc:
             fits[fit_id] = fit
             failed[fit_id] = str(exc)
@@ -362,7 +377,15 @@ class VelocityDialog(QDialog):
         self._by_ref = by_ref
         # Store order breaks ties in t0: survey order, then each line's fits as saved.
         self._rank = {ref: i for i, ref in enumerate(by_ref)}
-        self._flagged = disagreeing_fit_ids(by_ref)
+        # A fit across a carry has no velocity to disagree with.
+        self._flagged = disagreeing_fit_ids(
+            {ref: fit for ref, fit in by_ref.items() if not self._crosses_carry(ref)}
+        )
+
+    def _crosses_carry(self, ref: Ref) -> bool:
+        """Whether a fit cannot be measured because its points lie either
+        side of a carry: its stored numbers are never shown as a velocity."""
+        return self._unusable.get(ref) == CROSSES_CARRY_FIT
 
     def _initial_ticks(self) -> set[Ref]:
         """The record's members that are still present and usable; with no
@@ -386,7 +409,9 @@ class VelocityDialog(QDialog):
         flags = []
         if ref in self._flagged:
             flags.append("disagrees with another fit")
-        if ref in self._unusable:
+        if self._crosses_carry(ref):
+            flags.append(CROSSES_CARRY_FIT)
+        elif ref in self._unusable:
             flags.append(unusable_fit_note(self._unusable[ref]))
         elif ref == applied and model is not None:
             note = applied_fit_note(model.surface_velocity, self._by_ref[ref].v_m_ns)
@@ -422,7 +447,7 @@ class VelocityDialog(QDialog):
                 fit = self._by_ref[ref]
                 tick = QTableWidgetItem()
                 if ref in self._unusable:
-                    # An unusable fit's numbers belong to another time zero.
+                    # An unusable fit's stored numbers no longer measure: never ticked.
                     tick.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                 else:
                     tick.setFlags(
@@ -441,6 +466,9 @@ class VelocityDialog(QDialog):
                     "points": str(len(fit.points)),
                     "flag": flags[ref],
                 }
+                if self._crosses_carry(ref):
+                    # Its stored numbers were measured across the carry.
+                    cells["v"] = cells["rms"] = "—"
                 if "line" in self._column:
                     cells["line"] = self._line_text(ref[0])
                 for kind, text in cells.items():
@@ -593,12 +621,16 @@ class VelocityDialog(QDialog):
                 lines.append(f"{who}: {state}")
                 continue
             ref = (m.line_key, m.fit_id)
+            if self._crosses_carry(ref):
+                lines.append(f"{who}: {CROSSES_CARRY_FIT}")
+                continue
             if ref in self._unusable:
-                lines.append(f"{who}: cannot be measured at the current time zero")
+                lines.append(f"{who}: cannot be measured")
                 continue
             fit = self._by_ref.get(ref)
+            # Neutral about why: a new time zero, or the wheel now measuring a GPS line.
             if fit is not None and round(fit.v_m_ns, 4) != round(m.v_m_ns, 4):
-                lines.append(f"{who} now gives {fit.v_m_ns:.4f} (time zero changed)")
+                lines.append(f"{who} now gives {fit.v_m_ns:.4f}")
         return "\n".join(lines)
 
     def _refresh_starred(self) -> None:
@@ -656,7 +688,7 @@ class VelocityDialog(QDialog):
         velocity -- then the number is the user's own."""
         ref = self._selected
         if ref is None or self._cleared or ref in self._unusable:
-            # An unusable fit's numbers belong to another time zero: never applied.
+            # An unusable fit's stored numbers no longer measure: never applied.
             return None
         if round(self.spin.value(), 4) != round(self._by_ref[ref].v_m_ns, 4):
             return None
@@ -880,7 +912,10 @@ class VelocityDialog(QDialog):
                 return
             key, fit_id = ref
             fit = self._by_ref[ref]
-            text = f"Delete {self._who(ref)} ({fit.v_m_ns:.4f} ± {fit.v_stderr_m_ns:.4f} m/ns)?"
+            numbers = f"{fit.v_m_ns:.4f} ± {fit.v_stderr_m_ns:.4f} m/ns"
+            if self._crosses_carry(ref):
+                numbers = CROSSES_CARRY_FIT
+            text = f"Delete {self._who(ref)} ({numbers})?"
             sentences = self._memberships(ref)
             if sentences:
                 stays = (

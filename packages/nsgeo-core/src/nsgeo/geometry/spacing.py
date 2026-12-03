@@ -15,12 +15,18 @@ In plain words:
 
 Distances are metres along the line (`TrackPlacement.distance_along`); only the
 size of a step matters, so a falling distance has the same gaps as its reverse.
+
+What measures along a line (#262): fits, the tracer and migration of a GPS line
+use the wheel, one trace every 1 / traces per metre, with each gap kept at its
+GPS length (`wheel_with_carries`). The GPS stays the ruler for where things are.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -107,6 +113,66 @@ def squeezed(distance: np.ndarray) -> list[tuple[int, int]]:
             runs.append((i, j))
         i = j
     return runs
+
+
+def walk_sign(distance: np.ndarray) -> float:
+    """1.0 for a line whose distance rises from its first trace to its last, else -1.0.
+    The one rule the wheel follows to run the same way as `distance`."""
+    d = np.asarray(distance, dtype=float)
+    return -1.0 if d.size >= 2 and d[-1] < d[0] else 1.0
+
+
+def wheel_with_carries(
+    distance: Any, traces_per_metre: float
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """`distance` laid out by the wheel, and its gap flags: each step `1 / traces_per_metre`,
+    except each gap step of `distance` (`gap_steps`), which keeps its length. It starts where
+    `distance` starts and runs the same way. Keep the flags with the positions: re-deriving
+    them on the wheel would drop a gap step shorter than ten wheel steps. None without a
+    usable traces per metre or distance."""
+    d = np.asarray(distance, dtype=float)
+    if not (math.isfinite(traces_per_metre) and traces_per_metre > 0):
+        return None
+    if d.ndim != 1 or d.size < 2 or not np.all(np.isfinite(d)):
+        return None
+    gaps = gap_steps(d)
+    steps = np.full(d.size - 1, 1.0 / traces_per_metre)
+    steps[gaps] = np.abs(np.diff(d))[gaps]
+    return d[0] + walk_sign(d) * np.concatenate(([0.0], np.cumsum(steps))), gaps
+
+
+@dataclass(frozen=True, eq=False)
+class MeasuringAxis:
+    """Metres along a line as fits, the tracer and migration measure them (#262).
+
+    `metres` (n,) per trace; `carries` (n - 1,) per step, True where the step from
+    trace i to i + 1 is a carry, a break no measurement reaches across. `by_gps` is
+    True only for a GPS line measured by its GPS for want of traces per metre.
+    """
+
+    metres: np.ndarray
+    carries: np.ndarray
+    by_gps: bool = False
+
+    def __post_init__(self) -> None:
+        metres = np.array(self.metres, dtype=float)
+        carries = np.array(self.carries, dtype=bool)
+        if metres.ndim != 1:
+            raise ValueError("a measuring axis needs one distance per trace")
+        steps = max(metres.size - 1, 0)
+        if carries.shape != (steps,):
+            raise ValueError(f"a measuring axis needs {steps} carry flags, got {carries.shape}")
+        metres.flags.writeable = carries.flags.writeable = False
+        object.__setattr__(self, "metres", metres)
+        object.__setattr__(self, "carries", carries)
+
+    def crosses_carry(self, first: int, last: int) -> bool:
+        """Whether a carry lies between traces `first` and `last`, either way round.
+        Trace numbers past either end count as the end trace."""
+        top = max(self.metres.size - 1, 0)
+        lo = min(max(min(first, last), 0), top)
+        hi = min(max(max(first, last), 0), top)
+        return bool(self.carries[lo:hi].any())
 
 
 def carry_windows(

@@ -9,8 +9,29 @@ from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo.processing import build_step
 from nsgeo.velocity import VelocityModel
-from nsgeo.velocity_fit import StoredFit, applied_fit_note, fit_at_zero, fit_hyperbola
-from plugin_testing import apply_fit, click_header_section, click_table_cell, synthetic_dzt
+from nsgeo.velocity_fit import (
+    CROSSES_CARRY_FIT,
+    StoredFit,
+    applied_fit_note,
+    fit_at_zero,
+    fit_hyperbola,
+)
+from plugin_testing import (
+    CARRIED_WALK,
+    CRS,
+    SQUEEZED_WALK,
+    WALK_CLICKS,
+    WALK_N,
+    WALK_TPM,
+    apply_fit,
+    click_header_section,
+    click_table_cell,
+    fit_saved_on,
+    hyperbola_stored_fit,
+    synthetic_dzt,
+    synthetic_metres,
+    walked_gps_line,
+)
 from qgis.core import Qgis
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import QDialog, QMessageBox
@@ -46,9 +67,10 @@ def plugin(fake_iface, tmp_path, answer_modal):
         plugin.unload()
 
 
-def _stored(t0, v, sigma=0.002, rms=0.25, apex=30, n=4):
-    pts = tuple((apex + i, t0 + i) for i in range(n))
-    return StoredFit(t0, v, sigma, rms, apex, pts, "2026-10-23T00:00:00+00:00")
+def _stored(t0, v, sigma=0.002, apex=30, n=4):
+    """A saved fit from real points on the synthetic lines' wheel: measured
+    again, it gives these t0, v and σ (its rms is what the points give)."""
+    return hyperbola_stored_fit(synthetic_metres(), t0, v, sigma, apex=apex, n=n)
 
 
 def _dialog(plugin, key=None):
@@ -78,15 +100,17 @@ def _row_text(dialog, row):
 
 def test_the_dialog_lists_every_saved_fit_for_the_line(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.add_velocity_fit(key, _stored(18.0, 0.0900, 0.0021, 0.31, n=5))
-    s.add_velocity_fit(key, _stored(41.0, 0.1200, 0.0034, 0.52, n=7))
+    shallow = _stored(18.0, 0.0900, 0.0021, n=5)
+    deep = _stored(41.0, 0.1200, 0.0034, n=7)
+    s.add_velocity_fit(key, shallow)
+    s.add_velocity_fit(key, deep)
 
     dialog = _dialog(plugin)
 
     assert dialog.table.rowCount() == 2
-    for expected in ("18.0", "0.0900", "0.0021", "0.31", "5"):
+    for expected in ("18.0", "0.0900", "0.0021", f"{shallow.rms_ns:.2f}", "5"):
         assert expected in _row_text(dialog, 0), _row_text(dialog, 0)
-    for expected in ("41.0", "0.1200", "0.0034", "0.52", "7"):
+    for expected in ("41.0", "0.1200", "0.0034", f"{deep.rms_ns:.2f}", "7"):
         assert expected in _row_text(dialog, 1), _row_text(dialog, 1)
 
 
@@ -115,7 +139,8 @@ def test_selecting_a_fit_and_accepting_applies_its_velocity(plugin, drive_dialog
 
     assert len(calls) == 1
     line = s.line_for_key(key)
-    assert line.velocity == VelocityModel.constant(0.12)
+    assert line.velocity == VelocityModel.constant(_stored(41.0, 0.1200).v_m_ns)
+    assert line.velocity.surface_velocity == pytest.approx(0.12, abs=1e-12)
     assert line.velocity_from_fit == wanted
 
 
@@ -286,7 +311,9 @@ def test_applying_a_fit_stores_its_exact_velocity_not_the_spin_boxs_rounding(plu
     fit_id = s.add_velocity_fit(key, _stored(18.0, 0.09004))
     dialog = _dialog(plugin)
     dialog.select_fit(fit_id)
-    assert dialog.velocity() == VelocityModel.constant(0.09004)  # spin shows 0.0900
+    exact = s.line_for_key(key).velocity_fits[fit_id].v_m_ns
+    assert exact == pytest.approx(0.09004, abs=1e-12)
+    assert dialog.velocity() == VelocityModel.constant(exact)  # spin shows 0.0900
 
 
 # ---- the disagreement flag, pinned with literal numbers ---------------------
@@ -500,7 +527,7 @@ def test_deleting_the_fit_behind_the_velocity_says_the_velocity_stays(plugin, an
 
     (args, _), *_ = asked
     assert "line's velocity" in args[2]  # the prompt warns before, not after
-    assert s.line_for_key(key).velocity == VelocityModel.constant(0.09)
+    assert s.line_for_key(key).velocity == VelocityModel.constant(_stored(18.0, 0.0900).v_m_ns)
     assert velocity_source(s, key) == "line override"
 
 
@@ -681,7 +708,8 @@ def test_deleting_another_fit_leaves_the_applied_fit_selected_so_apply_keeps_it(
 
     line = s.line_for_key(key)
     assert line.velocity_from_fit == applied
-    assert line.velocity == VelocityModel.constant(0.09123456)  # not the box's 0.0912
+    exact = _stored(18.0, 0.09123456).v_m_ns
+    assert line.velocity == VelocityModel.constant(exact)  # not the box's 0.0912
 
 
 def test_apply_after_deleting_the_fit_behind_the_velocity_keeps_the_velocity_exactly(
@@ -696,7 +724,8 @@ def test_apply_after_deleting_the_fit_behind_the_velocity_keeps_the_velocity_exa
     plugin.open_velocity_dialog(key)
 
     line = s.line_for_key(key)
-    assert line.velocity == VelocityModel.constant(0.09123456)  # "stays as it is"
+    exact = _stored(18.0, 0.09123456).v_m_ns
+    assert line.velocity == VelocityModel.constant(exact)  # "stays as it is"
     assert line.velocity_from_fit is None
 
 
@@ -1082,7 +1111,7 @@ def test_an_unrefittable_fit_is_listed_but_never_applied(plugin, drive_dialog):
     seeded = dialog.spin.value()
     dialog.select_fit(fit_id)
 
-    assert "cannot be fitted at this time zero" in dialog.flag_text(0)
+    assert "cannot be measured: " in dialog.flag_text(0)
     assert dialog.table.item(0, 2).text().startswith(f"{bad.v_m_ns:.4f}")  # stored values shown
     assert dialog.delete_button.isEnabled()
     assert dialog.highlighted_fit_id() == fit_id
@@ -1118,9 +1147,11 @@ def _apply(plugin, dialog, key=None):
 
 
 def _expected_mean(fits=_THREE):
+    """The weighted mean of `fits` as saved: their measured numbers."""
     from nsgeo.velocity_source import weighted_mean
 
-    return weighted_mean([(v, sg) for _, v, sg in fits])
+    saved = [_stored(t0, v, sg) for t0, v, sg in fits]
+    return weighted_mean([(f.v_m_ns, f.v_stderr_m_ns) for f in saved])
 
 
 def test_every_usable_fit_is_ticked_when_there_is_no_record(plugin, message_log):
@@ -1199,7 +1230,24 @@ def test_disagreeing_ticked_fits_show_the_warning_and_agreeing_ones_do_not(plugi
     assert message_log == []
 
 
-def test_a_zero_sigma_fit_ticked_shows_why_and_disables_use_average(plugin, message_log):
+def test_a_zero_sigma_fit_ticked_shows_why_and_disables_use_average(
+    plugin, message_log, monkeypatch
+):
+    import dataclasses
+
+    from nsgeo_qgis.ui import velocity_dialog
+
+    # Points exactly on a hyperbola measure a σ of rounding error, not 0: the
+    # fit at 20 ns is given a measured σ of 0 here, as a degenerate fit might.
+    real = velocity_dialog.fit_at_zero
+
+    def zero_sigma(fit, *args, **kwargs):
+        measured = real(fit, *args, **kwargs)
+        if round(measured.t0_ns, 1) == 20.0:
+            return dataclasses.replace(measured, v_stderr_m_ns=0.0)
+        return measured
+
+    monkeypatch.setattr(velocity_dialog, "fit_at_zero", zero_sigma)
     _save_three(plugin, ((10.0, 0.090, 0.002), (20.0, 0.091, 0.0)))
     dialog = _dialog(plugin)
     assert "cannot be weighted" in dialog.average_text()
@@ -1255,7 +1303,8 @@ def test_use_average_with_one_tick_records_a_fit(plugin, message_log):
     line = s.line_for_key(key)
     assert line.velocity_source.method == METHOD_FIT
     assert line.velocity_from_fit == ids[1]
-    assert line.velocity == VelocityModel.constant(0.091)
+    assert line.velocity == VelocityModel.constant(line.velocity_fits[ids[1]].v_m_ns)
+    assert line.velocity.surface_velocity == pytest.approx(0.091, abs=1e-12)
     assert message_log == []
 
 
@@ -1270,7 +1319,8 @@ def test_a_picked_row_then_apply_records_that_fit(plugin, message_log):
     line = s.line_for_key(key)
     assert line.velocity_source.method == METHOD_FIT
     assert line.velocity_from_fit == ids[2]
-    assert line.velocity == VelocityModel.constant(0.092)
+    assert line.velocity == VelocityModel.constant(line.velocity_fits[ids[2]].v_m_ns)
+    assert line.velocity.surface_velocity == pytest.approx(0.092, abs=1e-12)
     assert message_log == []
 
 
@@ -1417,3 +1467,210 @@ def test_the_profile_label_names_an_average_on_the_line(plugin, message_log):
     _record_of(plugin, ids[:1])
     assert velocity_source(s, key) == "line override (fit at 9.8 ns)"
     assert message_log == []
+
+
+# ---- GPS lines: fits measured by the wheel, never across a carry (#262) --------
+
+
+@pytest.fixture
+def gps_site(qgis_app, tmp_path):
+    """A site in the GPS lines' CRS. `add(walk, even=False)` adds a GPS line
+    walked as `walk` and returns its key."""
+    from nsgeo_qgis.session import SiteSession
+
+    session = SiteSession()
+    session.new_site(tmp_path)
+    session.set_site_crs(CRS)
+    session.add_grid(Grid("G", (0.0, 0.0), 0.0, 10.0, 15.0, CRS, 0.5))
+
+    def add(walk, even=False, name="FILE__001.DZT"):
+        line = walked_gps_line(
+            tmp_path / "raw",
+            name,
+            walk,
+            n_traces=WALK_N,
+            traces_per_metre=WALK_TPM,
+            even=even,
+            grid_id="G",
+        )
+        session.add_lines([line])
+        return session.line_key(line)
+
+    return session, add
+
+
+def _gps_dialog(session, key):
+    from nsgeo_qgis.ui.velocity_dialog import VelocityDialog
+
+    return VelocityDialog(session, key)
+
+
+def _member_record(session, key, fit_id):
+    """A one-fit record of `fit_id` as it is stored, as Apply wrote it before #262."""
+    from nsgeo.velocity_source import SourceFit, VelocitySource
+
+    line = session.line_for_key(key)
+    member = SourceFit.of(key, fit_id, line.path.stem, line.velocity_fits[fit_id])
+    return VelocitySource.from_fits([member], applied_at="2026-11-21T00:00:00Z")
+
+
+@pytest.mark.parametrize("even", [False, True])
+def test_a_gps_fit_is_listed_at_its_wheel_velocity(gps_site, even, message_log):
+    session, add = gps_site
+    key = add(SQUEEZED_WALK, even=even)
+    old = fit_saved_on(session.line_for_key(key).distance_along())  # measured by the GPS
+    assert old.v_m_ns == pytest.approx(0.04, rel=0.05)  # the squeeze made it slow
+    session.add_velocity_fit(key, old)
+
+    dialog = _gps_dialog(session, key)
+
+    cell = dialog.table.item(0, 2).text()
+    v = float(cell.split(" ± ")[0])
+    assert v == pytest.approx(0.1, abs=5e-4)  # the wheel's, not the GPS's
+    assert dialog.flag_text(0) == ""
+    dialog.select_row(0)
+    assert dialog.velocity().surface_velocity == pytest.approx(0.1, abs=5e-4)
+    assert message_log == []
+
+
+def test_an_applied_velocity_whose_fit_changed_is_flagged_not_changed(gps_site, message_log):
+    session, add = gps_site
+    key = add(SQUEEZED_WALK)
+    old = fit_saved_on(session.line_for_key(key).distance_along())
+    fit_id = session.add_velocity_fit(key, old)
+    record = _member_record(session, key, fit_id)
+    session.apply_line_velocity(key, VelocityModel.constant(old.v_m_ns), record)
+    before = session.line_for_key(key)
+
+    dialog = _gps_dialog(session, key)
+
+    new = float(dialog.table.item(0, 2).text().split(" ± ")[0])
+    note = dialog.source_note_text()
+    assert f"FILE__001's fit at {old.t0_ns:.1f} ns now gives {new:.4f}" in note
+    assert "time zero changed" not in note
+    # The row says so too, as neutrally: the zero did not change, the ruler did.
+    assert f"applied {old.v_m_ns:.4f}; now measures {new:.4f}" in dialog.flag_text(0)
+    assert "time zero" not in dialog.flag_text(0)
+    dialog.accept()  # untouched: the applied velocity is flagged, never rewritten
+    session.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
+    line = session.line_for_key(key)
+    assert line.velocity == before.velocity == VelocityModel.constant(old.v_m_ns)
+    assert line.velocity_source == record
+    assert message_log == []
+
+
+def test_a_fit_across_a_carry_is_listed_and_cannot_be_applied(gps_site, message_log):
+    # Saved while the line was Even (no carries): on True distance its clicks lie
+    # either side of the carry. It is listed, named, kept, and never applied.
+    session, add = gps_site
+    key = add(CARRIED_WALK)
+    line = session.line_for_key(key)
+    old = fit_saved_on(np.arange(WALK_N) / WALK_TPM)
+    fit_id = session.add_velocity_fit(key, old)
+    assert line.measuring_axis().crosses_carry(min(WALK_CLICKS), max(WALK_CLICKS))
+
+    dialog = _gps_dialog(session, key)
+
+    assert dialog.table.rowCount() == 1
+    assert CROSSES_CARRY_FIT in dialog.flag_text(0)
+    assert "time zero" not in dialog.flag_text(0)
+    assert f"{old.v_m_ns:.4f}" not in _row_text(dialog, 0)  # no stored velocity offered
+    assert not dialog.table.item(0, 0).flags() & Qt.ItemFlag.ItemIsUserCheckable
+    assert dialog.ticked_refs() == []
+    assert not dialog.use_average_button.isEnabled()
+    seeded = dialog.spin.value()
+    dialog.select_fit(fit_id)
+    assert dialog.highlighted_fit_id() == fit_id  # selectable, for Delete
+    assert dialog.selected_fit_id() is None
+    assert dialog.spin.value() == seeded  # its stored v is not loaded
+    session.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
+    assert session.line_for_key(key).velocity is None
+    assert list(session.line_for_key(key).velocity_fits) == [fit_id]  # kept
+    assert message_log == []
+
+
+def test_an_applied_fit_now_across_a_carry_is_named_in_the_note(gps_site, message_log):
+    session, add = gps_site
+    key = add(CARRIED_WALK)
+    old = fit_saved_on(np.arange(WALK_N) / WALK_TPM)
+    fit_id = session.add_velocity_fit(key, old)
+    record = _member_record(session, key, fit_id)
+    session.apply_line_velocity(key, VelocityModel.constant(old.v_m_ns), record)
+
+    dialog = _gps_dialog(session, key)
+
+    assert dialog.source_note_text().splitlines()[1] == (
+        f"FILE__001's fit at {old.t0_ns:.1f} ns: {CROSSES_CARRY_FIT}"
+    )
+    assert CROSSES_CARRY_FIT in dialog.flag_text(0)
+    assert dialog.velocity() == VelocityModel.constant(old.v_m_ns)  # untouched: kept
+    assert dialog.chosen_source() == record
+    assert message_log == []
+
+
+def test_the_profile_label_names_an_applied_fit_that_now_crosses_a_carry(gps_site):
+    from nsgeo_qgis.ui.profile_dock import velocity_source
+
+    session, add = gps_site
+    key = add(CARRIED_WALK)
+    old = fit_saved_on(np.arange(WALK_N) / WALK_TPM)
+    fit_id = session.add_velocity_fit(key, old)
+    record = _member_record(session, key, fit_id)
+    session.apply_line_velocity(key, VelocityModel.constant(old.v_m_ns), record)
+
+    label = velocity_source(session, key)
+
+    assert label == f"line override (its fit {CROSSES_CARRY_FIT})"
+    assert "fit at" not in label
+
+
+def _unknown_zero(session, key):
+    """Give line `key` a Time zero step and take its file away: its zero
+    cannot be found, so the dialog lists its fits as stored."""
+    session.append_step(key, build_step("time_zero"))
+    line = session.line_for_key(key)
+    line.path.rename(line.path.with_suffix(".gone"))
+    assert session.line_zero(key, load=True) is None
+
+
+def test_a_fit_across_a_carry_is_flagged_even_when_the_zero_is_unknown(gps_site):
+    session, add = gps_site
+    key = add(CARRIED_WALK)
+    wheel = np.arange(WALK_N) / WALK_TPM
+    across = session.add_velocity_fit(key, fit_saved_on(wheel))
+    one_side = fit_saved_on(wheel, traces=(50, 40, 30, 20, 10))
+    beside = session.add_velocity_fit(key, one_side)
+    _unknown_zero(session, key)
+
+    dialog = _gps_dialog(session, key)
+
+    rows = {dialog.fit_id_at_row(r): r for r in range(dialog.table.rowCount())}
+    a, b = rows[across], rows[beside]
+    assert CROSSES_CARRY_FIT in dialog.flag_text(a)  # a carry needs no zero to be found
+    assert dialog.table.item(a, 2).text() == "—"
+    assert not dialog.table.item(a, 0).flags() & Qt.ItemFlag.ItemIsUserCheckable
+    # The other fit as today with an unknown zero: its stored numbers, usable.
+    assert dialog.flag_text(b) == ""
+    assert dialog.table.item(b, 2).text().startswith(f"{one_side.v_m_ns:.4f}")
+    assert dialog.ticked_refs() == [(key, beside)]
+    seeded = dialog.spin.value()
+    dialog.select_fit(across)
+    assert dialog.selected_fit_id() is None
+    assert dialog.spin.value() == seeded
+    session.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
+    assert session.line_for_key(key).velocity is None
+
+
+def test_the_profile_label_names_the_carry_when_the_zero_is_unknown(gps_site):
+    from nsgeo_qgis.ui.profile_dock import velocity_source
+
+    session, add = gps_site
+    key = add(CARRIED_WALK)
+    old = fit_saved_on(np.arange(WALK_N) / WALK_TPM)
+    fit_id = session.add_velocity_fit(key, old)
+    record = _member_record(session, key, fit_id)
+    session.apply_line_velocity(key, VelocityModel.constant(old.v_m_ns), record)
+    session.append_step(key, build_step("time_zero"))
+    assert session.line_zero(key) is None  # nothing attached: the label does not read the line
+
+    assert velocity_source(session, key) == f"line override (its fit {CROSSES_CARRY_FIT})"

@@ -11,12 +11,18 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from nsgeo.geometry.spacing import usual_step
+from nsgeo.geometry import TrackPlacement
+from nsgeo.geometry.spacing import gap_steps, resample_even, squeezed, usual_step
+from nsgeo.geometry.track import TrackFix
 from nsgeo.io.dzt import read_header, read_samples
+from nsgeo.model import Line
+from nsgeo.model.gate import line_record
+from nsgeo.processing import migration
 from nsgeo.processing.base import Radargram, build_step
 from nsgeo.processing.migration import migrate_fk
 
 from tests.real_data import CAMPUS_LINES, DATA, real_radargram
+from tests.synthetic import write_dzt
 
 # The real local lines: dt 0.2165 ns, 60 traces/m, HS350US at 350 MHz, and
 # M13's measured velocity.
@@ -685,3 +691,85 @@ def test_a_constant_distance_migrates_as_without_a_trace_axis():
     same = plain.replace(trace_x_m=np.full(40, 3.0))
     step = build_step("migrate_fk", velocity_m_ns=V)
     np.testing.assert_array_equal(step.apply(plain).data, step.apply(same).data)
+
+
+def test_migration_keeps_a_carry_at_low_traces_per_metre(monkeypatch):
+    """At 10 traces/m a 0.5 m carry is five usual steps, under the gap rule's ten: found
+    again on the wheel's distance it would be missed and migrated across. The carry flag
+    must reach the resample (spec §4.4)."""
+    n, carry_after = 60, 20
+    steps = np.full(n - 1, 0.1)
+    steps[carry_after] = 0.5
+    x = np.concatenate([[0.0], np.cumsum(steps)])
+    flags = np.zeros(n - 1, dtype=bool)
+    flags[carry_after] = True
+    assert not gap_steps(x).any()  # the hazard: the gap rule does not see this carry
+    rg = Radargram(
+        data=np.random.default_rng(4).normal(size=(64, n)),
+        dt_ns=DT_NS,
+        t0_ns=0.0,
+        dx_m=0.1,
+        trace_x_m=x,
+        gap_after=flags,
+    )
+    seen = []
+
+    def spy(data, distance, **kw):
+        seen.append(kw.get("gap_after"))
+        return resample_even(data, distance, **kw)
+
+    monkeypatch.setattr(migration, "resample_even", spy)
+    out = migration.MigrateFk(0.1).apply(rg)
+    assert len(seen) == 1 and seen[0] is not None
+    assert np.flatnonzero(seen[0]).tolist() == [carry_after]
+    assert out.gap_after is rg.gap_after
+
+
+def test_migration_forces_a_trim_and_a_carry_together(monkeypatch):
+    n = 40
+    x = np.concatenate([[0.0], np.cumsum(np.where(np.arange(n - 1) == 30, 0.5, 0.1))])
+    flags = np.arange(n - 1) == 30
+    rg = Radargram(
+        data=np.random.default_rng(5).normal(size=(64, n)),
+        dt_ns=DT_NS,
+        t0_ns=0.0,
+        dx_m=0.1,
+        trace_x_m=x,
+        gap_after=flags,
+    ).compact(np.r_[0:10, 12:n])
+    seen = []
+
+    def spy(data, distance, **kw):
+        seen.append(kw.get("gap_after"))
+        return resample_even(data, distance, **kw)
+
+    monkeypatch.setattr(migration, "resample_even", spy)
+    migration.MigrateFk(0.1).apply(rg)
+    # The trim (9 -> 12) is kept step 9; the carry (30 -> 31) is kept step 28.
+    assert np.flatnonzero(seen[0]).tolist() == [9, 28]
+
+
+def _squeezed_gps():
+    """60 traces/m on the x axis; over traces 100-260 the GPS covers 0.2 of the wheel's
+    distance (a squeeze), and there is no carry."""
+    step = 1.0 / 60.0
+    x100 = 100 * step
+    x260 = x100 + 0.2 * 160 * step
+    anchors = ((0, 0.0), (100, x100), (260, x260), (399, x260 + 139 * step))
+    fixes = tuple(TrackFix(trace=t, x=x, y=0.0, lat=45.2, lon=10.5, quality=4) for t, x in anchors)
+    return TrackPlacement(fixes=fixes, crs="LOCAL")
+
+
+def test_a_squeezed_gps_line_migrates_as_a_tape_line(tmp_path):
+    p = tmp_path / "L0.DZT"
+    data = np.random.default_rng(6).integers(-1000, 1000, (128, 400)).astype(np.int32)
+    write_dzt(p, data, traces_per_metre=60.0)
+    line = Line.open(p, _squeezed_gps())
+    assert squeezed(line.distance_along())
+    assert not gap_steps(line.distance_along()).any()
+    # A synthetic file's time zero is uncorrected; migration wants it near 0.
+    rg = line_record(line).replace(t0_ns=0.0)
+    out = migration.MigrateFk(0.1).apply(rg)
+    plain = Radargram(data=rg.data, dt_ns=rg.dt_ns, t0_ns=0.0, dx_m=1.0 / 60.0)
+    ref = migration.MigrateFk(0.1).apply(plain)
+    np.testing.assert_allclose(out.data, ref.data, rtol=0, atol=1e-9 * np.abs(ref.data).max())
