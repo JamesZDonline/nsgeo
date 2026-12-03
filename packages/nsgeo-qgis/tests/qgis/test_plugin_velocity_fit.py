@@ -898,7 +898,7 @@ def test_a_fit_saved_on_a_rescaled_line_reads_as_fitted(plugin):
     # #161: a fit saved at Scale 1.05 was measured at that spacing; the dialog
     # must not stretch it a second time.
     from nsgeo_qgis.line_edit import LineEdit
-    from nsgeo_qgis.ui.velocity_dialog import fits_at_line_zero
+    from nsgeo_qgis.ui.velocity_fits import fits_at_line_zero
 
     s, dock = plugin.session, _velocity_on(plugin)
     key = s.keys()[0]

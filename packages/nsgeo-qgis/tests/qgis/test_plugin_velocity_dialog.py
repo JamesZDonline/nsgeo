@@ -1317,11 +1317,11 @@ def test_a_zero_sigma_fit_ticked_shows_why_and_disables_use_average(
 ):
     import dataclasses
 
-    from nsgeo_qgis.ui import velocity_dialog
+    from nsgeo_qgis.ui import velocity_fits
 
     # Points exactly on a hyperbola measure a σ of rounding error, not 0: the
     # fit at 20 ns is given a measured σ of 0 here, as a degenerate fit might.
-    real = velocity_dialog.fit_at_zero
+    real = velocity_fits.fit_at_zero
 
     def zero_sigma(fit, *args, **kwargs):
         measured = real(fit, *args, **kwargs)
@@ -1329,7 +1329,7 @@ def test_a_zero_sigma_fit_ticked_shows_why_and_disables_use_average(
             return dataclasses.replace(measured, v_stderr_m_ns=0.0)
         return measured
 
-    monkeypatch.setattr(velocity_dialog, "fit_at_zero", zero_sigma)
+    monkeypatch.setattr(velocity_fits, "fit_at_zero", zero_sigma)
     _save_three(plugin, ((10.0, 0.090, 0.002), (20.0, 0.091, 0.0)))
     dialog = _dialog(plugin)
     assert "cannot be weighted" in dialog.average_text()
@@ -1343,10 +1343,10 @@ def test_two_tiny_sigmas_ticked_name_the_fit_that_overflows_the_total(
 ):
     import dataclasses
 
-    from nsgeo_qgis.ui import velocity_dialog
+    from nsgeo_qgis.ui import velocity_fits
 
     # Each weight 1/σ² is finite (1e308); the two together are not (#189).
-    real = velocity_dialog.fit_at_zero
+    real = velocity_fits.fit_at_zero
 
     def tiny_sigma(fit, *args, **kwargs):
         measured = real(fit, *args, **kwargs)
@@ -1354,7 +1354,7 @@ def test_two_tiny_sigmas_ticked_name_the_fit_that_overflows_the_total(
             return dataclasses.replace(measured, v_stderr_m_ns=1e-154)
         return measured
 
-    monkeypatch.setattr(velocity_dialog, "fit_at_zero", tiny_sigma)
+    monkeypatch.setattr(velocity_fits, "fit_at_zero", tiny_sigma)
     _save_three(plugin)
     dialog = _dialog(plugin)
     assert dialog.average_text() == (
