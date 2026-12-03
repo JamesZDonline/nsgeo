@@ -37,3 +37,6 @@ review packages go to the git-ignored .superpowers/sdd/ workspace.
 - Task 1 fix round 1 (a0eb3829): re-review (Sonnet) Approved, all 3 fixed, no new issues.
 - Task 1: complete (commits 9aa0171..a0eb382, review clean; Minor 4 cosmetic parked)
 - Task 2: dispatched (BASE a0eb3829), Opus implementer.
+- Task 2: implementer DONE_WITH_CONCERNS (e1b356cf). Concerns accepted: QGIS test test_plugin_session_gps_grids.py updated to the measuring axis (intended); huge-jump plain path ignores gaps (pre-existing); Even lines get no gap_after (spec §4.1). Review dispatched (Opus).
+- Task 2 review (Opus): ✅ spec, Approved, 0 Critical/Important, 4 Minor. Parked for the final fix wave: Minor 1 (two test_gate tests still assert distance_along under old names; pass only because that fixture's GPS equals the wheel — repoint at measuring_axis), Minor 3 (test_gate imports test_measuring_axis privates; spy helper duplicated). Minor 2 (gap_after dtype unchecked, consistent with siblings) and Minor 4 (pre-existing plain paths) accepted.
+- Task 2: complete (commits 71d3a04..e1b356c, review clean; 2 Minor parked for the final wave)
