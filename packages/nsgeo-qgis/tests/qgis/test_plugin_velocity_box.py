@@ -11,7 +11,15 @@ from nsgeo.model.survey import Line
 from nsgeo.processing import build_step
 from nsgeo.processing.base import Radargram, retime_ns
 from nsgeo.velocity_fit import refit
-from plugin_testing import send_hover, send_move_while_pressed, synthetic_dzt
+from nsgeo_qgis.session import SiteSession
+from nsgeo_qgis.ui.profile_dock import CROSSES_CARRY_BOX, ProfileDock
+from plugin_testing import (
+    CRS,
+    send_hover,
+    send_move_while_pressed,
+    synthetic_dzt,
+    walked_gps_line,
+)
 from qgis.PyQt.QtCore import QPoint, QRectF, Qt
 from qgis.PyQt.QtTest import QTest
 from qgis.PyQt.QtWidgets import QApplication, QMessageBox
@@ -389,3 +397,37 @@ def test_a_traced_fit_without_time_zero_shows_the_radar_clock_note(plugin):
     assert note.startswith("Times are from the radar's own zero; the first break is at ")
     assert note.endswith("Add a Time zero step to measure from it.")
     assert "traced edge" not in note
+
+
+def test_a_box_across_a_carry_is_refused(qgis_app, tmp_path):
+    # A GPS line carried 1.5 m between traces 59 and 60 (one wheel step). The tracer
+    # measures by the wheel, and a carry is a break it does not reach across (#262).
+    session = SiteSession()
+    dock = ProfileDock(session)
+    try:
+        dock.resize(900, 360)
+        dock.show()
+        session.new_site(tmp_path)
+        session.set_site_crs(CRS)
+        dock.set_velocity_fit_mode(True)
+        wheel = 1.0 / 60.0
+        carried = {0: 0.0, 59: 59 * wheel, 60: 59 * wheel + 1.5, N_TRACES - 1: 118 * wheel + 1.5}
+        line = walked_gps_line(
+            tmp_path / "raw", "FILE__001.DZT", carried, n_traces=N_TRACES, traces_per_metre=60.0
+        )
+        session.add_lines([line])
+        key = session.line_key(line)
+        session.open_line(key)
+        session.set_profiles(key, line.load())
+        hand = [(50, 17.0), (40, 18.0), (30, 20.0)]
+        for tr, ns in hand:
+            dock.view.velocity_point_requested.emit(tr, ns)
+        before = dock.velocity_points()
+        assert len(before) == 3
+        dock.view.velocity_box_drawn.emit(30, 90, 8.0, 30.0)  # 59 -> 60 inside it
+        assert dock.velocity_points() == before
+        assert dock._box_note == CROSSES_CARRY_BOX
+        assert dock.velocity_note.text().startswith(CROSSES_CARRY_BOX)
+    finally:
+        dock.hide()
+        dock.deleteLater()

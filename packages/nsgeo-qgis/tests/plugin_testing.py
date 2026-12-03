@@ -769,6 +769,23 @@ def open_gps(path, crs=CRS, travel_shift=0.0, grid_id=None):
     return Line.open(path, placement)
 
 
+def walked_gps_line(folder, name, metres, *, n_traces, traces_per_metre, even=False, grid_id=None):
+    """A GPS line walked due north with a fix at each trace of `metres` ({trace: metres
+    north}), the GPS straight between them: a squeeze is a stretch where the fixes are
+    closer than the wheel says, a carry a step where they are far further. `even` sets
+    the line to Even."""
+    import dataclasses
+
+    track = [(t, LAT0 + m / M_PER_DEG, LON0, 4) for t, m in sorted(metres.items())]
+    path = synthetic_gps_dzt(
+        folder, name, track, n_traces=n_traces, traces_per_metre=traces_per_metre
+    )
+    line = open_gps(path, grid_id=grid_id)
+    if even:
+        line = dataclasses.replace(line, placement=dataclasses.replace(line.placement, even=True))
+    return line
+
+
 def wheel_event(dy: int = -120) -> Any:
     """A plain vertical wheel notch, built as it works on Qt 5 and Qt 6."""
     from qgis.PyQt.QtCore import QPoint, QPointF, Qt

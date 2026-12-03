@@ -2424,10 +2424,10 @@ def test_a_gps_line_opens_with_walked_distance_and_no_ruler(bare):
     assert dock.view.ruler is None
 
 
-def test_the_velocity_fit_on_a_gps_line_measures_along_the_walked_distance(bare):
-    # The fixes put the middle of the line at 0.12 m a trace; the start run, where the
-    # wheel alone places the traces, is 0.1 m a trace. The fit's x is the walked distance
-    # at each clicked trace (decision 11's interim, until M17b), not trace x wheel spacing.
+def test_the_velocity_fit_on_a_gps_line_measures_by_the_wheel(bare):
+    # The fixes put the middle of the line at 0.12 m a trace; the wheel says 0.1 m a trace
+    # throughout. The fit's x is the wheel's distance at each clicked trace (#262), not the
+    # walked distance, which the GPS stretches here.
     session, dock, key, line = _open_gps(
         bare, track=[(50, 5.0), (150, 5.0 + 12.0)], shift=0.0, n_traces=200
     )
@@ -2435,12 +2435,11 @@ def test_the_velocity_fit_on_a_gps_line_measures_along_the_walked_distance(bare)
     dock._velocity_points = list(clicked)
     x_m, _ = dock.velocity_points_in_metres(0.0)
     walked = line.distance_along()
-    assert list(x_m) == pytest.approx([walked[t] for t, _ in clicked])
     wheel = walked[1] - walked[0]
     assert wheel == pytest.approx(0.1)
-    # the middle really is 0.12 m a trace, so trace x wheel spacing would put the points elsewhere
-    assert x_m[2] - x_m[0] != pytest.approx((140 - 60) * wheel)
-    assert x_m[2] - x_m[0] == pytest.approx(80 * 0.12, abs=0.05)
+    assert list(x_m) == pytest.approx([walked[0] + t * wheel for t, _ in clicked])
+    # the walked middle really is 0.12 m a trace, so the GPS would put the points elsewhere
+    assert walked[140] - walked[60] == pytest.approx(80 * 0.12, abs=0.05)
 
 
 def test_the_slice_band_button_hides_and_shows_the_band_keeping_its_window(opened):
