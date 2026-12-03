@@ -527,6 +527,42 @@ def test_a_non_string_velocity_from_fit_loads_as_no_selection(tmp_path, site, po
     assert set(loaded.velocity_fits) == {"f1"}
 
 
+@pytest.mark.parametrize("field", ["t0_ns", "v_m_ns", "v_stderr_m_ns", "zero_ns"])
+@pytest.mark.parametrize("value", ["NaN", "Infinity"])
+def test_an_old_velocity_from_fit_naming_a_non_finite_fit_loads_no_record(
+    tmp_path, site, field, value
+):
+    # A hand-edited fit: migrating it gave a record that saved as NaN, and the
+    # file then failed to load (#189).
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    fit = {**_a_fit().to_dict(), "zero_ns": 0.0}
+    fit[field] = "@@"
+    doc["lines"][0]["velocity_fits"] = {"f1": fit}
+    doc["lines"][0]["velocity_from_fit"] = "f1"
+    out.write_text(json.dumps(doc).replace('"@@"', value))
+    loaded = load_site(out)
+    assert loaded.lines[0].velocity_source is None
+    assert set(loaded.lines[0].velocity_fits) == {"f1"}
+    save_site(loaded, out)
+    assert load_site(out).lines[0].velocity_source is None
+
+
+@pytest.mark.parametrize("serial", ['"7"', "-3", "true", "2.5", "null"])
+def test_a_bad_fit_serial_loads_as_the_highest_fit_number(tmp_path, site, serial):
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    doc["lines"][0]["velocity_fits"] = {"fit-2": _a_fit().to_dict()}
+    doc["lines"][0]["fit_serial"] = "@@"
+    doc["lines"][1]["fit_serial"] = "@@"
+    out.write_text(json.dumps(doc).replace('"@@"', serial))
+    loaded = load_site(out)
+    assert loaded.lines[0].fit_serial == 2
+    assert loaded.lines[1].fit_serial == 0  # no fits: nothing to count from
+
+
 def test_a_malformed_fit_raises_project_error_naming_the_line(tmp_path, site):
     out = tmp_path / "survey.nsgeo.json"
     save_site(site, out)

@@ -667,6 +667,13 @@ def _repair_steps(
     return out
 
 
+def _finite_fit(fit: StoredFit | None) -> bool:
+    """True when `fit` exists and every number a record copies from it is finite."""
+    if fit is None:
+        return False
+    return all(map(math.isfinite, (fit.t0_ns, fit.v_m_ns, fit.v_stderr_m_ns, fit.zero_ns)))
+
+
 def _load_trims(
     entry: dict[str, Any], field: str, line: Line, notes: list[str]
 ) -> tuple[Trim, ...]:
@@ -749,9 +756,11 @@ def load_site(path: str | Path) -> Site:
                 ) from exc
         else:
             # An older file's pick becomes a one-member record (spec §7.1).
-            # A pick naming a fit that is gone is dropped, as before.
+            # A pick naming a fit that is gone is dropped, as before, and so is
+            # one naming a hand-edited fit holding a number that is not finite:
+            # its record would save, and then refuse to load (#189).
             from_fit = entry.get("velocity_from_fit")
-            if isinstance(from_fit, str) and from_fit in fits:
+            if isinstance(from_fit, str) and _finite_fit(fits.get(from_fit)):
                 label = placement.label or Path(entry["path"]).stem
                 member = SourceFit.of(key, from_fit, label, fits[from_fit])
                 source = VelocitySource.from_fits([member], None)
