@@ -1250,7 +1250,7 @@ class SliceEngine(QObject):
         see `_hand_over_the_move`.
 
         When the fingerprint has NOT changed, `replace_grid` may still
-        have run -- `set_grid_velocity` goes through it too, and
+        have run -- `apply_grid_velocity` goes through it too, and
         `grids_changed` carries no information about which grid or which
         field changed. `provenance()` reads `grid_depth_velocity` LIVE, but
         `cube()` freezes a `Provenance` snapshot into the `SliceCube` the

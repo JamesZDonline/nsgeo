@@ -698,19 +698,13 @@ class SiteSession(QObject):
         if gone_cuts:
             self.cuts_changed.emit()
 
-    def set_grid_velocity(self, grid_id: str, model: VelocityModel | None) -> None:
-        # The report is empty: a velocity change moves no line.
-        # A bare number has no source: the record goes (grid velocity spec §7.2).
-        self.replace_grid(
-            dataclasses.replace(self.grid(grid_id), velocity=model, velocity_source=None)
-        )
-
     def apply_grid_velocity(
         self, grid_id: str, model: VelocityModel | None, source: VelocitySource | None
     ) -> None:
         """Set a grid's velocity and the record of where it came from, in one
         `grids_changed`. Nothing changes, signals or marks the survey dirty when
-        the grid already holds both (an untouched Apply, spec 7.2 rule 1)."""
+        the grid already holds both (an untouched Apply, spec 7.2 rule 1).
+        A bare number, typed or cleared, has no record: `source` None."""
         grid = self.grid(grid_id)
         if grid.velocity == model and grid.velocity_source == source:
             return
@@ -1096,16 +1090,6 @@ class SiteSession(QObject):
         outcome = self.edit_lines(edits)
         return dataclasses.replace(outcome, skipped=tuple(skipped) + outcome.skipped)
 
-    def set_line_velocity(self, key: str, model: VelocityModel | None) -> None:
-        site = self._require_site()
-        line = self.line_for_key(key)
-        # A bare number has no source: the record goes (grid velocity spec §7.2).
-        new_line = dataclasses.replace(line, velocity=model, velocity_source=None)
-        site.lines[site.lines.index(line)] = new_line
-        self._lines_by_key[key] = new_line  # same key: only the object changed
-        self._set_dirty(True)
-        self.lines_changed.emit()
-
     def set_lines_velocity(self, keys: Iterable[str], model: VelocityModel | None) -> list[str]:
         """Set (or, with None, clear) the velocity override of every line in
         `keys` and drop each one's velocity source record, as one change: one
@@ -1138,7 +1122,8 @@ class SiteSession(QObject):
     ) -> None:
         """Set a line's velocity and the record of where it came from, in one
         `lines_changed`. Nothing changes, signals or marks the survey dirty when
-        the line already holds both (an untouched Apply, spec 7.2 rule 1)."""
+        the line already holds both (an untouched Apply, spec 7.2 rule 1).
+        A bare number, typed or cleared, has no record: `source` None."""
         site = self._require_site()
         line = self.line_for_key(key)
         if line.velocity == model and line.velocity_source == source:
@@ -1151,7 +1136,7 @@ class SiteSession(QObject):
 
     def add_velocity_fit(self, key: str, fit: StoredFit) -> str:
         """Store a hyperbola fit on the line under a fresh id and return it.
-        Stores only: no velocity changes (`set_line_velocity` does that)."""
+        Stores only: no velocity changes (`apply_line_velocity` does that)."""
         site = self._require_site()
         line = self.line_for_key(key)
         highest = max((fit_number(i) for i in line.velocity_fits), default=0)
