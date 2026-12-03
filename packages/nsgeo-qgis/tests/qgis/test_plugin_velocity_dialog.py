@@ -841,6 +841,74 @@ def _hyperbola_fit(plugin, key=None):
     )
 
 
+def _rescale(session, key, scale):
+    """Set line `key`'s Scale, as the Edit lines table does."""
+    from nsgeo_qgis.line_edit import LineEdit
+
+    outcome = session.edit_lines([LineEdit(key, session.line_for_key(key).placement, scale=scale)])
+    assert outcome.changed == (key,)
+
+
+def test_the_dialog_lists_each_fit_at_the_lines_current_scale(plugin, message_log):
+    # #161: a fit made at Scale 1 is measured at the line's new spacing. A
+    # Scale stretches every distance alike, so the velocity stretches with it.
+    s, key = plugin.session, plugin.session.keys()[0]
+    stored = _hyperbola_fit(plugin)
+    s.add_velocity_fit(key, stored)
+    _rescale(s, key, 1.05)
+
+    dialog = _dialog(plugin)
+
+    assert dialog.table.item(0, 2).text().startswith(f"{stored.v_m_ns * 1.05:.4f}")
+    assert message_log == []
+
+
+def test_a_saved_curve_stays_on_its_points_after_a_scale_change(plugin, message_log):
+    # #161: the stored points are trace indices; the curve drawn through them
+    # must still pass through them once the traces sit further apart.
+    s, key = plugin.session, plugin.session.keys()[0]
+    stored = _hyperbola_fit(plugin)
+    s.add_velocity_fit(key, stored)
+    _rescale(s, key, 1.05)
+
+    (curve,) = plugin.profile_dock.view._saved_velocity_curves
+    traces, times = np.array(curve).T
+    for trace, t_ns in stored.points:
+        assert np.interp(trace, traces, times) == pytest.approx(t_ns, abs=0.05)
+    assert message_log == []
+
+
+def test_an_applied_velocity_stays_put_and_is_flagged_after_a_scale_change(
+    plugin, drive_dialog, message_log
+):
+    # #161, as time zero's decision 6: the applied value changes only when
+    # the user applies again; the dialog says the fit now measures otherwise.
+    s, key = plugin.session, plugin.session.keys()[0]
+    stored = _hyperbola_fit(plugin)
+    fit_id = s.add_velocity_fit(key, stored)
+    apply_fit(s, key, fit_id)
+    before = s.line_for_key(key)
+    _rescale(s, key, 1.05)
+    current = stored.v_m_ns * 1.05
+
+    dialog = _dialog(plugin)
+
+    assert f"applied {stored.v_m_ns:.4f}; now measures {current:.4f}" in dialog.flag_text(0)
+    assert f"now gives {current:.4f}" in dialog.source_note_text()
+    assert s.line_for_key(key).velocity == before.velocity
+
+    def _click_then_accept(d):
+        d.table.cellClicked.emit(0, 2)
+        d.accept()
+
+    drive_dialog(QDialog, "exec", _click_then_accept)
+    plugin.open_velocity_dialog(key)
+    line = s.line_for_key(key)
+    assert line.velocity.surface_velocity == pytest.approx(current, rel=1e-9)
+    assert line.velocity_from_fit == fit_id
+    assert message_log == []
+
+
 def test_the_dialog_lists_each_fit_at_the_lines_current_zero(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
     stored = _hyperbola_fit(plugin)

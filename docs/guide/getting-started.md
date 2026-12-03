@@ -397,11 +397,15 @@ change the grid's length in **Edit grid…**. The **Note** column flags a scale
 more than 20% from 1, so a deliberately short line caught in a selection stands
 out before you click **OK**.
 
-Fit lines before you measure velocity. A velocity fitted on a line before its
-scale changes keeps the value measured at the old spacing, so refit it
-afterwards. Migration still uses the trace spacing recorded in the file, not the
-fitted one. A site with corrections opened in nsgeo 0.3.0 draws the lines
-uncorrected, and drops the corrections if that version saves it.
+A saved velocity fit follows its line's **Scale**: it is measured again from the
+traces you clicked at the line's new spacing, so its curve stays on its points
+and its velocity changes with the scale. A velocity you have already applied is
+never changed for you: the line's **Set velocity override…** dialog says so, for
+example `applied 0.0950; now measures 0.0998` beside the fit it came from, and
+you can click the fit and **Apply** to take the new value. Migration still uses
+the trace spacing recorded in the file, not the fitted Scale. A site with
+corrections opened in nsgeo 0.3.0 draws the lines uncorrected, and drops the
+corrections if that version saves it.
 
 Stagger shows as a feature that jumps back and forth between lines walked out
 and back. **Destagger (m)** moves every trace of a line forward along that
