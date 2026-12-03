@@ -21,7 +21,11 @@ from nsgeo_qgis.ui import profile_dock as profile_dock_mod
 from nsgeo_qgis.ui.profile_dock import CROSSES_CARRY_POINTS, MEASURED_BY_GPS, ProfileDock
 from plugin_testing import (
     CRS,
+    LAT0,
+    LON0,
+    M_PER_DEG,
     apply_fit,
+    open_gps,
     send_move_while_pressed,
     synthetic_dzt,
     walked_gps_line,
@@ -1282,6 +1286,11 @@ WHEEL = 1.0 / TRACES_PER_M
 # Over traces 20-100 the GPS covers 0.4 of the wheel's distance: a squeeze.
 SQUEEZED = {0: 0.0, 20: 20 * WHEEL, 100: 20 * WHEEL + 0.4 * 80 * WHEEL}
 SQUEEZED[GPS_N - 1] = SQUEEZED[100] + 19 * WHEEL
+# The same, the GPS covering 0.2 of the wheel's distance (as the core's lagging line).
+# Measured by its GPS, a 0.1 m/ns hyperbola here would read 0.02 m/ns, below the
+# slowest the tracer looks for: only the wheel finds it.
+HARD_SQUEEZED = {0: 0.0, 20: 20 * WHEEL, 100: 20 * WHEEL + 0.2 * 80 * WHEEL}
+HARD_SQUEEZED[GPS_N - 1] = HARD_SQUEEZED[100] + 19 * WHEEL
 # Carried 1.5 m between traces 59 and 60 (one wheel step).
 CARRIED = {0: 0.0, 59: 59 * WHEEL, 60: 59 * WHEEL + 1.5, GPS_N - 1: 118 * WHEEL + 1.5}
 ACROSS = (GPS_APEX, 45, 75, 35, 85)  # either side of the carry
@@ -1336,6 +1345,52 @@ def test_dots_on_a_squeezed_gps_line_read_the_wheel_velocity(gps_dock, even):
     assert fit is not None
     assert fit.v_m_ns == pytest.approx(TRUE_V, rel=0.02)
     assert re.search(r"v = (\S+)", dock.velocity_readout.text()).group(1) == f"{fit.v_m_ns:6.4f}"
+
+
+def _planted_walked_line(folder, name, metres):
+    """`walked_gps_line`, but its DZT holds the wheel's hyperbola (apex at trace 60,
+    TRUE_T0 at TRUE_V) planted on noise, for the tracer to find."""
+    from tests.dzg_data import write_dzg
+    from tests.planted import REAL_DT_NS, REAL_NOISE_RATIO, Planted, plant
+    from tests.synthetic import write_dzt
+
+    data, _, _ = plant(
+        GPS_N,
+        512,
+        [Planted(GPS_APEX, TRUE_T0, TRUE_V)],
+        noise_ratio=REAL_NOISE_RATIO,
+        seed=3,
+        dx_m=WHEEL,
+    )
+    # The header starts the radar's clock at -11.086 ns: 51 rows put the planted
+    # times on it, as the velocity-box tests do.
+    data = (np.vstack([np.zeros((51, GPS_N)), data]) * 1e8).astype(np.int32)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    write_dzt(path, data, traces_per_metre=TRACES_PER_M, range_ns=data.shape[0] * REAL_DT_NS)
+    write_dzg(
+        path.with_suffix(".DZG"),
+        [(t, LAT0 + m / M_PER_DEG, LON0, 4) for t, m in sorted(metres.items())],
+    )
+    return open_gps(path, grid_id="G")
+
+
+def test_a_box_on_a_squeezed_gps_line_traces_the_wheel_velocity(gps_dock, tmp_path):
+    # The tracer measures a GPS line by the wheel (spec §6). The read-out refits the
+    # dots on the wheel whatever placed them, so the squeeze is one the GPS cannot
+    # trace at all (HARD_SQUEEZED): by the GPS the box finds no hyperbola.
+    session, dock, _ = gps_dock
+    line = _planted_walked_line(tmp_path / "planted", "FILE__001.DZT", HARD_SQUEEZED)
+    session.add_lines([line])
+    key = session.line_key(line)
+    session.open_line(key)
+    session.set_profiles(key, line.load())
+    d = session.line_for_key(key).distance_along()
+    assert np.diff(d)[GPS_APEX] == pytest.approx(0.2 * WHEEL, rel=0.01)  # the GPS lags here
+    dock.view.velocity_box_drawn.emit(30, 90, 15.0, 32.0)
+    assert len(dock.velocity_points()) >= 4
+    v = float(re.search(r"v = (\S+)", dock.velocity_readout.text()).group(1))
+    assert v == pytest.approx(TRUE_V, rel=0.02)
 
 
 def test_dots_across_a_carry_are_refused(gps_dock):
