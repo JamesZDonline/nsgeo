@@ -7,6 +7,7 @@ object with no cycles.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -17,7 +18,7 @@ import numpy as np
 
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import Placement
-from nsgeo.geometry.spacing import MeasuringAxis, gap_steps, wheel_with_carries
+from nsgeo.geometry.spacing import MeasuringAxis, gap_steps, walk_sign, wheel_with_carries
 from nsgeo.geometry.track import TrackPlacement
 from nsgeo.io.dzt import DztHeader, read_header, read_samples, trace_count
 from nsgeo.model.cut import Cut
@@ -150,13 +151,16 @@ class Line:
         if not isinstance(placement, TrackPlacement):
             return MeasuringAxis(distance, np.zeros(max(distance.size - 1, 0), dtype=bool))
         tpm = float(self.header.traces_per_metre)
-        wheel = wheel_with_carries(distance, tpm)
-        if wheel is None:
+        if not (math.isfinite(tpm) and tpm > 0):
             return MeasuringAxis(distance, gap_steps(distance), by_gps=True)
+        n = distance.size
         if placement.even:
-            sign = 1.0 if distance[-1] >= distance[0] else -1.0
-            plain = distance[0] + sign * np.arange(distance.size) / tpm
-            return MeasuringAxis(plain, np.zeros(distance.size - 1, dtype=bool))
+            start = distance[0] if n else 0.0
+            plain = start + walk_sign(distance) * np.arange(n) / tpm
+            return MeasuringAxis(plain, np.zeros(max(n - 1, 0), dtype=bool))
+        wheel = wheel_with_carries(distance, tpm)
+        if wheel is None:  # under 2 traces, or a distance not finite: measured as placed
+            return MeasuringAxis(distance, np.zeros(max(n - 1, 0), dtype=bool))
         metres, carries = wheel
         return MeasuringAxis(metres, carries)
 

@@ -115,6 +115,13 @@ def squeezed(distance: np.ndarray) -> list[tuple[int, int]]:
     return runs
 
 
+def walk_sign(distance: np.ndarray) -> float:
+    """1.0 for a line whose distance rises from its first trace to its last, else -1.0.
+    The one rule the wheel follows to run the same way as `distance`."""
+    d = np.asarray(distance, dtype=float)
+    return -1.0 if d.size >= 2 and d[-1] < d[0] else 1.0
+
+
 def wheel_with_carries(
     distance: Any, traces_per_metre: float
 ) -> tuple[np.ndarray, np.ndarray] | None:
@@ -131,8 +138,7 @@ def wheel_with_carries(
     gaps = gap_steps(d)
     steps = np.full(d.size - 1, 1.0 / traces_per_metre)
     steps[gaps] = np.abs(np.diff(d))[gaps]
-    sign = 1.0 if d[-1] >= d[0] else -1.0
-    return d[0] + sign * np.concatenate(([0.0], np.cumsum(steps))), gaps
+    return d[0] + walk_sign(d) * np.concatenate(([0.0], np.cumsum(steps))), gaps
 
 
 @dataclass(frozen=True, eq=False)

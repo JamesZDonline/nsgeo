@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from nsgeo.geometry import GridPlacement, MeasuringAxis, TrackPlacement, gap_steps
+from nsgeo.geometry import GridPlacement, MeasuringAxis, TrackPlacement, gap_steps, squeezed
 from nsgeo.geometry.track import TrackFix
 from nsgeo.model import Line
 
@@ -20,18 +20,18 @@ STEP = 1.0 / TPM
 CARRY_AT = 300  # the carry is the step from trace 300 to 301
 
 
-def _line(tmp_path, placement, traces_per_metre=TPM):
+def _line(tmp_path, placement, traces_per_metre=TPM, n_traces=N):
     p = tmp_path / "L0.DZT"
-    write_dzt(p, np.zeros((64, N), dtype=np.int32), traces_per_metre=traces_per_metre)
+    write_dzt(p, np.zeros((64, n_traces), dtype=np.int32), traces_per_metre=traces_per_metre)
     return Line.open(p, placement)
 
 
 def _gps(carry_from=290, **kw):
-    """On the x axis at 60 traces/m. Over traces 100-260 the GPS covers 0.4 of the wheel's
-    distance (it lags); anchors `carry_from` and 301 are 1.2 m apart, a carry: traces
+    """On the x axis at 60 traces/m. Over traces 100-260 the GPS covers 0.2 of the wheel's
+    distance (it lags: a squeeze); anchors `carry_from` and 301 are 1.2 m apart, a carry: traces
     between them sit by the wheel and the step 300 -> 301 is the rest of the 1.2 m."""
     x100 = 100 * STEP
-    x260 = x100 + 0.4 * 160 * STEP
+    x260 = x100 + 0.2 * 160 * STEP
     x_from = x260 + (carry_from - 260) * STEP
     x301 = x_from + 1.2
     anchors = ((0, 0.0), (100, x100), (260, x260), (carry_from, x_from), (301, x301))
@@ -49,7 +49,8 @@ class _Falling(TrackPlacement):
 
 def test_the_fixture_lags_and_has_one_carry(tmp_path):
     d = _line(tmp_path, _gps()).distance_along()
-    assert np.diff(d)[180] == pytest.approx(0.4 * STEP)
+    assert np.diff(d)[180] == pytest.approx(0.2 * STEP)
+    assert squeezed(d) == [(100, 260)]
     assert np.flatnonzero(gap_steps(d)).tolist() == [CARRY_AT]
 
 
@@ -103,6 +104,15 @@ def test_a_gps_line_with_no_traces_per_metre_is_measured_by_its_gps(tmp_path):
     assert axis.by_gps is True
     assert axis.carries.tolist() == gap_steps(d).tolist()
     assert axis.carries.any()
+
+
+@pytest.mark.parametrize("even", [False, True])
+def test_a_one_trace_gps_line_with_a_wheel_is_not_measured_by_its_gps(tmp_path, even):
+    line = _line(tmp_path, _gps(even=even), n_traces=1)
+    axis = line.measuring_axis()
+    np.testing.assert_array_equal(axis.metres, line.distance_along())
+    assert axis.carries.shape == (0,)
+    assert axis.by_gps is False
 
 
 def test_a_tape_line_is_measured_as_before(tmp_path):
