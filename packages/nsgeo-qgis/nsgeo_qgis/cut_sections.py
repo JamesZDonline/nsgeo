@@ -65,8 +65,8 @@ the grid, this machine, offscreen):
 The work is split across modules (#171 §5): `cut_section_data` holds `CutSource`,
 `CutSection` and the cache entry, `cut_cubes` the holding of streamed cubes and failed
 builds (`_CubeHolding`), and `cut_solve` the minimum-curvature solve (`_CutSolve`,
-`CutLevelJob`). `CutSections` takes both mixins; this module re-exports the names it
-always offered.
+`CutLevelJob`). `CutSections` takes both mixins; this module re-exports the public names
+it always offered (`__all__`). Patch a module global where it is read, in its own module.
 
 Qt only through `qgis.PyQt`.
 """
