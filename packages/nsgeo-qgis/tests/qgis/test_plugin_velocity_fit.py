@@ -1428,15 +1428,22 @@ def test_the_remeasured_saved_fits_follow_a_new_fit_and_a_trim(plugin, monkeypat
 
     s, dock = plugin.session, _velocity_on(plugin)
     key = s.keys()[0]
-    _click_hyperbola(plugin)
+    _click_hyperbola(plugin)  # trace 5 among its points
     dock.save_fit_button.click()
-    dock._clear_velocity_points()
-    calls = _counting_fit_at_zero(monkeypatch)
     _click_hyperbola(plugin, (APEX_TRACE, 20, 40, 10, 50))
     dock.save_fit_button.click()
+    # Ends the saved state, so every fit_at_zero counted below is the curves' own.
+    dock._clear_velocity_points()
     assert len(_view(plugin)._saved_velocity_curves) == 2
-    assert calls  # the new fit was measured
-    calls.clear()
-    s.trim(key, Trim(0, 6))
+    calls = _counting_fit_at_zero(monkeypatch)
     dock._update_velocity_fit()
-    assert calls  # a point on a trimmed trace leaves the fit: measured again
+    assert calls == []  # unchanged: nothing measured
+    s.trim(key, Trim(0, 6))  # leaves trace 5 out of the first fit
+    dock._update_velocity_fit()
+    assert len(calls) == 2  # both fits measured again, once, for the new trimmed traces
+    calls.clear()
+    s.add_velocity_fit(
+        key, s.line_for_key(key).velocity_fits[next(iter(s.line_for_key(key).velocity_fits))]
+    )
+    dock._update_velocity_fit()
+    assert len(calls) == 3  # a new fit: all three measured again, once
