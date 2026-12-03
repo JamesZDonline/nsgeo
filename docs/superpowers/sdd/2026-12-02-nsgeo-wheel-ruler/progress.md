@@ -67,3 +67,7 @@ review packages go to the git-ignored .superpowers/sdd/ workspace.
 - Controller check after Task 5's fix: core + pure 2408 passed, 11 skipped, 3 xfailed.
 - Task 5: complete (commits 222bbd0..be30501, review clean; 5 Minor deferred)
 - Task 6: dispatched, Opus implementer.
+- Task 6: implementer DONE (07191530). FILE__034 (grid2) 1204–1365: axis 2.6833 m, all steps 1/60; GPS 1.0667 m (0.398). Only carry at step 1203. Review dispatched (Sonnet; small docs + one test).
+- Task 6 review (Sonnet): ✅ spec, Approved, 0 Critical/Important; 2 Minor (placeholder dialog label in the guide; real-data helper assumes a quality-4 fix) deferred.
+- Task 6: complete (commits 2b5b2d4..0719153, review clean)
+- Final whole-branch review: dispatched (Opus), package 1f43136a..HEAD.
