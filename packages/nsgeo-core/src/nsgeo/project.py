@@ -16,7 +16,6 @@ import dataclasses
 import json
 import math
 import os
-import re
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +29,7 @@ from nsgeo.processing.base import build_step, get_step, param_problem, step_titl
 from nsgeo.processing.stack import StepStack
 from nsgeo.slices.interpolate import METHODS
 from nsgeo.velocity import VelocityModel
-from nsgeo.velocity_fit import StoredFit
+from nsgeo.velocity_fit import StoredFit, fit_number
 from nsgeo.velocity_source import SourceFit, VelocitySource
 
 __all__ = [
@@ -59,7 +58,6 @@ READABLE_SCHEMA_VERSIONS = (
     VELOCITY_SOURCE_SCHEMA_VERSION,
     TRACK_SCHEMA_VERSION,
 )
-_FIT_ID = re.compile(r"fit-(\d+)")
 
 
 class ProjectError(Exception):
@@ -767,10 +765,7 @@ def load_site(path: str | Path) -> Site:
         serial = entry.get("fit_serial", 0)
         if not isinstance(serial, int) or isinstance(serial, bool) or serial < 0:
             serial = 0
-        for fid in fits:
-            found = _FIT_ID.fullmatch(fid)
-            if found:
-                serial = max(serial, int(found.group(1)))
+        serial = max([serial, *map(fit_number, fits)])
         line = Line.open(dzt, placement, velocity=velocity)
         trims = _load_trims(entry, "trims", line, load_notes)
         kept = _load_trims(entry, "kept", line, load_notes)

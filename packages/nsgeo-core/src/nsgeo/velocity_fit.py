@@ -14,6 +14,7 @@ the error says the velocity is unconstrained.
 from __future__ import annotations
 
 import dataclasses
+import re
 from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
@@ -31,6 +32,7 @@ __all__ = [
     "fit_at_zero",
     "fit_crosses_carry",
     "fit_hyperbola",
+    "fit_number",
     "hyperbola_time",
     "radar_clock_note",
     "refit",
@@ -42,6 +44,14 @@ _SEARCH_STEPS = 101
 # Why a saved fit whose points lie either side of a carry gives no velocity:
 # the distance across a lifted cart is not the distance the radar travelled.
 CROSSES_CARRY_FIT = "crosses a carry, so it cannot be measured"
+
+
+def fit_number(fit_id: str) -> int:
+    """N of a stored fit's id of the form `fit-N`; any other id counts as 0.
+
+    A line hands out `fit-N` ids with N one above the highest it has used."""
+    match = re.fullmatch(r"fit-(\d+)", fit_id)
+    return int(match.group(1)) if match else 0
 
 
 @dataclass(frozen=True)

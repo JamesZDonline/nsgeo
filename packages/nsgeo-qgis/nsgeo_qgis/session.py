@@ -42,7 +42,7 @@ from nsgeo.processing import Radargram, StepStack, retime_ns
 from nsgeo.project import ProjectError, line_key, load_site, save_site
 from nsgeo.slices import NORMALISATION_METHODS
 from nsgeo.velocity import VelocityModel, resolve_velocity
-from nsgeo.velocity_fit import StoredFit
+from nsgeo.velocity_fit import StoredFit, fit_number
 from nsgeo.velocity_source import SourceFit, VelocitySource
 from qgis.core import Qgis, QgsMessageLog
 from qgis.PyQt.QtCore import QObject, pyqtSignal
@@ -151,12 +151,6 @@ def _merge_resolution(
         **{k: v if isinstance(v, str) else float(v) for k, v in fields.items() if v is not None},
     }
     return None if new == old else new
-
-
-def _fit_number(fit_id: str) -> int:
-    """N of an id of the form `fit-N`; any other id counts as 0."""
-    match = re.fullmatch(r"fit-(\d+)", fit_id)
-    return int(match.group(1)) if match else 0
 
 
 class SiteSession(QObject):
@@ -1160,7 +1154,7 @@ class SiteSession(QObject):
         Stores only: no velocity changes (`set_line_velocity` does that)."""
         site = self._require_site()
         line = self.line_for_key(key)
-        highest = max((_fit_number(i) for i in line.velocity_fits), default=0)
+        highest = max((fit_number(i) for i in line.velocity_fits), default=0)
         n = max(line.fit_serial, highest) + 1
         fit_id = f"fit-{n}"
         new_line = dataclasses.replace(

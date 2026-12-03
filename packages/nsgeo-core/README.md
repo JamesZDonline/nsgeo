@@ -332,6 +332,7 @@ Radar velocity from a diffraction hyperbola, with its standard error.
 | `HyperbolaFit` | A fitted hyperbola: apex position, apex time, velocity, velocity standard error, RMS residual and point count. |
 | `fit_hyperbola` | Least-squares hyperbola through points in metres and nanoseconds; scans the apex near a guess. Raises `ValueError` when no physical fit exists. |
 | `hyperbola_time` | Two-way time in nanoseconds of a fitted hyperbola at given positions in metres; the one statement of the model outside the solver, for drawing a fit. |
+| `fit_number` | N of a stored fit's id `fit-N`, and 0 for any other id; a line's next fit id is one above the highest it has used. |
 | `StoredFit` | A fit as persisted on a `Line`: trace indices not metres, with the clicked points (radar-clock times), the zero its numbers were measured from, and a UTC timestamp, so several fits can later feed a Dix conversion. `to_dict` and `from_dict` give the survey-JSON form. |
 | `refit` | A stored fit's clicked points fitted again with times measured from a given radar-clock zero. Raises `ValueError` as `fit_hyperbola` does, and `CROSSES_CARRY_FIT` when the points lie either side of a carry. |
 | `CROSSES_CARRY_FIT` | Why a saved fit across a carry gives no velocity: "crosses a carry, so it cannot be measured". |
