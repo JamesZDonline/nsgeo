@@ -1,0 +1,32 @@
+# SDD ledger — plan: docs/superpowers/plans/2026-12-02-nsgeo-wheel-ruler.md
+
+Spec: docs/superpowers/specs/2026-12-02-nsgeo-wheel-ruler-design.md (approved 2026-12-02).
+Worktree .worktrees/nsgeo-m17c-wheel-ruler, branch nsgeo-m17c-wheel-ruler, from origin/main 1f43136a.
+Implementer and reviewer: Opus (as for Plan C). Briefs, reports and this ledger live here and are committed;
+review packages go to the git-ignored .superpowers/sdd/ workspace.
+
+## Setup (2026-12-02)
+
+- Real-data links: every entry of the main checkout's tests/data/local linked in (33 entries); real-data spacing tests 7 passed.
+- .venv-tools made with ruff 0.17.1, mypy 2.4.0 (CI's pins). Lint baseline clean.
+
+## Pre-flight scan
+
+| Tasks | Shared | Found |
+|---|---|---|
+| 1 → 2 | `Line.measuring_axis()`: `metres`, `carries` (n−1) into `line_record` | consistent |
+| 1 → 3 | `carries` (n−1) into `refit`/`fit_at_zero` | consistent; Task 3 checks crossing itself from the flags |
+| 1 → 4, 5 | `measuring_axis`, `by_gps`, `crosses_carry` | consistent |
+| 3 → 4, 5 | `fit_at_zero(..., carries=)`, `CROSSES_CARRY_FIT` | consistent |
+| 4 ↔ 5 | copy strings; both show a saved fit across a carry | consistent: both use `CROSSES_CARRY_FIT` |
+| 1 ↔ 4 | `trace_axis.py` (Task 1 moves `wheel_with_carries`), Trim mode drawing | Task 4 does not touch it; consistent |
+| 1 | tests vs code | consistent |
+| 2 | Even test "as before" vs spec §4.1 plain wheel | consistent: Even already migrates at the header's 1/tpm |
+| 3 | "always refits" vs existing identity tests | expected churn, noted in the step |
+| 4 | `_fit_t0_at_line_zero` shortcut dropped | consistent with Task 3 |
+| 5 | `fits_at_line_zero` returns stored fits unmeasured when the line's zero is unknown | see ruling R1 |
+| 6 | real-data test location | consistent |
+
+- Ruling R1: when a line's time zero is unknown, `fits_at_line_zero` keeps returning the stored fits as they are (GPS-measured for old GPS fits) — a line whose zero cannot be found cannot be loaded or processed either, so there is nothing to apply it to — cost if wrong: an old GPS fit shows its GPS velocity in that rare case.
+
+## Tasks
