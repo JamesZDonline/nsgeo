@@ -25,6 +25,7 @@ on.
 from __future__ import annotations
 
 import math
+import re
 import traceback
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any, TypeVar
@@ -561,10 +562,13 @@ class VelocityDialog(QDialog):
         return f"The {t0}" if start else f"the {t0}"
 
     def _cannot_weight(self, refs: list[Ref], exc: ValueError) -> str:
-        for ref in refs:
+        """`weighted_mean`'s refusal, with its "fit N" (N-th of `refs`)
+        named as the row is."""
+        found = re.match(r"fit (\d+) has σ \S+; (.*)$", str(exc))
+        if found and 1 <= int(found.group(1)) <= len(refs):
+            ref = refs[int(found.group(1)) - 1]
             s = self._by_ref[ref].v_stderr_m_ns
-            if not math.isfinite(s) or s <= 0:
-                return f"{self._who(ref, start=True)} has σ {s}; it cannot be weighted."
+            return f"{self._who(ref, start=True)} has σ {s}; {found.group(2)}."
         return f"These fits cannot be averaged: {exc}"
 
     def ticked_refs(self) -> list[Ref]:

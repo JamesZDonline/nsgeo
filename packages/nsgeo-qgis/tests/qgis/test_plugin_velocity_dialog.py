@@ -1324,6 +1324,32 @@ def test_a_zero_sigma_fit_ticked_shows_why_and_disables_use_average(
     assert message_log == []
 
 
+def test_two_tiny_sigmas_ticked_name_the_fit_that_overflows_the_total(
+    plugin, message_log, monkeypatch
+):
+    import dataclasses
+
+    from nsgeo_qgis.ui import velocity_dialog
+
+    # Each weight 1/σ² is finite (1e308); the two together are not (#189).
+    real = velocity_dialog.fit_at_zero
+
+    def tiny_sigma(fit, *args, **kwargs):
+        measured = real(fit, *args, **kwargs)
+        if round(measured.t0_ns, 1) in (9.8, 15.0):
+            return dataclasses.replace(measured, v_stderr_m_ns=1e-154)
+        return measured
+
+    monkeypatch.setattr(velocity_dialog, "fit_at_zero", tiny_sigma)
+    _save_three(plugin)
+    dialog = _dialog(plugin)
+    assert dialog.average_text() == (
+        "The fit at 15.0 ns has σ 1e-154; it cannot be weighted with the fits before it."
+    )
+    assert not dialog.use_average_button.isEnabled()
+    assert message_log == []
+
+
 def test_opening_the_dialog_computes_the_average_once(plugin, message_log, monkeypatch):
     from nsgeo_qgis.ui import velocity_dialog
 

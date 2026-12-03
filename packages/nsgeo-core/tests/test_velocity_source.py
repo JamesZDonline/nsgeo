@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import re
 
 import pytest
 from nsgeo.velocity_fit import StoredFit
@@ -55,16 +56,25 @@ def test_weighted_mean_refuses_a_bad_sigma(sigma):
 
 
 @pytest.mark.parametrize(
-    "values",
+    ("values", "named"),
     [
-        [(0.09, 1e-170)],
-        [(0.09, 1e200)],
-        [(0.09, 1e-155), (0.08, 0.003)],
+        ([(0.09, 1e-170)], "fit 1 has σ 1e-170"),
+        ([(0.09, 1e200)], "fit 1 has σ 1e+200"),
+        ([(0.08, 0.003), (0.09, 1e-155)], "fit 2 has σ 1e-155"),
     ],
 )
-def test_weighted_mean_refuses_a_sigma_whose_weight_is_not_usable(values):
-    with pytest.raises(ValueError, match="cannot be weighted"):
+def test_weighted_mean_refuses_a_sigma_whose_weight_is_not_usable(values, named):
+    with pytest.raises(ValueError, match=f"^{re.escape(named)}; it cannot be weighted$"):
         weighted_mean(values)
+
+
+def test_weighted_mean_names_the_fit_whose_weight_overflows_the_total():
+    # Each weight is finite (1e308) but the two do not add up (#189).
+    with pytest.raises(
+        ValueError,
+        match=r"^fit 2 has σ 1e-154; it cannot be weighted with the fits before it$",
+    ):
+        weighted_mean([(0.09, 1e-154), (0.08, 1e-154)])
 
 
 def test_weighted_mean_of_nothing_is_refused():
@@ -139,6 +149,13 @@ def test_from_dict_refuses_a_non_finite_number(bad):
         (doc if where == "top" else doc["members"][0])["v_m_ns"] = bad
         with pytest.raises(ValueError):
             VelocitySource.from_dict(doc)
+
+
+def test_from_dict_refuses_a_fit_record_with_several_members():
+    doc = _doc()
+    doc["members"] = [_member().to_dict(), _member("FILE__004").to_dict()]
+    with pytest.raises(ValueError, match="exactly one member"):
+        VelocitySource.from_dict(doc)
 
 
 def test_from_dict_refuses_a_missing_key():
