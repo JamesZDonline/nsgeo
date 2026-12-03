@@ -1,7 +1,7 @@
 # The wheel as the ruler: GPS lines measure velocity and migrate by the wheel
 
-Status: designed with the author in chat, 2026-12-02; built on the branch, awaiting its
-walkthrough. Branch `nsgeo-m17c-wheel-ruler`, worktree `.worktrees/nsgeo-m17c-wheel-ruler`, from
+Status: designed with the author in chat, 2026-12-02; built on the branch and walked through
+2026-12-03 (PR #264). Branch `nsgeo-m17c-wheel-ruler`, worktree `.worktrees/nsgeo-m17c-wheel-ruler`, from
 origin/main 1f43136a (#261 merged).
 
 Issue: #262. Proposed name: **M17c Plan D**. It follows Plan C (Trim traces, #261), which it builds on

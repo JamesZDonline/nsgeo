@@ -145,8 +145,8 @@ release's notes list everything in it.
   drag out your own; carries stay as gaps while you trim; trimmed traces leave the profile, slices, cuts, the 3D view, ParaView and
   surfaces, and the DZT is never changed; a GPS carry is drawn empty by itself. A
   site with trims saves in a newer schema, which 0.4.0 cannot open.
-  **Plan D: the wheel as the ruler** ([#262]), built here and awaiting its
-  walkthrough: on a GPS line, velocity fits, the box tracer and migration
+  **Plan D: the wheel as the ruler** ([#262]), walked through on 2026-12-03
+  ([#264]): on a GPS line, velocity fits, the box tracer and migration
   measure by the wheel, with each carry a break that a fit or box does not
   cross; the profile is still drawn at true distance. Saved fits are measured
   again from their traces, and an applied velocity is never rewritten, only
@@ -343,6 +343,7 @@ Grouped by area. The order within a group is not a priority.
 [#260]: https://github.com/JamesZDonline/nsgeo/pull/260
 [#261]: https://github.com/JamesZDonline/nsgeo/pull/261
 [#262]: https://github.com/JamesZDonline/nsgeo/issues/262
+[#264]: https://github.com/JamesZDonline/nsgeo/pull/264
 
 ## Why
 
