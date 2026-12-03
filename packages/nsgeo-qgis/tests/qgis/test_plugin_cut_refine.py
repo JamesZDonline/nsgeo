@@ -410,7 +410,7 @@ def test_a_grid_velocity_change_keeps_a_finished_solve(working, resident):
     before = _held(sections, key)
     changed = []
     sections.section_changed.connect(changed.append)
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     QCoreApplication.processEvents()
     time.sleep(0.1)
     QCoreApplication.processEvents()
@@ -431,7 +431,7 @@ def test_a_grid_velocity_change_mid_solve_keeps_solving(working):
     pd, dock, session, sections, key, ran = working
     ran.pause = 0.02
     assert spin_until(lambda: len(ran.levels) >= 3)
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     ran.pause = 0.0
     assert spin_until(lambda: _done(sections, key))
     assert sorted(ran.levels) == list(range(len(ran.levels)))  # no depth solved twice

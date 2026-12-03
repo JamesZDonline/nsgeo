@@ -146,13 +146,13 @@ def test_selecting_a_fit_and_accepting_applies_its_velocity(plugin, drive_dialog
 
 def test_the_dialog_opens_seeded_with_the_resolved_velocity(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.set_line_velocity(key, VelocityModel.constant(0.0777))
+    s.apply_line_velocity(key, VelocityModel.constant(0.0777), None)
     assert _dialog(plugin).spin.value() == pytest.approx(0.0777)
 
 
 def test_the_dialog_seeds_from_the_grid_when_the_line_has_no_override(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.set_grid_velocity("A", VelocityModel.constant(0.0888))
+    s.apply_grid_velocity("A", VelocityModel.constant(0.0888), None)
     assert s.line_for_key(key).velocity is None
     assert _dialog(plugin).spin.value() == pytest.approx(0.0888)
 
@@ -217,7 +217,7 @@ def test_a_measured_line_velocity_names_the_fit_it_came_from(plugin):
 
     s, key = plugin.session, plugin.session.keys()[0]
     fit_id = s.add_velocity_fit(key, _stored(18.4, 0.09))
-    s.set_line_velocity(key, VelocityModel.constant(0.09))
+    s.apply_line_velocity(key, VelocityModel.constant(0.09), None)
     assert velocity_source(s, key) == "line override"  # typed: no pointer yet
     apply_fit(s, key, fit_id)
     assert velocity_source(s, key) == "line override (fit at 18.4 ns)"
@@ -231,7 +231,7 @@ def test_a_pointer_to_a_fit_that_is_gone_leaves_the_bare_source(plugin):
     from nsgeo_qgis.ui.profile_dock import velocity_source
 
     s, key = plugin.session, plugin.session.keys()[0]
-    s.set_line_velocity(key, VelocityModel.constant(0.09))
+    s.apply_line_velocity(key, VelocityModel.constant(0.09), None)
     line = s.line_for_key(key)
     # A record whose member names a fit id the line does not have, as a hand-edited file leaves it.
     stored = _stored(18.4, 0.09)
@@ -548,7 +548,7 @@ def test_the_prompt_for_a_fit_not_behind_the_velocity_does_not_mention_the_veloc
 
 def test_after_a_delete_the_spin_box_shows_the_lines_own_velocity_again(plugin, answer_modal):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.set_line_velocity(key, VelocityModel.constant(0.0777))
+    s.apply_line_velocity(key, VelocityModel.constant(0.0777), None)
     bad = s.add_velocity_fit(key, _stored(41.0, 0.1500))
     _answer_delete(answer_modal, QMessageBox.StandardButton.Yes)
     dialog = _dialog(plugin)
@@ -745,7 +745,7 @@ def test_an_untouched_apply_on_a_line_with_no_override_creates_none(
     assert line.velocity is None and line.velocity_source is None
     assert message_log == []
 
-    s.set_grid_velocity("A", VelocityModel.constant(0.0912345))
+    s.apply_grid_velocity("A", VelocityModel.constant(0.0912345), None)
     plugin.open_velocity_dialog(key)
     line = s.line_for_key(key)
     assert line.velocity is None and line.velocity_source is None
@@ -783,7 +783,7 @@ def test_a_number_typed_on_a_line_with_no_override_sets_one(plugin, drive_dialog
 
 def test_a_number_typed_over_the_untouched_override_still_applies(plugin, drive_dialog):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.set_line_velocity(key, VelocityModel.constant(0.09123456))
+    s.apply_line_velocity(key, VelocityModel.constant(0.09123456), None)
     drive_dialog(QDialog, "exec", lambda d: (d.spin.setValue(0.0950), d.accept()))
 
     plugin.open_velocity_dialog(key)
@@ -1200,7 +1200,7 @@ def test_an_unrefittable_fit_is_listed_but_never_applied(plugin, drive_dialog):
     assert dialog.selected_fit_id() is None
     assert dialog.spin.value() == seeded  # its stored v was not loaded
 
-    s.set_line_velocity(key, VelocityModel.constant(0.09))
+    s.apply_line_velocity(key, VelocityModel.constant(0.09), None)
     drive_dialog(QDialog, "exec", lambda d: (d.select_fit(fit_id), d.accept()))
     plugin.open_velocity_dialog(key)
     line = s.line_for_key(key)
@@ -1526,7 +1526,7 @@ def test_a_record_with_every_member_unchanged_has_no_change_lines(plugin, messag
 
 def _dialog_without_record(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.set_line_velocity(key, VelocityModel.constant(0.09))
+    s.apply_line_velocity(key, VelocityModel.constant(0.09), None)
     dialog = _dialog(plugin)
     assert dialog.source_note_text() == ""
     return dialog

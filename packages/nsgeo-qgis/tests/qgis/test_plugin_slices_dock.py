@@ -1536,7 +1536,7 @@ def _two_fit_record(session):
 
 def test_slice_label_and_readout_use_the_grids_velocity(docked, message_log):
     dock, session = docked
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     override_every_line(session)
     _ready(dock)
     dock.thickness_spin.setValue(4.0)
@@ -1567,7 +1567,7 @@ def test_a_live_grid_apply_relabels_the_prepared_slice(docked, message_log):
     label and the readout's metres standing while Export GeoTIFF (through
     `_resolved_velocity`) already used the new velocity."""
     dock, session = docked
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     _ready(dock)
     dock.thickness_spin.setValue(4.0)
     dock.slice_slider.setValue(10)
@@ -1635,7 +1635,7 @@ def test_grid_velocity_label_covers_each_tier(docked):
     assert (
         grid_velocity_label(session, "A") == f"header ε {first.header.epsr:g}, {line_label(first)}"
     )
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert grid_velocity_label(session, "A") == "Grid A"
     session.apply_grid_velocity("A", VelocityModel.constant(0.09), _two_fit_record(session))
     assert grid_velocity_label(session, "A") == "Grid A, average of 2 fits"
@@ -4912,8 +4912,8 @@ def test_real_grid2_slice_depth_follows_the_grid_with_an_override_on_the_first_l
     )
     session.site.presets["p"] = list(PRESET)
     session.presets_changed.emit()
-    session.set_grid_velocity("G2", VelocityModel.constant(0.09))
-    session.set_line_velocity(session.keys_on_grid("G2")[0], VelocityModel.constant(0.12))
+    session.apply_grid_velocity("G2", VelocityModel.constant(0.09), None)
+    session.apply_line_velocity(session.keys_on_grid("G2")[0], VelocityModel.constant(0.12), None)
     dock = SlicesDock(session)
     try:
         _ready(dock)

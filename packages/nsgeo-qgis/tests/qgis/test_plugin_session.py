@@ -374,11 +374,11 @@ def test_velocity_resolution_and_override(session, tmp_path):
     session.add_lines(_lines(tmp_path, 1))
     key = session.keys()[0]
     assert session.resolved_velocity(key) == VelocityModel.from_dielectric(14.0)
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert session.resolved_velocity(key) == VelocityModel.constant(0.09)
-    session.set_line_velocity(key, VelocityModel.constant(0.07))
+    session.apply_line_velocity(key, VelocityModel.constant(0.07), None)
     assert session.resolved_velocity(key) == VelocityModel.constant(0.07)
-    session.set_line_velocity(key, None)
+    session.apply_line_velocity(key, None, None)
     assert session.resolved_velocity(key) == VelocityModel.constant(0.09)
 
 
@@ -647,8 +647,8 @@ def test_line_index_stays_correct_across_every_list_changing_operation(session, 
     session.add_lines(lines)
     a, b = session.keys()
 
-    # set_line_velocity swaps in a new Line object at the same key.
-    session.set_line_velocity(a, VelocityModel.constant(0.07))
+    # apply_line_velocity swaps in a new Line object at the same key.
+    session.apply_line_velocity(a, VelocityModel.constant(0.07), None)
     assert session.line_for_key(a).velocity == VelocityModel.constant(0.07)
     assert session.keys() == [a, b]
 
@@ -1690,7 +1690,7 @@ def test_moving_a_line_keeps_its_inset_and_joins_the_new_grid_at_the_end(session
     a, b = _zigzag(session, tmp_path)
     key = a[1]  # reversed, starts at 11.0 = its far edge
     session.append_step(key, build_step("dewow"))
-    session.set_line_velocity(key, VelocityModel.constant(0.07))
+    session.apply_line_velocity(key, VelocityModel.constant(0.07), None)
     fit_id = session.add_velocity_fit(
         key, StoredFit(20.0, 0.09, 0.004, 0.2, 30, ((30, 20.0), (15, 21.0)), "t")
     )
@@ -1843,7 +1843,7 @@ def test_a_width_change_moves_nothing_and_names_lines_left_outside(session, tmp_
 def test_a_velocity_only_grid_edit_moves_no_line_and_reports_nothing(session, tmp_path):
     a, _ = _zigzag(session, tmp_path)
     before = [session.line_for_key(k).placement for k in a]
-    session.set_grid_velocity("A", VelocityModel.constant(0.1))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.1), None)
     report = session.replace_grid(
         dataclasses.replace(session.grid("A"), velocity=VelocityModel.constant(0.09))
     )
@@ -2048,8 +2048,8 @@ def test_a_bare_velocity_drops_the_record(session, tmp_path):
     session.apply_line_velocity(key, VelocityModel.constant(0.09), source)
     session.apply_grid_velocity("A", VelocityModel.constant(0.09), source)
     assert session.grid("A").velocity_source == source
-    session.set_line_velocity(key, VelocityModel.constant(0.1))
-    session.set_grid_velocity("A", VelocityModel.constant(0.1))
+    session.apply_line_velocity(key, VelocityModel.constant(0.1), None)
+    session.apply_grid_velocity("A", VelocityModel.constant(0.1), None)
     assert session.line_for_key(key).velocity_source is None
     assert session.grid("A").velocity_source is None
     assert session.line_for_key(key).velocity == VelocityModel.constant(0.1)

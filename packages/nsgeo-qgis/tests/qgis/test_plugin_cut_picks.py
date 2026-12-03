@@ -218,10 +218,10 @@ def test_a_grid_velocity_change_rederives_depth_and_a_line_override_does_not(ope
     _pick_at(plugin, key, 12)
     (row,) = _rows(plugin)
     first, first_velocity = row["depth_m"], row["velocity_m_ns"]
-    session.set_line_velocity(session.keys()[0], VelocityModel.constant(0.2))
+    session.apply_line_velocity(session.keys()[0], VelocityModel.constant(0.2), None)
     (row,) = _rows(plugin)
     assert (row["depth_m"], row["velocity_m_ns"]) == (first, first_velocity)
-    session.set_grid_velocity("A", VelocityModel.constant(0.1))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.1), None)
     (row,) = _rows(plugin)
     assert row["depth_m"] == pytest.approx(0.1 * T / 2.0)
     assert row["velocity_m_ns"] == pytest.approx(0.1)

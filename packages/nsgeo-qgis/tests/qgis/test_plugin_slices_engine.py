@@ -978,7 +978,7 @@ def test_a_velocity_only_grid_edit_does_not_re_prepare(sourced):
     engine, session, _, prepared = sourced
     _prepare(engine, session)
     count = len(prepared)
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert engine.wait_for_preparation(2_000)
     assert len(prepared) == count, "a velocity change re-prepared"
 
@@ -1100,7 +1100,7 @@ def test_a_velocity_edit_relabels_a_resident_cube_rather_than_serving_stale_prov
     count = len(prepared)
     time.sleep(1.1)  # `built_utc` is to the second: a relabel must not move it
 
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert engine.wait_for_preparation(2_000)
     assert len(prepared) == count, "a velocity edit re-prepared the lines"
     assert engine.line_count == line_count
@@ -1124,7 +1124,7 @@ def test_a_velocity_edit_with_no_cube_held_builds_none(sourced):
     _prepare(engine, session)
     assert not engine.has_cube
     generation = engine.cube_generation
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert not engine.has_cube
     assert engine.cube_generation == generation
     assert engine.provenance().velocity == VelocityModel.constant(0.09).to_dict()
@@ -1500,7 +1500,7 @@ def test_provenance_velocity_is_none_when_all_prepared_lines_removed(sourced):
 
 def test_slice_provenance_velocity_is_the_grids_not_the_first_lines_override(sourced):
     engine, session, errors, _ = sourced
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     override_every_line(session)
     _prepare(engine, session)
     assert engine.provenance().velocity == VelocityModel.constant(0.09).to_dict()
@@ -1542,7 +1542,7 @@ def test_with_a_grid_moved_hook_a_move_clears_and_hands_over_instead_of_re_prepa
 
     # A velocity-only edit is still not a move.
     _prepare(engine, session)
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert moved == [1]
     assert engine.is_prepared
 
