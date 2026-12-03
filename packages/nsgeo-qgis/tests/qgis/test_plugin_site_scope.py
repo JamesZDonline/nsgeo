@@ -36,6 +36,7 @@ from nsgeo_qgis.slices_plan import (
     PREVIEW_INDICATOR,
     REFINE_REST_MS,
     REFINING_GRIDS_INDICATOR,
+    STRETCH_WORKING_INDICATOR,
     SliceFinish,
     default_cell,
     format_bytes,
@@ -3119,32 +3120,104 @@ def _site_limit_settled(dock) -> float:
     return dock.display_limit()
 
 
-def test_a_rescaling_change_shows_the_sites_own_limit_until_the_shared_one_lands(plugin):
-    """#236, the captain's ruling (b), on Whole site: on the shared stretch, a
-    thickness change rescales the values, so the last shared limit (measured
-    over other values) is not kept. The map shows the shown slice's own limit
-    until the new shared stretch lands: per-slice, then shared."""
-    from nsgeo.slices import limit_over_slices
+class _FailingStretch:
+    """A stretch job that fails on the worker, as one out of memory would."""
 
-    dock = plugin.slices_dock
-    dock.stretch_combo.setCurrentIndex(0)  # shared across the site
-    dock = whole_site(plugin)
+    fraction, final, limit = 0.0, False, None
+
+    def run(self, should_stop):
+        raise RuntimeError("out of memory")
+
+
+def _site_draws(dock) -> list[tuple[float, np.ndarray]]:
+    """Each draw the map is told of: the limit and the slice it draws."""
+    drawn: list[tuple[float, np.ndarray]] = []
+    dock.slice_changed.connect(
+        lambda: drawn.append((dock.display_limit(), np.array(dock._site.slice.array)))
+    )
+    return drawn
+
+
+def _thicker(dock) -> None:
+    dock.thickness_spin.setValue(dock.thickness_spin.value() + 6 * dock.dz_spin.value())
+
+
+def _rescaled_and_waiting(dock) -> None:
+    """A thickness change, its tick and its fills run: the stretch is measured."""
+    _thicker(dock)
+    _pump_until(
+        lambda: (
+            not dock._site.tick.isActive()
+            and not dock.fill_flow.working
+            and (dock.fill_flow.stretching or dock._site.stretch_awaited is None)
+        ),
+        60.0,
+    )
+
+
+def test_a_rescaling_change_keeps_the_site_picture_until_the_shared_stretch_lands(plugin):
+    """#236, the owner's choice (B) on Whole site, replacing ruling (b)'s
+    per-slice step: on the shared stretch, a thickness change rescales the
+    values, so the picture stays (and the stretch is said to be worked out)
+    until the new shared stretch lands, then is drawn once, with it."""
+    dock = whole_site_shared(plugin)
     scope = dock._site
     old_shared = _site_limit_settled(dock)
-    clip = UnipolarClip() if scope.unipolar() else PercentileClip()
-    drawn: list[tuple[float, float]] = []
-    dock.slice_changed.connect(
-        lambda: drawn.append((dock.display_limit(), limit_over_slices((scope.slice.array,), clip)))
-    )
-    dock.thickness_spin.setValue(dock.thickness_spin.value() + 6 * dock.dz_spin.value())
-    _pump_until(lambda: bool(drawn))
-    shown, own = drawn[0]
-    assert own != pytest.approx(old_shared), "the fixture must move the limit"
-    assert shown != pytest.approx(old_shared), "the old shared limit was kept"
-    assert shown == pytest.approx(own)
+    before = np.array(scope.slice.array)
+    drawn = _site_draws(dock)
+    _rescaled_and_waiting(dock)
+    assert dock.fill_flow.stretching, "the fixture's stretch lands before it is looked at"
+    assert drawn == [], "drew before the shared stretch landed"
+    assert np.array_equal(scope.slice.array, before, equal_nan=True)
+    assert STRETCH_WORKING_INDICATOR in dock.refine_label.text()
     new_shared = _site_limit_settled(dock)
-    assert drawn[-1][0] == pytest.approx(new_shared), "redrawn with the new shared stretch"
-    assert new_shared != pytest.approx(own)
+    assert new_shared != pytest.approx(old_shared), "the fixture must move the limit"
+    assert len(drawn) == 1, "one colour change, when the stretch lands"
+    limit, values = drawn[0]
+    assert limit == pytest.approx(new_shared)
+    assert not np.array_equal(values, before, equal_nan=True), "the new thickness drawn"
+
+
+def test_a_failed_site_stretch_draws_the_slice_on_its_own_limit(plugin, monkeypatch):
+    """Choice (B) never leaves the site's picture stuck: when the stretch it
+    waits for fails, the slice is drawn on its own limit, the error said once."""
+    from nsgeo.slices import limit_over_slices
+
+    dock = whole_site_shared(plugin)
+    scope = dock._site
+    _site_limit_settled(dock)
+    errors: list[str] = []
+    dock.error.connect(errors.append)
+    monkeypatch.setattr(scope, "_stretch_job", lambda *a, **k: _FailingStretch())
+    drawn = _site_draws(dock)
+    _thicker(dock)
+    _pump_until(lambda: bool(drawn), 60.0)
+    _events()
+    clip = UnipolarClip() if scope.unipolar() else PercentileClip()
+    limit, values = drawn[0]
+    assert limit == pytest.approx(limit_over_slices((values,), clip))
+    assert len(drawn) == 1
+    assert len([e for e in errors if "colour stretch" in e]) == 1, errors
+    assert not dock.fill_flow.stretching
+
+
+def test_a_cancelled_site_stretch_draws_the_slice_on_its_own_limit(plugin):
+    """Cancel while the site's stretch is worked out after a rescaling change:
+    the slice is drawn on its own limit rather than left at the old settings."""
+    from nsgeo.slices import limit_over_slices
+
+    dock = whole_site_shared(plugin)
+    scope = dock._site
+    _site_limit_settled(dock)
+    drawn = _site_draws(dock)
+    _rescaled_and_waiting(dock)
+    assert dock.fill_flow.stretching and drawn == []
+    dock.fill_flow.cancel()
+    _events()
+    assert len(drawn) == 1, "the picture stayed stuck"
+    clip = UnipolarClip() if scope.unipolar() else PercentileClip()
+    limit, values = drawn[0]
+    assert limit == pytest.approx(limit_over_slices((values,), clip))
 
 
 def test_a_site_cell_change_keeps_the_shared_limit_until_the_new_one_lands(plugin):

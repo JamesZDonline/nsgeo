@@ -28,6 +28,7 @@ from nsgeo_qgis.slices_plan import (
     PREVIEW_INDICATOR,
     REFINE_REST_MS,
     REFINING_SLICE_INDICATOR,
+    STRETCH_WORKING_INDICATOR,
     Resolution,
     SliceFinish,
     clock_change_note,
@@ -1325,34 +1326,99 @@ def test_the_shared_stretch_follows_a_finish_change(docked):
     assert _limit(dock) == pytest.approx(first)
 
 
-def test_a_rescaling_change_shows_the_slices_own_limit_until_the_shared_one_lands(docked):
-    """#236, the captain's ruling (b): on the shared stretch, a change that
-    rescales the values (here the thickness, which averages more levels) must
-    not keep the last shared limit, which was measured over other values. The
-    map shows the slice's own limit until the new shared stretch lands: two
-    colour changes, per-slice then shared."""
-    from nsgeo.slices import limit_over_slices
+class _FailingStretch:
+    """A stretch job that fails on the worker, as one out of memory would."""
 
+    fraction, final, limit = 0.0, False, None
+
+    def run(self, should_stop):
+        raise RuntimeError("out of memory")
+
+
+def _thicker(dock) -> None:
+    """A change that rescales the values: the window averages more levels."""
+    dock.thickness_spin.setValue(dock.thickness_spin.value() + 6 * dock.dz_spin.value())
+
+
+def _record_draws(dock) -> list[tuple[float, np.ndarray]]:
+    """Each draw the map is told of: the limit and the values it draws with."""
+    drawn: list[tuple[float, np.ndarray]] = []
+    dock.slice_changed.connect(
+        lambda: drawn.append((dock.display_limit(), np.array(dock.current_values())))
+    )
+    return drawn
+
+
+def test_a_rescaling_change_keeps_the_picture_until_the_shared_stretch_lands(docked):
+    """#236, the owner's choice (B) after the walkthrough, replacing ruling (b)'s
+    per-slice step: on the shared stretch, a change that rescales the values
+    (here the thickness, which averages more levels) keeps the picture on the
+    map, and says the stretch is being worked out, until the new shared
+    stretch lands; then it draws once, with it. Neither the slice's own limit
+    nor the old shared one ever colours the rescaled values."""
     dock, _ = docked
     dock.stretch_combo.setCurrentIndex(0)  # shared across the cube
     _ready(dock)
     old_shared = _limit(dock)
-    clip = UnipolarClip() if dock.engine.output_unipolar else PercentileClip()
-    drawn: list[tuple[float, float]] = []
-    dock.slice_changed.connect(
-        lambda: drawn.append(
-            (dock.display_limit(), limit_over_slices((dock.current_values(),), clip))
-        )
-    )
-    dock.thickness_spin.setValue(dock.thickness_spin.value() + 6 * dock.dz_spin.value())
-    assert drawn, "the thickness change drew"
-    shown, own = drawn[0]
-    assert own != pytest.approx(old_shared), "the fixture must move the limit"
-    assert shown != pytest.approx(old_shared), "the old shared limit was kept"
-    assert shown == pytest.approx(own)
+    before = np.array(dock.current_values())
+    drawn = _record_draws(dock)
+    _thicker(dock)
+    _drawn(dock)  # the fill, at any budget; the stretch follows it
+    assert dock.fill_flow.stretching, "the fixture's stretch lands before it is looked at"
+    assert drawn == [], "drew before the shared stretch landed"
+    assert np.array_equal(dock.current_values(), before, equal_nan=True)
+    assert STRETCH_WORKING_INDICATOR in dock.refine_label.text()
     new_shared = _limit(dock)
-    assert drawn[-1][0] == pytest.approx(new_shared), "redrawn with the new shared stretch"
-    assert new_shared != pytest.approx(own)
+    assert new_shared != pytest.approx(old_shared), "the fixture must move the limit"
+    assert len(drawn) == 1, "one colour change, when the stretch lands"
+    limit, values = drawn[0]
+    assert limit == pytest.approx(new_shared)
+    assert not np.array_equal(values, before, equal_nan=True), "the new thickness drawn"
+
+
+def test_a_failed_shared_stretch_draws_the_slice_on_its_own_limit(docked, monkeypatch):
+    """Choice (B) never leaves the picture stuck: when the stretch it waits for
+    fails, the slice is drawn on its own limit (the error said once), and the
+    next draw asks for the stretch again."""
+    from nsgeo.slices import limit_over_slices
+
+    dock, _ = docked
+    dock.stretch_combo.setCurrentIndex(0)
+    _ready(dock)
+    _limit(dock)
+    errors: list[str] = []
+    dock.error.connect(errors.append)
+    monkeypatch.setattr(dock.engine, "stretch_job", lambda *a, **k: _FailingStretch())
+    drawn = _record_draws(dock)
+    _thicker(dock)
+    assert spin_until(lambda: bool(drawn), 30_000), "the picture stayed stuck"
+    clip = UnipolarClip() if dock.engine.output_unipolar else PercentileClip()
+    limit, values = drawn[0]
+    assert limit == pytest.approx(limit_over_slices((values,), clip))
+    assert len(drawn) == 1
+    assert len([e for e in errors if "colour stretch" in e]) == 1, errors
+    assert not dock.fill_flow.stretching
+
+
+def test_a_cancelled_shared_stretch_draws_the_slice_on_its_own_limit(docked):
+    """Cancel while the stretch is worked out after a rescaling change: the
+    slice is drawn on its own limit rather than left at the old settings."""
+    from nsgeo.slices import limit_over_slices
+
+    dock, _ = docked
+    dock.stretch_combo.setCurrentIndex(0)
+    _ready(dock)
+    _limit(dock)
+    drawn = _record_draws(dock)
+    _thicker(dock)
+    _drawn(dock)
+    assert dock.fill_flow.stretching and drawn == []
+    dock.fill_flow.cancel()
+    QCoreApplication.processEvents()
+    assert len(drawn) == 1, "the picture stayed stuck"
+    clip = UnipolarClip() if dock.engine.output_unipolar else PercentileClip()
+    limit, values = drawn[0]
+    assert limit == pytest.approx(limit_over_slices((values,), clip))
 
 
 def test_a_cell_change_keeps_the_shared_limit_until_the_new_one_lands(docked):

@@ -662,6 +662,12 @@ class SiteScope:
         #: scale of the values it was measured over (`values_scale`, #236).
         self.limit_shown: float | None = None
         self.limit_shown_scale: tuple[Any, ...] | None = None
+        #: The stretch key a rescaled draw waits for, the picture kept on the
+        #: map meanwhile (`waits_for_stretch`, #236), or None.
+        self.stretch_awaited: tuple[Any, ...] | None = None
+        #: Set for the one draw on the slice's own limit after the stretch it
+        #: waited for failed or was cancelled: it asks for no stretch.
+        self.without_stretch = False
         #: Ruling T3-g: at most one tick per event-loop pass, latest values.
         self.tick = QTimer(dock)
         self.tick.setSingleShot(True)
@@ -1211,6 +1217,12 @@ class SiteScope:
                 preview=curvature,
                 sliced=sliced,
             )
+            if self.waits_for_stretch(z, finish):
+                # The picture stays, with the values it was coloured for, and
+                # the landing draws (#236, the owner's choice (B)).
+                dock.show_refine()
+                return
+            self.stretch_awaited = None
             self.slice = shown
             self.window = window
             self.drawn_at = (top, thickness * z.dz_ns)
@@ -1364,7 +1376,40 @@ class SiteScope:
     def _clear_shown(self) -> None:
         """Nothing is drawn: no limit and no picture to go back to."""
         self.limit_shown = None
+        self.stretch_awaited = None
         self.dock.fill_picture.forget()
+
+    def waits_for_stretch(self, z: ZAxis, finish: SliceFinish) -> bool:
+        """Whether this draw waits for its shared stretch with the picture kept
+        (#236, the owner's choice (B)), as This grid's `_waits_for_stretch`:
+        rescaled values (`values_scale`) are coloured once, by their own shared
+        stretch, and only while it is being measured, so the picture never
+        sticks. A new cell or a grid coming ready does not wait."""
+        if self.without_stretch or self.slice is None or self.limit_shown is None:
+            return False
+        if not self._shared_stretch_wanted():
+            return False
+        key = self.stretch_key(z)
+        if self.limit_shown_scale == values_scale(key):
+            return False
+        if self.refine.held_stretch(key) is not None:
+            return False
+        flow = self.dock.fill_flow
+        if self.engine.weights_cached(finish):
+            flow.request_stretch(key, lambda: self._stretch_job(z))
+        if not flow.measuring(key):
+            return False
+        self.stretch_awaited = key
+        return True
+
+    def draw_without_stretch(self) -> None:
+        """The stretch a draw waited for failed or was cancelled: draw on the
+        slice's own limit now, without asking for it again (the next draw does)."""
+        self.without_stretch = True
+        try:
+            self.refresh_slice()
+        finally:
+            self.without_stretch = False
 
     def on_fill_done(self) -> None:
         """The last fill landed, handed over by the worker's poll timer (never
@@ -1377,6 +1422,12 @@ class SiteScope:
         with it, only while `key` is still what the panel asks for."""
         dock = self.dock
         z = self.engine.site_z
+        if self.showing and key == self.stretch_awaited:
+            # The draw that waited for it (#236, choice (B)) happens now.
+            self.stretch_awaited = None
+            self.refine.land_stretch(key, limit, final)
+            self.refresh_slice()
+            return
         if not self.showing or self.slice is None or z is None:
             return
         if key != self.stretch_key(z):
@@ -1400,7 +1451,11 @@ class SiteScope:
                 and at == self._slider_at()  # not a fill for a new depth
                 and self.engine.weights_cached(self.dock.site_finish.value(), at=at)
             )
+            awaited, self.stretch_awaited = self.stretch_awaited, None
             self.dock.fill_picture.cancelled(SITE_OWNER, picture_held=held)
+            if awaited is not None and self.stretch_awaited is None:
+                # Choice (B) kept the picture for this stretch: never stuck.
+                self.draw_without_stretch()
 
     def _slider_at(self) -> tuple[float, float] | None:
         """`(top_ns, thickness_ns)` the panel asks for now, as a tick takes it."""
@@ -1619,9 +1674,10 @@ class SiteScope:
         # `slice_changed`. Not before the fills it reads are held (or being
         # worked out: the stretch follows them in the flow).
         flow = self.dock.fill_flow
-        if self.engine.weights_cached(finish):
+        asks = not self.without_stretch  # not straight after its stretch failed
+        if asks and self.engine.weights_cached(finish):
             flow.request_stretch(key, lambda: self._stretch_job(z))
-        elif not flow.working and not flow.latched and self.drawn_at is not None:
+        elif asks and not flow.working and not flow.latched and self.drawn_at is not None:
             # Some grid has no fill for these settings (its axis ends above the
             # shown depth): ask for it, with the stretch after it, rather than
             # leave the stretch stale.
@@ -1630,8 +1686,10 @@ class SiteScope:
         # Kept only while the values are on the scale it was measured over: a
         # new cell or another grid coming ready lays out the same values again,
         # but a new thickness, source, normalisation, gain, finish or grid edit
-        # rescales them, and the old limit would wash the slice out or clip it. Until the
-        # new stretch lands the slice then shows its own limit (#236, ruling (b)).
+        # rescales them, and the old limit would wash the slice out or clip it. A draw
+        # of rescaled values waits for the new stretch with the picture kept
+        # (`waits_for_stretch`, #236, choice (B)); it reaches here only when that
+        # stretch is not being measured, and the slice shows its own limit.
         if self.limit_shown is not None and self.limit_shown_scale == values_scale(key):
             return self.limit_shown
         return limit_over_slices((shown.array,), clip)

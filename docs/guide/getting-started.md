@@ -827,9 +827,10 @@ Open the **nsgeo Slices** tab, next to **nsgeo Processing**.
      is recoloured when it is ready. When you change something that rescales
      the values (the thickness, the transform, the preset or lines, the
      normalisation, a gain, the interpolation or a grid's line spacing), the
-     slice first uses its
-     own stretch, then the shared one once it is measured, so it changes
-     colour twice. A new cell keeps the shared stretch it has until the new
+     map keeps the slice it has, and the panel says **Working out the colour
+     stretch…**, until the new shared stretch is measured. The new slice is
+     then drawn once, in its shared colours. If the stretch cannot be worked
+     out, the slice is drawn with its own stretch instead. A new cell keeps the shared stretch it has until the new
      one is ready. A saved cube remembers the stretch it was saved with.
    - **my own colours** keeps whatever you set on the slice layer's
      **Symbology** page in QGIS. The **Symbology…** button under the choice
