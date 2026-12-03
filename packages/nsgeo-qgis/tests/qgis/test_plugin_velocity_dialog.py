@@ -10,7 +10,14 @@ from nsgeo.model.survey import Line
 from nsgeo.processing import build_step
 from nsgeo.velocity import VelocityModel
 from nsgeo.velocity_fit import StoredFit, applied_fit_note, fit_at_zero, fit_hyperbola
-from plugin_testing import apply_fit, click_header_section, click_table_cell, synthetic_dzt
+from plugin_testing import (
+    apply_fit,
+    click_header_section,
+    click_table_cell,
+    hyperbola_stored_fit,
+    synthetic_dzt,
+    synthetic_metres,
+)
 from qgis.core import Qgis
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import QDialog, QMessageBox
@@ -46,9 +53,10 @@ def plugin(fake_iface, tmp_path, answer_modal):
         plugin.unload()
 
 
-def _stored(t0, v, sigma=0.002, rms=0.25, apex=30, n=4):
-    pts = tuple((apex + i, t0 + i) for i in range(n))
-    return StoredFit(t0, v, sigma, rms, apex, pts, "2026-10-23T00:00:00+00:00")
+def _stored(t0, v, sigma=0.002, apex=30, n=4):
+    """A saved fit from real points on the synthetic lines' wheel: measured
+    again, it gives these t0, v and σ (its rms is what the points give)."""
+    return hyperbola_stored_fit(synthetic_metres(), t0, v, sigma, apex=apex, n=n)
 
 
 def _dialog(plugin, key=None):
@@ -78,15 +86,17 @@ def _row_text(dialog, row):
 
 def test_the_dialog_lists_every_saved_fit_for_the_line(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.add_velocity_fit(key, _stored(18.0, 0.0900, 0.0021, 0.31, n=5))
-    s.add_velocity_fit(key, _stored(41.0, 0.1200, 0.0034, 0.52, n=7))
+    shallow = _stored(18.0, 0.0900, 0.0021, n=5)
+    deep = _stored(41.0, 0.1200, 0.0034, n=7)
+    s.add_velocity_fit(key, shallow)
+    s.add_velocity_fit(key, deep)
 
     dialog = _dialog(plugin)
 
     assert dialog.table.rowCount() == 2
-    for expected in ("18.0", "0.0900", "0.0021", "0.31", "5"):
+    for expected in ("18.0", "0.0900", "0.0021", f"{shallow.rms_ns:.2f}", "5"):
         assert expected in _row_text(dialog, 0), _row_text(dialog, 0)
-    for expected in ("41.0", "0.1200", "0.0034", "0.52", "7"):
+    for expected in ("41.0", "0.1200", "0.0034", f"{deep.rms_ns:.2f}", "7"):
         assert expected in _row_text(dialog, 1), _row_text(dialog, 1)
 
 
@@ -115,7 +125,8 @@ def test_selecting_a_fit_and_accepting_applies_its_velocity(plugin, drive_dialog
 
     assert len(calls) == 1
     line = s.line_for_key(key)
-    assert line.velocity == VelocityModel.constant(0.12)
+    assert line.velocity == VelocityModel.constant(_stored(41.0, 0.1200).v_m_ns)
+    assert line.velocity.surface_velocity == pytest.approx(0.12, abs=1e-12)
     assert line.velocity_from_fit == wanted
 
 
@@ -286,7 +297,9 @@ def test_applying_a_fit_stores_its_exact_velocity_not_the_spin_boxs_rounding(plu
     fit_id = s.add_velocity_fit(key, _stored(18.0, 0.09004))
     dialog = _dialog(plugin)
     dialog.select_fit(fit_id)
-    assert dialog.velocity() == VelocityModel.constant(0.09004)  # spin shows 0.0900
+    exact = s.line_for_key(key).velocity_fits[fit_id].v_m_ns
+    assert exact == pytest.approx(0.09004, abs=1e-12)
+    assert dialog.velocity() == VelocityModel.constant(exact)  # spin shows 0.0900
 
 
 # ---- the disagreement flag, pinned with literal numbers ---------------------
@@ -500,7 +513,7 @@ def test_deleting_the_fit_behind_the_velocity_says_the_velocity_stays(plugin, an
 
     (args, _), *_ = asked
     assert "line's velocity" in args[2]  # the prompt warns before, not after
-    assert s.line_for_key(key).velocity == VelocityModel.constant(0.09)
+    assert s.line_for_key(key).velocity == VelocityModel.constant(_stored(18.0, 0.0900).v_m_ns)
     assert velocity_source(s, key) == "line override"
 
 
@@ -681,7 +694,8 @@ def test_deleting_another_fit_leaves_the_applied_fit_selected_so_apply_keeps_it(
 
     line = s.line_for_key(key)
     assert line.velocity_from_fit == applied
-    assert line.velocity == VelocityModel.constant(0.09123456)  # not the box's 0.0912
+    exact = _stored(18.0, 0.09123456).v_m_ns
+    assert line.velocity == VelocityModel.constant(exact)  # not the box's 0.0912
 
 
 def test_apply_after_deleting_the_fit_behind_the_velocity_keeps_the_velocity_exactly(
@@ -696,7 +710,8 @@ def test_apply_after_deleting_the_fit_behind_the_velocity_keeps_the_velocity_exa
     plugin.open_velocity_dialog(key)
 
     line = s.line_for_key(key)
-    assert line.velocity == VelocityModel.constant(0.09123456)  # "stays as it is"
+    exact = _stored(18.0, 0.09123456).v_m_ns
+    assert line.velocity == VelocityModel.constant(exact)  # "stays as it is"
     assert line.velocity_from_fit is None
 
 
@@ -1118,9 +1133,11 @@ def _apply(plugin, dialog, key=None):
 
 
 def _expected_mean(fits=_THREE):
+    """The weighted mean of `fits` as saved: their measured numbers."""
     from nsgeo.velocity_source import weighted_mean
 
-    return weighted_mean([(v, sg) for _, v, sg in fits])
+    saved = [_stored(t0, v, sg) for t0, v, sg in fits]
+    return weighted_mean([(f.v_m_ns, f.v_stderr_m_ns) for f in saved])
 
 
 def test_every_usable_fit_is_ticked_when_there_is_no_record(plugin, message_log):
@@ -1199,7 +1216,24 @@ def test_disagreeing_ticked_fits_show_the_warning_and_agreeing_ones_do_not(plugi
     assert message_log == []
 
 
-def test_a_zero_sigma_fit_ticked_shows_why_and_disables_use_average(plugin, message_log):
+def test_a_zero_sigma_fit_ticked_shows_why_and_disables_use_average(
+    plugin, message_log, monkeypatch
+):
+    import dataclasses
+
+    from nsgeo_qgis.ui import velocity_dialog
+
+    # Points exactly on a hyperbola measure a σ of rounding error, not 0: the
+    # fit at 20 ns is given a measured σ of 0 here, as a degenerate fit might.
+    real = velocity_dialog.fit_at_zero
+
+    def zero_sigma(fit, *args, **kwargs):
+        measured = real(fit, *args, **kwargs)
+        if round(measured.t0_ns, 1) == 20.0:
+            return dataclasses.replace(measured, v_stderr_m_ns=0.0)
+        return measured
+
+    monkeypatch.setattr(velocity_dialog, "fit_at_zero", zero_sigma)
     _save_three(plugin, ((10.0, 0.090, 0.002), (20.0, 0.091, 0.0)))
     dialog = _dialog(plugin)
     assert "cannot be weighted" in dialog.average_text()
@@ -1255,7 +1289,8 @@ def test_use_average_with_one_tick_records_a_fit(plugin, message_log):
     line = s.line_for_key(key)
     assert line.velocity_source.method == METHOD_FIT
     assert line.velocity_from_fit == ids[1]
-    assert line.velocity == VelocityModel.constant(0.091)
+    assert line.velocity == VelocityModel.constant(line.velocity_fits[ids[1]].v_m_ns)
+    assert line.velocity.surface_velocity == pytest.approx(0.091, abs=1e-12)
     assert message_log == []
 
 
@@ -1270,7 +1305,8 @@ def test_a_picked_row_then_apply_records_that_fit(plugin, message_log):
     line = s.line_for_key(key)
     assert line.velocity_source.method == METHOD_FIT
     assert line.velocity_from_fit == ids[2]
-    assert line.velocity == VelocityModel.constant(0.092)
+    assert line.velocity == VelocityModel.constant(line.velocity_fits[ids[2]].v_m_ns)
+    assert line.velocity.surface_velocity == pytest.approx(0.092, abs=1e-12)
     assert message_log == []
 
 

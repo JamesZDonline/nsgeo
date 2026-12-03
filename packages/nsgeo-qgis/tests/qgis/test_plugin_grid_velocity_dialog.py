@@ -23,7 +23,13 @@ from nsgeo.velocity_source import (
     VelocitySource,
     weighted_mean,
 )
-from plugin_testing import click_header_section, click_table_cell, synthetic_dzt
+from plugin_testing import (
+    click_header_section,
+    click_table_cell,
+    hyperbola_stored_fit,
+    synthetic_dzt,
+    synthetic_metres,
+)
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import QDialog, QMessageBox
 from tests.real_data import GRID2_LINES
@@ -75,8 +81,10 @@ def _keys(plugin):
 
 
 def _stored(t0, v, sigma=0.002, apex=30, n=4, fitted_at="2026-11-12T00:00:00+00:00"):
-    pts = tuple((apex + i, t0 + i) for i in range(n))
-    return StoredFit(t0, v, sigma, 0.25, apex, pts, fitted_at)
+    """A saved fit from real points on the synthetic lines' wheel: measured
+    again, it gives these t0, v and σ."""
+    metres = synthetic_metres()
+    return hyperbola_stored_fit(metres, t0, v, sigma, apex=apex, n=n, fitted_at=fitted_at)
 
 
 def _dialog(plugin, grid_id="A"):
@@ -102,6 +110,12 @@ def _save_spread(plugin):
     s.add_velocity_fit(k4, _stored(15.0, 0.1000))
     assert deep == two == three == "fit-1"  # the hazard: every line has a fit-1
     return [(k1, shallow), (k1, deep), (k2, two), (k3, three)]
+
+
+def _saved_mean(plugin, refs):
+    """The weighted mean of the fits `refs` as saved: their measured numbers."""
+    fits = [plugin.session.line_for_key(k).velocity_fits[i] for k, i in refs]
+    return weighted_mean([(f.v_m_ns, f.v_stderr_m_ns) for f in fits])
 
 
 def _record(plugin, refs, applied_at="2026-11-01T00:00:00Z"):
@@ -132,7 +146,7 @@ def test_grid_dialog_lists_every_fit_on_the_grids_lines_only(plugin, message_log
     assert dialog.intro_text() == INTRO
     assert dialog.clear_button.text() == "Clear grid velocity"
     assert dialog.ticked_refs() == refs  # no record: every fit ticked
-    v, sg = weighted_mean([(0.0900, 0.002), (0.0910, 0.002), (0.0920, 0.002), (0.0905, 0.003)])
+    v, sg = _saved_mean(plugin, refs)
     assert dialog.average_text() == f"{v:.4f} ± {sg:.4f} m/ns"
     assert dialog.average_meta_text() == "4 fits on 3 lines · t0 from 9.8 to 30.0 ns"
     assert message_log == []
@@ -342,9 +356,7 @@ def test_grid_dialog_apply_of_an_average_sets_grid_velocity_and_record_not_line_
 
     plugin.open_grid_velocity_dialog("A")
 
-    expected, _ = weighted_mean(
-        [(0.0900, 0.002), (0.0910, 0.002), (0.0920, 0.002), (0.0905, 0.003)]
-    )
+    expected, _ = _saved_mean(plugin, refs)
     grid = s.grid("A")
     assert grid.velocity.surface_velocity == pytest.approx(expected, rel=1e-12)  # unrounded
     record = grid.velocity_source
@@ -376,7 +388,9 @@ def test_grid_dialog_a_picked_row_records_that_lines_fit(plugin, drive_dialog, m
     plugin.open_grid_velocity_dialog("A")
 
     grid = s.grid("A")
-    assert grid.velocity == VelocityModel.constant(0.0920)
+    picked = s.line_for_key(refs[2][0]).velocity_fits[refs[2][1]]
+    assert grid.velocity == VelocityModel.constant(picked.v_m_ns)
+    assert grid.velocity.surface_velocity == pytest.approx(0.0920, abs=1e-12)
     (member,) = grid.velocity_source.members
     assert grid.velocity_source.method == METHOD_FIT
     assert (member.line_key, member.fit_id, member.line_label) == (*refs[2], "FILE__002")

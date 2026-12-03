@@ -79,6 +79,98 @@ def synthetic_dzt(folder: Path, name: str, n_traces: int = 60, n_samples: int = 
     return path
 
 
+_SYNTHETIC_METRES: dict[int, np.ndarray] = {}
+_HYPERBOLA_FITS: dict[tuple, Any] = {}
+
+
+def synthetic_metres(n_traces: int = 60) -> np.ndarray:
+    """The measuring axis of a `synthetic_dzt` line placed on a grid: the wheel,
+    exactly as `Line.measuring_axis()` gives it, so a fit measured on it
+    measures the same on any such line."""
+    if n_traces not in _SYNTHETIC_METRES:
+        import tempfile
+
+        from nsgeo.geometry.placement import GridPlacement
+        from nsgeo.model.survey import Line
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = synthetic_dzt(Path(folder), "FILE__001.DZT", n_traces=n_traces)
+            line = Line.open(path, GridPlacement("A", "y", 0.0, 0.0))
+            _SYNTHETIC_METRES[n_traces] = line.measuring_axis().metres.copy()
+    return _SYNTHETIC_METRES[n_traces].copy()
+
+
+def hyperbola_stored_fit(
+    metres: Any,
+    t0_ns: float,
+    v_m_ns: float,
+    sigma_m_ns: float,
+    *,
+    apex: int = 30,
+    n: int = 4,
+    spread: int = 6,
+    fitted_at: str = "2026-10-23T00:00:00+00:00",
+) -> Any:
+    """A saved fit whose clicked points are real: `n` points on a hyperbola
+    with its apex at trace `apex` (clicked first, then `spread` traces out
+    either side in turn), measured on `metres` from a zero of 0 ns, nudged by
+    a fixed wiggle so the fit has a σ. The hyperbola and the wiggle's size are
+    solved for so that measuring the points again (`fit_at_zero`) gives
+    `t0_ns`, `v_m_ns` and `sigma_m_ns` to within rounding; the fit returned
+    holds exactly those measured numbers, so on the same axis and zero it
+    measures as it was saved. Its rms is whatever the points give."""
+    import nsgeo.geometry  # noqa: F401 -- nsgeo.velocity_fit cannot be imported first
+    from nsgeo.velocity_fit import StoredFit, fit_at_zero
+
+    metres = np.asarray(metres, dtype=float)
+    # Solving takes a fraction of a second, and the tests ask for the same fits often.
+    cache_key = (metres.tobytes(), t0_ns, v_m_ns, sigma_m_ns, apex, n, spread, fitted_at)
+    if cache_key in _HYPERBOLA_FITS:
+        return _HYPERBOLA_FITS[cache_key]
+    offsets = [0] + [side * k for k in range(1, n) for side in (1, -1)][: n - 1]
+    traces = [apex + o * spread for o in offsets]
+    dx = metres[traces] - metres[apex]
+    # A fixed wiggle, less what the fit absorbs (t0, curvature, the apex).
+    absorbed = np.column_stack([np.ones(n), dx**2, dx])
+    wiggle = np.array([(-1.0) ** i * (1.0 + 0.37 * i) for i in range(n)])
+    wiggle -= absorbed @ np.linalg.lstsq(absorbed, wiggle, rcond=None)[0]
+    wiggle /= np.linalg.norm(wiggle) or 1.0
+    target = np.array([t0_ns, v_m_ns, sigma_m_ns])
+
+    def measured(p: np.ndarray) -> Any:
+        t0, v, size = p
+        t = np.sqrt(t0**2 + (4.0 / v**2) * dx**2) + size * wiggle
+        points = tuple((tr, float(ti)) for tr, ti in zip(traces, t, strict=True))
+        return fit_at_zero(StoredFit(t0, v, 0.0, 0.0, apex, points, fitted_at), metres, 0.0)
+
+    def miss(p: np.ndarray) -> np.ndarray:
+        f = measured(p)
+        return np.array([f.t0_ns, f.v_m_ns, f.v_stderr_m_ns]) - target
+
+    p = np.array([t0_ns, v_m_ns, 0.0])
+    if sigma_m_ns > 0:
+        p[2] = 0.01 * sigma_m_ns / measured(np.array([t0_ns, v_m_ns, 0.01])).v_stderr_m_ns
+    for _ in range(30):  # Newton's method; a few steps reach rounding
+        r = miss(p)
+        if np.all(np.abs(r) <= 1e-13 * np.maximum(1.0, np.abs(target))):
+            break
+        jac = np.empty((3, 3))
+        for k in range(3):
+            step = np.zeros(3)
+            step[k] = 1e-7 * max(abs(p[k]), 1e-6)
+            jac[:, k] = (miss(p + step) - r) / step[k]
+        if sigma_m_ns == 0:  # points on the curve: only t0 and v to solve
+            jac[:, 2] = 0.0
+            jac[2, :] = 0.0
+            jac[2, 2] = 1.0
+            r[2] = 0.0
+        p = p - np.linalg.solve(jac, r)
+    else:
+        raise AssertionError(f"no points measure as t0 {t0_ns}, v {v_m_ns}, σ {sigma_m_ns}")
+    _HYPERBOLA_FITS[cache_key] = measured(p)
+    return _HYPERBOLA_FITS[cache_key]
+
+
 def apply_fit(session: Any, key: str, fit_id: str, applied_at: str | None = None) -> Any:
     """Set line `key`'s velocity from its stored fit `fit_id`, with a
     one-member record of it: what the strip's Apply to line does after Save
