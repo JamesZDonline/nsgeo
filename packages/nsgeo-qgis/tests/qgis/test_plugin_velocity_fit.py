@@ -803,6 +803,27 @@ def test_a_time_zero_added_after_save_measures_the_saved_fit_from_it(plugin, mes
     assert message_log == []
 
 
+def test_a_scale_change_after_save_measures_the_saved_fit_at_the_new_spacing(plugin, message_log):
+    # #161: the strip's read-out and both Applies follow the line's Scale, as
+    # the velocity dialog does.
+    from nsgeo_qgis.line_edit import LineEdit
+
+    s, dock, key, fit_id = _saved(plugin)
+    stored = s.line_for_key(key).velocity_fits[fit_id]
+    s.edit_lines([LineEdit(key, s.line_for_key(key).placement, scale=1.05)])
+    expected = stored.v_m_ns * 1.05
+
+    assert f"v = {expected:6.4f}" in dock.velocity_readout.text()
+    dock.apply_line_button.click()
+    dock.apply_grid_button.click()
+
+    line = s.line_for_key(key)
+    assert line.velocity.surface_velocity == pytest.approx(expected, rel=1e-9)
+    assert line.velocity_from_fit == fit_id
+    assert s.grid("A").velocity.surface_velocity == pytest.approx(expected, rel=1e-9)
+    assert message_log == []
+
+
 def test_a_saved_fit_that_cannot_be_measured_at_a_new_time_zero_is_never_applied(
     plugin, message_log
 ):
@@ -871,6 +892,24 @@ def test_a_saved_fit_records_the_zero_it_was_measured_from(plugin):
     (stored,) = s.line_for_key(key).velocity_fits.values()
     assert stored.zero_ns == pytest.approx(s.line_zero(key))
     assert stored.points == tuple(fit_points)
+
+
+def test_a_fit_saved_on_a_rescaled_line_reads_as_fitted(plugin):
+    # #161: a fit saved at Scale 1.05 was measured at that spacing; the dialog
+    # must not stretch it a second time.
+    from nsgeo_qgis.line_edit import LineEdit
+    from nsgeo_qgis.ui.velocity_dialog import fits_at_line_zero
+
+    s, dock = plugin.session, _velocity_on(plugin)
+    key = s.keys()[0]
+    s.edit_lines([LineEdit(key, s.line_for_key(key).placement, scale=1.05)])
+    _click_hyperbola(plugin)
+    fitted = dock.velocity_fit_result()
+    dock.save_fit_button.click()
+    (fit_id, _stored), *_ = s.line_for_key(key).velocity_fits.items()
+    fits, failed = fits_at_line_zero(s, key)
+    assert failed == {}
+    assert fits[fit_id].v_m_ns == pytest.approx(fitted.v_m_ns, rel=1e-9)
 
 
 def test_the_drawn_points_and_saved_curve_follow_the_shown_clock_after_a_time_zero(plugin):
