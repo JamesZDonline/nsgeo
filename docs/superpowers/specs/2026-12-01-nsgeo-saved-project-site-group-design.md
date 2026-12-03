@@ -44,8 +44,9 @@ adds a second group with a second set of tables. Two `lines` layers is what
    the user's own layers, other groups. `detach` removes the taken-over group
    as it removes the live one today.
 
-Out of scope, left for follow-ups (found in review): a restored slice preview
-or "Surfaces" subgroup inside the taken-over group is not adopted, so the
+Out of scope, left for follow-ups (found in review): a restored slice preview,
+"Surfaces" subgroup, or trim overlay layer (#264: saved into the project as an
+empty memory layer) inside the taken-over group is not adopted, so the
 plugin's own new one sits beside it; a project saved under the bug with two
 site groups keeps the emptied one; `refresh()`'s early returns (no grids and
 no lines, or no CRS) skip the takeover.
