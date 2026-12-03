@@ -118,13 +118,6 @@ velocity dialog (`qgis/ui/velocity_dialog.py` `fits_at_line_zero`). One ruler, f
 - The curve is drawn per trace, so on the True distance view it looks squeezed where the GPS lags,
   matching the squeezed hyperbola under it.
 
-**Spin filler under a fit.** The wheel turns in place during a spin, so over untrimmed filler the wheel
-over-counts and a fit there reads too fast (up to about twice). Where the working dots or a traced box
-touch a suggested spin stretch that is neither trimmed nor marked Not filler (Plan C's suggestions,
-`qgis/suggestions.py`), the read-out warns that the points touch suggested spin filler and to trim it or
-mark it Not filler first. A warning, not a refusal: suggestions are a best guess. Points on trimmed
-traces are already left out of fits. *(My call, from the builder check.)*
-
 ### 4.3 Saved fits and applied velocities
 
 - **Saved fits are measured with the ruler.** A saved fit's points are trace indices, so measuring them
@@ -168,8 +161,8 @@ cross a carry. The README's M17c entry gains Plan D.
   about one carry too far apart on the even grid. This only affects migration energy that reaches across
   the carry, near its edges; fits never cross a carry. Accepted for now (§2: no special-casing of
   filler).
-- **The wheel is wrong over a spin.** Over untrimmed spin filler the wheel over-counts (§4.2's warning).
-  The T24 squeeze is GPS lag, not filler: it starts before the doubtful gap (fixes 1095 → 1180 already
+- **The wheel is wrong over a spin**, where it turns in place. No fit is made there: spin filler holds no
+  hyperbola (the author, 2026-12-02), so fits need no filler check. The T24 squeeze is GPS lag, not filler: it starts before the doubtful gap (fixes 1095 → 1180 already
   read 0.55 of the wheel), and after the gap it lasts 289 traces (about 4.8 m of wheel at 0.40–0.46),
   where a spin filling that gap's extra 0.6 m would be about 36 traces. Lag squeezes, then jumps to catch
   up; filler jumps (the carry), then squeezes for about the carry's length.
@@ -183,8 +176,7 @@ cross a carry. The README's M17c entry gains Plan D.
 - A fit on a synthetic GPS line whose GPS distance is squeezed to 0.4 of the wheel over the hyperbola
   reads the velocity the hyperbola was made with, not 0.4 of it. The same for the tracer and for
   migration (the migrated hyperbola collapses at its true velocity).
-- Fits and boxes across a carry are refused, with the reason shown; dots touching a suggested, untrimmed
-  spin stretch warn.
+- Fits and boxes across a carry are refused, with the reason shown.
 - Migration of a GPS line at low traces per metre (below 18) still leaves a 0.5 m carry empty.
 - An Even GPS line whose GPS is squeezed fits at the wheel's velocity.
 - A saved GPS fit measured with the GPS distance reads the wheel's value on open; a tape fit is unchanged;
