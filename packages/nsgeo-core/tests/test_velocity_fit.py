@@ -305,6 +305,16 @@ def test_a_carry_beside_the_fit_or_only_past_its_left_out_points_is_no_bar():
     )
 
 
+def test_whether_a_fit_crosses_a_carry_needs_no_zero_and_follows_refit():
+    from nsgeo.velocity_fit import fit_crosses_carry
+
+    fit = _stored_on(_WHEEL)
+    assert fit_crosses_carry(fit, _carry_after(99))
+    assert not fit_crosses_carry(fit, _carry_after(150))  # beside the fit
+    assert not fit_crosses_carry(fit, _carry_after(117), left_out={120})  # past a left-out click
+    assert not fit_crosses_carry(fit, np.zeros(_WHEEL.size - 1, dtype=bool))
+
+
 def test_a_click_past_the_line_end_counts_as_the_end_trace_for_a_carry():
     fit = _stored_on(_WHEEL)
     short = _WHEEL[:110]  # the line now ends at trace 109: clicks past it clamp there
@@ -347,9 +357,8 @@ def test_radar_clock_note_without_velocities_has_no_middle_sentence():
 
 def test_applied_fit_note_is_quiet_when_the_velocities_agree_at_4dp():
     assert applied_fit_note(0.07031, 0.07034) == ""
-    assert applied_fit_note(0.0703, 0.0712) == (
-        "applied 0.0703; measured from the current time zero 0.0712"
-    )
+    # Neutral about the cause: a new time zero, or a new ruler (#262).
+    assert applied_fit_note(0.0703, 0.0712) == "applied 0.0703; now measures 0.0712"
 
 
 def test_unusable_fit_note_carries_the_reason():

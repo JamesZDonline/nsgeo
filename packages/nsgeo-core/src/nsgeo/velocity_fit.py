@@ -29,6 +29,7 @@ __all__ = [
     "StoredFit",
     "applied_fit_note",
     "fit_at_zero",
+    "fit_crosses_carry",
     "fit_hyperbola",
     "hyperbola_time",
     "radar_clock_note",
@@ -213,6 +214,16 @@ def fit_hyperbola(
     return best
 
 
+def fit_crosses_carry(fit: StoredFit, carries: np.ndarray, left_out: Collection[int] = ()) -> bool:
+    """Whether `fit`'s points not on a trace in `left_out` lie either side of a
+    carry. `carries` is the line's per-step carry flags; a point past either
+    end of the line counts as the end trace. Needs no time zero: the rule
+    `refit` refuses by, for a caller that cannot measure the fit."""
+    flags = np.asarray(carries, dtype=bool)
+    traces = [min(max(trace, 0), flags.size) for trace, _ in fit.points if trace not in left_out]
+    return bool(traces) and bool(flags[min(traces) : max(traces)].any())
+
+
 def refit(
     fit: StoredFit,
     distance_m: np.ndarray,
@@ -238,7 +249,7 @@ def refit(
     t = np.array([float(retime_ns(t_ns, 0.0, zero_ns)) for _, t_ns in points], dtype=float)
     if x.size == 0:
         raise ValueError("The fit has no points to measure again.")
-    if carries is not None and np.asarray(carries, dtype=bool)[min(traces) : max(traces)].any():
+    if carries is not None and fit_crosses_carry(fit, carries, left_out):
         raise ValueError(CROSSES_CARRY_FIT)
     return fit_hyperbola(x, t, float(x[0]))
 
@@ -290,7 +301,7 @@ def applied_fit_note(applied_v: float, current_v: float) -> str:
     measures; "" when the two agree at 4 dp."""
     if round(applied_v, 4) == round(current_v, 4):
         return ""
-    return f"applied {applied_v:.4f}; measured from the current time zero {current_v:.4f}"
+    return f"applied {applied_v:.4f}; now measures {current_v:.4f}"
 
 
 def unusable_fit_note(reason: str) -> str:

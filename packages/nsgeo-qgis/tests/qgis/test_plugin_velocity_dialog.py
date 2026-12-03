@@ -1548,6 +1548,9 @@ def test_an_applied_velocity_whose_fit_changed_is_flagged_not_changed(gps_site, 
     note = dialog.source_note_text()
     assert f"FILE__001's fit at {old.t0_ns:.1f} ns now gives {new:.4f}" in note
     assert "time zero changed" not in note
+    # The row says so too, as neutrally: the zero did not change, the ruler did.
+    assert f"applied {old.v_m_ns:.4f}; now measures {new:.4f}" in dialog.flag_text(0)
+    assert "time zero" not in dialog.flag_text(0)
     dialog.accept()  # untouched: the applied velocity is flagged, never rewritten
     session.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
     line = session.line_for_key(key)
@@ -1619,3 +1622,55 @@ def test_the_profile_label_names_an_applied_fit_that_now_crosses_a_carry(gps_sit
 
     assert label == f"line override (its fit {CROSSES_CARRY_FIT})"
     assert "fit at" not in label
+
+
+def _unknown_zero(session, key):
+    """Give line `key` a Time zero step and take its file away: its zero
+    cannot be found, so the dialog lists its fits as stored."""
+    session.append_step(key, build_step("time_zero"))
+    line = session.line_for_key(key)
+    line.path.rename(line.path.with_suffix(".gone"))
+    assert session.line_zero(key, load=True) is None
+
+
+def test_a_fit_across_a_carry_is_flagged_even_when_the_zero_is_unknown(gps_site):
+    session, add = gps_site
+    key = add(CARRIED_WALK)
+    wheel = np.arange(WALK_N) / WALK_TPM
+    across = session.add_velocity_fit(key, fit_saved_on(wheel))
+    one_side = fit_saved_on(wheel, traces=(50, 40, 30, 20, 10))
+    beside = session.add_velocity_fit(key, one_side)
+    _unknown_zero(session, key)
+
+    dialog = _gps_dialog(session, key)
+
+    rows = {dialog.fit_id_at_row(r): r for r in range(dialog.table.rowCount())}
+    a, b = rows[across], rows[beside]
+    assert CROSSES_CARRY_FIT in dialog.flag_text(a)  # a carry needs no zero to be found
+    assert dialog.table.item(a, 2).text() == "—"
+    assert not dialog.table.item(a, 0).flags() & Qt.ItemFlag.ItemIsUserCheckable
+    # The other fit as today with an unknown zero: its stored numbers, usable.
+    assert dialog.flag_text(b) == ""
+    assert dialog.table.item(b, 2).text().startswith(f"{one_side.v_m_ns:.4f}")
+    assert dialog.ticked_refs() == [(key, beside)]
+    seeded = dialog.spin.value()
+    dialog.select_fit(across)
+    assert dialog.selected_fit_id() is None
+    assert dialog.spin.value() == seeded
+    session.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
+    assert session.line_for_key(key).velocity is None
+
+
+def test_the_profile_label_names_the_carry_when_the_zero_is_unknown(gps_site):
+    from nsgeo_qgis.ui.profile_dock import velocity_source
+
+    session, add = gps_site
+    key = add(CARRIED_WALK)
+    old = fit_saved_on(np.arange(WALK_N) / WALK_TPM)
+    fit_id = session.add_velocity_fit(key, old)
+    record = _member_record(session, key, fit_id)
+    session.apply_line_velocity(key, VelocityModel.constant(old.v_m_ns), record)
+    session.append_step(key, build_step("time_zero"))
+    assert session.line_zero(key) is None  # nothing attached: the label does not read the line
+
+    assert velocity_source(session, key) == f"line override (its fit {CROSSES_CARRY_FIT})"

@@ -855,6 +855,8 @@ def test_an_applied_velocity_whose_fit_changed_is_flagged_not_changed(gps_grid, 
     note = dialog.source_note_text()
     assert f"FILE__001's fit at {old.t0_ns:.1f} ns now gives {new:.4f}" in note
     assert "time zero changed" not in note
+    assert f"applied {old.v_m_ns:.4f}; now measures {new:.4f}" in dialog.flag_text(0)
+    assert "time zero" not in dialog.flag_text(0)
     session.apply_grid_velocity("G", dialog.velocity(), dialog.chosen_source())  # untouched
     grid = session.grid("G")
     assert grid.velocity == before.velocity == VelocityModel.constant(old.v_m_ns)

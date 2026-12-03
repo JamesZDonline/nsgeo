@@ -133,6 +133,7 @@ from nsgeo.velocity_fit import (
     HyperbolaFit,
     StoredFit,
     fit_at_zero,
+    fit_crosses_carry,
     fit_hyperbola,
     hyperbola_time,
     radar_clock_note,
@@ -288,13 +289,15 @@ def curve_param_name(step: Any) -> str | None:
 
 def _fit_t0_at_line_zero(session: SiteSession, key: str, line: Any, fit: StoredFit) -> float | None:
     """`fit`'s t0 measured from the line's current time zero with its measuring
-    axis; None when its points lie either side of a carry; the stored t0 when
-    that zero is unknown or the fit cannot be measured for another reason."""
+    axis; None when its points lie either side of a carry (found with or
+    without a zero); the stored t0 when that zero is unknown or the fit cannot
+    be measured for another reason."""
     zero = session.line_zero(key)
-    if zero is None:
-        return fit.t0_ns
     try:
         axis = line.measuring_axis()
+        if zero is None:
+            crosses = fit_crosses_carry(fit, axis.carries, line.trimmed_traces())
+            return None if crosses else fit.t0_ns
         return fit_at_zero(fit, axis.metres, zero, line.trimmed_traces(), axis.carries).t0_ns
     except ValueError as exc:
         return None if str(exc) == CROSSES_CARRY_FIT else fit.t0_ns

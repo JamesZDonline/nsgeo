@@ -35,6 +35,7 @@ from nsgeo.velocity_fit import (
     StoredFit,
     applied_fit_note,
     fit_at_zero,
+    fit_crosses_carry,
     unusable_fit_note,
 )
 from nsgeo.velocity_source import (
@@ -125,19 +126,25 @@ def fits_at_line_zero(
     """Each stored fit of line `key` measured from its points with the line's
     measuring axis (the wheel, on a GPS line) and its current time zero, and
     the reasons any could not be: `CROSSES_CARRY_FIT` for one whose points lie
-    either side of a carry. Without a known zero or a distance calibration,
-    the stored fits as they are."""
+    either side of a carry. Without a distance calibration, the stored fits as
+    they are; without a known zero too, except that one across a carry is
+    still refused (finding a carry needs no zero)."""
     line = session.line_for_key(key)
     stored = dict(line.velocity_fits)
     if not stored:
         return {}, {}
     zero = session.line_zero(key, load=True)
-    if zero is None:
-        return stored, {}
     try:
         axis = line.measuring_axis()
     except ValueError:
         return stored, {}
+    if zero is None:
+        left_out = line.trimmed_traces()
+        return stored, {
+            fit_id: CROSSES_CARRY_FIT
+            for fit_id, fit in stored.items()
+            if fit_crosses_carry(fit, axis.carries, left_out)
+        }
     fits: dict[str, StoredFit] = {}
     failed: dict[str, str] = {}
     for fit_id, fit in stored.items():
