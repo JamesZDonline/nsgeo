@@ -498,9 +498,29 @@ any **without RTK** length. Its profile draws each trace at its true distance
 along the line, so a stretch walked fast or slow is not stretched or squeezed.
 When the cart is carried over an obstacle, the profile shows one hatched gap
 where it was carried; pointing at it reads "(gap)". A GPS
-line, in a grid or not, has no ruler. A hyperbola fit measures along the walked
-distance at the points you click, so fit hyperbolae away from stretches without
-RTK; no ground was recorded inside a gap.
+line, in a grid or not, has no ruler.
+
+On a GPS line, velocity fits, the box tracer and migration measure by the wheel:
+one wheel step a trace, as on a tape line. The GPS can lag behind the cart for a
+stretch, and measuring by it there would give a velocity that is too low. Each
+carry is measured at its GPS length and is a break, since no ground was recorded
+across it, so a fit's points and a traced box stay on one side of it. Click points
+on both sides and the read-out says "These points cross a carry, where the cart was
+lifted; a fit stays on one side of it."; drag a box across one and it says "This box
+crosses a carry, where the cart was lifted; draw it on one side." The profile is
+still drawn at true distance, so where the GPS lags, a hyperbola can look squeezed
+while the velocity it gives is right. A line on **Even** is measured by the wheel
+too, with no carries.
+
+A fit saved before nsgeo measured GPS lines by the wheel is measured again from the
+traces you clicked, so its velocity can change. One whose points cross a carry is
+kept and listed with "crosses a carry, so it cannot be measured", and cannot be
+applied. A velocity you have already applied is never changed for you: where a fit
+it came from now gives another value, the velocity dialog says so, for example
+`L12's fit at 18.0 ns now gives 0.0912`, and you can apply it again. A GPS line
+whose file has no traces per metre has no wheel to measure by, so it is measured by
+its GPS, and while you fit, the Profile panel says "Measured by the GPS: this line
+has no traces per metre."
 
 To set the destagger later, right-click a GPS line (or select several) and
 choose **Set destagger…**. The map, the marks and the picks move with it. nsgeo
