@@ -322,9 +322,10 @@ def test_the_toolbar_has_an_add_data_button_in_place_of_the_two_imports(
     assert isinstance(button, QToolButton) and button.text() == "Add data"
     assert button.popupMode() == QToolButton.ToolButtonPopupMode.InstantPopup
     assert button.toolTip() == (
-        "Add survey data to the site: GPR lines placed by a grid's tapes or by GPS."
+        "Add survey data to the site: GPR lines placed by a grid's tapes or by GPS, "
+        "or magnetometer grid files."
     )
-    assert [a.text() for a in button.menu().actions()] == ["GPR…"]
+    assert [a.text() for a in button.menu().actions()] == ["GPR…", "Magnetometer…"]
     actions = plugin.toolbar_actions
     assert actions.index(plugin.act_add_data) == actions.index(plugin.act_add_grid) + 1
     texts = [a.text() for a in plugin.toolbar.actions()]
@@ -338,6 +339,7 @@ def test_the_toolbar_has_an_add_data_button_in_place_of_the_two_imports(
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
     plugin.unload()
     assert plugin.act_add_data is None and plugin._add_data_dialog is None
+    assert plugin.act_add_mag is None and plugin._mag_import_dialog is None
 
 
 def test_gpr_opens_one_dialog_and_a_second_press_raises_it(plugin, tmp_path):
@@ -687,3 +689,38 @@ def test_a_dzt_that_cannot_be_read_stays_in_the_gps_summary_not_the_hand_on(sess
     texts = [t for t, _ in batches[0]]
     assert any(t.startswith("not imported: FILE__099.DZT (could not read it") for t in texts)
     assert not any("FILE__003" in t and "not imported" in t for t in texts)
+
+
+# ---- M19a: magnetometer data from the same menu -----------------------------------
+
+
+def test_magnetometer_opens_the_mag_dialog_and_a_second_press_raises_it(plugin, mag_site):
+    from nsgeo_qgis.session import SURVEY_FILE
+
+    _, root = mag_site
+    plugin.act_add_mag.trigger()
+    assert plugin._mag_import_dialog is None  # no site: nothing opens
+    plugin.session.open_site(root / SURVEY_FILE)
+    plugin.act_add_mag.trigger()
+    first = plugin._mag_import_dialog
+    assert first is not None and first.isVisible()
+    assert first.windowTitle() == "Add magnetometer data"
+    plugin.act_add_mag.trigger()
+    assert plugin._mag_import_dialog is first
+    assert plugin._add_data_dialog is None  # GPR's dialog stays shut
+    first.reject()
+    assert plugin._mag_import_dialog is None
+
+
+def test_neither_gpr_page_offers_a_magnetometer_grid(mag_site):
+    """GPS lines never join a mag grid (decision 15), nor do tape lines (M19a);
+    a new grid's name still may not take a mag grid's."""
+    session, _ = mag_site
+    d = AddDataDialog(session, grid_id="M1", mode=GPS)
+    for combo in (d.gps_page.target_combo, d.grid_page.grid_combo):
+        assert combo.findData("G1") >= 0
+        assert combo.findData("M1") < 0 and combo.findData("M2") < 0
+    assert d.gps_page.target() is None  # New grid, not the mag grid it was opened for
+    name_it(d, "M2")
+    assert d.gps_page._name_problem() == "A grid named M2 already exists."
+    d.reject()

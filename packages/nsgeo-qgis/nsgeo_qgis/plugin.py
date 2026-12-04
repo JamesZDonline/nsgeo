@@ -107,6 +107,7 @@ from nsgeo_qgis.layers import SiteLayers
 from nsgeo_qgis.loader import LineLoader
 from nsgeo_qgis.log import log as _log
 from nsgeo_qgis.lookup import CORNER_ROLES, identity_curve
+from nsgeo_qgis.mag_export import is_mag_export, write_mag_geotiff
 from nsgeo_qgis.map_link import MapLink, crs_transform
 from nsgeo_qgis.maptools.cut_tool import CutTool
 from nsgeo_qgis.maptools.pick_tool import PickPointTool
@@ -137,7 +138,13 @@ from nsgeo_qgis.slice_export import (
     save_cube_npz,
     window_ns,
 )
-from nsgeo_qgis.slice_layer import SITE_LAYER_NAME, SliceLayer, apply_smooth_resampling
+from nsgeo_qgis.slice_layer import (
+    SITE_LAYER_NAME,
+    SliceLayer,
+    apply_smooth_resampling,
+    insert_above,
+    insert_below,
+)
 from nsgeo_qgis.slices_plan import name_list, smallest_safe_cell
 from nsgeo_qgis.surface_layers import SurfaceLayers
 from nsgeo_qgis.surface_plan import (
@@ -159,6 +166,9 @@ from nsgeo_qgis.ui.finish_panel import busy_cursor
 from nsgeo_qgis.ui.grid_dialog import DEFAULT_SPACING, GridDialog
 from nsgeo_qgis.ui.line_choice_dialog import LineChoiceDialog
 from nsgeo_qgis.ui.live_ramp import LiveRamp
+from nsgeo_qgis.ui.mag_dock import MagDock, draw_mag_layer
+from nsgeo_qgis.ui.mag_import_dialog import MagImportDialog
+from nsgeo_qgis.ui.mag_setup_dialog import MagSetupDialog
 from nsgeo_qgis.ui.new_surface_dialog import NewSurfaceDialog
 from nsgeo_qgis.ui.paraview_dialog import ParaViewExportDialog
 from nsgeo_qgis.ui.processing_dock import ProcessingDock
@@ -170,7 +180,10 @@ from nsgeo_qgis.ui.survey_dock import SurveyDock
 from nsgeo_qgis.ui.velocity_dialog import VelocityDialog
 
 MENU = "&nsgeo"
-ADD_DATA_TIP = "Add survey data to the site: GPR lines placed by a grid's tapes or by GPS."
+ADD_DATA_TIP = (
+    "Add survey data to the site: GPR lines placed by a grid's tapes or by GPS, "
+    "or magnetometer grid files."
+)
 ANALYSIS_3D_TIP = "3-D tools: a surface from picks, the 3D view, and the export for ParaView."
 SURFACE_TIP = "Make a surface from the picks selected on the map (the picks layer current)."
 PARAVIEW_TIP = (
@@ -304,6 +317,7 @@ class NsgeoPlugin:
         self.profile_dock: ProfileDock | None = None
         self.processing_dock: ProcessingDock | None = None
         self.slices_dock: SlicesDock | None = None
+        self.mag_dock: MagDock | None = None
         self.surfaces_dock: SurfacesDock | None = None
         #: The site's surfaces, and their layers on the map (M16 B); made in `initGui` beside
         #: `layers`, which they read, and disposed before it detaches.
@@ -316,6 +330,8 @@ class NsgeoPlugin:
         self._want_tabify = False
         self._want_tabify_surfaces = False
         self.slice_layer: SliceLayer | None = None
+        #: M19a: the magnetometer map, a second layer beside the slice.
+        self.mag_layer: SliceLayer | None = None
         #: #183: QGIS's Select Color Ramp kept open and live on the slice.
         self._live_ramp: LiveRamp | None = None
         #: The scope the live ramp was opened in: it edits that scope's style.
@@ -326,9 +342,11 @@ class NsgeoPlugin:
         self.act_save: QAction | None = None
         self.act_add_grid: QAction | None = None
         #: The toolbar's Add data button (its own action for it), and the
-        #: menu entry GPR… it drops down. See `_build_add_data_button`.
+        #: menu entries GPR… and Magnetometer… it drops down. See
+        #: `_build_add_data_button`.
         self.act_add_data: QAction | None = None
         self.act_add_gpr: QAction | None = None
+        self.act_add_mag: QAction | None = None
         self.add_data_menu: QMenu | None = None
         self.act_pick: QAction | None = None
         self.act_velocity: QAction | None = None
@@ -354,6 +372,7 @@ class NsgeoPlugin:
         #: Only one pick runs at a time (see `_arm_pick`).
         self._pick_message: QgsMessageBarItem | None = None
         self._add_data_dialog: AddDataDialog | None = None
+        self._mag_import_dialog: MagImportDialog | None = None
         self._edit_lines_dialogs: dict[str, EditLinesDialog] = {}
         self._line_choice_dialog: LineChoiceDialog | None = None
         # What the gain strip was last given, kept in lockstep with what it
@@ -444,6 +463,8 @@ class NsgeoPlugin:
         self.survey_dock.edit_grid_requested.connect(self.open_grid_dialog)
         self.survey_dock.import_requested.connect(self._add_data_from_survey)
         self.survey_dock.grid_velocity_requested.connect(self.open_grid_velocity_dialog)
+        self.survey_dock.mag_import_requested.connect(self.open_mag_import_dialog)
+        self.survey_dock.mag_setup_requested.connect(self.open_mag_setup_dialog)
         self.survey_dock.line_velocity_requested.connect(self.open_velocity_dialog)
         self.survey_dock.edit_lines_requested.connect(self.open_edit_lines_dialog)
         self.survey_dock.move_lines_requested.connect(self.move_lines)
@@ -545,6 +566,15 @@ class NsgeoPlugin:
             QTimer.singleShot(0, self._tabify_slices_dock)
         self.docks.append(self.slices_dock)
         self.docks.append(self.surfaces_dock)
+
+        # M19a: the Mag panel. Hidden at start-up (plan call P14); an import
+        # shows it, and the Panels menu opens it.
+        self.mag_dock = MagDock(self.session, main)
+        self.mag_dock.error.connect(lambda msg: self.message(msg, Qgis.MessageLevel.Warning))
+        self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.mag_dock)
+        self.docks.append(self.mag_dock)
+        self.mag_dock.hide()
+        self.survey_dock.mag_grid_selected.connect(self.show_mag_panel)
         self._build_panels_menu()
 
         # The active slice on the map: owned here (not by the dock) for
@@ -557,6 +587,16 @@ class NsgeoPlugin:
         self.slice_layer.own_style_changed.connect(self._on_own_style_changed)
         self.slice_layer.extent_in = self._canvas_extent_in
         self.slices_dock.symbology_requested.connect(self._open_slice_symbology)
+        self.mag_layer = SliceLayer(self.layers)
+        self.mag_layer.own_style_changed.connect(self._on_mag_own_style_changed)
+        self.mag_layer.extent_in = self._canvas_extent_in
+        # The mag raster is opaque: the GPR slice always draws directly over it.
+        self.slice_layer.above = self.mag_layer
+        self.mag_dock.symbology_requested.connect(self._open_mag_symbology)
+        self.mag_dock.setup_requested.connect(self.open_mag_setup_dialog)
+        self.mag_dock.export_requested.connect(self._export_mag)
+        self.mag_dock.map_changed.connect(self._on_mag_map_changed)
+        self.session.site_closed.connect(self._clear_mag_layer)
         self._live_ramp = LiveRamp(self._own_slice_layer, self.iface.mainWindow())
         self.slices_dock.ramp_requested.connect(self._open_live_ramp)
         self.cut_sections = CutSections(self.session, self.slices_dock)
@@ -653,11 +693,14 @@ class NsgeoPlugin:
 
     def _build_add_data_button(self) -> None:
         """The toolbar's Add data button, after Add grid…: an instant-popup menu
-        (the Panels button's pattern) holding GPR…, with room for the
-        magnetometer's entry (M19a) beside it."""
+        (the Panels button's pattern) naming each instrument, GPR… and
+        Magnetometer… (M17b decision 14, M19a)."""
         menu = QMenu(self.iface.mainWindow())
         self.act_add_gpr = menu.addAction("GPR…")
         self.act_add_gpr.triggered.connect(self._add_data_from_toolbar)
+        self.act_add_mag = menu.addAction("Magnetometer…")
+        self.act_add_mag.setToolTip("Bartington Grad601 grid files, onto magnetometer grids.")
+        self.act_add_mag.triggered.connect(self._add_mag_from_toolbar)
         self.act_add_data = self._toolbar_menu_button("Add data", ADD_DATA_TIP, menu)
         self.add_data_menu = menu
 
@@ -719,6 +762,7 @@ class NsgeoPlugin:
             ("Processing", self.processing_dock),
             ("Slices", self.slices_dock),
             ("Surfaces", self.surfaces_dock),
+            ("Mag", self.mag_dock),
         )
         for text, dock in named:
             entry = menu.addAction(text)
@@ -853,6 +897,8 @@ class NsgeoPlugin:
         # session this method is about to tear down.
         if self._add_data_dialog is not None:
             self._add_data_dialog.reject()
+        if self._mag_import_dialog is not None:
+            self._mag_import_dialog.reject()
         # Same reasoning again: Edit lines tables are modeless too, one per
         # grid, and reject() (not close()) runs each one's finished-signal
         # cleanup instead of leaving it dangling with a reference to a
@@ -938,6 +984,7 @@ class NsgeoPlugin:
         self._gain_step = None
         self.processing_dock = None
         self.slices_dock = None
+        self.mag_dock = None
         self.surfaces_dock = None
         for action in self.menu_actions:
             self.iface.removePluginMenu(MENU, action)
@@ -952,9 +999,10 @@ class NsgeoPlugin:
         self.act_add_grid = None
         self.act_add_data = None
         self.act_add_gpr = None
+        self.act_add_mag = None
         if self.add_data_menu is not None:
             # Parented to the main window, which outlives this plugin; its
-            # GPR… entry is its child and goes with it.
+            # GPR… and Magnetometer… entries are its children and go with it.
             self.add_data_menu.deleteLater()
             self.add_data_menu = None
         self.act_pick = None
@@ -994,6 +1042,9 @@ class NsgeoPlugin:
             # is orphaned by this plugin unloading around it.
             self.slice_layer.dispose()
             self.slice_layer = None
+        if self.mag_layer is not None:
+            self.mag_layer.dispose()
+            self.mag_layer = None
         if self.surface_layers is not None:
             # Before layers.detach(): its group lives inside the site's, which detach removes.
             self.surface_layers.dispose()
@@ -1407,6 +1458,62 @@ class NsgeoPlugin:
             self.message(
                 f"could not open the slice's Symbology page: {exc}", Qgis.MessageLevel.Warning
             )
+
+    def _on_mag_map_changed(self) -> None:
+        """`MagDock.map_changed`: draw the dock's map on the Mag layer, or clear
+        the layer when there is none (M19a). A slot: never raises."""
+        try:
+            dock, layer = self.mag_dock, self.mag_layer
+            if dock is None or layer is None:
+                return
+            draw_mag_layer(dock, layer)
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            self.message(f"could not draw the mag map: {exc}", Qgis.MessageLevel.Warning)
+
+    def _clear_mag_layer(self) -> None:
+        """`site_closed`: no mag map is left on the canvas. A slot."""
+        try:
+            if self.mag_layer is not None:
+                self.mag_layer.clear()
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not clear the mag map: {exc}", Qgis.MessageLevel.Warning)
+
+    def _on_mag_own_style_changed(self, text: str) -> None:
+        """`SliceLayer.own_style_changed` on the Mag layer: remember the style
+        (one choice for both mag scopes). A slot."""
+        try:
+            if self.mag_dock is not None:
+                self.mag_dock.set_own_style(text)
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not remember the mag colours: {exc}", Qgis.MessageLevel.Warning)
+
+    def _open_mag_symbology(self) -> None:
+        """`MagDock.symbology_requested`: the Mag layer's Symbology page. A slot."""
+        try:
+            layer = self.mag_layer.layer if self.mag_layer is not None else None
+            if layer is None or sip.isdeleted(layer):
+                self.message(
+                    "show a mag map first: the Symbology page belongs to the Mag layer.",
+                    Qgis.MessageLevel.Warning,
+                )
+                return
+            self.iface.showLayerProperties(layer, own_colours.SYMBOLOGY_PAGE)
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(
+                f"could not open the Mag layer's Symbology page: {exc}", Qgis.MessageLevel.Warning
+            )
+
+    def show_mag_panel(self, grid_id: str) -> None:
+        """Open the Mag panel, in front, on `grid_id` (an import calls this)."""
+        try:
+            dock = self.mag_dock
+            if dock is None:
+                return
+            dock.show_grid(grid_id)
+            dock.setUserVisible(True)
+            dock.raise_()
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not show the Mag panel: {exc}", Qgis.MessageLevel.Warning)
 
     def _own_slice_layer(self) -> QgsRasterLayer | None:
         """The slice layer while it wears the user's own colours, else None:
@@ -2011,6 +2118,93 @@ class NsgeoPlugin:
             coverage=coverage,
         )
 
+    def _export_mag(self) -> None:
+        """`MagDock.export_requested`: write the map the panel shows as a GeoTIFF and
+        add it above the Mag layer, styled as the panel is. On the GUI thread under
+        the busy cursor: one band. A slot: never raises."""
+        try:
+            assert self.session is not None
+            dock = self.mag_dock
+            if not self.session.is_open or dock is None:
+                return
+            try:
+                mosaic = dock.export_map()
+            except ValueError as exc:
+                self.message(str(exc), Qgis.MessageLevel.Warning)
+                return
+            if mosaic is None:
+                return
+            name = (
+                f"mag-{dock.grid_combo.currentData()}.tif"
+                if dock.scope() == "grid"
+                else "mag-site.tif"
+            )
+            chosen, _ = QFileDialog.getSaveFileName(
+                self.iface.mainWindow(),
+                "Export the mag map",
+                str(self.session.root / name),
+                "GeoTIFF (*.tif)",
+            )
+            if not chosen:
+                return
+            path = Path(chosen)
+            if path.suffix.lower() not in (".tif", ".tiff"):
+                path = path.with_suffix(".tif")
+            project = self.layers.project
+            shown = [
+                layer
+                for layer in project.mapLayers().values()
+                if _norm_path(layer.source().split("|")[0]) == _norm_path(path)
+            ]
+            if shown:
+                answer = QMessageBox.question(
+                    self.iface.mainWindow(),
+                    "Replace export",
+                    f"{path.name} is shown in the project. Replace it and its layer?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+            own = None
+            if dock.own_colours_on():
+                own = self.mag_layer.own_style_now() if self.mag_layer is not None else None
+                own = own if own is not None else dock.own_style()
+            spacings = []
+            for grid_id in mosaic.grids:
+                mag = self.session.mag_file_on(grid_id)
+                if mag is None:
+                    raise ValueError(f"grid {grid_id} no longer has a magnetometer file")
+                spacings.append(mag.setup.spacing_m)
+            # Nothing below can fail before the write; the old layer goes right
+            # before it (Windows refuses to overwrite a file a layer holds open).
+            for layer in shown:
+                project.removeMapLayer(layer.id())
+            try:
+                with busy_cursor():
+                    write_mag_geotiff(path, mosaic, dock.settings(), spacings=spacings)
+            except Exception as exc:  # noqa: BLE001 -- reported below, the file is partial
+                path.unlink(missing_ok=True)
+                self.message(f"Could not export the mag map: {exc}", Qgis.MessageLevel.Critical)
+                return
+            notes: list[str] = []
+            problem = self._add_export_layer(
+                path,
+                limit=mosaic.limit(),
+                palette=dock.palette(),
+                unipolar=False,
+                temporal=None,
+                notes=notes,
+                own_style=own,
+                centre=mosaic.centre(),
+            )
+            if problem is not None:
+                self.message(f"Could not export the mag map: {problem}", Qgis.MessageLevel.Warning)
+                return
+            self.message(" ".join([f"Exported {path.name}.", *notes]))
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"Could not export the mag map: {exc}", Qgis.MessageLevel.Critical)
+
     def _export_own_style(self, dock: SlicesDock) -> str | None:
         """The user's own colours for an export's style file (#180), or None
         for the plugin's: as the slice shows them now (this slice's computed
@@ -2407,6 +2601,7 @@ class NsgeoPlugin:
         temporal: Callable[[Any], None] | None,
         notes: list[str] | None = None,
         own_style: str | None = None,
+        centre: float = 0.0,
     ) -> str | None:
         """Style file, then the layer, then its temporal properties; None when it worked.
 
@@ -2418,7 +2613,12 @@ class NsgeoPlugin:
         """
         try:
             write_style(
-                path, limit=limit, colormap_name=palette, unipolar=unipolar, own_style=own_style
+                path,
+                limit=limit,
+                colormap_name=palette,
+                unipolar=unipolar,
+                own_style=own_style,
+                centre=centre,
             )
         except Exception as exc:  # noqa: BLE001 -- the file is good; QGIS just draws it plainly
             QgsMessageLog.logMessage(
@@ -2650,7 +2850,7 @@ class NsgeoPlugin:
         canvas_crs = self.iface.mapCanvas().mapSettings().destinationCrs()
         first = points[0]
         reached = False
-        for grid in site.grids:
+        for grid in self.session.gpr_grids():
             try:
                 transform = crs_transform(
                     canvas_crs, QgsCoordinateReferenceSystem(grid.crs), self.layers.project
@@ -2670,7 +2870,7 @@ class NsgeoPlugin:
                 ) from exc
             world = np.array([(q.x(), q.y()) for q in mapped], dtype=float)
             return grid.id, [(float(a), float(b)) for a, b in grid.to_local(world)]
-        return OUTSIDE_TEXT if reached or not site.grids else NO_GRID_REACHABLE_TEXT
+        return OUTSIDE_TEXT if reached or not self.session.gpr_grids() else NO_GRID_REACHABLE_TEXT
 
     def _on_cut_drawn(self, points: list[QgsPointXY]) -> None:
         """A finished path: add the cut to the first grid its first point is
@@ -2929,6 +3129,7 @@ class NsgeoPlugin:
         self,
         grid_id: str | None,
         *,
+        instrument: str = "gpr",
         proposed: Grid | None = None,
         move_keys: Sequence[str] = (),
     ) -> None:
@@ -2987,6 +3188,7 @@ class NsgeoPlugin:
             grid=grid,
             parent=self.iface.mainWindow(),
             canvas=self.iface.mapCanvas(),
+            instrument=instrument,
             proposed=proposed,
         )
         # Fix round 5, Finding 2: modeless means the toolbar stays
@@ -3326,14 +3528,19 @@ class NsgeoPlugin:
             bar.popWidget(item)
 
     def _add_exported_layer(self, layer: Any) -> None:
-        """Show an exported GeoTIFF in the site's group, below its tables.
-        With the group deleted by the user, on top of the Layers panel
-        instead: never in the project with no place in the panel (#68)."""
+        """Show an exported GeoTIFF in the site's group: a GPR export directly above
+        the Mag layer, a mag export directly below it (the Mag panel's changes stay
+        visible), else below the tables; the live slice stays above both. With the group deleted
+        by the user, on top of the Layers panel instead: never in the project
+        with no place in the panel (#68)."""
         apply_smooth_resampling(layer)
         self.layers.project.addMapLayer(layer, False)
         group = self.layers.group
         if group is not None:
-            group.addLayer(layer)
+            anchor = self.mag_layer.layer if self.mag_layer is not None else None
+            # A mag export (read from the file) goes under the Mag layer, on every path.
+            place = insert_below if is_mag_export(layer.source().split("|")[0]) else insert_above
+            place(group, layer, anchor)
         else:
             self.layers.project.layerTreeRoot().insertLayer(0, layer)
 
@@ -3348,6 +3555,96 @@ class NsgeoPlugin:
             )
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not open Add data: {exc}", Qgis.MessageLevel.Warning)
+
+    def _add_mag_from_toolbar(self, *_: Any) -> None:
+        # Add data ▸ Magnetometer…: into the mag grid the Survey panel points
+        # at; None falls back to the first free one.
+        try:
+            dock = self.survey_dock
+            self.open_mag_import_dialog(dock.target_mag_grid_id() if dock is not None else None)
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(
+                f"could not open the magnetometer import: {exc}", Qgis.MessageLevel.Warning
+            )
+
+    def open_mag_import_dialog(self, grid_id: str | None) -> None:
+        """Modeless and single-instance, as `open_add_data_dialog` is. A slot."""
+        try:
+            self._open_mag_import_dialog(grid_id)
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(
+                f"could not open the magnetometer import: {exc}", Qgis.MessageLevel.Warning
+            )
+
+    def _open_mag_import_dialog(self, grid_id: str | None) -> None:
+        assert self.session is not None
+        if not self.session.is_open:
+            return
+        if self._mag_import_dialog is not None:
+            self._mag_import_dialog.retarget(grid_id)
+            self._mag_import_dialog.show()
+            self._mag_import_dialog.raise_()
+            self._mag_import_dialog.activateWindow()
+            return
+        dialog = MagImportDialog(self.session, grid_id=grid_id, parent=self.iface.mainWindow())
+
+        def finished(_result: int) -> None:
+            dialog.deleteLater()
+            self._mag_import_dialog = None
+
+        def clear_if_current() -> None:
+            if self._mag_import_dialog is dialog:
+                self._mag_import_dialog = None
+
+        dialog.finished.connect(finished)
+        dialog.destroyed.connect(clear_if_current)
+        dialog.imported.connect(self._on_mag_imported)
+        dialog.new_grid_requested.connect(self._new_mag_grid)
+        self._mag_import_dialog = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def open_mag_setup_dialog(self, grid_id: str) -> None:
+        """Change setup… for a mag grid's file: modal, one decision. A slot."""
+        try:
+            assert self.session is not None
+            if not self.session.is_open or self.session.mag_file_on(grid_id) is None:
+                return
+            dialog = MagSetupDialog(self.session, grid_id, parent=self.iface.mainWindow())
+            try:
+                accepted = dialog.exec() == QDialog.DialogCode.Accepted
+                if accepted and dialog.changed_grids:
+                    if dialog.every_file:
+                        self.message(
+                            f"Setup changed for {len(dialog.changed_grids)} magnetometer files."
+                        )
+                    else:
+                        name = self.session.mag_file_on(grid_id)
+                        self.message(f"{name.path.name if name else grid_id}: setup changed.")
+            finally:
+                dialog.deleteLater()
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not change the setup: {exc}", Qgis.MessageLevel.Warning)
+
+    def _new_mag_grid(self) -> None:
+        """The import dialog's New mag grid…: the grid dialog as a magnetometer. A slot."""
+        try:
+            self.open_grid_dialog(None, instrument="mag")
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not open the grid dialog: {exc}", Qgis.MessageLevel.Warning)
+
+    def _on_mag_imported(self, done: list) -> None:
+        """After an import: one message per file, then the Mag panel on the first grid. A slot."""
+        try:
+            assert self.session is not None
+            for key, _grid_id, summary in done:
+                name = self.session.mag_for_key(key).path.name
+                self.message(f"{name}: {summary}")
+            if done:
+                self.show_mag_panel(done[0][1])
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not report the import: {exc}", Qgis.MessageLevel.Warning)
 
     def _add_data_from_survey(self, grid_id: str) -> None:
         # A slot (the Survey panel's import_requested): that grid, in the mode

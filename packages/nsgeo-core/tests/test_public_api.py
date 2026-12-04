@@ -17,6 +17,7 @@ README = Path(__file__).resolve().parents[1] / "README.md"
 EXPECTED_PUBLIC = {
     "destagger",
     "io",
+    "mag",
     "model",
     "geometry",
     "hyperbola_trace",
