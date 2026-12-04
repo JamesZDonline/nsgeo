@@ -168,8 +168,16 @@ def test_a_grid_without_a_file_disables_everything(world):
     session.open_mag_grid("M2")
     assert page.label.text() == "Grid M2 has no magnetometer file yet."
     assert not page.list.isEnabled()
-    for w in (page.remove_button, page.up_button, page.down_button, page.diff_button):
+    for w in (
+        page.add_button,
+        page.presets_button,
+        page.remove_button,
+        page.up_button,
+        page.down_button,
+        page.diff_button,
+    ):
         assert not w.isEnabled()
+    assert page.form.step_name is None
     assert not page.apply_button.isEnabled()
     assert [e[1] for e in session.mag_stack_for("M2").entries] == [True, False, False]
     assert _rows(page) == ["Zero the grid", "Destripe", "Despike"]

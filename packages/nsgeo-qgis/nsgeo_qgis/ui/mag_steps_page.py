@@ -194,7 +194,7 @@ class MagStepsPage(QWidget):
         self._set_label(grid_id)
         self._paint_rows(grid_id)
         for w in (self.add_button, self.presets_button):
-            w.setEnabled(grid_id is not None)
+            w.setEnabled(has_file)
         self._update_buttons()
         self._show_form(self.list.currentRow())
 
