@@ -34,7 +34,7 @@ M19a is merged on main (cb2b4643). Its plans and decision records are under `doc
 
 ## Calls made in this plan (the author reviews these)
 
-- **Q1: A mag grid's steps are a fixed list of three, in the author's order.** The list is Zero the grid, Destripe, Despike, each switched on or off, with its settings. The mag page has no Add, Remove or ↑/↓ buttons. Spec call 9 said "Add step lists mag steps only". With three steps in a fixed order (§6.3), an Add menu would only re-add a step already there. A later mag step joins the fixed list.
+- **Q1: A mag grid's steps are an ordinary stack, as for a GPR line** (spec call 9). A new grid starts with the three steps in the author's order, so they are there to tick: Zero the grid on, Destripe and Despike off. **Add step** lists mag steps only, and **Remove**, **↑** and **↓** work as on the GPR page. A step can be added twice, for example a narrow Despike for glitches and then a wide one for iron, and later steps (clip, deslope, high-pass, a periodic filter) can go anywhere in the list. For these three the order changes little: Destripe sets each group's median to 0, which also zeroes the grid, and Despike looks only along a traverse, so a constant added to a traverse does not change which readings it replaces. *(The author asked on 2026-12-04 why the order was fixed. It was fixed only because §6.3 lists the steps in order.)*
 - **Q2: Mag presets are their own list** (`Site.mag_presets`), not the GPR `Site.presets`. GPR presets show in six GPR places (Slices sources, Whole site, ParaView, Surfaces, the preset box, the Survey panel's Apply preset), and a mag preset there would break the anti-goal.
 - **Q3: The Processing panel shows whichever was chosen last,** a line or a mag grid. A mag grid is chosen by clicking its row in nsgeo Survey, or by picking it in the Mag panel's This grid. Opening a line switches back.
 - **Q4: Difference draws the current grid alone on the Mag layer,** showing that step's before minus after, whatever the Mag panel's scope. Turning it off redraws the panel's own view.
@@ -75,7 +75,7 @@ M19a is merged on main (cb2b4643). Its plans and decision records are under `doc
     - `Destripe`: name `"mag_destripe"`, title `"Destripe"`. One parameter `by`, kind `choice`, choices `("groups", "traverses")`, default `"groups"`, label `"Balance"`.
     - `Despike`: name `"mag_despike"`, title `"Despike"`. Parameters `window_m` (float, unit `"m"`, min 0.25) and `threshold` (float, label `"Threshold (MADs)"`, min 1.0). Both defaults are set in Step 5.
   - `sensor_direction_groups(setup: MagSetup, n_rows: int) -> np.ndarray`: an int group id per row. Rows share an id when they share a sensor, `(row % (setup.sensors * k)) // k` with `k = setup.passes_apart()`, and a walked direction, `walked_direction(setup, row)` from `nsgeo.mag.traverses`.
-  - `MAG_STEPS: tuple[str, ...] = ("mag_zero", "mag_destripe", "mag_despike")`, the fixed order (Q1).
+  - `MAG_STEPS: tuple[str, ...] = ("mag_zero", "mag_destripe", "mag_despike")`, the order a new grid starts in (Q1).
   - `default_mag_stack() -> list[dict]`: `[{"step": "mag_zero", "params": {}, "enabled": True}, {"step": "mag_destripe", "params": {"by": "groups"}, "enabled": False}, {"step": "mag_despike", "params": {<defaults>}, "enabled": False}]`.
   - `step_instrument(name: str) -> str`: `getattr(get_step(name), "instrument", "gpr")`.
   - `grouped_steps(instrument="gpr")`: today's output by default, and the mag group alone for `"mag"`.
@@ -159,6 +159,7 @@ M19a is merged on main (cb2b4643). Its plans and decision records are under `doc
     - the source is `None` when the grid has no file.
   - `mag_steps(grid_id: str) -> list[dict]`: the saved dicts, or `default_mag_stack()`.
   - `set_mag_step_enabled(grid_id: str, index: int, enabled: bool) -> None` and `set_mag_step_params(grid_id: str, index: int, params: dict) -> None`. Both validate through `build_step`, set dirty, and emit `mag_steps_changed`.
+  - `append_mag_step(grid_id: str, name: str) -> None`: the step with its default parameters, switched on. `remove_mag_step(grid_id: str, index: int) -> None` and `move_mag_step(grid_id: str, src: int, dst: int) -> None`. These follow the same rules, and a GPR step name raises ValueError. An empty stack is allowed, and maps the raw readings.
   - `apply_mag_steps_to(source_grid: str, grid_ids: Sequence[str]) -> list[str]`: returns the grids changed.
   - Presets: `mag_preset_names() -> list[str]`, `save_mag_preset(name: str, grid_id: str)`, `apply_mag_preset(name: str, grid_id: str)`, `delete_mag_preset(name: str)`. Presets emit `presets_changed` as GPR presets do.
   - `remove_grid` drops the grid's `mag_stacks` entry.
@@ -179,6 +180,10 @@ M19a is merged on main (cb2b4643). Its plans and decision records are under `doc
   - `test_plugin_session_mag.py`:
     - `test_a_new_mag_grid_has_the_default_steps`: Zero on, Destripe and Despike off.
     - `test_changing_a_step_dirties_and_announces`: one emit per change, and `set_mag_step_params` with a refused value raises without emitting.
+    - `test_steps_can_be_added_repeated_moved_and_removed`:
+      - `append_mag_step(grid, "mag_despike")` twice gives two Despikes;
+      - `move_mag_step` reorders them, and `remove_mag_step` down to an empty stack maps the raw readings;
+      - `append_mag_step(grid, "dewow")` raises ValueError and emits nothing.
     - `test_steps_stay_when_the_file_is_replaced_or_its_setup_changes`: Review Focus 2. After `set_mag_file` and `change_mag_setup`, `mag_steps` is unchanged and `mag_stack_for(...).source` is the new file's readings.
     - `test_removing_a_mag_grid_drops_its_steps`: Review Focus 3. `mag_stacks` loses the key, and `save()` validates.
     - `test_apply_mag_steps_to_and_presets_touch_only_mag_grids`: a GPR grid id in `grid_ids` raises KeyError, and `preset_names()` (GPR) never lists a mag preset.
@@ -221,7 +226,7 @@ M19a is merged on main (cb2b4643). Its plans and decision records are under `doc
   - `open_line(key)` sets `current_mag_grid = None` and, if it was set, emits `processing_target_changed()`. That includes the early-return branch for a key already open.
   - `ProcessingDock.mag_page: MagStepsPage`. The dock shows page 1 while `session.current_mag_grid` is set, otherwise page 0.
   - `MagStepsPage`:
-    - attributes `label`, `list` (three checkable rows), `form` (`ParamForm`), `diff_button` ("Difference", checkable), `presets_button` ("Presets", menu: "Save as preset…", "Apply preset", "Delete preset"), `apply_button` ("Apply to mag grids…") and `status`;
+    - attributes `label`, `list` (one checkable row per step, reorderable as on the GPR page), `add_button` ("Add step", menu from `grouped_steps("mag")`), `remove_button`, `up_button`, `down_button`, `form` (`ParamForm`), `diff_button` ("Difference", checkable), `presets_button` ("Presets", menu: "Save as preset…", "Apply preset", "Delete preset"), `apply_button` ("Apply to mag grids…") and `status`;
     - signal `difference_toggled(int)`, with −1 for off.
   - Copy:
     - label `f"Mag grid {grid_id} · {file_name}"`;
@@ -236,6 +241,12 @@ M19a is merged on main (cb2b4643). Its plans and decision records are under `doc
   - `test_picking_this_grid_in_the_mag_panel_shows_its_steps` and `test_show_grid_alone_does_not_switch_the_panel`.
   - `test_opening_a_line_switches_back`, including reopening the line already open.
   - `test_unticking_a_row_turns_the_step_off`: the session's step is off, and `mag_steps_changed` is emitted once.
+  - `test_add_remove_and_move_steps`:
+    - Add step's menu holds exactly "Zero the grid", "Destripe" and "Despike";
+    - adding a second Despike makes four rows;
+    - ↑ moves it above Destripe;
+    - Remove deletes the selected row;
+    - each change emits `mag_steps_changed` once, and the map redraws.
   - `test_editing_despike_in_the_form_saves_it`: `ParamForm.committed` leads to `set_mag_step_params`. A refused value leaves the step unchanged and puts the reason on `status`.
   - `test_a_grid_without_a_file_disables_everything`: Review Focus 5.
   - `test_apply_to_mag_grids_confirms_then_copies`: No leaves the steps unchanged. Yes copies them to every other mag grid holding a file, never to a GPR grid, and the status reads `"Applied to 2 magnetometer grid(s)."`.
