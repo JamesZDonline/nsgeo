@@ -3,7 +3,8 @@
 nsgeo is a QGIS plugin for processing GPR surveys in their map context. You import
 GSSI DZT files into a grid placed on the map, then view and process each profile
 while the map shows where you are on the line. You can also pick reflections and
-build time and depth slices across a grid.
+build time and depth slices across a grid. It also maps magnetometer grids from
+Bartington Grad601 files.
 
 This guide covers nsgeo 0.4.0. It is **experimental**, so keep
 backups of your site folders. You need QGIS 3.40 to 3.44, or QGIS 4.x. You do not
@@ -106,7 +107,7 @@ stay exactly where they are.
 | **Open site…** | Opens an existing site by its `survey.nsgeo.json` file. |
 | **Save site** | Saves the site (see [Where your data lives](#4-where-your-data-lives)). |
 | **Add grid…** | Places a new grid on the map. |
-| **Add data ▾** | Adds survey data to the site. **GPR…** opens one dialog with a **Place lines by: Grid \| GPS** switch: DZT files placed by a grid's tapes (see [Step 3](#step-3-import-dzt-files)), or placed along their RTK GPS tracks (see [Step 3a](#step-3a-import-gps-lines)). |
+| **Add data ▾** | Adds survey data to the site. **GPR…** opens one dialog with a **Place lines by: Grid \| GPS** switch: DZT files placed by a grid's tapes (see [Step 3](#step-3-import-dzt-files)), or placed along their RTK GPS tracks (see [Step 3a](#step-3a-import-gps-lines)). **Magnetometer…** adds Bartington Grad601 grid files to magnetometer grids (see [Step 11](#step-11-magnetometer-grids)). |
 | **Pick** | Turns pick mode on and off. Click the profile to make a pick. |
 | **Velocity** | Turns velocity mode on and off. Click a diffraction hyperbola on the profile, or drag a box around it to trace it, to measure the radar velocity from it. Ctrl+click (Cmd+click on a Mac) does the same with velocity mode off. |
 | **Cut** | Turns cut mode on and off. Click points on a grid to draw a line, and the profile shows the vertical section beneath it (see [Step 8](#step-8-draw-a-cut)). |
@@ -131,7 +132,13 @@ any other QGIS panel.
   select them. Press Delete to remove them, or right-click the selection. Lines
   on one grid offer **Edit N lines…**. Any lines offer **Move N lines to grid**
   and **Remove N lines from site**. Removing never deletes the DZT files, and
-  the site file isn't changed until you choose **Save site**.
+  the site file isn't changed until you choose **Save site**. A magnetometer grid
+  has its own row, with one file row under it once a file is imported. Click
+  either to show the grid in **nsgeo Mag**. Right-click the grid for **Edit
+  grid…**, **Edit lines…** (enabled once a file is imported), **Add magnetometer
+  data…** and **Remove grid**, or the file row for
+  **Edit lines…**, **Change setup…** and **Remove file from site**, which never
+  deletes the `.dat` file.
 - **nsgeo Profile** (bottom) shows the open line's radargram. Its title names the
   line and its trace count. The **Display gain** slider and the colour table
   change only how the profile looks, never the data. Every line on a grid is
@@ -161,16 +168,22 @@ any other QGIS panel.
   time nsgeo starts, it sits as a tab behind **nsgeo Processing**.
 - **nsgeo Surfaces** (right) lists the surfaces you have made from picks, and
   shows how well each one fits. It sits as a tab beside **nsgeo Slices**.
+- **nsgeo Mag** (right) maps a magnetometer grid, or every magnetometer grid that
+  holds a file. It starts closed: open it from **Panels ▾**, or click a
+  magnetometer grid in **nsgeo Survey**. **This grid** and **Whole site** choose
+  what is drawn. The map is drawn as the layer **Mag (live preview)**, and only
+  while the panel is open. Closing the panel leaves the layer as it was last
+  drawn.
 
 **Panels ▾** on the nsgeo toolbar ticks each panel that is open, including one
 sitting behind another tab. Tick a panel to bring it back in front, or untick it
 to close it. Below the ticks are three layouts:
 
 - **Profile work** keeps **nsgeo Survey** and **nsgeo Profile**, and closes
-  Processing, Slices and Surfaces.
+  Processing, Slices, Surfaces and Mag.
 - **Slices work** keeps **nsgeo Survey** and **nsgeo Slices**, and closes Profile,
-  Processing and Surfaces.
-- **Show all** opens all five again.
+  Processing, Surfaces and Mag.
+- **Show all** opens all six again.
 
 A layout only opens and closes panels: each one comes back at the size and in
 the place you left it, and QGIS's own panels are left alone. **View → Panels**
@@ -1155,6 +1168,69 @@ Click **Save site** before you close QGIS. nsgeo also asks before **New site…*
 or **Open site…** would discard unsaved changes. Next time, click **Open site…**
 and choose the site's `survey.nsgeo.json`.
 
+### Step 11: Magnetometer grids
+
+nsgeo also maps Bartington Grad601 grid files. Each file goes on its own
+magnetometer grid.
+
+1. **Make a magnetometer grid.** Click **Add grid…** and set **Instrument** to
+   **Magnetometer**, or click **New mag grid…** in the import dialog. A new mag
+   grid starts at 30 × 30 m. A grid keeps its instrument once it exists.
+2. **Click Add data ▾, then Magnetometer…** (or right-click the grid, then
+   **Add magnetometer data…**), then **Add files…**. You can add several files at once. Each takes
+   the next magnetometer grid that has no file; change it in the **Grid**
+   column. The **Fits** column says whether the file's length and width match
+   its grid. If a file does not fit, Import asks first. Readings past the grid's
+   edge are left off the map until you make the grid bigger, and nothing is
+   stretched.
+3. **Check the setup.** It describes how you walked: which way the traverses
+   run, the corner the first one starts at, the spacing, the sensors and
+   whether you walked a zigzag. The picture beside it shows the first eight
+   traverses and which way each was walked, so you can see whether it matches
+   your survey. nsgeo remembers the setup for this site and offers it again at
+   the next import.
+4. **Click Import.** For each file, nsgeo says how many readings are missing
+   data and on which traverses. Missing data are runs of zeros that the download
+   writes where a sensor logged nothing. They are left out of the map.
+   Readings the instrument did not log are left blank: interpolation never
+   fills them.
+
+The **nsgeo Mag** panel opens on the grid you imported. **This grid** maps that
+grid and **Whole site** maps every magnetometer grid that holds a file. Choose
+the **Cell** size, the **Interpolation**, and the **Colours** and **Palette**.
+Clicking a magnetometer grid in **nsgeo Survey** shows it in the panel too.
+
+To destagger or stretch the traverses, right-click the grid (or its file) and
+choose **Edit lines…**. Each row is one traverse. Type a **Destagger** (m) or a
+**Scale**, or select rows and use the **Set** buttons, then click **OK**. A
+destagger moves a traverse along the way it was walked, so the traverses walked
+one way and the other move opposite ways: if features on neighbouring traverses
+are offset, try a quarter of a metre, one sign or the other. Only Scale and
+Destagger can be changed here. The map redraws with the new values.
+
+If the setup was wrong, for example the wrong start corner, change it after the
+import: click **Change setup…** beside the file in **nsgeo Mag**, or right-click
+the file row in **nsgeo Survey**. The form is the one the import used, with the
+file's own setup in it. The status under it shows how many readings would be
+missing and whether the file still fits its grid. Each traverse keeps the
+destagger and scale you typed. Tick **Use this setup for every magnetometer
+file on the site** to change every file at once, each keeping its own
+corrections. The setup also becomes the one the next import starts from. Click
+**Apply**. Nothing in the `.dat` file is changed.
+
+To keep the map, click **Export GeoTIFF…** under Display in **nsgeo Mag**. It
+writes what the panel shows, **This grid** or **Whole site**, at the panel's
+cell, as one band in nT with nothing where there is no data. The suggested file
+is `mag-<grid>.tif`, or `mag-site.tif`, in the site folder. A `.qml` style file
+beside it gives the same colours as the panel, or your own colours if they are
+on, so QGIS draws it as you saw it. The layer is added just under the live **Mag
+(live preview)** layer, so the panel's changes stay visible; hide the Mag layer
+to see the export. Your GPR slice exports go directly above it. If the file you
+choose is already a layer in the project, nsgeo asks before replacing it and its
+layer. A map too large to export at the cell is refused: choose a coarser cell.
+
+Measure on a magnetometer grid is not built yet.
+
 ---
 
 ## 4. Where your data lives
@@ -1166,9 +1242,10 @@ Everything for a site lives in its site folder:
 | `survey.nsgeo.json` | The site itself: its grids, its lines and where their DZT files are, each line's processing steps, your cuts, the presets, and the saved cubes. **Save site** writes it. |
 | `site.nsgeo.gpkg` | A GeoPackage with the map layers: **grids**, **lines**, **cuts**, **marks**, **picks** and (with GPS lines) **rtk_gaps**, and the list of your surfaces. |
 | `surfaces` | One folder per grid with each surface's last build: a mesh, its depths and a fit report. Regenerable: **Rebuild** writes them again. |
-| `slices` | Saved cubes (`.npz`), and exported GeoTIFFs unless you save them elsewhere. |
+| `slices` | Saved cubes (`.npz`), and exported GeoTIFFs unless you save them elsewhere (mag exports default to the site folder). |
 | `paraview` | One folder per grid for ParaView (Step 9), and a `.cache` of the fill that makes a second export quick. Safe to delete; **Export for ParaView…** writes it again. |
 | your DZT files | Read by nsgeo, never changed. |
+| your magnetometer `.dat` files | Read where they are, never changed or rewritten. The site stores each one's path relative to the survey file, as it does for DZT files. |
 
 **Picks are different from everything else.** nsgeo redraws the grids, lines,
 cuts and marks layers from `survey.nsgeo.json` and your DZT and DZX files
@@ -1192,6 +1269,8 @@ A few things to know:
 - **Keep DZT files inside the site folder.** If they are elsewhere, **Save site**
   asks whether to record them by their full path, and the site will then open
   only on a computer where that path exists.
+- **A site with magnetometer data saves in a newer survey-file version.** nsgeo
+  0.4.0 and earlier cannot open it. A site with only GPR data saves as before.
 - **A pick follows its line.** Editing a grid or a line moves its picks too, and
   dragging a pick on the map does not move it.
 - **A cut follows its grid.** Move or turn a grid and its cuts move with it, and
