@@ -163,7 +163,7 @@ class StepStack:
         run. Without one it is the source's, or 0.0 with no source."""
         indices = self._time_zero_indices()
         if not indices:
-            return self._source.zero_ns if self._source is not None else 0.0
+            return getattr(self._source, "zero_ns", 0.0) if self._source is not None else 0.0
         return self.intermediate(indices[-1]).zero_ns
 
     def result(self) -> Radargram:

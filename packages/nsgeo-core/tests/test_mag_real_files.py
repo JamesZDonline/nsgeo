@@ -259,9 +259,21 @@ def test_real_despike_defaults_spare_every_clipped_peak():
     assert 1 <= replaced <= 10
 
 
-def test_real_wide_despike_removes_example5s_dipole():
-    """At the default threshold no window up to 6 m does (the dipole's flanks are
-    too wide for the MAD), so this needs both a wide window and a tight threshold."""
+def test_real_iron_needs_a_low_threshold_and_costs_about_a_tenth_of_the_grid():
+    """At the default threshold no window up to 6 m removes example5's dipole (its
+    flanks inflate the MAD). It goes only at a wide window with a low threshold, and
+    that replaces about a tenth of the grid's other readings too (pinned: 1554 of
+    14400 outside the dipole)."""
     data, out = _despike("example5.dat", window_m=4.0, threshold=1.5)
     assert (np.abs(data[48:52, 220:233]) >= 99).sum() == 25
     assert not (np.abs(out[48:52, 220:233]) >= 99).any()
+    changed = (out != data) & ~np.isnan(data)
+    changed[48:52, 220:233] = False
+    assert int(changed.sum()) == 1554
+
+
+@pytest.mark.xfail(strict=True, reason="spec 10: the default threshold never removes the dipole")
+def test_real_default_threshold_does_not_remove_example5s_dipole_at_any_window():
+    for window_m in (2.0, 3.0, 4.0, 6.0):
+        _, out = _despike("example5.dat", window_m=window_m)
+        assert not (np.abs(out[48:52, 220:233]) >= 99).any(), window_m

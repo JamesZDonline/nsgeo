@@ -133,6 +133,7 @@ def test_a_mag_stack_runs_through_stepstack():
     data = rng.normal(size=(8, 30)) + 5.0
     stack = StepStack.from_dicts(default_mag_stack())
     stack.source = MagReadings(data, MagSetup())
+    assert stack.zero_ns() == 0.0
     assert stack.result().notes[0].startswith("moved")
     assert stack.intermediate(1).notes == stack.result().notes[:1]
     assert stack.result_bypassing(0).notes == ()
