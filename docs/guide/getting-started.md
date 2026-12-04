@@ -160,8 +160,8 @@ any other QGIS panel.
   above the profile gives the position under the pointer in those units, and the
   length of the stretch while you drag a selection. The arrow under the
   distance axis shows which way the line was walked. The mouse wheel zooms; hold
-  **Ctrl** to zoom along the line only, or **Shift** to zoom in time only.
-  Dragging with the middle button pans.
+  **Ctrl** (**Cmd** on a Mac) to zoom along the line only, or **Shift** to zoom
+  in time only. Dragging with the middle button pans.
 - **nsgeo Processing** (right) holds the processing steps for the open line:
   **Add step**, **Remove**, **↑** and **↓**, **Difference**, **Apply to grid…** and
   **Presets**.
