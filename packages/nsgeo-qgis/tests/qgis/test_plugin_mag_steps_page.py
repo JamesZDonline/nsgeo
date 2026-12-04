@@ -354,7 +354,7 @@ def test_difference_ends_on_a_switch_a_close_or_a_changed_list(world):
     session, page, mag = world.session, world.page, world.mag_dock
     for end in (
         lambda: session.open_line(session.keys()[0]),
-        lambda: session.set_mag_step_enabled("M1", 1, True),
+        lambda: session.append_mag_step("M1", "mag_despike"),
     ):
         session.open_mag_grid("M1")
         page.list.setCurrentRow(0)
@@ -381,6 +381,76 @@ def test_the_plugin_unticks_difference_when_the_map_stops_showing_it(surface_plu
     page.list.setCurrentRow(0)
     page.diff_button.setChecked(True)
     assert plugin.mag_dock._difference == ("M1", 0)
-    session.set_mag_step_enabled("M1", 1, True)
+    session.append_mag_step("M1", "mag_despike")
     assert not page.diff_button.isChecked()
     assert plugin.mag_dock._difference is None
+
+
+def _plugin_with_mag(surface_plugin):
+    plugin = surface_plugin
+    session = plugin.session
+    for gid, x, name in (("M1", 100.0, "pm1.dat"), ("M2", 104.0, "pm2.dat")):
+        session.add_grid(Grid(gid, (x, 100.0), 0.0, 4.0, 4.0, "EPSG:32616", 0.5, instrument="mag"))
+        session.set_mag_file(
+            MagFile.open(synthetic_grad601(session.root / "raw" / "mag", name), gid, MagSetup())
+        )
+    return plugin, session, plugin.processing_dock.mag_page
+
+
+def test_an_edit_or_toggle_keeps_difference_on_and_redraws(surface_plugin):
+    plugin, session, page = _plugin_with_mag(surface_plugin)
+    session.open_mag_grid("M1")
+    page.list.setCurrentRow(2)
+    page.diff_button.setChecked(True)
+    drawn = Spy(plugin.mag_dock.map_changed)
+    session.set_mag_step_params("M1", 2, {**session.mag_steps("M1")[2]["params"], "threshold": 8.0})
+    assert plugin.mag_dock._difference == ("M1", 2) and page.diff_button.isChecked()
+    assert len(drawn.calls) == 1
+    session.set_mag_step_enabled("M1", 2, True)
+    assert plugin.mag_dock._difference == ("M1", 2) and page.diff_button.isChecked()
+    assert len(drawn.calls) == 2
+
+
+def test_adding_removing_or_moving_a_step_ends_difference_and_unticks(surface_plugin):
+    plugin, session, page = _plugin_with_mag(surface_plugin)
+    session.open_mag_grid("M1")
+    for change in (
+        lambda: session.append_mag_step("M1", "mag_despike"),
+        lambda: session.move_mag_step("M1", 0, 1),
+        lambda: session.remove_mag_step("M1", 3),
+    ):
+        page.list.setCurrentRow(0)
+        page.diff_button.setChecked(True)
+        assert plugin.mag_dock._difference is not None
+        change()
+        assert plugin.mag_dock._difference is None
+        assert not page.diff_button.isChecked()
+
+
+def test_apply_to_mag_grids_leaves_difference_on(surface_plugin, answer_modal):
+    plugin, session, page = _plugin_with_mag(surface_plugin)
+    session.open_mag_grid("M1")
+    page.list.setCurrentRow(0)
+    page.diff_button.setChecked(True)
+    answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Yes)
+    page.apply_button.click()
+    assert plugin.mag_dock._difference == ("M1", 0) and page.diff_button.isChecked()
+
+
+def test_difference_is_grey_and_leaves_the_own_colours_alone(surface_plugin):
+    plugin, session, page = _plugin_with_mag(surface_plugin)
+    mag, layer = plugin.mag_dock, plugin.mag_layer
+    mag.show_grid("M1")
+    mag.refresh(closed_ok=True)
+    mag.colours_combo.setCurrentIndex(1)
+    mag.refresh(closed_ok=True)
+    assert layer.shows_own_colours()
+    saved = dict(session.slice_colours("mag"))
+    session.open_mag_grid("M1")
+    page.list.setCurrentRow(0)
+    page.diff_button.setChecked(True)
+    assert not layer.shows_own_colours()
+    assert session.slice_colours("mag") == saved
+    page.diff_button.setChecked(False)
+    assert layer.shows_own_colours()
+    assert session.slice_colours("mag") == saved

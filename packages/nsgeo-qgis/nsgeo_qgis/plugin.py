@@ -601,7 +601,7 @@ class NsgeoPlugin:
         self.mag_dock.map_changed.connect(self._on_mag_map_changed)
         self.session.site_closed.connect(self._clear_mag_layer)
         # Difference on the mag map (M19b): the page's toggle draws it; a switch,
-        # a close or a changed step list ends it, and the page's button follows.
+        # a close or an added, removed or moved step ends it, and the page's button follows.
         self.processing_dock.mag_page.difference_toggled.connect(self.mag_dock.follow_difference)
         self.session.processing_target_changed.connect(self._untick_mag_difference)
         self.session.mag_steps_changed.connect(self._untick_mag_difference)
@@ -1483,7 +1483,10 @@ class NsgeoPlugin:
         """The mag map no longer shows a difference: untick the page's button so
         the page and the map agree. A slot: never raises."""
         try:
-            if self.processing_dock is not None:
+            # The Mag panel (connected first) has already ended Difference, or kept it.
+            if self.processing_dock is not None and (
+                self.mag_dock is None or not self.mag_dock.difference_on()
+            ):
                 self.processing_dock.mag_page.diff_button.setChecked(False)
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             self.message(f"could not untick Difference: {exc}", Qgis.MessageLevel.Warning)

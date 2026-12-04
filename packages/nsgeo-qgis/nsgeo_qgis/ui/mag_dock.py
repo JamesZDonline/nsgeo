@@ -79,8 +79,10 @@ def draw_mag_layer(dock: MagDock, layer: SliceLayer) -> None:
         unipolar=False,
         subtitle=dock.subtitle(),
         name=MAG_LAYER_NAME,
-        own=dock.own_colours_on(),
-        own_style=dock.own_style(),
+        # A difference is always grey and centred on 0: never in the user's own
+        # colours, so it cannot refit or overwrite what they saved.
+        own=dock.own_colours_on() and not shown.zero_centred,
+        own_style=None if shown.zero_centred else dock.own_style(),
     )
 
 
@@ -116,6 +118,9 @@ class MagDock(QgsDockWidget):
         #: `(grid id, step index)` while Difference draws one step's before - after
         #: on the layer; never remembered, so turning it off restores the view.
         self._difference: tuple[str, int] | None = None
+        #: The step names of the differenced grid when Difference was turned on: a
+        #: change that alters them makes the selected row a different step.
+        self._difference_names: list[str] = []
         #: True while the widgets are being set from the session or the grid
         #: list: nothing is remembered or redrawn then.
         self._seeding = False
@@ -406,11 +411,18 @@ class MagDock(QgsDockWidget):
                 self._difference = None
             else:
                 self._difference = (grid_id, index)
+                self._difference_names = self._step_names(grid_id)
             if self.session.is_open:
                 self.refresh(closed_ok=True)
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             self._difference = None
             self.error.emit(f"could not show the difference: {exc}")
+
+    def difference_on(self) -> bool:
+        return self._difference is not None
+
+    def _step_names(self, grid_id: str) -> list[str]:
+        return [str(d["step"]) for d in self.session.mag_steps(grid_id)]
 
     def follow_difference(self, index: int) -> None:
         """`MagStepsPage.difference_toggled`: the row on the grid the Processing
@@ -606,10 +618,14 @@ class MagDock(QgsDockWidget):
         a map on the canvas, redraw it only if the change touches a drawn grid."""
         try:
             if self._difference is not None:
-                # The step list changed under the selection: back to the panel's view
-                # (the plugin unticks the page's Difference button to match).
-                self._difference = None
-                self.refresh(closed_ok=True)
+                grid, _index = self._difference
+                if grid_id != grid:
+                    return  # another grid's steps: the difference on the map is unaffected
+                if self._step_names(grid) != self._difference_names:
+                    # A step was added, removed or moved: the selected row is another
+                    # step. Back to the panel's view (the plugin unticks the page's button).
+                    self._difference = None
+                self.refresh(closed_ok=True)  # an edit or a toggle: redraw and stay on
             elif self.isVisible():
                 self.refresh()
             elif self._map is not None and self._drawn_changed():
