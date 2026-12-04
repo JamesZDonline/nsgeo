@@ -90,7 +90,10 @@ def test_a_file_that_does_not_fit_asks_before_importing(mag_site, dialog, folder
     args = calls[0][0]
     assert args[1] == "Files do not fit their grids"
     assert args[2].startswith("1 file(s) do not fit their grids:\nbig.dat: 240 readings at 8 per")
-    assert args[2].endswith("Import anyway? Nothing is cropped or stretched.")
+    assert args[2].endswith(
+        "Import anyway? Readings past a grid's edge are left off the map"
+        " until the grid is made bigger. Nothing is stretched."
+    )
     calls = answer_modal(QMessageBox, "question", YES)
     dialog.accept()
     mag = session.mag_file_on("M2")

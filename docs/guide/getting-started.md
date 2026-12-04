@@ -1013,8 +1013,9 @@ magnetometer grid.
    **Add magnetometer data…**), then **Add files…**. You can add several files at once. Each takes
    the next magnetometer grid that has no file; change it in the **Grid**
    column. The **Fits** column says whether the file's length and width match
-   its grid. If a file does not fit, Import asks first, and nothing is cropped
-   or stretched.
+   its grid. If a file does not fit, Import asks first. Readings past the grid's
+   edge are left off the map until you make the grid bigger, and nothing is
+   stretched.
 3. **Check the setup.** It describes how you walked: which way the traverses
    run, the corner the first one starts at, the spacing, the sensors and
    whether you walked a zigzag. The picture beside it shows the first eight

@@ -83,6 +83,12 @@ def test_changing_the_setup_keeps_each_traverses_corrections(mag_site, dialog):
     assert mag.path == before.path
 
 
+NOT_FITTING = (
+    "\nApply anyway? Readings past {} grid's edge are left off the map"
+    " until the grid is made bigger. Nothing is stretched."
+)
+
+
 def test_a_setup_that_does_not_fit_asks_and_no_changes_nothing(mag_site, dialog, answer_modal):
     session, _ = mag_site
     before = session.mag_file_on("M1")
@@ -94,7 +100,7 @@ def test_a_setup_that_does_not_fit_asks_and_no_changes_nothing(mag_site, dialog,
     args = calls[0][0]
     assert args[1] == "File does not fit its grid"
     assert args[2].startswith("m1.dat does not fit grid M1 with this setup:\n")
-    assert args[2].endswith("\nApply anyway? Nothing is cropped or stretched.")
+    assert args[2].endswith(NOT_FITTING.format("the"))
     assert session.mag_file_on("M1") is before
     assert not session.dirty
     assert dialog.changed_grids == []
@@ -140,7 +146,7 @@ def test_every_file_asks_about_each_file_that_does_not_fit(mag_site, dialog, ans
     assert args[1] == "File does not fit its grid"
     assert args[2].startswith("1 file(s) do not fit their grids:\nm2.dat: ")
     assert "m1.dat" not in args[2]
-    assert args[2].endswith("\nApply anyway? Nothing is cropped or stretched.")
+    assert args[2].endswith(NOT_FITTING.format("a"))
     assert session.mag_file_on("M1") is m1 and session.mag_file_on("M2") is m2
     assert dialog.changed_grids == []
     answer_modal(QMessageBox, "question", YES)

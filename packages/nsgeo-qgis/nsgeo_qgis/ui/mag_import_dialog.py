@@ -334,7 +334,8 @@ class MagImportDialog(QDialog):
             text = (
                 f"{n_files} file(s) do not fit their grids:\n"
                 + "\n".join(misfits)
-                + "\nImport anyway? Nothing is cropped or stretched."
+                + "\nImport anyway? Readings past a grid's edge are left off the map"
+                + " until the grid is made bigger. Nothing is stretched."
             )
             if not self._ask("Files do not fit their grids", text):
                 return

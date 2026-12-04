@@ -131,13 +131,15 @@ class MagSetupDialog(QDialog):
             text = (
                 f"{n_files} file(s) do not fit their grids:\n"
                 + "\n".join(misfits)
-                + "\nApply anyway? Nothing is cropped or stretched."
+                + "\nApply anyway? Readings past a grid's edge are left off the map"
+                + " until the grid is made bigger. Nothing is stretched."
             )
         elif problems:
             text = (
                 f"{self._mag.path.name} does not fit grid {self.grid_id} with this setup:\n"
                 + "\n".join(problems)
-                + "\nApply anyway? Nothing is cropped or stretched."
+                + "\nApply anyway? Readings past the grid's edge are left off the map"
+                + " until the grid is made bigger. Nothing is stretched."
             )
         else:
             text = ""

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pytest
 from nsgeo.geometry.grid import Grid
@@ -63,6 +65,25 @@ def test_grid_map_fills_between_traverses_within_the_max_distance(tmp_path):
     np.testing.assert_allclose(kriged, 5.0, atol=1e-4)
     _, zero = grid_map(mag, grid, cell, FinishSettings("kriging", 0.0, 0.375))
     np.testing.assert_array_equal(zero, none)
+
+
+def test_a_file_longer_than_its_grid_is_left_off_past_the_edge_not_stretched(tmp_path):
+    # The words of the "does not fit" prompts (walkthrough C3): the readings past
+    # the grid's edge are left off the map, the rest keep their places, and a
+    # bigger grid shows them all.
+    setup = MagSetup(axis="x", spacing_m=0.25, first_offset_m=0.125, sensors=1, zigzag=False)
+    path = write_grad601(tmp_path / "a.dat", np.tile(np.arange(32, dtype=float), (8, 1)))
+    mag = MagFile.open(path, "M", setup)
+    settings = FinishSettings("none", 0.1875, 0.375)
+    short = Grid("M", (0.0, 0.0), 0.0, 2.0, 2.0, CRS, 0.25, instrument="mag")
+    frame, part = grid_map(mag, short, 0.125, settings)
+    assert frame.nx == 16
+    walked = part[np.isfinite(part).any(axis=1)]
+    assert len(walked) == 8
+    np.testing.assert_array_equal(walked, np.tile(np.arange(16), (8, 1)))
+    _, whole = grid_map(mag, dataclasses.replace(short, size_x=4.0), 0.125, settings)
+    walked = whole[np.isfinite(whole).any(axis=1)]
+    np.testing.assert_array_equal(walked, np.tile(np.arange(32), (8, 1)))
 
 
 def _const_grid(tmp_path, name, origin, value):

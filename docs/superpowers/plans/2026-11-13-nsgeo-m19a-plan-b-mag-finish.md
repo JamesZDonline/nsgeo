@@ -404,7 +404,13 @@ def export_map(self) -> MagMosaic | None: ...   # the shown scope at the panel's
   - a GPR export on a mag site, landing above the mag map;
   - replacing an export;
   - the README and guide wording.
-- [ ] Stop and wait for the author's results. Update the README roadmap and the memory. Merging M19a asks first.
+- [x] Stop and wait for the author's results. **Walked 2026-12-03** (https://claude.ai/artifact/NjbMqVJ9SudhDz4JBSENGM): 12 pass, 1 fail (C3), 1 skip (W1), L3 left as a question. What came of it, all agreed with the author:
+  - **C3, a setup that doesn't fit "did crop it":** the map draws only inside its grid's rectangle, as GPR slices do, so readings past the edge are left off until the grid is made bigger. The file is untouched. The prompts' "Nothing is cropped or stretched" was wrong (the spec says nothing is cropped *silently*): the import and Change setup prompts and the guide now say readings past the grid's edge are left off the map until the grid is made bigger, and nothing is stretched. Pinned by `test_a_file_longer_than_its_grid_is_left_off_past_the_edge_not_stretched`.
+  - **L2 and L3, a GPR export hides the live Mag:** the order stays live GPR slice, GPR exports, live Mag, mag exports. The rule is that an export never hides its own panel's live layer; between instruments, GPR draws over mag, live or exported.
+  - **D2, a tool to measure the destagger shift:** that is M19b's Measure on a magnetometer grid.
+  - **W1, README and guide wording:** skipped; the author reads it in the pull request.
+  - **O1:** nothing else stops M19a merging.
+- [ ] Update the README roadmap and the memory. Merging M19a asks first.
 - [ ] After the merge: retire both plans' ledgers into committed decision records before removing the worktree. File the Plan A follow-ups recorded in its ledger:
   - the GPR boundary-split hazard at fine cells on rotated grids;
   - the order-dependent `test_the_feature_list_follows_the_layer_list_not_its_signal`;
