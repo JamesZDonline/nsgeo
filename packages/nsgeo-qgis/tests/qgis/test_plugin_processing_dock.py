@@ -4,7 +4,13 @@ import pytest
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
-from nsgeo.processing import available_steps, build_step, get_step, is_unipolar
+from nsgeo.processing import (
+    available_steps,
+    build_step,
+    get_step,
+    is_unipolar,
+    step_instrument,
+)
 from nsgeo.velocity import VelocityModel
 from nsgeo_qgis import step_inputs
 from nsgeo_qgis.line_edit import LineEdit
@@ -78,7 +84,9 @@ def test_add_menu_offers_every_registered_step_but_the_slice_transforms(opened):
     """Still the registry, not a list: a step added to the core appears here."""
     _, dock, _ = opened
     offered = [name for _, names in _menu_layout(dock.add_menu) for name in names]
-    assert sorted(offered) == [n for n in available_steps() if not is_unipolar(get_step(n))]
+    assert sorted(offered) == [
+        n for n in available_steps() if step_instrument(n) == "gpr" and not is_unipolar(get_step(n))
+    ]
 
 
 def test_add_menu_shows_titles_and_an_ellipsis_only_where_a_dialog_opens(opened):

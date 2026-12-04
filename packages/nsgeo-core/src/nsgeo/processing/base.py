@@ -251,7 +251,15 @@ class ParamSpec:
 
 #: The groups a step menu is laid out in, in the usual processing order.
 #: Every step's `group` names one of these.
-STEP_GROUPS: Final = ("Time", "Filters", "Background", "Migration", "Gain", "Amplitude")
+STEP_GROUPS: Final = (
+    "Time",
+    "Filters",
+    "Background",
+    "Migration",
+    "Gain",
+    "Amplitude",
+    "Magnetometer",
+)
 
 
 class Step(Protocol):
@@ -375,12 +383,21 @@ def available_steps() -> list[str]:
     return sorted(_REGISTRY)
 
 
-def grouped_steps() -> list[tuple[str, list[str]]]:
-    """Every registered step by group: groups in `STEP_GROUPS` order, steps
-    inside a group by their `order`. A group with no steps is left out."""
+def step_instrument(name: str) -> str:
+    """Which instrument step `name` is for: "gpr" unless the step says otherwise."""
+    return str(getattr(get_step(name), "instrument", "gpr"))
+
+
+def grouped_steps(instrument: str = "gpr") -> list[tuple[str, list[str]]]:
+    """Every registered step of one instrument by group: groups in `STEP_GROUPS`
+    order, steps inside a group by their `order`. A group with no steps is left out."""
     groups = []
     for group in STEP_GROUPS:
-        members = [cls for cls in _REGISTRY.values() if cls.group == group]
+        members = [
+            cls
+            for cls in _REGISTRY.values()
+            if cls.group == group and getattr(cls, "instrument", "gpr") == instrument
+        ]
         if members:
             groups.append((group, [cls.name for cls in sorted(members, key=lambda c: c.order)]))
     return groups

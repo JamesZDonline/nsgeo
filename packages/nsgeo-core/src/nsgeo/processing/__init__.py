@@ -35,6 +35,7 @@ from nsgeo.processing.base import (
     register,  # noqa: F401  (importable, not public)
     required_params,
     retime_ns,
+    step_instrument,
     step_title,
 )
 from nsgeo.processing.stack import StepRefused, StepStack
@@ -71,6 +72,7 @@ __all__ = [
     "required_params",
     "retime_ns",
     "sets_time_zero",
+    "step_instrument",
     "step_title",
     "time_base_of",
 ]

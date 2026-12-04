@@ -49,10 +49,14 @@ def test_transform_names_come_from_the_registry_not_a_hardcoded_list():
     """Adding an amplitude transform to the core registry must offer it
     here with no edit. The mutant is a literal list, which passes a
     membership assertion and silently omits anything added later."""
-    from nsgeo.processing import available_steps, get_step
+    from nsgeo.processing import available_steps, get_step, step_instrument
 
     names = transform_names()
-    expected = [n for n in available_steps() if getattr(get_step(n), "unipolar", False)]
+    expected = [
+        n
+        for n in available_steps()
+        if step_instrument(n) == "gpr" and getattr(get_step(n), "unipolar", False)
+    ]
     assert sorted(names) == expected
     assert set(names) == {"amp_abs", "amp_square", "amp_envelope"}
     assert "gain_agc" not in names and "dewow" not in names

@@ -15,7 +15,6 @@ from nsgeo.processing.base import (
     REQUIRED,
     ParamSpec,
     Radargram,
-    available_steps,
     build_step,
     default_params,
     get_step,
@@ -23,7 +22,7 @@ from nsgeo.processing.base import (
 )
 from nsgeo.project import ProjectError, load_site
 
-from tests.synthetic import write_dzt
+from tests.synthetic import gpr_steps, write_dzt
 
 
 def _in_bounds(spec: ParamSpec, value):
@@ -52,7 +51,7 @@ def _placeholder(spec: ParamSpec):
     return [[0.0, 0.0], [10.0, 0.0]]  # curve
 
 
-@pytest.mark.parametrize("name", available_steps())
+@pytest.mark.parametrize("name", gpr_steps())
 def test_schema_names_match_params_keys_in_order(name):
     specs = get_step(name).schema()
     assert all(isinstance(s, ParamSpec) for s in specs)
@@ -60,7 +59,7 @@ def test_schema_names_match_params_keys_in_order(name):
     assert list(step.params) == [s.name for s in specs]
 
 
-@pytest.mark.parametrize("name", available_steps())
+@pytest.mark.parametrize("name", gpr_steps())
 def test_non_required_defaults_build_and_apply(name):
     if required_params(name):
         pytest.skip(f"{name} has required parameters by design")
@@ -75,7 +74,7 @@ def test_only_the_known_steps_have_required_params():
     front end's job. Nothing else may become required by accident. A cutoff
     time is the same kind of thing: any default would silently hide data, so
     the user must place the line."""
-    req = {n: required_params(n) for n in available_steps() if required_params(n)}
+    req = {n: required_params(n) for n in gpr_steps() if required_params(n)}
     assert req == {
         "bandpass": ("low_mhz", "high_mhz"),
         "migrate_fk": ("velocity_m_ns",),
@@ -84,7 +83,7 @@ def test_only_the_known_steps_have_required_params():
     }
 
 
-@pytest.mark.parametrize("name", available_steps())
+@pytest.mark.parametrize("name", gpr_steps())
 def test_defaults_respect_declared_bounds_and_choices(name):
     for s in get_step(name).schema():
         if s.required:
@@ -193,7 +192,7 @@ def test_a_missing_required_parameter_is_refused_by_name():
 
 _BOUNDED = [
     (name, spec)
-    for name in available_steps()
+    for name in gpr_steps()
     for spec in get_step(name).schema()
     if spec.kind in ("float", "int", "row") and (spec.min, spec.max) != (None, None)
 ]
