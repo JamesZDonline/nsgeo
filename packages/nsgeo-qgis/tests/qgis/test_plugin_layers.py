@@ -48,12 +48,14 @@ from qgis.core import (
     QgsPointXY,
     QgsProject,
     QgsProviderRegistry,
+    QgsRasterLayer,
     QgsSingleSymbolRenderer,
     QgsSymbol,
     QgsVectorFileWriter,
     QgsVectorLayer,
     QgsWkbTypes,
 )
+from qgis.PyQt import sip
 from qgis.PyQt.QtCore import QMetaType, Qt
 from qgis.PyQt.QtGui import QColor
 
@@ -2939,11 +2941,11 @@ def test_a_group_the_user_deleted_comes_back_on_the_next_refresh(populated, qgis
     assert _names(layers.group) == ["picks", "marks", "cuts", "lines", "grids"]
 
 
-def test_a_saved_qgis_project_read_back_does_not_take_over_the_site_group(populated, tmp_path):
+def test_a_saved_qgis_project_read_back_holds_the_site_tables_once(populated, tmp_path):
     """A .qgz saved while the site is open keeps the group, token and all.
-    Read back in, that group is a snapshot from the file, not the live one:
-    the site's tables go into a group of their own, not alongside the
-    copies the file restored."""
+    Read back in, that group's tables are the file's snapshot, not the live
+    ones: they are replaced by the live tables, never left alongside them
+    (#78; the tests after `_site_tables_in_project` cover the rest)."""
     session, layers, project = populated
     saved = tmp_path / "map.qgs"
     assert project.write(str(saved))
@@ -2952,6 +2954,247 @@ def test_a_saved_qgis_project_read_back_does_not_take_over_the_site_group(popula
     session.add_grid(Grid("B", (600.0, 700.0), 0.0, 2.0, 2.0, "EPSG:32616", 0.5))
 
     assert _names(layers.group) == ["picks", "marks", "cuts", "lines", "grids"]
+
+
+# --- #78: a QGIS project saved with the site open brings back its group and
+# tables. Those copies are taken over, not doubled: one group, at the place the
+# file put it, holding the live tables once each. ---
+
+
+def _site_tables_in_project(project, session):
+    """Every layer in the project whose source is this site's package, by
+    table name, sorted: a table loaded twice shows up twice."""
+    package = Path(session.gpkg_path).resolve()
+    names = []
+    for layer in project.mapLayers().values():
+        parts = QgsProviderRegistry.instance().decodeUri("ogr", layer.source())
+        if parts.get("path") and Path(parts["path"]).resolve() == package:
+            names.append(parts.get("layerName"))
+    return sorted(names)
+
+
+def _site_groups(node):
+    found = []
+    for child in node.children():
+        if child.nodeType() == child.NodeType.NodeGroup:
+            if child.name().startswith("nsgeo · "):
+                found.append(child)
+            found.extend(_site_groups(child))
+    return found
+
+
+def _save_with_the_site_below_imagery(project, layers, saved):
+    """Imagery on top, the site's group under it, then write the project."""
+    root = project.layerTreeRoot()
+    project.addMapLayer(QgsVectorLayer("Polygon?crs=EPSG:32616", "imagery", "memory"))
+    drag_in_layers_panel(project, layers.group, root, len(root.children()))
+    assert project.write(str(saved))
+
+
+def _assert_one_live_copy(project, session, layers):
+    root = project.layerTreeRoot()
+    name = f"nsgeo · {session.site_name}"
+    assert [g.name() for g in _site_groups(root)] == [name]
+    assert _names(root) == ["imagery", name]  # where the file put it
+    assert _site_tables_in_project(project, session) == sorted(_SITE_ORDER)
+    assert _names(layers.group)[: len(_SITE_ORDER)] == list(_SITE_ORDER)
+    in_group = {child.layerId() for child in layers.group.findLayers()}
+    assert {layers.layers[n].id() for n in _SITE_ORDER} <= in_group
+    assert layers.feature_count("lines") == 3
+
+
+def test_a_project_read_while_the_site_is_open_holds_the_live_tables_at_once(populated, tmp_path):
+    session, layers, project = populated
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+
+    assert project.read(str(saved))
+
+    _assert_one_live_copy(project, session, layers)
+
+
+def test_a_project_read_while_the_site_is_open_leaves_one_group_after_a_refresh(
+    populated, tmp_path
+):
+    session, layers, project = populated
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+    assert project.read(str(saved))
+
+    session.add_grid(Grid("B", (600.0, 700.0), 0.0, 2.0, 2.0, "EPSG:32616", 0.5))
+
+    _assert_one_live_copy(project, session, layers)
+
+
+def test_a_project_read_before_the_site_is_opened_is_taken_over(populated, tmp_path):
+    """Across sessions: QGIS opens the .qgz, then the user opens the site."""
+    session, layers, project = populated
+    session.save()
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+    session.close_site()
+    project.clear()
+    assert project.read(str(saved))
+
+    session.open_site(tmp_path / SURVEY_FILE)
+
+    _assert_one_live_copy(project, session, layers)
+
+
+def test_a_project_read_over_a_reopened_site_is_taken_over(populated, tmp_path):
+    """The issue's second sequence: clear, open the site again, then read the file."""
+    session, layers, project = populated
+    session.save()
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+    session.close_site()
+    project.clear()
+    session.open_site(tmp_path / SURVEY_FILE)
+
+    assert project.read(str(saved))
+
+    _assert_one_live_copy(project, session, layers)
+
+
+def test_a_project_read_after_detach_does_not_build_the_tables_again(populated, tmp_path):
+    """`unload()` detaches with the session still holding the site. A project
+    read after that must not bring the torn-down layer set back."""
+    session, layers, project = populated
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+    layers.detach()
+
+    assert project.read(str(saved))
+
+    assert layers.layers == {}
+    assert layers.group is None
+
+
+def _write_geotiff(path):
+    from osgeo import gdal
+
+    ds = gdal.GetDriverByName("GTiff").Create(str(path), 2, 2, 1, gdal.GDT_Byte)
+    ds.SetGeoTransform((500.0, 1.0, 0.0, 702.0, 0.0, -1.0))
+    ds.GetRasterBand(1).Fill(7)
+    ds = None
+
+
+def test_an_exported_geotiff_in_the_restored_group_survives_the_takeover(populated, tmp_path):
+    session, layers, project = populated
+    tif = tmp_path / "slice_0p5m.tif"
+    _write_geotiff(tif)
+    raster = QgsRasterLayer(str(tif), "slice_0p5m")
+    assert raster.isValid()
+    project.addMapLayer(raster, False)
+    layers.group.addLayer(raster)
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+
+    assert project.read(str(saved))
+
+    _assert_one_live_copy(project, session, layers)
+    assert _names(layers.group) == [*_SITE_ORDER, "slice_0p5m"]
+
+
+def test_closing_the_site_after_a_takeover_leaves_no_site_group(populated, tmp_path):
+    session, layers, project = populated
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+    assert project.read(str(saved))
+    session.add_grid(Grid("B", (600.0, 700.0), 0.0, 2.0, 2.0, "EPSG:32616", 0.5))
+
+    session.close_site()
+
+    assert _site_groups(project.layerTreeRoot()) == []
+    assert _names(project.layerTreeRoot()) == ["imagery"]
+
+
+def _restored_picks(project, package):
+    package = Path(package).resolve()
+    for layer in project.mapLayers().values():
+        parts = QgsProviderRegistry.instance().decodeUri("ogr", layer.source())
+        if parts.get("layerName") == "picks" and Path(parts["path"]).resolve() == package:
+            return layer
+    raise AssertionError("the file brought back no picks layer")
+
+
+def _read_back_with_a_pick_in_the_buffer(populated, tmp_path, note):
+    """Save the project with the site open, close the site, read the file
+    back and start editing the `picks` copy it restored."""
+    session, layers, project = populated
+    session.save()
+    package = session.gpkg_path
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+    session.close_site()
+    project.clear()
+    assert project.read(str(saved))
+    stale = _restored_picks(project, package)
+    assert stale.startEditing()
+    feat = QgsFeature(stale.fields())
+    feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(500.0, 700.0)))
+    feat.setAttribute("line_key", "raw/FILE__001.DZT")
+    feat.setAttribute("note", note)
+    assert stale.addFeature(feat)
+    assert stale.isModified()
+    return stale
+
+
+def test_a_restored_picks_copy_being_edited_is_saved_before_it_is_dropped(populated, tmp_path):
+    session, layers, project = populated
+    _read_back_with_a_pick_in_the_buffer(populated, tmp_path, "dug before the site opened")
+
+    session.open_site(tmp_path / SURVEY_FILE)
+
+    _assert_one_live_copy(project, session, layers)
+    notes = [f["note"] for f in layers.layers["picks"].getFeatures()]
+    assert notes == ["dug before the site opened"]
+
+
+def test_a_restored_picks_copy_whose_edits_cannot_be_saved_is_left_in_place(
+    populated, tmp_path, monkeypatch, qgis_app
+):
+    session, layers, project = populated
+    stale = _read_back_with_a_pick_in_the_buffer(populated, tmp_path, "unsaveable")
+    monkeypatch.setattr(QgsVectorLayer, "commitChanges", lambda self, *a, **kw: False)
+    seen: list[tuple[str, int]] = []
+    disconnect = connect_message_log(lambda msg, tag, level: seen.append((msg, level)))
+    try:
+        session.open_site(tmp_path / SURVEY_FILE)
+    finally:
+        disconnect()
+
+    assert not sip.isdeleted(stale)
+    assert stale.id() in project.mapLayers()
+    assert stale.isModified()  # the buffered pick is still there to save
+    critical = int(Qgis.MessageLevel.Critical)
+    assert any("picks" in msg and level == critical for msg, level in seen), seen
+    # Its group is not the site's, so closing the site cannot take it (and
+    # its edits) away: removing a group drops its layers on a queued call.
+    session.close_site()
+    qgis_app.processEvents()
+    assert not sip.isdeleted(stale)
+    assert stale.id() in project.mapLayers()
+    assert project.layerTreeRoot().findLayer(stale.id()) is not None
+    stale.rollBack()
+
+
+def test_a_restored_copy_at_the_root_is_dropped_and_a_group_is_made(populated, tmp_path):
+    """A table the user dragged out of the group onto the root: dropped, but
+    the root is no group to take over."""
+    session, layers, project = populated
+    root = project.layerTreeRoot()
+    lines = root.findLayer(layers.layers["lines"].id())
+    drag_in_layers_panel(project, lines, root, len(root.children()))
+    saved = tmp_path / "map.qgs"
+    assert project.write(str(saved))
+    assert project.read(str(saved))
+
+    name = f"nsgeo · {session.site_name}"
+    assert [g.name() for g in _site_groups(root)] == [name]
+    assert _site_tables_in_project(project, session) == sorted(_SITE_ORDER)
+    assert root.customProperty(layers_module._GROUP_TOKEN) is None
+    assert layers.group is not root and layers.group.name() == name
 
 
 def test_lines_and_marks_hide_beyond_1_800_per_metre_of_line_spacing(populated, tmp_path):
@@ -3346,6 +3589,10 @@ def test_cuts_table_has_the_declared_fields_and_is_read_only(populated):
     symbol = lyr.renderer().symbol()
     assert symbol.color().name() == "#e6550d"
     assert symbol.width() == pytest.approx(0.6)
+    # Solid, unlike the dashed survey lines (cut spec §4.8).
+    stroke = symbol.symbolLayer(0)
+    assert not stroke.useCustomDashPattern()
+    assert stroke.penStyle() == Qt.PenStyle.SolidLine
     assert lyr.labelsEnabled()
     assert lyr.labeling().settings().fieldName == "name"
 
@@ -3362,11 +3609,29 @@ def test_refill_cuts_places_a_cut_in_world_coordinates(populated):
     (feat,) = _cut_features(layers)
     assert (feat["cut_key"], feat["name"], feat["grid_id"]) == (key, "Cut 1", "A")
     assert feat["length_m"] == pytest.approx(5.0)
-    first = feat.geometry().asPolyline()[0]
-    expected = GRID.to_world([[1.0, 1.0]])[0]
-    assert (first.x(), first.y()) == pytest.approx(tuple(expected), abs=1e-6)
+    drawn = [(p.x(), p.y()) for p in feat.geometry().asPolyline()]
+    expected = GRID.to_world(np.asarray(_CUT, dtype=float))
+    assert len(drawn) == len(_CUT)
+    for point, want in zip(drawn, expected):
+        assert point == pytest.approx(tuple(want), abs=1e-6)
     session.remove_cut(key)
     assert layers.feature_count("cuts") == 0
+
+
+def test_adding_renaming_and_deleting_a_cut_refills_only_the_cuts(populated, monkeypatch):
+    """A cut changes no grid, line or mark and moves no pick, so `cuts_changed`
+    refills the cuts table alone (#171 §2)."""
+    session, layers, _ = populated
+    others = []
+    for name in ("refill_grids", "refill_lines", "refill_marks", "refill_rtk_gaps", "follow_lines"):
+        monkeypatch.setattr(layers, name, lambda name=name: others.append(name) or 0)
+    key = session.add_cut("A", _CUT)
+    assert [f["name"] for f in _cut_features(layers)] == ["Cut 1"]
+    session.rename_cut(key, "North")
+    assert [f["name"] for f in _cut_features(layers)] == ["North"]
+    session.remove_cut(key)
+    assert layers.feature_count("cuts") == 0
+    assert others == []
 
 
 def test_a_moved_grid_moves_its_cuts(populated):

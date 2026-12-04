@@ -229,6 +229,10 @@ PREVIEW_STEPS_REFUSED_TEXT = (
 PALETTE_ON_CUT_TIP = "A cut uses the Slices panel's palette."
 KRIGING_PREVIEW_ON_PREVIEW = "Kriging preview (minimum curvature when opened)"
 KRIGING_PREVIEW_SOLVING = "Kriging preview · minimum curvature {done} of {total} depths"
+KRIGING_PREVIEW_STOPPED = (
+    "Kriging preview · minimum curvature stopped at {done} of {total} depths"
+    " (open the cut again to retry)"
+)
 SITE_VIEW_SUFFIX = " · site view, not normalised"
 OTHER_CLOCK_SUFFIX = " · {n} picks on another clock"
 NO_DISTANCE_CALIBRATION = (
@@ -1348,6 +1352,8 @@ class ProfileDock(QgsDockWidget):
         done, total = section.solved
         if done >= total:
             return METHOD_LABELS["min_curvature"]
+        if section.stopped:
+            return KRIGING_PREVIEW_STOPPED.format(done=done, total=total)
         return KRIGING_PREVIEW_SOLVING.format(done=done, total=total)
 
     def _show_cut(self, key: str, *, is_preview: bool) -> None:
@@ -1539,7 +1545,7 @@ class ProfileDock(QgsDockWidget):
         if sections is None or shown is None:
             return [], 0
         base = time_base_of_provenance(shown.provenance_json)
-        points: list[tuple[int, float]] = []
+        placed: list[tuple[float, float]] = []
         other = 0
         for pick in self.session.picks_for(key):
             if pick.distance_m is None:
@@ -1547,10 +1553,12 @@ class ProfileDock(QgsDockWidget):
             if time_base_of_provenance(pick.stack_json) != base:
                 other += 1
                 continue
-            column = sections.column_at(key, pick.distance_m)
-            if column is not None:
-                points.append((column, pick.time_ns))
-        return points, other
+            placed.append((pick.distance_m, pick.time_ns))
+        # One source lookup for every pick (#171 §5).
+        columns = sections.columns_at(key, [d for d, _ in placed]) if placed else []
+        if columns is None:
+            return [], other
+        return [(column, t) for column, (_, t) in zip(columns, placed)], other
 
     def _on_trace_changed(self, key: str, index: int) -> None:
         if key != self._key:
