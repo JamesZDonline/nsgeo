@@ -38,7 +38,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from nsgeo.destagger import EnvelopeBins
+from nsgeo.destagger import GPS, TAPE, EnvelopeBins
 from nsgeo.geometry import Grid, GridPlacement, TrackPlacement
 from nsgeo.project import ProjectError
 from qgis.core import Qgis, QgsMessageLog
@@ -140,6 +140,7 @@ SPACING_CHOICES = ("True distance", "Even")
 SPACING_SKIP = "Left {n} tape line(s) alone: Spacing applies to GPS lines only."
 GPS_TIP = "A GPS line is placed by its track: Offset, Dir, Start and Scale do not apply."
 GPS_SKIP = "Left {n} GPS line(s) alone: {what} applies to tape lines only."
+AT_AN_ANGLE = "Left {n} GPS line(s) alone: they run at an angle to the grid's axes."
 # The cells a GPS row cannot change: the track places it, not a tape.
 GPS_BLANK = (COL_OFFSET, COL_DIR, COL_START, COL_SCALE)
 MEASURE_PROGRESS_MS = 200
@@ -159,12 +160,12 @@ class _MeasureRun:
     """What Measure captured on the GUI thread when it was pressed."""
 
     site: object
-    snapshot: dict[str, GridPlacement]
+    snapshot: dict[str, GridPlacement | TrackPlacement]
     targets: list[str]
     labels: dict[str, str]
     job: MeasureJob
     paths: dict[str, str]  # row key -> resolved file path, the cache's key
-    gps_note: str = ""  # the GPS rows Measure left alone
+    gps_note: str = ""  # the GPS rows Measure left alone: at an angle to the grid
 
 
 class _PopupFocusCombo(QComboBox):
@@ -681,26 +682,42 @@ class EditLinesDialog(QDialog):
             site = self.session.site
             snapshot = self._measure_snapshot(frames)
             lines = []
+            angled: set[str] = set()
             for key, placement in snapshot.items():
                 line = self.session.line_for_key(key)
-                # The snapshot is at travel_shift 0, as Measure reads a line (C1).
-                ruled = tape_ruled(line, placement)
                 label = self._label_of(key)
-                lines.append(
-                    JobLine(key, label, line.path, line.header, placement, ruled, line, kind="tape")
-                )
+                if isinstance(placement, TrackPlacement):
+                    # Always the projected positions, Even or not: an Even ruling would give
+                    # equal steps and drop the carries (spec §4.4). The snapshot is at
+                    # travel_shift 0, as Measure reads a line (C1).
+                    flat = dataclasses.replace(placement, travel_shift=0.0, even=False)
+                    gps_ruled = dataclasses.replace(line, placement=flat).ruled(
+                        frames[self.grid_id]
+                    )
+                    if gps_ruled is None:
+                        angled.add(key)
+                        continue
+                    lines.append(
+                        JobLine(key, label, line.path, line.header, placement, gps_ruled, line, GPS)
+                    )
+                else:
+                    ruled = tape_ruled(line, placement)
+                    lines.append(
+                        JobLine(key, label, line.path, line.header, placement, ruled, line, TAPE)
+                    )
         except (KeyError, ProjectError) as exc:
             self._say(self._unavailable(exc))
             return
-        gps = sum(isinstance(self._edits[k], TrackEdit) for k in targets)
-        gps_note = GPS_SKIP.format(n=gps, what="Measure") if gps else ""
-        tapes = [k for k in targets if not isinstance(self._edits[k], TrackEdit)]
-        targets = [k for k in tapes if k in snapshot]  # P6: not rows sent to another grid
+        selected = targets
+        left = [k for k in selected if k in angled]
+        gps_note = AT_AN_ANGLE.format(n=len(left)) if left else ""
+        measured = {ln.key for ln in lines}
+        targets = [k for k in selected if k in measured]  # P6: not rows sent to another grid
         if not targets:
-            # Nothing to fill: GPS rows are left alone, and any tape row now sits on
-            # another grid (or none was selected).
+            # Nothing to fill: the selected GPS rows run at an angle, or the tape rows now
+            # sit on another grid (or none was selected).
             parts = [gps_note] if gps_note else []
-            if tapes or not gps_note:
+            if len(left) < len(selected) or not gps_note:
                 parts.append(MEASURE_NO_TARGETS)
             self._say(" ".join(parts))
             return
@@ -728,15 +745,14 @@ class EditLinesDialog(QDialog):
         edit = self._edits[key]
         return edit.label or edit.seen.label or Path(key).stem
 
-    def _measure_snapshot(self, frames: Mapping[str, Grid]) -> dict[str, GridPlacement]:
-        """Every row still on this grid, as the table would place it, without
+    def _measure_snapshot(
+        self, frames: Mapping[str, Grid]
+    ) -> dict[str, GridPlacement | TrackPlacement]:
+        """Every row still on this grid, tape and GPS, as the table would place it, without
         the fields a measure ignores or an edit of which must not discard it."""
-        out: dict[str, GridPlacement] = {}
+        out: dict[str, GridPlacement | TrackPlacement] = {}
         for key in self._order:
-            edit = self._edits[key]
-            if isinstance(edit, TrackEdit):
-                continue  # a GPS row is never handed to the measure
-            placed = self._live(edit, frames).placed(frames)
+            placed = self._live(self._edits[key], frames).placed(frames)
             if placed.grid_id == self.grid_id:
                 out[key] = dataclasses.replace(placed, travel_shift=0.0, label=None)
         return out
@@ -795,7 +811,7 @@ class EditLinesDialog(QDialog):
         result = job.result
         for key in run.targets:
             value = result.lines[key].destagger if key in result.lines else None
-            if value is not None and isinstance(self._edits[key], LineEdit):
+            if value is not None and isinstance(self._edits[key], (LineEdit, TrackEdit)):
                 edit = self._live(self._edits[key], frames)
                 self._edits[key] = dataclasses.replace(edit, travel_shift=round(value, 3))
         box = box_value(result)

@@ -96,8 +96,10 @@ GPS = "gps"
 class MeasureLine:
     key: str
     bins: EnvelopeBins
-    #: The line on its grid's ruler at travel_shift 0 (C1), one place per original trace:
-    #: `replace(line, placement=replace(placement, travel_shift=0.0)).ruled(grid)`.
+    #: The line on its grid's ruler at travel_shift 0 (C1), one place per original trace.
+    #: A GPS line's is built with Even off as well, so it keeps the projected distance and
+    #: its carries whatever its Spacing: `replace(line, placement=replace(placement,
+    #: travel_shift=0.0, even=False)).ruled(grid)`.
     ruled: RuledLine
     header: DztHeader
     #: Original trace number of each column of `bins`, when traces were trimmed out of the
@@ -106,6 +108,8 @@ class MeasureLine:
     kind: str = TAPE  # TAPE or GPS: the kinds are measured apart
 
     def __post_init__(self) -> None:
+        if self.kind not in (TAPE, GPS):
+            raise ValueError(f"{self.key}: kind must be {TAPE!r} or {GPS!r}, not {self.kind!r}")
         n = self.ruled.distance.size
         columns = self.bins.data.shape[1]
         if self.trace_index is None:

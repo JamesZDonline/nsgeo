@@ -96,6 +96,11 @@ def _line(
     return MeasureLine(key, bins, ruled, HEADER, kind=kind)
 
 
+def test_a_measure_line_of_an_unknown_kind_is_refused():
+    with pytest.raises(ValueError, match="kind"):
+        _line("x", 0.0, 1, 0.0, kind="radar")
+
+
 def _grid(lag: float, kind: str = "tape", n: int = 6) -> list[MeasureLine]:
     """`n` zigzag lines 0.5 m apart, the first walked forward."""
     return [
