@@ -26,6 +26,7 @@ from typing import Any
 import numpy as np
 from nsgeo.geometry import Grid
 from nsgeo.mag import MagFile, MagSetup
+from nsgeo.processing import step_title
 from nsgeo.render import colormap_names
 from qgis.gui import QgsDockWidget
 from qgis.PyQt.QtCore import Qt, QTimer, pyqtSignal
@@ -74,7 +75,7 @@ def draw_mag_layer(dock: MagDock, layer: SliceLayer) -> None:
         shown.lattice.crs,
         limit=shown.limit,
         centre=shown.centre(),
-        colormap_name=dock.palette(),
+        colormap_name=DEFAULT_PALETTE if shown.zero_centred else dock.palette(),
         unipolar=False,
         subtitle=dock.subtitle(),
         name=MAG_LAYER_NAME,
@@ -112,6 +113,9 @@ class MagDock(QgsDockWidget):
         self._drawn: list[tuple[str, tuple[Any, ...], MagFile, str]] = []
         self._status = _IMPORT_FIRST
         self._subtitle = ""
+        #: `(grid id, step index)` while Difference draws one step's before - after
+        #: on the layer; never remembered, so turning it off restores the view.
+        self._difference: tuple[str, int] | None = None
         #: True while the widgets are being set from the session or the grid
         #: list: nothing is remembered or redrawn then.
         self._seeding = False
@@ -218,6 +222,7 @@ class MagDock(QgsDockWidget):
         self.export_button.clicked.connect(self._on_export_clicked)
         session.site_opened.connect(self._on_site_opened)
         session.site_closed.connect(self._on_site_closed)
+        session.processing_target_changed.connect(self._on_target_changed)
         session.grids_changed.connect(self._on_sources_changed)
         session.mag_changed.connect(self._on_sources_changed)
         session.mag_steps_changed.connect(self._on_steps_changed)
@@ -341,6 +346,9 @@ class MagDock(QgsDockWidget):
         return json.dumps(self.session.mag_steps(grid_id), sort_keys=True)
 
     def _compute(self) -> None:
+        if self._difference is not None:
+            self._compute_difference(*self._difference)
+            return
         items, status = self._items()
         shown = self.engine.mosaic(items, self.settings()) if items else None
         self._drawn = (
@@ -362,6 +370,56 @@ class MagDock(QgsDockWidget):
                 + "."
             )
         self._set_map(shown, status, subtitle)
+
+    def _compute_difference(self, grid_id: str, index: int) -> None:
+        """Draw `grid_id` alone, step `index`'s before minus after, whatever the scope."""
+        session = self.session
+        grids = {g.id: g for g in session.mag_grids()}
+        mag = session.mag_file_on(grid_id)
+        steps = session.mag_steps(grid_id)
+        if grid_id not in grids or mag is None or not 0 <= index < len(steps):
+            self._difference = None
+            self._compute()
+            return
+        shown = self.engine.mosaic(
+            [(mag, grids[grid_id], self._steps_of(grid_id))], self.settings(), difference=index
+        )
+        self._drawn = (
+            [(grid_id, _grid_key(grids[grid_id]), mag, self._steps_of(grid_id))]
+            if shown is not None
+            else []
+        )
+        step = steps[index]
+        status = f"Difference: {step_title(step['step'])} on grid {grid_id} (before \u2212 after)."
+        if not step.get("enabled", True):
+            status += " The step is off."
+        self._set_map(shown, status, f"{grid_id} · difference")
+
+    def set_difference(self, grid_id: str | None, index: int) -> None:
+        """Draw `grid_id` alone as step `index`'s before minus after, on a grey ramp
+        centred on 0, whatever the scope; `(None, -1)` restores the panel's own view.
+        Not remembered. A slot: never raises."""
+        try:
+            if grid_id is None or index < 0:
+                if self._difference is None:
+                    return
+                self._difference = None
+            else:
+                self._difference = (grid_id, index)
+            if self.session.is_open:
+                self.refresh(closed_ok=True)
+        except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
+            self._difference = None
+            self.error.emit(f"could not show the difference: {exc}")
+
+    def follow_difference(self, index: int) -> None:
+        """`MagStepsPage.difference_toggled`: the row on the grid the Processing
+        panel shows, or -1 for off. A slot: never raises."""
+        self.set_difference(self.session.current_mag_grid if index >= 0 else None, index)
+
+    def _on_target_changed(self) -> None:
+        """A line or grid switch ends Difference: the map goes back to the panel's view."""
+        self.set_difference(None, -1)
 
     def _drawn_changed(self) -> bool:
         """Whether a grid the layer shows was moved, resized or removed, or its
@@ -521,6 +579,7 @@ class MagDock(QgsDockWidget):
 
     def _on_site_closed(self) -> None:
         try:
+            self._difference = None
             self.engine.clear()
             self._fill_grids()
             self._sync_colours()
@@ -546,7 +605,12 @@ class MagDock(QgsDockWidget):
         """`mag_steps_changed`: redraw when the grid is on the map; while closed, with
         a map on the canvas, redraw it only if the change touches a drawn grid."""
         try:
-            if self.isVisible():
+            if self._difference is not None:
+                # The step list changed under the selection: back to the panel's view
+                # (the plugin unticks the page's Difference button to match).
+                self._difference = None
+                self.refresh(closed_ok=True)
+            elif self.isVisible():
                 self.refresh()
             elif self._map is not None and self._drawn_changed():
                 self.refresh(closed_ok=True)

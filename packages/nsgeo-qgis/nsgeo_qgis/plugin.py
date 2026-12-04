@@ -600,6 +600,12 @@ class NsgeoPlugin:
         self.mag_dock.export_requested.connect(self._export_mag)
         self.mag_dock.map_changed.connect(self._on_mag_map_changed)
         self.session.site_closed.connect(self._clear_mag_layer)
+        # Difference on the mag map (M19b): the page's toggle draws it; a switch,
+        # a close or a changed step list ends it, and the page's button follows.
+        self.processing_dock.mag_page.difference_toggled.connect(self.mag_dock.follow_difference)
+        self.session.processing_target_changed.connect(self._untick_mag_difference)
+        self.session.mag_steps_changed.connect(self._untick_mag_difference)
+        self.session.site_closed.connect(self._untick_mag_difference)
         self._live_ramp = LiveRamp(self._own_slice_layer, self.iface.mainWindow())
         self.slices_dock.ramp_requested.connect(self._open_live_ramp)
         self.cut_sections = CutSections(self.session, self.slices_dock)
@@ -1472,6 +1478,15 @@ class NsgeoPlugin:
             draw_mag_layer(dock, layer)
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not draw the mag map: {exc}", Qgis.MessageLevel.Warning)
+
+    def _untick_mag_difference(self, *_: object) -> None:
+        """The mag map no longer shows a difference: untick the page's button so
+        the page and the map agree. A slot: never raises."""
+        try:
+            if self.processing_dock is not None:
+                self.processing_dock.mag_page.diff_button.setChecked(False)
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not untick Difference: {exc}", Qgis.MessageLevel.Warning)
 
     def _clear_mag_layer(self) -> None:
         """`site_closed`: no mag map is left on the canvas. A slot."""

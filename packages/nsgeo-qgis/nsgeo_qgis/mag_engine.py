@@ -48,9 +48,11 @@ class MagMosaic:
     lattice: SiteLattice
     grids: tuple[str, ...]  # drawn, in site order
     left_out: tuple[str, ...]  # in another CRS (plan call P11)
+    #: A difference map: the ramp is centred on 0, not on the median.
+    zero_centred: bool = False
 
     def centre(self) -> float:
-        return display_centre(self.array)
+        return 0.0 if self.zero_centred else display_centre(self.array)
 
     def limit(self) -> float:
         return limit_over_slices(
@@ -106,17 +108,20 @@ class MagEngine:
         *,
         max_pixels: int = SITE_MAX_PIXELS,
         max_covered: int = SITE_MAX_COVERED_PIXELS,
+        difference: int | None = None,
     ) -> MagMosaic | None:
         """Every grid in `items` on one lattice, in the CRS of the first.
         A grid in another CRS is left out and named. None for no items. The
         lattice doubles its pixel until it fits `max_pixels` and `max_covered`
-        (the drawing's limits by default; an export passes its own)."""
+        (the drawing's limits by default; an export passes its own).
+        `difference=i` draws step `i`'s before minus after on every grid
+        (the Mag panel passes one grid), centred on 0."""
         if not items:
             return None
         crs = items[0][1].crs
         drawn = [(m, g, s) for m, g, s in items if g.crs == crs]
         left_out = tuple(g.id for _, g, _ in items if g.crs != crs)
-        maps = [self.grid_map(m, g, settings, s) for m, g, s in drawn]
+        maps = [self.grid_map(m, g, settings, s, difference) for m, g, s in drawn]
         lattice, array = mosaic(
             maps,
             settings.cell,
@@ -124,7 +129,13 @@ class MagEngine:
             max_pixels=max_pixels,
             max_covered=max_covered,
         )
-        return MagMosaic(array, lattice, tuple(g.id for _, g, _ in drawn), left_out)
+        return MagMosaic(
+            array,
+            lattice,
+            tuple(g.id for _, g, _ in drawn),
+            left_out,
+            zero_centred=difference is not None,
+        )
 
     def clear(self) -> None:
         self._maps.clear()

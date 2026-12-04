@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 from nsgeo.geometry.grid import Grid
 from nsgeo.mag import MagFile, MagSetup
@@ -28,6 +29,7 @@ class World:
         self.page = self.dock.mag_page
         self.mag_dock = MagDock(session)
         self.mag_dock.grid_chosen.connect(session.open_mag_grid)
+        self.page.difference_toggled.connect(self.mag_dock.follow_difference)  # as plugin.py does
 
 
 @pytest.fixture
@@ -281,3 +283,104 @@ def test_the_plugin_wires_survey_and_the_mag_panel_to_the_processing_panel(surfa
     assert plugin.processing_dock.stack.currentIndex() == 0
     plugin.mag_dock.grid_chosen.emit("M1")
     assert session.current_mag_grid == "M1"
+
+
+def _finite(array):
+    return array[np.isfinite(array)]
+
+
+def test_difference_shows_what_zero_removed(world):
+    session, page, mag = world.session, world.page, world.mag_dock
+    session.open_mag_grid("M1")
+    page.list.setCurrentRow(0)
+    page.diff_button.setChecked(True)
+    shown = mag.current_map()
+    assert shown is not None and shown.grids == ("M1",)
+    raw = float(np.nanmedian(session.mag_file_on("M1").readings()))
+    finite = _finite(shown.array)
+    assert finite.size
+    assert np.allclose(finite, raw, atol=1e-3)
+    assert mag.status() == "Difference: Zero the grid on grid M1 (before \u2212 after)."
+    assert mag.status_label.text() == mag.status()
+
+
+def test_difference_follows_the_selected_row_and_turns_off(mag_site):
+    session, root = mag_site
+    path = synthetic_grad601(root / "raw" / "mag", "m3.dat")
+    text = path.read_bytes().decode("ascii").split("\r\n")
+    cells = text[3].split("\t")
+    cells[10] = "60.00"
+    text[3] = "\t".join(cells)
+    path.write_bytes("\r\n".join(text).encode("ascii"))
+    session.set_mag_file(MagFile.open(path, "M2", MagSetup()))
+    world = World(session)
+    page, mag = world.page, world.mag_dock
+    session.open_mag_grid("M2")
+    session.set_mag_step_enabled("M2", 2, True)
+    mag.set_scope("site")
+    mag.show()
+    whole = mag.current_map()
+    assert whole is not None and set(whole.grids) == {"M1", "M2"}
+    page.list.setCurrentRow(0)
+    page.diff_button.setChecked(True)
+    zero = mag.current_map()
+    assert zero.grids == ("M2",)
+    page.list.setCurrentRow(2)
+    shown = mag.current_map()
+    assert shown.grids == ("M2",)
+    assert "Despike" in mag.status()
+    finite = _finite(shown.array)
+    assert np.count_nonzero(np.abs(finite) > 1e-3) > 0
+    assert np.count_nonzero(np.abs(finite) < 1e-6) > np.count_nonzero(np.abs(finite) > 1e-3)
+    assert mag.scope() == "site"
+    page.diff_button.setChecked(False)
+    back = mag.current_map()
+    assert set(back.grids) == {"M1", "M2"}
+    assert back.array.shape == whole.array.shape
+    assert mag.scope() == "site"
+
+
+def test_difference_on_a_step_that_is_off_is_all_zero_and_says_so(world):
+    session, page, mag = world.session, world.page, world.mag_dock
+    session.open_mag_grid("M1")
+    page.list.setCurrentRow(2)  # Despike is off by default
+    page.diff_button.setChecked(True)
+    finite = _finite(mag.current_map().array)
+    assert finite.size and np.all(finite == 0.0)
+    assert mag.status().endswith(" The step is off.")
+
+
+def test_difference_ends_on_a_switch_a_close_or_a_changed_list(world):
+    session, page, mag = world.session, world.page, world.mag_dock
+    for end in (
+        lambda: session.open_line(session.keys()[0]),
+        lambda: session.set_mag_step_enabled("M1", 1, True),
+    ):
+        session.open_mag_grid("M1")
+        page.list.setCurrentRow(0)
+        page.diff_button.setChecked(True)
+        assert mag._difference is not None
+        end()
+        assert mag._difference is None
+    session.open_mag_grid("M1")
+    page.list.setCurrentRow(0)
+    page.diff_button.setChecked(True)
+    session.close_site()
+    assert mag._difference is None and mag.current_map() is None
+
+
+def test_the_plugin_unticks_difference_when_the_map_stops_showing_it(surface_plugin):
+    plugin = surface_plugin
+    session = plugin.session
+    session.add_grid(Grid("M1", (100.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32616", 0.5, instrument="mag"))
+    session.set_mag_file(
+        MagFile.open(synthetic_grad601(session.root / "raw" / "mag", "pm1.dat"), "M1", MagSetup())
+    )
+    page = plugin.processing_dock.mag_page
+    session.open_mag_grid("M1")
+    page.list.setCurrentRow(0)
+    page.diff_button.setChecked(True)
+    assert plugin.mag_dock._difference == ("M1", 0)
+    session.set_mag_step_enabled("M1", 1, True)
+    assert not page.diff_button.isChecked()
+    assert plugin.mag_dock._difference is None
