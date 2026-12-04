@@ -73,7 +73,7 @@ import numpy as np
 from nsgeo.velocity import VelocityModel
 from qgis.core import Qgis
 from qgis.PyQt.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, pyqtSignal
-from qgis.PyQt.QtGui import QBrush, QColor, QImage, QPainter, QPen
+from qgis.PyQt.QtGui import QBrush, QColor, QImage, QPainter, QPen, QPolygonF
 from qgis.PyQt.QtWidgets import QApplication, QWidget
 
 from nsgeo_qgis.log import log as _log
@@ -1403,9 +1403,12 @@ class ProfileView(QWidget):
             lit = None
 
         def _draw(curve: list[tuple[float, float]]) -> None:
-            pts = [QPointF(r.left() + x, r.top() + y) for x, y in _centres(t, curve)]
-            for a, b in zip(pts, pts[1:], strict=False):
-                p.drawLine(a, b)
+            # One polyline, not a line per segment: a fit's samples crowd at
+            # its bend (#278), and each drawLine would restart a dashed pen
+            # on a dash, drawing the selected fit solid.
+            p.drawPolyline(
+                QPolygonF([QPointF(r.left() + x, r.top() + y) for x, y in _centres(t, curve)])
+            )
 
         p.setPen(QPen(faint, 1))
         for i, saved in enumerate(self._saved_velocity_curves):
