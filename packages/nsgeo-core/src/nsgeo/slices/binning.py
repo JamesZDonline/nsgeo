@@ -269,10 +269,11 @@ def covered_cells(frame: CubeFrame, lines: Iterable[PreparedLine | np.ndarray]) 
     `lines` is one prepared line, or one `(n_traces, 2)` world-coordinate
     array, per line. For prepared lines this is the cell count of
     `build_cube`'s block for the same lines, so the plugin can size a packed
-    cube before building it (#113); a bare array is counted from the world,
-    which for a grid line on a rotated grid can count a cell or two more
-    than its binning fills (#269). A trace outside the frame is id -1 and is
-    ignored, so this never raises for one.
+    cube before building it (#113). A bare array is counted from the world,
+    which for grid lines on cell boundaries of a rotated grid can count up to
+    one extra cell per line cell, near double what their binning fills
+    (#269): an estimate that errs high. A trace outside the frame is id -1
+    and is ignored, so this never raises for one.
     """
     ids = (
         line_cells(item, frame) if isinstance(item, PreparedLine) else frame.cell_index(item)
