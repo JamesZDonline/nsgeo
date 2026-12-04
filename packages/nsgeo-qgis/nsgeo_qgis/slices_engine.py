@@ -206,6 +206,10 @@ _CANCEL_TIMEOUT_MS = 250
 #: way it usually would.
 _NOT_QUEUED = object()
 
+#: One line to prepare: key, line, world coordinates of its kept traces, and
+#: their grid-local metres with that grid's (origin, azimuth), or None twice.
+_Job = tuple[str, Any, np.ndarray, "np.ndarray | None", "tuple[tuple[float, float], float] | None"]
+
 
 def _ignore() -> None:
     """A detached engine's `on_grid_moved`: its moves no longer matter."""
@@ -687,7 +691,7 @@ class SliceEngine(QObject):
         if self._frame is None or not self._lines:
             return 0
         if self._covered is None:
-            self._covered = covered_cells(self._frame, (line.coords for line in self._lines))
+            self._covered = covered_cells(self._frame, self._lines)
         return self._covered
 
     def set_always_resident(self, flag: bool) -> None:
@@ -882,7 +886,7 @@ class SliceEngine(QObject):
             # `provenance()` already applies to `line_keys`, one field over.
             self._steps = tuple(dict(s) for s in steps)
 
-            jobs: list[tuple[str, Any, np.ndarray]] = []
+            jobs: list[_Job] = []
             frames = site.frames
             # Captured HERE, beside the `trace_coords` call below that actually
             # depends on it -- NOT in `_rebuild_geometry` (Ruling P). Task 3
@@ -918,7 +922,12 @@ class SliceEngine(QObject):
                             "left out of this source"
                         )
                         continue
-                    jobs.append((key, line, line.trace_coords_kept(frames)))
+                    coords = line.trace_coords_kept(frames)
+                    # A grid line is binned from its grid-local metres, never
+                    # through the world coordinates (#269); a GPS line has none.
+                    local = line.trace_local_kept() if grid is not None else None
+                    local_grid = None if local is None else (grid.origin, grid.azimuth)
+                    jobs.append((key, line, coords, local, local_grid))
                 except Exception as exc:  # noqa: BLE001 -- a missing grid or a stale key
                     self._report(f"{key}: {exc}")
             if not jobs:
@@ -964,7 +973,7 @@ class SliceEngine(QObject):
 
     def _start_task(
         self,
-        jobs: list[tuple[str, Any, np.ndarray]],
+        jobs: list[_Job],
         steps: Sequence[dict[str, Any]],
         transform: str,
         generation: int,
@@ -978,7 +987,7 @@ class SliceEngine(QObject):
 
         def work(task: QgsTask) -> Any:
             out: list[PreparedLine] = []
-            for index, (key, line, coords) in enumerate(jobs):
+            for index, (key, line, coords, local, local_grid) in enumerate(jobs):
                 if task.isCanceled():
                     return None
                 try:
@@ -1003,6 +1012,8 @@ class SliceEngine(QObject):
                             zero_ns=float(result.zero_ns),
                             first_break_ns=first_break,
                             trace_index=radargram.trace_index,
+                            local=local,
+                            local_grid=local_grid,
                         )
                     )
                 except Exception as exc:  # noqa: BLE001 -- one bad line must not

@@ -34,6 +34,13 @@ class PreparedLine:
     `data` is (n_samples, n_traces); `coords` is (n_traces, 2) in the
     frame's CRS. Trace index is the join between them, which is the same
     invariant the profile viewer relies on.
+
+    `local` is the same traces in their grid's own metres, and `local_grid`
+    that grid's `(origin, azimuth)`; both or neither. A frame with that
+    origin and azimuth (every `CubeFrame.for_grid` of the grid) bins `local`
+    rather than `coords`: a line whose offset is a whole number of cells sits
+    exactly on a cell boundary, and the trip out to a rotated world position
+    and back scatters it across two cells (#269). A GPS line has no `local`.
     """
 
     key: str
@@ -51,6 +58,10 @@ class PreparedLine:
     #: The original trace number of each column, when traces were trimmed out of
     #: the line; None means every trace, in order. `coords` is already compacted.
     trace_index: np.ndarray | None = None
+    #: The traces in grid-local metres, (n_traces, 2), or None.
+    local: np.ndarray | None = None
+    #: The `(origin, azimuth)` of the grid `local` is measured in.
+    local_grid: tuple[tuple[float, float], float] | None = None
 
     def __post_init__(self) -> None:
         if self.data.ndim != 2:
@@ -65,6 +76,24 @@ class PreparedLine:
                 f"line {self.key!r}: {self.data.shape[1]} traces but "
                 f"{self.trace_index.shape} trace numbers"
             )
+        if (self.local is None) != (self.local_grid is None):
+            raise ValueError(f"line {self.key!r}: local and local_grid come together")
+        if self.local is not None and self.local.shape != self.coords.shape:
+            raise ValueError(
+                f"line {self.key!r}: {self.data.shape[1]} traces but "
+                f"{self.local.shape} local coordinates"
+            )
+
+
+def line_cells(line: PreparedLine, frame: CubeFrame) -> np.ndarray:
+    """(n_traces,) flat cell ids of `line` in `frame`; -1 outside.
+
+    From the grid-local metres when the frame is the line's grid's own, and
+    from the world coordinates otherwise (see `PreparedLine`).
+    """
+    if line.local is not None and line.local_grid == (frame.origin, frame.azimuth):
+        return frame.local_cell_index(line.local)
+    return frame.cell_index(line.coords)
 
 
 @dataclass(frozen=True)
@@ -112,7 +141,7 @@ def plan_line(line: PreparedLine, frame: CubeFrame, z: ZAxis) -> LinePlan:
     z_index = np.clip(np.floor(position).astype(np.intp), 0, n_samples - 2)
     z_weight = (position - z_index).astype(np.float32)[:, None]
 
-    ids = frame.cell_index(line.coords)
+    ids = line_cells(line, frame)
     keep = np.flatnonzero(ids >= 0)
     if keep.size == 0:
         raise CoverageError(f"line {line.key!r} has no traces inside the cube frame")
@@ -234,15 +263,22 @@ def build_cube(
     )
 
 
-def covered_cells(frame: CubeFrame, coords: Iterable[np.ndarray]) -> int:
+def covered_cells(frame: CubeFrame, lines: Iterable[PreparedLine | np.ndarray]) -> int:
     """The number of distinct in-frame cells any trace falls in.
 
-    `coords` is one `(n_traces, 2)` world-coordinate array per line. This is
-    the cell count of `build_cube`'s block for the same lines, so the plugin
-    can size a packed cube before building it (#113). A trace outside the
-    frame is `cell_index == -1` and is ignored, so this never raises for one.
+    `lines` is one prepared line, or one `(n_traces, 2)` world-coordinate
+    array, per line. For prepared lines this is the cell count of
+    `build_cube`'s block for the same lines, so the plugin can size a packed
+    cube before building it (#113); a bare array is counted from the world,
+    which for a grid line on a rotated grid can count a cell or two more
+    than its binning fills (#269). A trace outside the frame is id -1 and is
+    ignored, so this never raises for one.
     """
-    seen = [idx[idx >= 0] for idx in (frame.cell_index(xy) for xy in coords)]
+    ids = (
+        line_cells(item, frame) if isinstance(item, PreparedLine) else frame.cell_index(item)
+        for item in lines
+    )
+    seen = [idx[idx >= 0] for idx in ids]
     if not seen:
         return 0
     return int(np.unique(np.concatenate(seen)).size)
