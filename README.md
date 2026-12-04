@@ -159,6 +159,9 @@ release's notes list everything in it.
   cross; the profile is still drawn at true distance. Saved fits are measured
   again from their traces, and an applied velocity is never rewritten, only
   flagged where a fit now gives another value.
+- **A smooth velocity fit curve** ([#278], [#279]): the drawn fit no longer
+  has corners or a cut-off peak on a long line; its points crowd where the
+  hyperbola bends. Built; awaits a try in QGIS.
 
 ### Next, in order
 
@@ -376,6 +379,8 @@ Grouped by area. The order within a group is not a priority.
 [#267]: https://github.com/JamesZDonline/nsgeo/pull/267
 [#275]: https://github.com/JamesZDonline/nsgeo/issues/275
 [#276]: https://github.com/JamesZDonline/nsgeo/pull/276
+[#278]: https://github.com/JamesZDonline/nsgeo/issues/278
+[#279]: https://github.com/JamesZDonline/nsgeo/pull/279
 
 ## Why
 
