@@ -39,7 +39,8 @@ from pathlib import Path
 from typing import Any
 
 from nsgeo.destagger import GPS, TAPE, EnvelopeBins
-from nsgeo.geometry import Grid, GridPlacement, TrackPlacement
+from nsgeo.geometry import MIN_VOTE_M, Grid, GridPlacement, TrackPlacement, grid_run
+from nsgeo.model import Line
 from nsgeo.project import ProjectError
 from qgis.core import Qgis, QgsMessageLog
 from qgis.PyQt.QtCore import Qt, QTimer
@@ -141,6 +142,7 @@ SPACING_SKIP = "Left {n} tape line(s) alone: Spacing applies to GPS lines only."
 GPS_TIP = "A GPS line is placed by its track: Offset, Dir, Start and Scale do not apply."
 GPS_SKIP = "Left {n} GPS line(s) alone: {what} applies to tape lines only."
 AT_AN_ANGLE = "Left {n} GPS line(s) alone: they run at an angle to the grid's axes."
+TOO_SHORT_TO_RULE = "Left {n} GPS line(s) alone: too short to place on the grid's ruler."
 # The cells a GPS row cannot change: the track places it, not a tape.
 GPS_BLANK = (COL_OFFSET, COL_DIR, COL_START, COL_SCALE)
 MEASURE_PROGRESS_MS = 200
@@ -155,6 +157,17 @@ MEASURE_NO_TARGETS = "Select the lines to fill, then press Measure."
 CHANGED = QColor(255, 236, 179)
 
 
+def _too_short_to_rule(line: Line, frames: Mapping[str, Grid], grid: Grid) -> bool:
+    """Whether a GPS line has no ruler for being too short (fewer than 2 traces, or under
+    `MIN_VOTE_M` from its first trace to its last), rather than for its angle."""
+    if line.n_traces < 2:
+        return True
+    local = grid.to_local(line.trace_coords(frames))
+    if grid_run(local).axis is not None:
+        return False
+    return math.hypot(*(float(v) for v in local[-1] - local[0])) < MIN_VOTE_M
+
+
 @dataclasses.dataclass
 class _MeasureRun:
     """What Measure captured on the GUI thread when it was pressed."""
@@ -165,7 +178,7 @@ class _MeasureRun:
     labels: dict[str, str]
     job: MeasureJob
     paths: dict[str, str]  # row key -> resolved file path, the cache's key
-    gps_note: str = ""  # the GPS rows Measure left alone: at an angle to the grid
+    gps_note: str = ""  # the GPS rows Measure left alone: at an angle, or too short
 
 
 class _PopupFocusCombo(QComboBox):
@@ -683,6 +696,7 @@ class EditLinesDialog(QDialog):
             snapshot = self._measure_snapshot(frames)
             lines = []
             angled: set[str] = set()
+            short: set[str] = set()
             for key, placement in snapshot.items():
                 line = self.session.line_for_key(key)
                 label = self._label_of(key)
@@ -691,11 +705,13 @@ class EditLinesDialog(QDialog):
                     # equal steps and drop the carries (spec §4.4). The snapshot is at
                     # travel_shift 0, as Measure reads a line (C1).
                     flat = dataclasses.replace(placement, travel_shift=0.0, even=False)
-                    gps_ruled = dataclasses.replace(line, placement=flat).ruled(
-                        frames[self.grid_id]
-                    )
+                    flat_line = dataclasses.replace(line, placement=flat)
+                    gps_ruled = flat_line.ruled(frames[self.grid_id])
                     if gps_ruled is None:
-                        angled.add(key)
+                        if _too_short_to_rule(flat_line, frames, frames[self.grid_id]):
+                            short.add(key)
+                        else:
+                            angled.add(key)
                         continue
                     lines.append(
                         JobLine(key, label, line.path, line.header, placement, gps_ruled, line, GPS)
@@ -709,13 +725,18 @@ class EditLinesDialog(QDialog):
             self._say(self._unavailable(exc))
             return
         selected = targets
-        left = [k for k in selected if k in angled]
-        gps_note = AT_AN_ANGLE.format(n=len(left)) if left else ""
+        at_angle = [k for k in selected if k in angled]
+        too_short = [k for k in selected if k in short]
+        left = at_angle + too_short
+        notes = [AT_AN_ANGLE.format(n=len(at_angle))] if at_angle else []
+        if too_short:
+            notes.append(TOO_SHORT_TO_RULE.format(n=len(too_short)))
+        gps_note = " ".join(notes)
         measured = {ln.key for ln in lines}
         targets = [k for k in selected if k in measured]  # P6: not rows sent to another grid
         if not targets:
-            # Nothing to fill: the selected GPS rows run at an angle, or the tape rows now
-            # sit on another grid (or none was selected).
+            # Nothing to fill: the selected GPS rows run at an angle or are too short to
+            # rule, or the tape rows now sit on another grid (or none was selected).
             parts = [gps_note] if gps_note else []
             if len(left) < len(selected) or not gps_note:
                 parts.append(MEASURE_NO_TARGETS)
@@ -749,12 +770,17 @@ class EditLinesDialog(QDialog):
         self, frames: Mapping[str, Grid]
     ) -> dict[str, GridPlacement | TrackPlacement]:
         """Every row still on this grid, tape and GPS, as the table would place it, without
-        the fields a measure ignores or an edit of which must not discard it."""
+        the fields a measure ignores or an edit of which must not discard it: the label,
+        the destagger and a GPS row's Spacing (Measure reads a GPS row at its projected
+        positions, Even or not)."""
         out: dict[str, GridPlacement | TrackPlacement] = {}
         for key in self._order:
             placed = self._live(self._edits[key], frames).placed(frames)
             if placed.grid_id == self.grid_id:
-                out[key] = dataclasses.replace(placed, travel_shift=0.0, label=None)
+                kept = dataclasses.replace(placed, travel_shift=0.0, label=None)
+                if isinstance(kept, TrackPlacement):
+                    kept = dataclasses.replace(kept, even=False)
+                out[key] = kept
         return out
 
     def _show_progress(self) -> None:

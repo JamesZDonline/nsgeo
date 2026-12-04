@@ -32,6 +32,7 @@ from nsgeo_qgis.ui.edit_lines_dialog import (
     MEASURE_DISCARDED,
     SPACING_SKIP,
     SPACING_TIP,
+    TOO_SHORT_TO_RULE,
     EditLinesDialog,
 )
 from plugin_testing import (
@@ -349,6 +350,75 @@ def test_gps_rows_at_an_angle_are_left_alone_with_a_note(mixed, tmp_path, monkey
         d._measurer.shutdown()
         d.hide()
         d.deleteLater()
+
+
+def _short_gps(folder, name):
+    """Eight traces, 0.6 m north from the first to the last: under `MIN_VOTE_M`."""
+    path = synthetic_gps_dzt(
+        folder,
+        name,
+        [(0, LAT0, LON0, 4), (7, LAT0 + 0.6 / M_PER_DEG, LON0, 4)],
+        n_traces=8,
+        traces_per_metre=10.0,
+    )
+    return open_gps(path, grid_id="A")
+
+
+def test_a_gps_row_too_short_for_the_ruler_is_named_apart_from_one_at_an_angle(
+    mixed, tmp_path, monkeypatch
+):
+    s, d0 = mixed
+    s.add_lines([_angled_gps(tmp_path / "raw", "G3.DZT"), _short_gps(tmp_path / "raw", "G4.DZT")])
+    d = EditLinesDialog(s, "A")
+    try:
+        assert s.line_for_key(_k("G4")).ruled(s.site.frames["A"]) is None
+        canned = Canned()
+        monkeypatch.setattr(job_module, "measure_destagger", canned)
+        _select(d, ["G1", "G3", "G4"])
+        d.measure()
+        assert spin_until(lambda: not d._measurer.busy)
+        assert _k("G4") not in canned.seen[0] and _k("G1") in canned.seen[0]
+        text = d.status.text()
+        assert AT_AN_ANGLE.format(n=1) in text
+        assert TOO_SHORT_TO_RULE.format(n=1) in text
+        assert d.edit_for(_k("G4")).travel_shift is None
+        assert d.edit_for(_k("G1")).travel_shift == 0.12
+    finally:
+        d._measurer.shutdown()
+        d.hide()
+        d.deleteLater()
+
+
+def test_only_a_too_short_gps_row_selected_says_so(mixed, tmp_path, monkeypatch):
+    s, d0 = mixed
+    s.add_lines([_short_gps(tmp_path / "raw", "G4.DZT")])
+    d = EditLinesDialog(s, "A")
+    try:
+        _select(d, ["G4"])
+        d.measure()
+        assert not d._measurer.busy
+        assert d.status.text() == TOO_SHORT_TO_RULE.format(n=1)
+        assert "angle" not in d.status.text()
+    finally:
+        d._measurer.shutdown()
+        d.hide()
+        d.deleteLater()
+
+
+def test_spacing_toggled_while_measuring_keeps_the_result(mixed, monkeypatch):
+    """Measure reads a GPS row at its projected positions whatever its Spacing, so a
+    Spacing change mid-measure does not discard what it found."""
+    s, d = mixed
+    monkeypatch.setattr(job_module, "measure_destagger", Canned())
+    _select(d, ["G1", "G2"])
+    d.measure()
+    assert d._measurer.busy
+    d.table.cellWidget(d.keys().index(_k("G1")), COL_SPACING).setCurrentText("Even")
+    assert d.edit_for(_k("G1")).even is True
+    assert spin_until(lambda: not d._measurer.busy)
+    assert d.status.text() != MEASURE_DISCARDED
+    assert [d.edit_for(_k(n)).travel_shift for n in GPSES] == [0.12, 0.12]
+    assert d.edit_for(_k("G1")).even is True  # the toggle is kept too
 
 
 def test_a_gps_row_moved_to_another_grid_discards_the_result(mixed, monkeypatch):

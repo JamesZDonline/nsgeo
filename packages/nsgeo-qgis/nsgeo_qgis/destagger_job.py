@@ -20,6 +20,7 @@ import numpy as np
 from nsgeo.destagger import (
     AXIS_FAILED,
     NO_NEIGHBOUR,
+    AxisResult,
     DestaggerResult,
     EnvelopeBins,
     LineStatus,
@@ -37,6 +38,9 @@ from nsgeo.model import Line, line_record
 MAX_NAMES = 6
 #: How the summary names a kind of line, when the result holds both.
 _KIND_WORDS = {"tape": "tape lines", "gps": "GPS lines"}
+#: Said last when the result holds both kinds and the box took one's value (spec §4.4).
+BOX_KIND = "The Destagger box holds the {kind} lines' value."
+_KIND_NAMES = {"tape": "tape", "gps": "GPS"}
 
 
 @dataclass(frozen=True)
@@ -129,13 +133,19 @@ class MeasureJob:
             self.stopped = True
 
 
-def box_value(result: DestaggerResult) -> float | None:
-    """The grid value of the group (axis and kind) with the most lines behind it among
-    those that measured (C11, Ruling 14); None only when none measured."""
+def _box_axis(result: DestaggerResult) -> AxisResult | None:
+    """The group `box_value` takes its value from, or None when none measured."""
     measured = [a for a in result.axes.values() if a.destagger is not None]
     if not measured:
         return None
-    return max(measured, key=lambda a: a.lines_used).destagger
+    return max(measured, key=lambda a: a.lines_used)
+
+
+def box_value(result: DestaggerResult) -> float | None:
+    """The grid value of the group (axis and kind) with the most lines behind it among
+    those that measured (C11, Ruling 14); None only when none measured."""
+    chosen = _box_axis(result)
+    return None if chosen is None else chosen.destagger
 
 
 def _names(items: Sequence[str], sep: str, limit: int | None) -> str:
@@ -157,7 +167,8 @@ def measure_summary(
     """The status line after a measure. The groups describe only `filled`, the
     rows that were selected (P6). Each group names at most `limit` lines (P12);
     `None` names them all, for the tooltip (Ruling 15). With tape and GPS lines
-    both in the result, each value names its kind (spec §4.4)."""
+    both in the result, each value names its kind, and the last sentence says which
+    kind's value went into the Destagger box (spec §4.4)."""
     parts: list[str] = []
     axes = list(result.axes.values())
     one = len(axes) == 1
@@ -201,4 +212,7 @@ def measure_summary(
         parts.append(f"Left at the grid value: {_names(left, '; ', limit)}.")
     if skipped:
         parts.append(f"Not measured, left as they were: {_names(skipped, '; ', limit)}.")
+    boxed = _box_axis(result)
+    if kinds and boxed is not None:
+        parts.append(BOX_KIND.format(kind=_KIND_NAMES[boxed.kind]))
     return " ".join(parts)

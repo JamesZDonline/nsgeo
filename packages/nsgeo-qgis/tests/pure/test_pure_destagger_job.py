@@ -221,7 +221,8 @@ def test_summary_names_the_kind_when_both_were_measured():
     )
     assert measure_summary(both, [], {}, LABELS) == (
         "Along y, tape lines: measured +0.100 m from 8 lines (±0.010 m). "
-        "Along y, GPS lines: measured +0.240 m from 6 lines (±0.020 m)."
+        "Along y, GPS lines: measured +0.240 m from 6 lines (±0.020 m). "
+        "The Destagger box holds the tape lines' value."
     )
     half = DestaggerResult(
         _axes(_axis("y", 0.1, used=8, spread=0.01), _axis("y", None, reason="why", kind="gps")),
@@ -229,10 +230,39 @@ def test_summary_names_the_kind_when_both_were_measured():
     )
     assert measure_summary(half, [], {}, LABELS) == (
         "Along y, tape lines: measured +0.100 m from 8 lines (±0.010 m). "
-        "Along y, GPS lines: could not measure (why); nothing changed there."
+        "Along y, GPS lines: could not measure (why); nothing changed there. "
+        "The Destagger box holds the tape lines' value."
     )
     # The box takes the measured group with the most lines, whatever its kind.
     assert box_value(both) == 0.1
+
+
+def test_summary_says_which_kind_went_into_the_box():
+    """Spec §4.4: with both kinds in the result, the summary says whose value the box took."""
+    gps_more = DestaggerResult(
+        _axes(
+            _axis("y", 0.1, used=4, spread=0.01),
+            _axis("y", 0.24, used=9, spread=0.02, kind="gps"),
+        ),
+        {},
+    )
+    assert box_value(gps_more) == 0.24
+    assert measure_summary(gps_more, [], {}, LABELS).endswith(
+        "Along y, GPS lines: measured +0.240 m from 9 lines (±0.020 m). "
+        "The Destagger box holds the GPS lines' value."
+    )
+    # After the line groups too, and in the tooltip's full version.
+    named = measure_summary(gps_more, ["k1"], {}, LABELS, limit=None)
+    assert named.endswith("The Destagger box holds the GPS lines' value.")
+    # Nothing measured: nothing went into the box, so nothing is said about it.
+    neither = DestaggerResult(
+        _axes(_axis("y", None, reason="a"), _axis("y", None, reason="b", kind="gps")), {}
+    )
+    assert box_value(neither) is None
+    assert "Destagger box" not in measure_summary(neither, [], {}, LABELS)
+    # One kind: unchanged, never a word about the box.
+    tape = DestaggerResult(_axes(_axis("x", 0.1, used=5), _axis("y", 0.2, used=9)), {})
+    assert "Destagger box" not in measure_summary(tape, [], {}, LABELS)
 
 
 def test_summary_of_gps_lines_alone_reads_as_before():
