@@ -32,7 +32,7 @@ from plugin_testing import (
     synthetic_dzt,
     wait_for_export,
 )
-from qgis.core import Qgis, QgsVectorLayer
+from qgis.core import Qgis, QgsProject, QgsVectorLayer
 from qgis.PyQt.QtCore import QCoreApplication, QEvent
 from qgis.PyQt.QtWidgets import QFileDialog, QMessageBox
 
@@ -67,6 +67,8 @@ def plugin(fake_iface, tmp_path, answer_modal):
     yield plugin, s
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
     plugin.unload()
+    # unload() leaves the user's layers, and an export's GeoTIFF is one (#270).
+    QgsProject.instance().removeAllMapLayers()
     # The export dialog is deleted later; the session's QgsApplication goes right after
     # the last test, and a dialog still alive then is destroyed against a dead one.
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
