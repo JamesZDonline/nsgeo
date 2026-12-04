@@ -653,6 +653,46 @@ def test_wheel_event_zooms_about_the_cursor(view):
     assert (t.time_lo, t.time_hi) == (pytest.approx(2.4), pytest.approx(53.6))
 
 
+_CTRL = Qt.KeyboardModifier.ControlModifier
+_SHIFT = Qt.KeyboardModifier.ShiftModifier
+_ZOOMED_TRACES = (20.0, 180.0)  # one notch in at (404, 154): see the test above
+_ZOOMED_TIMES = (2.4, 53.6)
+
+
+@pytest.mark.parametrize(
+    ("mods", "angle", "traces_zoomed", "times_zoomed"),
+    [
+        pytest.param(_CTRL, (0, 120), True, False, id="ctrl-along-the-line-only"),
+        pytest.param(_SHIFT, (0, 120), False, True, id="shift-time-only"),
+        # macOS, and some Linux mice, send Shift+wheel as a sideways scroll.
+        pytest.param(_SHIFT, (120, 0), False, True, id="shift-sent-sideways-time-only"),
+        pytest.param(_CTRL | _SHIFT, (0, 120), True, True, id="ctrl-shift-both"),
+        # Without Shift a sideways scroll (a trackpad swipe) still zooms nothing.
+        pytest.param(Qt.KeyboardModifier.NoModifier, (120, 0), False, False, id="sideways-nothing"),
+        pytest.param(_CTRL, (120, 0), False, False, id="ctrl-sideways-nothing"),
+    ],
+)
+def test_wheel_with_ctrl_or_shift_zooms_one_axis(view, mods, angle, traces_zoomed, times_zoomed):
+    v, _rg = view
+    before = v.transform
+    ev = QWheelEvent(
+        QPointF(404, 154),
+        QPointF(404, 154),
+        QPoint(0, 0),
+        QPoint(*angle),
+        Qt.MouseButton.NoButton,
+        mods,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    QApplication.sendEvent(v, ev)
+    t = v.transform
+    traces = _ZOOMED_TRACES if traces_zoomed else (before.trace_lo, before.trace_hi)
+    times = _ZOOMED_TIMES if times_zoomed else (before.time_lo, before.time_hi)
+    assert (t.trace_lo, t.trace_hi) == pytest.approx(traces)
+    assert (t.time_lo, t.time_hi) == pytest.approx(times)
+
+
 def test_middle_drag_pans_the_view(view):
     """I2: middle-button pan had no positive test either -- deleting
     `self.transform = self.transform.panned(d.x(), d.y())` from
