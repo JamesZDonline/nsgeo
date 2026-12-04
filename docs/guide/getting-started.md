@@ -1229,6 +1229,21 @@ to see the export. Your GPR slice exports go directly above it. If the file you
 choose is already a layer in the project, nsgeo asks before replacing it and its
 layer. A map too large to export at the cell is refused: choose a coarser cell.
 
+**Clean up a grid.** A magnetometer grid has three cleanup steps, shown in the
+**nsgeo Processing** panel while a magnetometer grid is the one you chose last
+(in **nsgeo Survey**, or in **This grid** in **nsgeo Mag**); choosing a line
+shows the line's steps again. **Zero the grid** is on: it subtracts the median,
+so the grid's readings centre on zero. **Destripe** is off: it evens out the
+traverse-to-traverse steps. **Despike** is off: it replaces single-reading
+spikes. Tick a step to turn it on, select it to change its values, and
+**Add step**, **Remove**, **↑** and **↓** work as they do for a line (you can
+repeat a step). Each step that ran says what it did beside its name, and the map
+in **nsgeo Mag** redraws. **Presets** saves the grid's steps under a name, applies
+a saved one or deletes it; magnetometer and GPR presets are kept apart.
+**Apply to mag grids…** replaces the steps on every other magnetometer grid that
+holds a file with this grid's steps, after one confirmation. Nothing in the
+`.dat` file is changed.
+
 Measure on a magnetometer grid is not built yet.
 
 ---

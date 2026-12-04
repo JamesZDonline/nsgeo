@@ -179,6 +179,8 @@ class SiteSession(QObject):
     # M19b: a mag grid's steps changed; carries the grid's id.
     mag_steps_changed = pyqtSignal(str)
     line_opened = pyqtSignal(str)  # "" when no line is current
+    # M19b: what the Processing panel shows moved between a line and a mag grid.
+    processing_target_changed = pyqtSignal()
     line_loaded = pyqtSignal(str)
     trace_changed = pyqtSignal(str, int)
     selection_changed = pyqtSignal(str, int, int)  # (-1, -1) when cleared
@@ -213,6 +215,8 @@ class SiteSession(QObject):
         self._profiles: dict[str, list[Profile]] = {}
         self._channel: dict[str, int] = {}
         self._current_key: str | None = None
+        # M19b: the mag grid the Processing panel shows, None while it shows a line.
+        self._current_mag_grid: str | None = None
         self._current_trace = -1
         self._selection: tuple[int, int] = (-1, -1)
         self._preview_key: str | None = None
@@ -273,6 +277,23 @@ class SiteSession(QObject):
     @property
     def current_key(self) -> str | None:
         return self._current_key
+
+    @property
+    def current_mag_grid(self) -> str | None:
+        """The mag grid the Processing panel shows, or None while it shows a line."""
+        return self._current_mag_grid
+
+    def open_mag_grid(self, grid_id: str) -> None:
+        """Make a mag grid the Processing panel's target (the last chosen, a line
+        or a mag grid, is shown). `KeyError` unless `grid_id` is a mag grid."""
+        self._mag_grid(grid_id)
+        self._current_mag_grid = grid_id
+        self.processing_target_changed.emit()
+
+    def _leave_mag_grid(self) -> None:
+        if self._current_mag_grid is not None:
+            self._current_mag_grid = None
+            self.processing_target_changed.emit()
 
     @property
     def current_trace(self) -> int:
@@ -523,6 +544,7 @@ class SiteSession(QObject):
             return
         had_current_line = self._current_key is not None
         self._current_key = None
+        self._leave_mag_grid()
         self._current_trace = -1
         self._selection = (-1, -1)
         self._preview_key = None
@@ -843,6 +865,8 @@ class SiteSession(QObject):
         site.mag_files = [m for m in site.mag_files if m.grid_id != grid_id]
         site.mag_stacks.pop(grid_id, None)
         self._mag_live.pop(grid_id, None)
+        if self._current_mag_grid == grid_id:
+            self._leave_mag_grid()
         if site.mag_view.get("grid") == grid_id:
             site.mag_view = {k: v for k, v in site.mag_view.items() if k != "grid"}
         # M12: the grid's remembered slice source and its place in the
@@ -2078,6 +2102,7 @@ class SiteSession(QObject):
     # ---- current line, samples, cursor ------------------------------------
     def open_line(self, key: str) -> None:
         self._require_key(key)
+        self._leave_mag_grid()
         if key == self._current_key:
             # Re-selecting the line already open -- reachable in normal
             # use, not just a defensive corner case: Task 5 promotes a

@@ -575,6 +575,9 @@ class NsgeoPlugin:
         self.docks.append(self.mag_dock)
         self.mag_dock.hide()
         self.survey_dock.mag_grid_selected.connect(self.show_mag_panel)
+        # M19b: choosing a mag grid (in Survey, or This grid) points the Processing panel at it.
+        self.survey_dock.mag_grid_selected.connect(self._open_mag_grid)
+        self.mag_dock.grid_chosen.connect(self._open_mag_grid)
         self._build_panels_menu()
 
         # The active slice on the map: owned here (not by the dock) for
@@ -1502,6 +1505,15 @@ class NsgeoPlugin:
             self.message(
                 f"could not open the Mag layer's Symbology page: {exc}", Qgis.MessageLevel.Warning
             )
+
+    def _open_mag_grid(self, grid_id: str) -> None:
+        """`mag_grid_selected` / `MagDock.grid_chosen`: the Processing panel shows the
+        grid's steps. A slot: never raises."""
+        try:
+            if self.session is not None:
+                self.session.open_mag_grid(grid_id)
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not show the grid's steps: {exc}", Qgis.MessageLevel.Warning)
 
     def show_mag_panel(self, grid_id: str) -> None:
         """Open the Mag panel, in front, on `grid_id` (an import calls this)."""

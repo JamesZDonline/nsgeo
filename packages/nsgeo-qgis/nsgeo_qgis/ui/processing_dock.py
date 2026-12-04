@@ -24,7 +24,7 @@ from nsgeo.processing import (
 )
 from qgis.gui import QgsDockWidget
 from qgis.PyQt.QtCore import Qt, pyqtSignal
-from qgis.PyQt.QtGui import QBrush, QColor, QPalette
+from qgis.PyQt.QtGui import QBrush
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -37,10 +37,10 @@ from qgis.PyQt.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSizePolicy,
+    QStackedWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
-    QWidgetAction,
 )
 
 from nsgeo_qgis import step_inputs
@@ -48,7 +48,9 @@ from nsgeo_qgis.log import log as _log
 from nsgeo_qgis.lookup import identity_curve
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.add_step_dialog import AddStepDialog
+from nsgeo_qgis.ui.mag_steps_page import MagStepsPage
 from nsgeo_qgis.ui.param_form import ParamForm
+from nsgeo_qgis.ui.step_list import REFUSAL_COLOUR, REFUSAL_TEXT, dest_index, menu_heading
 from nsgeo_qgis.ui.warnings_panel import REFUSAL, Entry, WarningsPanel
 from nsgeo_qgis.velocity_records import line_label
 
@@ -64,37 +66,8 @@ from nsgeo_qgis.velocity_records import line_label
 #: nothing.
 _VELOCITY_MISMATCH_FRACTION = 0.02
 PROCESSING_ON_CUT_TEXT = "Processing does not apply to a cut."
-REFUSAL_TEXT = (
-    "{title} (step {n}) can't run on this line: {reason} "
-    "The profile won't update until this is fixed."
-)
-REFUSAL_COLOUR = QColor(163, 18, 44)
 LINE_LABEL_TEXT = "<b>{name}</b>{grid}"
 PREVIEW_SUFFIX = " · the profile is previewing {name}"
-
-
-def dest_index(start: int, row: int) -> int:
-    """Translate QAbstractItemModel.rowsMoved's destination row (the row the
-    item is inserted *before*, in pre-move numbering) into the index the
-    item ends up at.
-
-    A row moving down (`row > start`) is removed from `start` first, which
-    shifts every later index down by one before the insertion, so it lands
-    at `row - 1`. A row moving up (`row < start`) is unaffected by its own
-    later removal, so it lands exactly at `row`.
-
-    The tie (`row == start`) is not something a real `rowsMoved` ever
-    reports: Qt's `beginMoveRows` rejects a same-parent destination inside
-    `[start, start + 1]` (verified directly against a live
-    `QListWidget.model()`: `moveRow(src=1, dest=1)` and
-    `moveRow(src=1, dest=2)` both return `False` and emit nothing). Using
-    `row <= start` here rather than `row < start` is defensive only, for
-    that unreachable case -- it costs nothing, and lands it back at `start`
-    instead of one short of it. What actually stops a same-position drop
-    from spuriously calling `session.move_step` is `_on_rows_moved`'s own
-    `dst != start` guard below, not this function.
-    """
-    return row if row <= start else row - 1
 
 
 def needs_dialog(name: str) -> bool:
@@ -107,36 +80,6 @@ def needs_dialog(name: str) -> bool:
     """
     required = [s for s in get_step(name).schema() if s.required]
     return bool(required) and not all(s.kind in ("curve", "time", "row") for s in required)
-
-
-def _menu_heading(text: str, menu: QMenu) -> QWidgetAction:
-    """A group heading for the Add step menu, drawn by us.
-
-    Not `QMenu.addSection`: Qt leaves a section's text to the style, and
-    the Windows styles draw a bare separator in its place, so the group
-    names would vanish on exactly the machines the plugin is shown on. A
-    label draws on every style; disabled, it cannot be chosen.
-
-    Disabling the action disables the label, whose disabled grey read as
-    ghostly in the walkthrough, so the label's disabled text takes the
-    ordinary text colour: a bold heading, still not a choice.
-    """
-    label = QLabel(text)
-    font = label.font()
-    font.setBold(True)
-    label.setFont(font)
-    palette = label.palette()
-    palette.setColor(
-        QPalette.ColorGroup.Disabled,
-        QPalette.ColorRole.WindowText,
-        palette.color(QPalette.ColorGroup.Active, QPalette.ColorRole.WindowText),
-    )
-    label.setPalette(palette)
-    label.setContentsMargins(8, 4, 8, 2)
-    action = QWidgetAction(menu)
-    action.setDefaultWidget(label)
-    action.setEnabled(False)
-    return action
 
 
 class ProcessingDock(QgsDockWidget):
@@ -219,7 +162,7 @@ class ProcessingDock(QgsDockWidget):
                 continue
             if self.add_menu.actions():
                 self.add_menu.addSeparator()
-            self.add_menu.addAction(_menu_heading(group, self.add_menu))
+            self.add_menu.addAction(menu_heading(group, self.add_menu))
             for name in names:
                 # "…" is Qt's usual mark for "opens a dialog".
                 text = get_step(name).title + ("…" if needs_dialog(name) else "")
@@ -294,7 +237,16 @@ class ProcessingDock(QgsDockWidget):
         self.status = QLabel("")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        self.setWidget(body)
+        # M19b: today's widgets are page 0; a mag grid's steps are page 1. The page
+        # shown follows whichever the author chose last, a line or a mag grid.
+        self.mag_page = MagStepsPage(session, self)
+        self.stack = QStackedWidget(self)
+        self.stack.addWidget(body)
+        self.stack.addWidget(self.mag_page)
+        self.setWidget(self.stack)
+        session.processing_target_changed.connect(self._show_target)
+        session.site_closed.connect(self._show_target)
+        self._show_target()
 
         self.remove_button.clicked.connect(self.remove_selected)
         self.up_button.clicked.connect(lambda: self.move_selected(-1))
@@ -320,6 +272,16 @@ class ProcessingDock(QgsDockWidget):
         self.rebuild()
 
     # ---- state ------------------------------------------------------------
+    def _show_target(self) -> None:
+        """Show the mag page while a mag grid is the target, else the line page.
+        A slot: never raises."""
+        try:
+            on_mag = self.session.is_open and self.session.current_mag_grid is not None
+            self.stack.setCurrentIndex(1 if on_mag else 0)
+            self.mag_page.rebuild()
+        except Exception as exc:
+            _log(f"_show_target: {exc}")
+
     def key(self) -> str | None:
         return self.session.current_key if self.session.is_open else None
 

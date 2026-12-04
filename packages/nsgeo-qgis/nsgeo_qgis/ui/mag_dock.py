@@ -86,6 +86,9 @@ def draw_mag_layer(dock: MagDock, layer: SliceLayer) -> None:
 class MagDock(QgsDockWidget):
     #: `current_map()` / `subtitle()` / `palette()` are worth reading again.
     map_changed = pyqtSignal()
+    #: The author picked a grid in This grid (never `show_grid`): the Processing
+    #: panel follows it (M19b).
+    grid_chosen = pyqtSignal(str)
     #: Open the mag layer's Symbology page (the plugin has `iface`).
     symbology_requested = pyqtSignal()
     #: Change setup… for the file shown (its grid id; the plugin owns the dialog).
@@ -572,6 +575,9 @@ class MagDock(QgsDockWidget):
             self._sync_source()
             self._remember()
             self.refresh()
+            grid_id = self.grid_combo.currentData()
+            if grid_id:
+                self.grid_chosen.emit(str(grid_id))
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             self.error.emit(f"could not change the mag grid: {exc}")
 
