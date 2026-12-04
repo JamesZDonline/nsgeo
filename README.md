@@ -127,7 +127,9 @@ release's notes list everything in it.
   passed (18 of 19, one skipped). **Plan B built** and through its final review:
   missing readings stay blank on the map, a typed destagger and stretch for mag
   traverses in Edit lines, a file's setup changed after import (one file or every
-  file), and the mag map exported as a GeoTIFF. Walkthrough next.
+  file), and the mag map exported as a GeoTIFF. Walkthrough passed (12 of 15; the
+  does-not-fit prompts' wording fixed, the layer order kept, the README and guide
+  wording to read in the pull request). Main merged in; pull request #267 open.
 - **M18: issue cleanup**, in small batches, each its own pull request (the
   first batches are in Done above). Open now: session H's follow-ups, part 2
   ([#259], which closes [#236]); the cut follow-ups, part B, which splits the
