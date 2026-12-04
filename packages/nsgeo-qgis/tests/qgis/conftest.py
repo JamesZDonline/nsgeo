@@ -349,9 +349,12 @@ def _no_unhandled_modals(monkeypatch):
     manager to click a button, so a test that triggers one by accident
     would hang the whole suite rather than fail fast. A test that means to
     trigger one must use the `answer_modal` fixture
-    (QMessageBox/QFileDialog/QInputDialog) or `drive_dialog` fixture
-    (QDialog.exec, QMenu.exec) below, which override this guard for
-    exactly the call they are told to expect.
+    (QMessageBox/QFileDialog/QInputDialog, and QMenu.exec, which it answers
+    with the chosen QAction or None) or the `drive_dialog` fixture
+    (QDialog.exec only) below, which override this guard for exactly the
+    call they are told to expect. `drive_dialog` cannot stand in for
+    QMenu.exec: it returns the instance's `result()`, which only QDialog
+    has.
 
     `QFileDialog.getSaveFileName` joined the forbidden list below in
     Task 6 (M11), which is the first caller of it anywhere in this
@@ -535,7 +538,7 @@ def answer_modal(monkeypatch):
 
 @pytest.fixture
 def drive_dialog(monkeypatch):
-    """Opt-in override of `_no_unhandled_modals` for `QDialog.exec()`.
+    """Opt-in override of `_no_unhandled_modals` for `QDialog.exec()` only.
 
     Unlike `answer_modal`'s targets, `QDialog.exec()` is an *instance*
     method, and a real dialog needs its fields set and its buttons
@@ -550,6 +553,10 @@ def drive_dialog(monkeypatch):
     whichever `driver` chose) instead of blocking in a real modal event
     loop. Each call's dialog instance is appended to the returned list,
     so a test can still assert on which dialog was shown.
+
+    Not for `QMenu.exec()`: a QMenu has no `result()`, so this would
+    raise. A menu is answered with `answer_modal(QMenu, "exec", action)`
+    instead, as the survey tree's context-menu tests do.
     """
 
     def _install(cls: type, name: str, driver: Any) -> list[object]:
@@ -851,6 +858,16 @@ def _fold_settings(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _profile_settings(tmp_path, monkeypatch):
+    """The Profile panel's remembered choices never reach a real QGIS settings file."""
+    from nsgeo_qgis.ui import profile_dock
+    from qgis.PyQt.QtCore import QSettings
+
+    store = QSettings(str(tmp_path / "profile.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr(profile_dock, "profile_settings", lambda: store)
+
+
+@pytest.fixture(autouse=True)
 def _add_data_mode_memory(qgis_app):
     """The Add data dialog remembers its mode in QgsSettings and every import a
     test runs writes it: start each test with nothing remembered (a value a
@@ -876,3 +893,21 @@ def _slice_previews_in_tmp(tmp_path, monkeypatch):
 
     monkeypatch.setattr(slice_layer, "cache_root", lambda: tmp_path / "cache" / "nsgeo")
     monkeypatch.setattr(slice_layer, "_swept", False)
+
+
+@pytest.fixture
+def make_site():
+    """SiteEngines for one test, disposed (after any preparation ends) on teardown."""
+    from nsgeo_qgis.site_engine import SiteEngine
+
+    made: list[SiteEngine] = []
+
+    def make(session, **kwargs) -> SiteEngine:
+        engine = SiteEngine(session, **kwargs)
+        made.append(engine)
+        return engine
+
+    yield make
+    for engine in made:
+        engine.wait_until_idle(20_000)
+        engine.dispose()

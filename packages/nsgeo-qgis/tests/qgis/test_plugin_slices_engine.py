@@ -1080,26 +1080,53 @@ def test_a_grid_move_before_any_resolution_still_re_prepares(sourced):
     assert errors == []
 
 
-def test_a_velocity_edit_drops_a_resident_cube_rather_than_serving_stale_provenance(sourced):
+def test_a_velocity_edit_relabels_a_resident_cube_rather_than_serving_stale_provenance(sourced):
     """`provenance()` reads `resolved_velocity` LIVE, but `cube()` freezes
     a `Provenance` snapshot into the `SliceCube` the moment it is built --
     so a resident cube built before a velocity edit would export the
-    STALE velocity forever if nothing dropped it (Ruling Q). Only the
-    cube is dropped: the prepared lines and the plans do not depend on
-    velocity at all, so dropping them would pay 0.9 s for nothing."""
+    STALE velocity forever if nothing relabelled it (Ruling Q, as changed by
+    #171 §1). Velocity moves only the depth labels and the provenance, never
+    a value, so the held cube is relabelled in place: same blocks, no copy, no
+    rebuild, and `cube_generation` holds so a cut's solve is kept. The
+    prepared lines and the plans stay too."""
     engine, session, _, prepared = sourced
     _prepare(engine, session)
     engine.set_always_resident(True)
     engine.slice_at(SliceWindow(4, 14))  # builds the resident cube
-    assert engine.has_cube
+    old = engine.cube()
+    generation = engine.cube_generation
     line_count = engine.line_count
     count = len(prepared)
+    time.sleep(1.1)  # `built_utc` is to the second: a relabel must not move it
 
     session.set_grid_velocity("A", VelocityModel.constant(0.09))
     assert engine.wait_for_preparation(2_000)
     assert len(prepared) == count, "a velocity edit re-prepared the lines"
     assert engine.line_count == line_count
-    assert not engine.has_cube, "a velocity edit left a stale cube in place"
+    assert engine.has_cube, "a velocity edit dropped a cube whose values still hold"
+    relabelled = engine.cube()
+    assert relabelled.provenance.velocity == VelocityModel.constant(0.09).to_dict()
+    assert old.provenance.velocity != relabelled.provenance.velocity
+    assert relabelled.blocks is old.blocks, "the values were copied or rebuilt"
+    # Only the label moves: the cube was still built when it was, of what it was.
+    assert dataclasses.replace(relabelled.provenance, velocity=old.provenance.velocity) == (
+        old.provenance
+    )
+    assert (relabelled.frame, relabelled.z) == (old.frame, old.z)
+    assert engine.cube_generation == generation, "a relabel passed for new values"
+
+
+def test_a_velocity_edit_with_no_cube_held_builds_none(sourced):
+    """Nothing to relabel: a streaming engine reads the velocity live, and a velocity
+    edit must not build a cube behind its back."""
+    engine, session, _, _ = sourced
+    _prepare(engine, session)
+    assert not engine.has_cube
+    generation = engine.cube_generation
+    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    assert not engine.has_cube
+    assert engine.cube_generation == generation
+    assert engine.provenance().velocity == VelocityModel.constant(0.09).to_dict()
 
 
 def test_a_raising_on_prepared_still_reports_and_does_not_hang(sourced):
@@ -1551,11 +1578,13 @@ def test_the_hook_can_be_given_to_the_constructor(qgis_app):
         return None
 
     engine = SliceEngine(session, on_grid_moved=hook)
+    plain = SliceEngine(session)
     try:
         assert engine.on_grid_moved is hook
-        assert SliceEngine(session).on_grid_moved is None
+        assert plain.on_grid_moved is None
     finally:
         engine.dispose()
+        plain.dispose()
 
 
 def test_cancel_preparation_stops_the_task_and_keeps_nothing_else_running(sourced, monkeypatch):
@@ -2115,3 +2144,114 @@ def test_set_resolution_refuses_before_storing(sourced):
         engine.set_resolution(Resolution(cell=0.25, dz_ns=0.001, t0_ns=2.0, t1_ns=30.0))
     assert engine.z is z and engine.frame is frame
     assert errors == []
+
+
+def test_this_grids_status_counts_the_cached_north_up_plans(sourced):
+    import numpy as np
+    from nsgeo.slices import CubeFrame, north_up_plans_nbytes, to_north_up
+    from nsgeo_qgis.slices_plan import format_status
+
+    engine, session, _, _ = sourced
+    _prepare(engine, session)
+    from nsgeo.slices import clear_north_up_plans
+
+    clear_north_up_plans()
+    try:
+        before = engine.status_text()
+        # Rotated and large enough that its plan shows in the status line's MB figure.
+        frame = CubeFrame((0.0, 0.0), 10.0, 0.1, 600, 600, "EPSG:32616")
+        to_north_up(np.zeros((frame.ny, frame.nx)), frame)
+        assert north_up_plans_nbytes() > 5 * 2**20
+        assert engine.status_text() != before
+        assert engine.status_text() == format_status(
+            engine.mode,
+            engine.line_count,
+            engine.estimate,
+            engine._redraw_ms,
+            extra_bytes=north_up_plans_nbytes(),
+        )
+    finally:
+        # The cache is process-wide and status_text() reads it: a ~25 MB plan left
+        # behind would change every later test's status string.
+        clear_north_up_plans()
+
+
+def test_slices_build_a_gps_lines_record_with_its_walked_distance(qgis_app, tmp_path, monkeypatch):
+    from plugin_testing import CRS, LAT0, LON0, M_PER_DEG, open_gps, synthetic_gps_dzt
+
+    session = SiteSession()
+    session.new_site(tmp_path)
+    session.set_site_crs(CRS)
+    session.add_grid(Grid("A", (0.0, 0.0), 0.0, 10.0, 15.0, CRS, 0.5))
+    path = synthetic_gps_dzt(
+        tmp_path / "raw",
+        "FILE__001.DZT",
+        [(t, LAT0 + t * 0.1 / M_PER_DEG, LON0, 4) for t in (5, 55)],
+        n_traces=60,
+        traces_per_metre=10.0,
+    )
+    session.add_lines([open_gps(path, grid_id="A")])
+    session.site.presets["p"] = list(PRESET)
+    key = session.keys()[0]
+    calls = []
+    real = slices_engine.line_record
+
+    def spy(line, *args, **kwargs):
+        calls.append(line)
+        return real(line, *args, **kwargs)
+
+    monkeypatch.setattr(slices_engine, "line_record", spy)
+    engine = SliceEngine(session, on_prepared=lambda: None, on_error=lambda msg: None)
+    try:
+        engine.set_source(
+            SourceChoice(grid_id="A", preset="p", transform="amp_envelope", line_keys=(key,))
+        )
+        assert engine.wait_for_preparation(20_000), "preparation did not finish"
+    finally:
+        engine.dispose()
+    assert calls == [session.line_for_key(key)]
+
+
+def test_a_spacing_only_edit_to_a_gps_line_re_prepares(qgis_app, tmp_path):
+    """Spacing changes what a migrating preset reads (true distance or the
+    even step), so it re-prepares exactly as a destagger change does."""
+    session = SiteSession()
+    session.new_site(tmp_path)
+    session.set_site_crs(CRS)
+    session.add_grid(Grid("G", (0.0, 0.0), 0.0, 10.0, 15.0, CRS, 0.5))
+    paths = [
+        synthetic_gps_dzt(
+            tmp_path / "raw",
+            f"FILE__00{i + 1}.DZT",
+            [(t, LAT0 + t * 0.1 / M_PER_DEG, LON0 + i * 0.5 / M_PER_DEG, 4) for t in (25, 175)],
+            n_traces=200,
+            traces_per_metre=10.0,
+        )
+        for i in range(2)
+    ]
+    session.add_lines([open_gps(p, grid_id="G") for p in paths])
+    session.site.presets["p"] = list(PRESET)
+    errors: list[str] = []
+    prepared: list[int] = []
+    engine = SliceEngine(
+        session, on_prepared=lambda: prepared.append(1), on_error=lambda m: errors.append(m)
+    )
+    try:
+        engine.set_source(
+            SourceChoice(
+                grid_id="G",
+                preset="p",
+                transform="amp_envelope",
+                line_keys=tuple(session.keys()),
+            )
+        )
+        assert engine.wait_for_preparation(20_000)
+        count = len(prepared)
+        key = session.keys()[0]
+        session.edit_lines([TrackEdit(key, session.line_for_key(key).placement, even=True)])
+        assert session.line_for_key(key).placement.even is True
+        assert engine.wait_for_preparation(20_000)
+        assert len(prepared) == count + 1
+        assert errors == []
+    finally:
+        engine.dispose()

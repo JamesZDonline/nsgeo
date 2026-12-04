@@ -91,10 +91,12 @@ SHADOWED = {
     # (`_arm_pick` and `_toggle_cut_tool`), so both declarations are consumed.
     "failed": {"declared": 2, "connects": 2},
     # M17b Task 4: GridImportPage.changed and GpsImportPage.changed (title,
-    # Import text or enabled state moved). AddDataDialog connects each.
-    # M19a Task 2: MagSetupForm.changed (a field was edited), connected by both
-    # of its users, MagImportDialog and MagSetupDialog.
-    "changed": {"declared": 3, "connects": 4},
+    # Import text or enabled state moved). AddDataDialog connects each. #183:
+    # LiveRamp connects QGIS's QgsGradientColorRampDialog.changed (a stop
+    # moved), which nsgeo does not declare. M19a Task 2: MagSetupForm.changed
+    # (a field was edited), connected by both of its users, MagImportDialog and
+    # MagSetupDialog.
+    "changed": {"declared": 3, "connects": 5},
     # M17b's AddDataDialog.imported and M19a's MagImportDialog.imported, met at
     # the main merge (2026-11-20): plugin.py connects each where it opens it.
     "imported": {"declared": 2, "connects": 2},

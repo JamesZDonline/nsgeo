@@ -9,6 +9,7 @@ from nsgeo.velocity import VelocityModel
 from nsgeo_qgis import step_inputs
 from nsgeo_qgis.line_edit import LineEdit
 from nsgeo_qgis.session import SiteSession
+from nsgeo_qgis.ui.param_form import RowSpinBox
 from nsgeo_qgis.ui.processing_dock import (
     PREVIEW_SUFFIX,
     REFUSAL_COLOUR,
@@ -487,6 +488,37 @@ def test_migration_is_addable_to_a_stack_that_already_corrects_time_zero(opened)
     assert dialog.ok_button.isEnabled()
 
 
+def test_the_add_step_dialog_opens_and_validates_on_a_gps_line(qgis_app, tmp_path):
+    """A GPS line's record carries one distance per trace; the dialog's
+    one-trace probe must slice that axis too."""
+    from plugin_testing import CRS, LAT0, LON0, M_PER_DEG, open_gps, synthetic_gps_dzt
+
+    session = SiteSession()
+    dock = ProcessingDock(session)
+    session.new_site(tmp_path)
+    session.set_site_crs(CRS)
+    path = synthetic_gps_dzt(
+        tmp_path / "raw",
+        "FILE__001.DZT",
+        [(t, LAT0 + t * 0.1 / M_PER_DEG, LON0, 4) for t in (25, 175)],
+        n_traces=200,
+        traces_per_metre=10.0,
+    )
+    line = open_gps(path)
+    session.add_lines([line])
+    key = session.keys()[0]
+    session.set_profiles(key, line.load())
+    session.open_line(key)
+    assert session.stack_for(key).source.trace_x_m is not None
+
+    session.append_step(key, build_step("time_zero", mode="sample", sample=51))
+    dialog = dock.build_add_dialog("migrate_fk")
+    dialog.form.set_value("velocity_m_ns", "0.0733")
+
+    assert dialog.form.message.text() == ""
+    assert dialog.ok_button.isEnabled()
+
+
 def test_the_velocity_is_prefilled_from_the_line(opened):
     """`resolve_velocity`'s existing chain, so the prefill is the same
     number the depth axis and every pick already use. With no line
@@ -611,6 +643,23 @@ def test_a_cut_shows_that_processing_does_not_apply(opened):
     assert dock.list.isEnabled()
     assert dock.status.text() == ""
     assert dock.add_button.isEnabled()
+
+
+def test_a_visit_to_a_cut_keeps_the_selected_row(opened):
+    """Line, cut, line: the cut empties the list, and the row selected before it is
+    selected again on the way back (#171 §4)."""
+    session, dock, key = opened
+    dock.add_step("dewow")
+    dock.add_step("gain_agc")
+    dock.list.setCurrentRow(1)
+    got = []
+    dock.step_selected.connect(got.append)
+    cut = session.add_cut("A", [(1.0, 1.0), (6.0, 1.0)])
+    session.open_line(cut)
+    assert dock.list.currentRow() == -1
+    session.open_line(key)
+    assert dock.list.currentRow() == 1
+    assert got[-1] == 1
 
 
 # ---- a refusal that stays (#197) ------------------------------------------
@@ -927,3 +976,152 @@ def test_difference_on_a_row_below_a_refusal_names_that_step(opened):
     dock.diff_button.setChecked(True)
     assert dock.refusal().index == 0
     assert "(step 1)" in dock.warnings.entries()[0].text
+
+
+def _stepped_line(tmp_path, data, load=True):
+    """A site with one line made of `data` (rows, traces), opened. Returns
+    (session, dock, key, line)."""
+    from tests.synthetic import write_dzt
+
+    session = SiteSession()
+    dock = ProcessingDock(session)
+    session.new_site(tmp_path)
+    session.add_grid(GRID)
+    path = tmp_path / "raw" / "FILE__001.DZT"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_dzt(path, data)
+    line = Line.open(path, GridPlacement("A", "y", 0.0))
+    session.add_lines([line])
+    key = session.keys()[0]
+    if load:
+        session.set_profiles(key, line.load())
+    session.open_line(key)
+    return session, dock, key, line
+
+
+def _arrival_at(k, n=512, traces=40):
+    import numpy as np
+
+    data = np.zeros((n, traces), dtype=np.int32)
+    data[k:, :] = 1_000_000
+    return data
+
+
+def test_the_row_field_is_bounded_by_the_input(opened):
+    session, dock, key = opened
+    session.append_step(key, build_step("time_zero", mode="sample", sample=5))
+    dock.list.setCurrentRow(0)
+    spin = dock.form.editors["sample"]
+    assert isinstance(spin, RowSpinBox)
+    assert spin.minimum() == 0 and spin.maximum() == 511
+
+
+def test_the_row_field_of_a_later_step_is_bounded_by_what_it_receives(opened):
+    session, dock, key = opened
+    session.append_step(key, build_step("time_zero", mode="sample", sample=5))
+    session.append_step(key, build_step("time_zero", mode="sample", sample=1))
+    dock.list.setCurrentRow(1)
+    assert dock.form.editors["sample"].maximum() == 511 - 5
+
+
+def test_switching_to_sample_starts_at_the_first_break(qgis_app, tmp_path):
+    session, dock, key, _ = _stepped_line(tmp_path, _arrival_at(37))
+    session.append_step(key, build_step("time_zero", mode="first_break"))
+    dock.list.setCurrentRow(0)
+    stack = session.stack_for(key)
+    before = stack.zero_ns()
+    dock.form.set_value("mode", "sample")
+    step = stack.entries[0][0]
+    assert step.params["mode"] == "sample" and step.params["sample"] == 37
+    assert stack.zero_ns() == before
+    assert dock.form.editors["sample"].value() == 37  # the field shows what was written
+    assert dock.form.values()["sample"] == 37
+
+
+def test_switching_to_sample_uses_the_steps_threshold(qgis_app, tmp_path):
+    import numpy as np
+
+    data = np.zeros((512, 40), dtype=np.int32)
+    data[30:, :] = 300_000  # a weak early arrival, between 0.2 and 0.5 of the peak
+    data[60:, :] = 1_000_000
+    session, dock, key, _ = _stepped_line(tmp_path, data)
+    session.append_step(key, build_step("time_zero", mode="first_break", threshold=0.5))
+    dock.list.setCurrentRow(0)
+    dock.form.set_value("mode", "sample")
+    assert session.stack_for(key).entries[0][0].params["sample"] == 60
+    # and a lower threshold on the same record picks the weak arrival
+    session.replace_step(key, 0, build_step("time_zero", mode="first_break", threshold=0.2))
+    dock.list.setCurrentRow(-1)
+    dock.list.setCurrentRow(0)
+    dock.form.set_value("mode", "sample")
+    assert session.stack_for(key).entries[0][0].params["sample"] == 30
+
+
+def test_switching_to_sample_with_no_arrival_keeps_the_row_and_says_so(qgis_app, tmp_path):
+    import numpy as np
+
+    session, dock, key, _ = _stepped_line(tmp_path, np.zeros((512, 40), dtype=np.int32))
+    session.append_step(key, build_step("time_zero", mode="first_break"))
+    dock.list.setCurrentRow(0)
+    dock.form.set_value("mode", "sample")
+    step = session.stack_for(key).entries[0][0]
+    assert step.params["mode"] == "sample" and step.params["sample"] == 0
+    assert dock.form.message.text().startswith("Couldn't find the first break")
+    assert "row 0" in dock.form.message.text()
+
+
+def test_an_edit_that_stays_in_sample_mode_is_not_reseeded(qgis_app, tmp_path):
+    session, dock, key, _ = _stepped_line(tmp_path, _arrival_at(37))
+    session.append_step(key, build_step("time_zero", mode="sample", sample=100))
+    dock.list.setCurrentRow(0)
+    spin = dock.form.editors["sample"]
+    spin.stepBy(1)
+    assert session.stack_for(key).entries[0][0].params["sample"] == 101
+
+
+def test_the_row_form_gets_its_bound_when_the_samples_arrive(qgis_app, tmp_path):
+    session, dock, key, line = _stepped_line(tmp_path, _arrival_at(37), load=False)
+    session.append_step(key, build_step("time_zero", mode="sample", sample=5))
+    dock.list.setCurrentRow(0)
+    assert dock.form.editors["sample"].maximum() > 1_000_000
+    session.set_profiles(key, line.load())
+    assert dock.form.editors["sample"].maximum() == 511
+
+
+def test_time_zero_still_adds_without_a_dialog(opened):
+    assert not needs_dialog("time_zero")
+
+
+def test_a_switch_to_sample_before_the_samples_load_says_so_and_keeps_the_row(qgis_app, tmp_path):
+    session, dock, key, _ = _stepped_line(tmp_path, _arrival_at(37), load=False)
+    session.append_step(key, build_step("time_zero", mode="first_break", threshold=0.2))
+    dock.list.setCurrentRow(0)
+    dock.form.set_value("mode", "sample")
+    step = session.stack_for(key).entries[0][0]
+    assert step.params["mode"] == "sample" and step.params["sample"] == 0
+    assert dock.form.message.text().startswith("Couldn't find the first break")
+
+
+def test_a_switch_to_sample_behind_a_refusing_step_says_so(qgis_app, tmp_path):
+    session, dock, key, _ = _stepped_line(tmp_path, _arrival_at(37))
+    session.append_step(key, build_step("bandpass", low_mhz=1.0, high_mhz=1e9))
+    session.append_step(key, build_step("time_zero", mode="first_break"))
+    with pytest.raises(ValueError):
+        session.stack_for(key).intermediate(0)
+    dock.list.setCurrentRow(1)
+    dock.form.set_value("mode", "sample")
+    step = session.stack_for(key).entries[1][0]
+    assert step.params["mode"] == "sample" and step.params["sample"] == 0
+    assert dock.form.message.text().startswith("Couldn't find the first break")
+
+
+def test_editing_the_threshold_in_first_break_mode_does_not_seed(qgis_app, tmp_path):
+    session, dock, key, _ = _stepped_line(tmp_path, _arrival_at(37))
+    session.append_step(key, build_step("time_zero", mode="first_break", sample=9))
+    dock.list.setCurrentRow(0)
+    edit = dock.form.editors["threshold"]
+    edit.setText("0.3")
+    edit.editingFinished.emit()
+    params = session.stack_for(key).entries[0][0].params
+    assert params == {"mode": "first_break", "sample": 9, "threshold": 0.3}
+    assert dock.form.message.text() == ""

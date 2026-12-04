@@ -1,8 +1,8 @@
 """Edit a grid's lines in one table, with a panel for changing many at once
 (line editing spec §4.1).
 
-Label, Offset, Dir, Start, Scale, Destagger and Grid are editable; Traces, Length, Along, Picks
-and Note come from the line. Scale and Destagger (m) are the placement
+Label, Offset, Dir, Start, Scale, Destagger and Spacing (GPS lines) and Grid are editable;
+Traces, Length, Along, Picks and Note come from the line. Scale and Destagger (m) are the placement
 corrections (placement corrections plan, call 9): a bulk row sets either on
 the selection, and "Fit to grid edges" puts each selected line's first and
 last traces on the grid's two edges (a line with no recorded length is named
@@ -84,13 +84,14 @@ from nsgeo_qgis.ui.wheel_guard import guard_wheel
     COL_START,
     COL_SCALE,
     COL_DESTAGGER,
+    COL_SPACING,
     COL_GRID,
     COL_ALONG,
     COL_TRACES,
     COL_LENGTH,
     COL_PICKS,
     COL_NOTE,
-) = range(12)
+) = range(13)
 HEADERS = [
     "Label",
     "Offset (m)",
@@ -98,6 +99,7 @@ HEADERS = [
     "Start (m)",
     "Scale",
     "Destagger (m)",
+    "Spacing",
     "Grid",
     "Along",
     "Traces",
@@ -134,6 +136,13 @@ MAG_DESTAGGER_TIP = (
 )
 # A magnetometer row can change only these two cells.
 MAG_EDITABLE = {COL_SCALE, COL_DESTAGGER}
+SPACING_TIP = (
+    "True distance draws each trace at its distance along the GPS track, with gaps where "
+    "the cart was carried. Even draws one column per trace, as before, so every trace can "
+    "be seen."
+)
+SPACING_CHOICES = ("True distance", "Even")
+SPACING_SKIP = "Left {n} tape line(s) alone: Spacing applies to GPS lines only."
 GPS_TIP = "A GPS line is placed by its track: Offset, Dir, Start and Scale do not apply."
 GPS_SKIP = "Left {n} GPS line(s) alone: {what} applies to tape lines only."
 # The cells a GPS row cannot change: the track places it, not a tape.
@@ -290,6 +299,7 @@ class EditLinesDialog(QDialog):
         destagger_tip = MAG_DESTAGGER_TIP if self._mag else DESTAGGER_TIP
         self.table.horizontalHeaderItem(COL_SCALE).setToolTip(scale_tip)
         self.table.horizontalHeaderItem(COL_DESTAGGER).setToolTip(destagger_tip)
+        self.table.horizontalHeaderItem(COL_SPACING).setToolTip(SPACING_TIP)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._combos: list[QComboBox] = []
@@ -301,6 +311,7 @@ class EditLinesDialog(QDialog):
             combo.activated.connect(self._focus_table)
             self.table.setCellWidget(r, COL_GRID, combo)
             self._combos.append(combo)
+        self._spacing_combos: dict[int, QComboBox] = {}  # by row; `_render` keeps them
         self.table.itemChanged.connect(self._on_item_changed)
         self.table.itemSelectionChanged.connect(self._selection_changed)
         layout.addWidget(self.table, 1)
@@ -364,6 +375,19 @@ class EditLinesDialog(QDialog):
         destagger_row.addWidget(self.measure_button)
         destagger_row.addStretch(1)
         bulk.addLayout(destagger_row)
+        spacing_row = QHBoxLayout()
+        self.true_spacing_button = QPushButton("True distance")
+        self.true_spacing_button.clicked.connect(lambda: self.set_spacing(False))
+        self.even_spacing_button = QPushButton("Even")
+        self.even_spacing_button.clicked.connect(lambda: self.set_spacing(True))
+        spacing_label = QLabel("Spacing")
+        for w in (spacing_label, self.true_spacing_button, self.even_spacing_button):
+            w.setToolTip(SPACING_TIP)
+        spacing_row.addWidget(spacing_label)
+        spacing_row.addWidget(self.true_spacing_button)
+        spacing_row.addWidget(self.even_spacing_button)
+        spacing_row.addStretch(1)
+        bulk.addLayout(spacing_row)
         offset_row = QHBoxLayout()
         self.offset_spin = QDoubleSpinBox()
         self.offset_spin.setRange(-1e4, 1e4)
@@ -408,6 +432,9 @@ class EditLinesDialog(QDialog):
                 self.fit_button,
                 self.measure_button,
                 self.flip_button,
+                spacing_label,
+                self.true_spacing_button,
+                self.even_spacing_button,
                 move_label,
                 self.grid_combo,
                 self.move_button,
@@ -536,23 +563,32 @@ class EditLinesDialog(QDialog):
         change: Callable[[Any, Mapping[str, Grid]], Any],
         *,
         tape_only: str | None = None,
+        gps_only: bool = False,
+        skip_note: str = SPACING_SKIP,
     ) -> None:
         """Apply `change` to every selected row. With `tape_only` (what the change
-        is called on the status line), GPS rows are counted and left alone."""
+        is called on the status line), GPS rows are counted and left alone; with
+        `gps_only`, tape rows are, and the status line says `skip_note`."""
         try:
             frames = self._frames()
             dropped: list[str] = []
             gps = 0
+            tape = 0
             for key in self.selected_keys():
                 edit = self._edits[key]
                 if tape_only is not None and isinstance(edit, TrackEdit):
                     gps += 1
+                    continue
+                if gps_only and not isinstance(edit, TrackEdit):
+                    tape += 1
                     continue
                 if edit.grid_id is not None and self._target_gone(edit, frames):
                     dropped.append(self._drop_note(key, edit))
                 self._edits[key] = change(self._live(edit, frames), frames)
             if tape_only is not None and gps:
                 dropped.append(GPS_SKIP.format(n=gps, what=tape_only))
+            if tape:
+                dropped.append(skip_note.format(n=tape))
         except (KeyError, ProjectError) as exc:
             self._say(self._unavailable(exc))
             return
@@ -575,6 +611,36 @@ class EditLinesDialog(QDialog):
 
     def set_destagger(self, value: float) -> None:
         self._apply(lambda e, f: dataclasses.replace(e, travel_shift=float(value)))
+
+    def set_spacing(self, even: bool) -> None:
+        self._apply(
+            lambda e, f: dataclasses.replace(e, even=even), gps_only=True, skip_note=SPACING_SKIP
+        )
+
+    def _new_spacing_combo(self, row: int) -> QComboBox:
+        pick = _PopupFocusCombo(self._focus_table)
+        pick.addItems(SPACING_CHOICES)
+        pick.setToolTip(SPACING_TIP)
+        # The row is read at pick time (`self._order[row]`), never captured as a key.
+        pick.currentTextChanged.connect(lambda text, r=row: self._on_spacing_picked(r, text))
+        guard_wheel(pick, self.table)
+        pick.activated.connect(self._focus_table)
+        self.table.setCellWidget(row, COL_SPACING, pick)
+        self._spacing_combos[row] = pick
+        return pick
+
+    def _on_spacing_picked(self, row: int, text: str) -> None:
+        if self._updating or not 0 <= row < len(self._order):
+            return
+        key = self._order[row]
+        try:
+            edit = self._edits[key]
+            if isinstance(edit, TrackEdit):
+                self._edits[key] = dataclasses.replace(edit, even=text == "Even")
+        except Exception as exc:  # noqa: BLE001 -- a Qt slot must not raise
+            self._failed(exc)
+            return
+        self._refresh()
 
     def fit_to_edges(self) -> None:
         """Fit every selected line that has a recorded length; name and leave
@@ -672,7 +738,9 @@ class EditLinesDialog(QDialog):
             lines = []
             for key, placement in snapshot.items():
                 line = self.session.line_for_key(key)
-                lines.append(JobLine(key, self._label_of(key), line.path, line.header, placement))
+                lines.append(
+                    JobLine(key, self._label_of(key), line.path, line.header, placement, line)
+                )
         except (KeyError, ProjectError) as exc:
             self._say(self._unavailable(exc))
             return
@@ -689,8 +757,13 @@ class EditLinesDialog(QDialog):
             self._say(" ".join(parts))
             return
         labels = {k: self._label_of(k) for k in self._order}
-        # Cached by the file, not the row key: keys repeat from site to site.
-        paths = {ln.key: str(ln.path.resolve()) for ln in lines}
+        # Cached by the file, not the row key: keys repeat from site to site. The line's
+        # trims are part of it: a trim edit changes which traces were binned.
+        paths = {
+            ln.key: str(ln.path.resolve()) + (repr(ln.line.trims) if ln.line.trims else "")
+            for ln in lines
+            if ln.line is not None
+        }
         cached = {k: self._bins[p] for k, p in paths.items() if p in self._bins}
         job = MeasureJob(lines, cached)
         self._run = run = _MeasureRun(site, snapshot, targets, labels, job, paths, gps_note)
@@ -890,12 +963,14 @@ class EditLinesDialog(QDialog):
                     differs = {
                         COL_LABEL: p.label != seen.label,
                         COL_DESTAGGER: abs(p.travel_shift - seen.travel_shift) > SAME_M,
+                        COL_SPACING: p.even != seen.even,
                         COL_GRID: gone or p.grid_id != seen.grid_id,
                     }
                     values = {
                         COL_LABEL: p.label or Path(key).stem,
                         **dict.fromkeys(GPS_BLANK, "—"),
                         COL_DESTAGGER: f"{p.travel_shift:.2f}",
+                        COL_SPACING: SPACING_CHOICES[1 if p.even else 0],
                         COL_GRID: edit.grid_id if gone else p.grid_id,
                         COL_ALONG: "GPS",
                         COL_TRACES: str(self._traces[key]),
@@ -923,6 +998,7 @@ class EditLinesDialog(QDialog):
                         COL_START: f"{p.start_along:.2f}",
                         COL_SCALE: f"{p.scale:.4f}",
                         COL_DESTAGGER: f"{p.travel_shift:.2f}",
+                        COL_SPACING: "—",
                         COL_GRID: edit.grid_id if gone else p.grid_id,
                         COL_ALONG: p.axis,
                         COL_TRACES: str(self._traces[key]),
@@ -935,15 +1011,38 @@ class EditLinesDialog(QDialog):
                 is_gps = isinstance(p, TrackPlacement)
                 for col, text in values.items():
                     item = QTableWidgetItem(text)
-                    if col not in self._editable or (is_gps and col in GPS_BLANK):
+                    if (
+                        col not in self._editable
+                        or (is_gps and col in GPS_BLANK)
+                        or (not is_gps and col == COL_SPACING)
+                        or col == COL_SPACING
+                    ):
                         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     if is_gps and col in GPS_BLANK:
                         item.setToolTip(GPS_TIP)
+                    if col == COL_SPACING:
+                        item.setToolTip(SPACING_TIP)
+                    if not is_gps and col == COL_SPACING:
+                        item.setForeground(Qt.GlobalColor.gray)
                     if differs.get(col):
                         item.setBackground(CHANGED)
                     self.table.setItem(r, col, item)
                 if self._mag:
                     continue
+                pick = self._spacing_combos.get(r)
+                if isinstance(p, TrackPlacement):
+                    if pick is None:
+                        pick = self._new_spacing_combo(r)
+                    pick.blockSignals(True)
+                    pick.setCurrentText(SPACING_CHOICES[1 if p.even else 0])
+                    pick.blockSignals(False)
+                    pick.setStyleSheet(
+                        f"background-color: {CHANGED.name()};" if differs[COL_SPACING] else ""
+                    )
+                elif pick is not None:  # a row moved: a tape row has no Spacing box
+                    self.table.removeCellWidget(r, COL_SPACING)
+                    pick.deleteLater()
+                    del self._spacing_combos[r]
                 combo = self._combos[r]
                 combo.blockSignals(True)
                 combo.setCurrentText(edit.grid_id if gone else p.grid_id)
@@ -1015,7 +1114,7 @@ class EditLinesDialog(QDialog):
             frames = self._frames()
             note = None
             if isinstance(edit, TrackEdit) and c in GPS_BLANK:
-                self._refresh()  # back to "—": a TrackEdit takes only Label, Destagger, Grid
+                self._refresh()  # back to "—": a TrackEdit takes no tape cell
                 return
             if c == COL_LABEL:
                 edit = dataclasses.replace(edit, label=text or Path(key).stem)

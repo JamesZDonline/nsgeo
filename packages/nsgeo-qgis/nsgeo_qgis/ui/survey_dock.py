@@ -31,9 +31,11 @@ from nsgeo.model import is_cut_key
 from qgis.core import Qgis
 from qgis.gui import QgsDockWidget
 from qgis.PyQt.QtCore import QEvent, QItemSelection, QItemSelectionModel, QObject, Qt, pyqtSignal
+from qgis.PyQt.QtGui import QBrush, QColor
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QHeaderView,
     QInputDialog,
     QLabel,
     QMenu,
@@ -103,7 +105,11 @@ _LISTED_KEYS = 10
 # setCurrentItem() takes its selection command from whatever modifier keys
 # are held at that moment, so with Ctrl down it TOGGLES the line -- out of
 # the selection, if it was already in it.
-_SELECT_ONLY = QItemSelectionModel.SelectionFlag.ClearAndSelect
+# `Rows`: with the badge column there are two cells per row, and a row is selected
+# only when all of them are.
+_SELECT_ONLY = (
+    QItemSelectionModel.SelectionFlag.ClearAndSelect | QItemSelectionModel.SelectionFlag.Rows
+)
 
 
 class SurveyDock(QgsDockWidget):
@@ -144,12 +150,20 @@ class SurveyDock(QgsDockWidget):
         # (`select_lines`, a rebuild, an open), so it is not announced half-done.
         self._selection_quiet = 0
         self._captured_line_keys: list[str] = []
+        # Trim traces (#241): the profile dock that owns the mode and the suggestions.
+        self._trim_dock: Any = None
 
         body = QWidget(self)
         layout = QVBoxLayout(body)
         layout.setContentsMargins(4, 4, 4, 4)
         self.tree = QTreeWidget(body)
         self.tree.setHeaderHidden(True)
+        # Column 1 is the Trim traces badge (#241); empty, and so narrow, while it is off.
+        self.tree.setColumnCount(2)
+        header = self.tree.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.itemClicked.connect(self._on_item_clicked)
@@ -283,6 +297,7 @@ class SurveyDock(QgsDockWidget):
             root.addChild(self._line_item(key, line))
         self._restore_selection(selected)
         self._update_status()
+        self._show_badges()
 
     def _mag_grid_item(self, grid: Any, known_grids: dict[str, bool]) -> QTreeWidgetItem:
         """A magnetometer grid row, with its one file (if any) beneath it."""
@@ -538,6 +553,89 @@ class SurveyDock(QgsDockWidget):
                 return item
             it += 1
         return None
+
+    # ---- Trim traces badges (#241, spec §4.2) -----------------------------
+    def follow_trim(self, profile_dock: Any) -> None:
+        """Show badges while `profile_dock`'s Trim traces is on: `{n}` for a line's
+        undecided suggestions, `{n} trimmed` in grey for a line with trims and none undecided."""
+        self._trim_dock = profile_dock
+        profile_dock.trim_mode_changed.connect(self._on_trim_mode)
+        profile_dock.suggestions_ready.connect(self._show_badge)
+        self.session.trims_changed.connect(self._show_badge)
+        self.session.line_opened.connect(self._on_line_opened_for_badges)
+
+    def _trim_on(self) -> bool:
+        return self._trim_dock is not None and bool(self._trim_dock.trim_mode)
+
+    def _on_trim_mode(self, on: bool) -> None:
+        try:
+            if on:
+                self._request_open_grid()
+            self._show_badges()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(
+                f"could not follow Trim traces in the survey tree: {exc}",
+                Qgis.MessageLevel.Critical,
+            )
+
+    def _on_line_opened_for_badges(self, key: str) -> None:
+        try:
+            if self._trim_on():
+                self._request_open_grid()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not request the trim suggestions: {exc}", Qgis.MessageLevel.Critical)
+
+    def _request_open_grid(self) -> None:
+        """Ask for the open line's grid's lines, the open line first, so their badges fill in
+        in the background. A site closed since leaves a new service, so it is asked afresh."""
+        open_key = self._open_line_key()
+        if open_key is None:
+            return
+        grid = self._grid_of_key(open_key)
+        keys = [open_key] + [
+            k
+            for k in self.session.keys()  # noqa: SIM118 -- SiteSession.keys()
+            if k != open_key and not is_cut_key(k) and self._grid_of_key(k) == grid
+        ]
+        self._trim_dock.suggestion_service.request(keys)
+
+    def _show_badges(self) -> None:
+        it = QTreeWidgetItemIterator(self.tree)
+        while it.value():
+            item = it.value()
+            if self.kind_of(item) == "line":
+                self._set_badge(item)
+            it += 1
+
+    def _show_badge(self, key: str) -> None:
+        try:
+            item = self.item_for_key(key)
+            if item is not None and self.kind_of(item) == "line":
+                self._set_badge(item)
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not show a trim badge: {exc}", Qgis.MessageLevel.Critical)
+
+    def _badge_for(self, key: str) -> tuple[str, bool]:
+        """(text, grey) for a line's badge; "" while Trim traces is off or nothing is to say."""
+        if not self._trim_on():
+            return "", False
+        try:
+            line = self.session.line_for_key(key)
+        except KeyError:
+            return "", False
+        found = self._trim_dock.suggestion_service.suggestions(key)
+        if found:
+            return str(len(found)), False
+        # Nothing undecided, or nothing measured yet: the line's trims still count.
+        if line.trims:
+            return f"{len(line.trims)} trimmed", True
+        return "", False
+
+    def _set_badge(self, item: QTreeWidgetItem) -> None:
+        key = self.key_of(item)
+        text, grey = self._badge_for(key) if key is not None else ("", False)
+        item.setText(1, text)
+        item.setForeground(1, QBrush(QColor("#808080")) if grey else QBrush())
 
     # ---- interaction ------------------------------------------------------
     def _open_line(self, key: str) -> None:

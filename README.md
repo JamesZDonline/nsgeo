@@ -76,7 +76,7 @@ issues and smaller gaps are tracked in the
 
 ## Roadmap
 
-*Last updated 2026-11-20.* Large pieces of work are numbered milestones (M0,
+*Last updated 2026-12-03.* Large pieces of work are numbered milestones (M0,
 M1, …), each designed in [`docs/superpowers/specs/`](docs/superpowers/specs/)
 before it is built. Smaller requests are issues. This list is updated whenever
 a milestone merges or the plan changes.
@@ -115,25 +115,57 @@ release's notes list everything in it.
 | | Lines in bulk and at import: choose a processing preset when importing lines (remembered per grid; the first import into an empty grid sets its Slices preset too); a selection of lines on the map selects them in the Survey panel and back; apply a preset, the open line's steps or a velocity to a selection at once; removing lines says what processing, velocity and saved fits go with them; a comma in a number box is refused, not read as a decimal point ([#129], [#57], [#58], [#221], [#16], [#17], [#225]) | next release |
 | M16 | Cuts in 3-D, M16's fourth and last plan: picks made on a cut join surfaces, the ParaView export's picks and the 3-D view, on the clock the cut was made on; deleting a cut marks its surfaces stale and a rebuild says which picks it left out. Walls in the ParaView export were built and dropped at the walkthrough ([#229]) | next release |
 | M17b | Add data and GPS grids, M17's second plan: one Add data ▾ ▸ GPR… dialog with a Grid / GPS switch; GPS lines go into an existing grid or a new one fitted around their tracks, holding every trace and previewed on the map; files GPS cannot place are handed on to Grid mode with their direction and first line guessed; GPS lines in Edit lines, Move to grid and Fit to these tracks; a site with only GPS lines hides them when you zoom out ([#222], [#233]) | next release |
+| | A 3D Analysis ▾ drop-down on the toolbar, after Cut, holds Surface from picks…, 3D view and Export for ParaView…; ParaView… leaves the Slices panel ([#227]) | next release |
+| | Whole site never stuck, never frozen: a fine cell no longer freezes QGIS while its fill and colour stretch are worked out, in Whole site or This grid; the work happens in the background with its progress, a Cancel that puts the picture's settings back, and the last picture kept until the new one lands (Whole site at 0.02 m on ten grids: 197 s frozen before, now the picture in about 93 s with QGIS responsive). Also: a stuck site wait names what holds it, the stretch's memory peak is lower, Export is greyed while an export runs, and the site engine's review follow-ups ([#193], [#166], [#75], [#157], [#235]) | next release |
+| | The profile: a Show slice band checkbox; Fit becomes a button with Fit width and Fit height, and 1:1 shows true scale; each vertical axis shows ns, samples or m, chosen by clicking it; a cursor read-out that gives a selection's length while you drag it; a time zoom stays put when Time zero changes; and Time zero set by dragging its line on the profile, which shows the processed record to full depth while you do ([#131], [#5], [#11], [#14], [#158], [#163], [#238]) | next release |
+| | Move the colour ramp's stops and watch the slice recolour: with my own colours on, Ramp… in the Slices panel keeps QGIS's Select Color Ramp open and live on the slice, its title giving the amplitudes at each end; Fewer stops cuts a ramp such as Turbo's 253 stops down to a handful to drag ([#183]) | next release |
+| | 3-D follow-ups: surfaces stay fresh after an untouched ParaView export and after a reopen without Save site; the 3-D view reports a line it can't read only once, and reads time zero from channel 0, as the volume does; a cut pick in the outlier list moves the profile's cursor to it ([#204], [#203], [#219], [#218], [#228], [#243]) | next release |
+| M18 | Issue cleanup, the first batches: changing a grid's coordinate system keeps unsaved picks and your own picks style; a saved QGIS project takes over the site's restored layer group instead of doubling it; saved velocity fits follow a line's Scale; a grid velocity change keeps a cut's solve, and adding, renaming or deleting a cut refills only the cuts; clearer Whole site wording while it places grids or after a Cancel; closing a site tells the panels before it goes; a sturdier release build; and tests and developer tools tightened from earlier reviews ([#245], [#246], [#247], [#248], [#249], [#250], [#251], [#253], [#254], [#255], [#256], [#257], [#258]) | next release |
 
 ### In progress
 
 - **M19a: magnetometer grids on the map**, in two plans. **Plan A:** import
   Bartington Grad601 files onto magnetometer grids and see them as one mag
-  map in a new Mag panel, beside the GPR. Built, awaiting its walkthrough. **Plan B:** export the
-  mag map, destagger in Edit lines, and change a file's setup after import.
-- **Whole site: never stuck, never frozen** ([#166], [#193], parts of [#75]
-  and [#157]). Whole site no longer sits at "preparing" now and then, and a
-  fine cell no longer freezes QGIS while its fill is worked out, in Whole
-  site or This grid: the fill is worked out in the background, with its
-  progress and a Cancel. Also the site engine's review follow-ups. In two
-  plans: Plan A, the engine, is built (one moved-grid hang found and fixed;
-  the local loop never reproduced #166). Plan B, the fill and then the
-  shared colour stretch worked out in the background, is being built.
-- **A 3D Analysis drop-down on the toolbar** ([#227]): Surface from picks…, 3D
-  view and Export for ParaView… move into one drop-down after Cut, and
-  ParaView… leaves the Slices panel. Design approved and plan written; being
-  built.
+  map in a new Mag panel, beside the GPR. Built and brought up to date with main: the import
+  is **Add data ▾ ▸ Magnetometer…**, and a site with mag saves as schema 5. Walkthrough
+  passed (18 of 19, one skipped). **Plan B built** and through its final review:
+  missing readings stay blank on the map, a typed destagger and stretch for mag
+  traverses in Edit lines, a file's setup changed after import (one file or every
+  file), and the mag map exported as a GeoTIFF. Walkthrough next.
+- **M18: issue cleanup**, in small batches, each its own pull request (the
+  first batches are in Done above). Open now: session H's follow-ups, part 2
+  ([#259], which closes [#236]); the cut follow-ups, part B, which splits the
+  cut code into smaller modules with no other change ([#265], [#171]); and
+  the grid velocity follow-ups ([#266], [#189]). The design and performance
+  items from [#236] moved to their own issue, [#252].
+- **M21: radar formats beyond GSSI**, in four plans. Open Sensors & Software
+  `.DT1`, MALÅ `.rd3`/`.rd7` and RadExplorer SEG-Y lines the way a DZT opens:
+  imported onto a grid, drawn, processed and sliced, with one shared header
+  and a reader per format, so each new format is one module. **M21a:** the
+  shared header and DT1; **M21b:** MALÅ, where of a line chosen as both
+  `.rd3` and `.rd7` only the `.rd7` is ticked; **M21c:** SEG-Y, read as
+  recorded with the export's static shift undone; **M21d:** their GPS logs,
+  for GPS placement, with smoothing for a GPS line without RTK. All four are
+  built on their branches and await their walkthroughs.
+- **M17c: true-distance profiles** ([#134]). A GPS line's profile draws each
+  trace at its true distance, with a gap where the cart was lifted; picks,
+  the velocity fit and migration follow. GPS lines in a grid share the
+  grid's ruler, so reversed lines are mirrored like tape lines, and
+  destagger's Measure works on them. **Plan A** (true distance, gaps and the
+  Spacing switch) is merged ([#260]). **Plan B** (shared rulers and Measure)
+  is still to write.
+  **Plan C: Trim traces** ([#241]), walked through on 2026-12-02 ([#261]): a
+  Trim traces button in the Profile panel finds the spin filler left where a cart
+  was carried and spun, as suggestions you trim, mark Not filler or undo, or you
+  drag out your own; carries stay as gaps while you trim; trimmed traces leave the profile, slices, cuts, the 3D view, ParaView and
+  surfaces, and the DZT is never changed; a GPS carry is drawn empty by itself. A
+  site with trims saves in a newer schema, which 0.4.0 cannot open.
+  **Plan D: the wheel as the ruler** ([#262]), walked through on 2026-12-03
+  ([#264]): on a GPS line, velocity fits, the box tracer and migration
+  measure by the wheel, with each carry a break that a fit or box does not
+  cross; the profile is still drawn at true distance. Saved fits are measured
+  again from their traces, and an applied velocity is never rewritten, only
+  flagged where a fit now gives another value.
 
 ### Next, in order
 
@@ -147,9 +179,10 @@ than reworking M16–M17 afterwards.
    with GPS lines drawn on their grid's ruler (reversed lines mirrored, as
    tape lines are) and their destagger measured, both moved up from M17d at
    the M17b walkthrough; and **M17d**,
-   outlines with holes and Place by GPS. M17c is next.
+   outlines with holes and Place by GPS. M17c is in progress (above).
 2. **M18: issue cleanup.** Work through the backlog of open bugs and review
    follow-ups in the [issues](https://github.com/JamesZDonline/nsgeo/issues).
+   In progress (above).
 3. **M19: magnetometer data.** The first instrument other than GPR:
    Bartington Grad601 grids placed on the map with the GPR, cleaned up in
    the Processing panel (zero, destripe, despike) and Edit lines (destagger),
@@ -185,11 +218,9 @@ Grouped by area. The order within a group is not a priority.
   ([#195]); warn when a grid's velocity from fits is on another clock than its
   slices ([#201]); the hyperbola tracer's known limits on layered ground and
   on very wide boxes ([#209]) and its review follow-ups ([#212]).
-- **Processing and the profile:** hide the slice band ([#131]); set time zero by eye, dragging it on the profile
-  ([#158]); a Time zero mode on the tracer's edge, so traced fits and the
-  clock share one rule ([#210]); the profile no longer jumps when the velocity
-  strip appears ([#211]); a frequency profile
-  ([#34]); configurable axes ([#11]); deconvolution,
+- **Processing and the profile:** a Time zero mode on the tracer's edge, so
+  traced fits and the clock share one rule ([#210]); a frequency profile
+  ([#34]); deconvolution,
   with ways to see whether a real reflection hides in a multiple ([#214]).
 - **Sites and the Survey panel:** opening a site zooms the map to it
   ([#205]); more than one site in a QGIS project
@@ -199,26 +230,22 @@ Grouped by area. The order within a group is not a priority.
 - **Slices:** minimum curvature accurate beyond float32 where a line stands
   alone or the max distance is large ([#147]); lines processed differently in
   one cube, such as migration at each line's own velocity ([#178]); whole site
-  at fine cells, the follow-ups: averaged previews ([#157]; its edge lines and
-  memory estimate are in progress above); exports of
+  at fine cells, the follow-ups: averaged previews ([#157]); exports of
   large sites at fine cells, holding one grid at a time so they fit in memory
-  ([#167]); move the colour ramp's stops and watch the slice recolour as you
-  drag ([#183]); a fine cell no longer freezes QGIS while its fill is worked
-  out, about 105 s for Whole site at 0.02 m on ten grids ([#193], in progress
-  above); choose a
-  grid's preset straight from the Whole site grid list ([#199]).
+  ([#167]); choose a grid's preset straight from the Whole site grid list
+  ([#199]); the fine-cell follow-ups from making the fill background work: a
+  cut's section and the ParaView export still build their fills in the
+  foreground, the ordinary
+  slider tick at 0.02 m (about 0.6 s on Whole site), the old picture following
+  the slider while a new fill works, and the colour stretch's remaining memory
+  ([#236]).
 - **Cuts:** a faster minimum-curvature solve and first preview ([#169]); clear
   the picks a deleted cut leaves behind ([#170]); the review follow-ups
   ([#171]); cuts that show the wiggle, read from the lines they cross with
   one smooth gain, instead of the slice's squared amplitudes ([#215]).
-- **3-D:** surfaces stay fresh after a reopen without Save site in the cases
-  the walkthrough fix left open, such as a Slices transform other than the
-  default ([#203]); an untouched ParaView export no longer marks surfaces stale
-  when the cell is not a 3-decimal number ([#204]); on a multi-channel line,
-  read time zero from the same channel the volume is built from ([#218]); a
-  line whose time zero can't be read is not re-read on every 3-D view refresh
-  ([#219]); hand-check the 3-D view in a real QGIS 4.2 and 3.40 window ([#220]);
-  Plan D's tidy-ups: cut-pick reasons, one time-base reader, the outlier cursor ([#228]).
+- **3-D:** hand-check the 3-D view in a real QGIS 4.2 and 3.40 window
+  ([#220]); on a multi-channel line, build the volume, surfaces and 3-D view
+  from the channel you chose, with that choice saved per line ([#237]).
 - **Output:** annotated, publication-quality profile figures ([#83]); one
   cloud-optimised GeoTIFF per depth band, for hosting slices online ([#146]); a help
   page for each processing step (the first page is built and waiting for a
@@ -228,10 +255,12 @@ Grouped by area. The order within a group is not a priority.
   milestone; first find out whether anything can be installed on the tablet
   and whether its DZT files can be reached ([#232]).
 
+[#5]: https://github.com/JamesZDonline/nsgeo/issues/5
 [#8]: https://github.com/JamesZDonline/nsgeo/issues/8
 [#9]: https://github.com/JamesZDonline/nsgeo/issues/9
 [#11]: https://github.com/JamesZDonline/nsgeo/issues/11
 [#13]: https://github.com/JamesZDonline/nsgeo/issues/13
+[#14]: https://github.com/JamesZDonline/nsgeo/issues/14
 [#16]: https://github.com/JamesZDonline/nsgeo/issues/16
 [#17]: https://github.com/JamesZDonline/nsgeo/issues/17
 [#33]: https://github.com/JamesZDonline/nsgeo/issues/33
@@ -274,6 +303,7 @@ Grouped by area. The order within a group is not a priority.
 [#157]: https://github.com/JamesZDonline/nsgeo/issues/157
 [#158]: https://github.com/JamesZDonline/nsgeo/issues/158
 [#162]: https://github.com/JamesZDonline/nsgeo/issues/162
+[#163]: https://github.com/JamesZDonline/nsgeo/issues/163
 [#166]: https://github.com/JamesZDonline/nsgeo/issues/166
 [#167]: https://github.com/JamesZDonline/nsgeo/issues/167
 [#169]: https://github.com/JamesZDonline/nsgeo/issues/169
@@ -288,6 +318,7 @@ Grouped by area. The order within a group is not a priority.
 [#185]: https://github.com/JamesZDonline/nsgeo/issues/185
 [#187]: https://github.com/JamesZDonline/nsgeo/issues/187
 [#188]: https://github.com/JamesZDonline/nsgeo/issues/188
+[#189]: https://github.com/JamesZDonline/nsgeo/issues/189
 [#193]: https://github.com/JamesZDonline/nsgeo/issues/193
 [#195]: https://github.com/JamesZDonline/nsgeo/issues/195
 [#197]: https://github.com/JamesZDonline/nsgeo/issues/197
@@ -301,7 +332,6 @@ Grouped by area. The order within a group is not a priority.
 [#205]: https://github.com/JamesZDonline/nsgeo/issues/205
 [#209]: https://github.com/JamesZDonline/nsgeo/issues/209
 [#210]: https://github.com/JamesZDonline/nsgeo/issues/210
-[#211]: https://github.com/JamesZDonline/nsgeo/issues/211
 [#212]: https://github.com/JamesZDonline/nsgeo/issues/212
 [#214]: https://github.com/JamesZDonline/nsgeo/issues/214
 [#215]: https://github.com/JamesZDonline/nsgeo/issues/215
@@ -321,7 +351,34 @@ Grouped by area. The order within a group is not a priority.
 [#230]: https://github.com/JamesZDonline/nsgeo/issues/230
 [#231]: https://github.com/JamesZDonline/nsgeo/issues/231
 [#233]: https://github.com/JamesZDonline/nsgeo/pull/233
+[#235]: https://github.com/JamesZDonline/nsgeo/pull/235
+[#238]: https://github.com/JamesZDonline/nsgeo/pull/238
+[#236]: https://github.com/JamesZDonline/nsgeo/issues/236
 [#232]: https://github.com/JamesZDonline/nsgeo/issues/232
+[#237]: https://github.com/JamesZDonline/nsgeo/issues/237
+[#241]: https://github.com/JamesZDonline/nsgeo/issues/241
+[#243]: https://github.com/JamesZDonline/nsgeo/pull/243
+[#245]: https://github.com/JamesZDonline/nsgeo/pull/245
+[#246]: https://github.com/JamesZDonline/nsgeo/pull/246
+[#247]: https://github.com/JamesZDonline/nsgeo/pull/247
+[#248]: https://github.com/JamesZDonline/nsgeo/pull/248
+[#249]: https://github.com/JamesZDonline/nsgeo/pull/249
+[#250]: https://github.com/JamesZDonline/nsgeo/pull/250
+[#251]: https://github.com/JamesZDonline/nsgeo/pull/251
+[#252]: https://github.com/JamesZDonline/nsgeo/issues/252
+[#253]: https://github.com/JamesZDonline/nsgeo/pull/253
+[#254]: https://github.com/JamesZDonline/nsgeo/pull/254
+[#255]: https://github.com/JamesZDonline/nsgeo/pull/255
+[#256]: https://github.com/JamesZDonline/nsgeo/pull/256
+[#257]: https://github.com/JamesZDonline/nsgeo/pull/257
+[#258]: https://github.com/JamesZDonline/nsgeo/pull/258
+[#259]: https://github.com/JamesZDonline/nsgeo/pull/259
+[#260]: https://github.com/JamesZDonline/nsgeo/pull/260
+[#261]: https://github.com/JamesZDonline/nsgeo/pull/261
+[#262]: https://github.com/JamesZDonline/nsgeo/issues/262
+[#264]: https://github.com/JamesZDonline/nsgeo/pull/264
+[#265]: https://github.com/JamesZDonline/nsgeo/pull/265
+[#266]: https://github.com/JamesZDonline/nsgeo/pull/266
 
 ## Why
 

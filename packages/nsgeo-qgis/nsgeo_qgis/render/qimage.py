@@ -75,7 +75,17 @@ class RadargramImage:
     def image(self) -> QImage:
         if self._image is None:
             data = decimate_columns(self.rg.data, self.max_width)
-            self._image = rgb_to_qimage(to_rgb8(data, self.limit, colormap(self.colormap_name)))
+            rgb = to_rgb8(data, self.limit, colormap(self.colormap_name))
+            # A column with no finite sample is a trimmed trace (`expanded`): no data, so
+            # transparent and the profile's hatch shows. A stray NaN inside a live column
+            # stays the neutral grey `to_index8` gives it.
+            blank = ~np.isfinite(data).any(axis=0)
+            if blank.any():
+                alpha = np.where(blank, 0, 255).astype(np.uint8)
+                alpha = np.broadcast_to(alpha, data.shape)[..., None]
+                self._image = rgba_to_qimage(np.concatenate([rgb, alpha], axis=-1))
+            else:
+                self._image = rgb_to_qimage(rgb)
         return self._image
 
     def with_display(

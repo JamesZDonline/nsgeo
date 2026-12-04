@@ -15,7 +15,7 @@ from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo.processing import build_step
 from nsgeo.velocity import VelocityModel
-from nsgeo.velocity_fit import StoredFit, fit_at_zero, fit_hyperbola
+from nsgeo.velocity_fit import CROSSES_CARRY_FIT, StoredFit, fit_at_zero, fit_hyperbola
 from nsgeo.velocity_source import (
     METHOD_FIT,
     METHOD_WEIGHTED_MEAN,
@@ -23,7 +23,20 @@ from nsgeo.velocity_source import (
     VelocitySource,
     weighted_mean,
 )
-from plugin_testing import click_header_section, click_table_cell, synthetic_dzt
+from plugin_testing import (
+    CARRIED_WALK,
+    CRS,
+    SQUEEZED_WALK,
+    WALK_N,
+    WALK_TPM,
+    click_header_section,
+    click_table_cell,
+    fit_saved_on,
+    hyperbola_stored_fit,
+    synthetic_dzt,
+    synthetic_metres,
+    walked_gps_line,
+)
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import QDialog, QMessageBox
 from tests.real_data import GRID2_LINES
@@ -75,8 +88,10 @@ def _keys(plugin):
 
 
 def _stored(t0, v, sigma=0.002, apex=30, n=4, fitted_at="2026-11-12T00:00:00+00:00"):
-    pts = tuple((apex + i, t0 + i) for i in range(n))
-    return StoredFit(t0, v, sigma, 0.25, apex, pts, fitted_at)
+    """A saved fit from real points on the synthetic lines' wheel: measured
+    again, it gives these t0, v and σ."""
+    metres = synthetic_metres()
+    return hyperbola_stored_fit(metres, t0, v, sigma, apex=apex, n=n, fitted_at=fitted_at)
 
 
 def _dialog(plugin, grid_id="A"):
@@ -102,6 +117,12 @@ def _save_spread(plugin):
     s.add_velocity_fit(k4, _stored(15.0, 0.1000))
     assert deep == two == three == "fit-1"  # the hazard: every line has a fit-1
     return [(k1, shallow), (k1, deep), (k2, two), (k3, three)]
+
+
+def _saved_mean(plugin, refs):
+    """The weighted mean of the fits `refs` as saved: their measured numbers."""
+    fits = [plugin.session.line_for_key(k).velocity_fits[i] for k, i in refs]
+    return weighted_mean([(f.v_m_ns, f.v_stderr_m_ns) for f in fits])
 
 
 def _record(plugin, refs, applied_at="2026-11-01T00:00:00Z"):
@@ -132,7 +153,7 @@ def test_grid_dialog_lists_every_fit_on_the_grids_lines_only(plugin, message_log
     assert dialog.intro_text() == INTRO
     assert dialog.clear_button.text() == "Clear grid velocity"
     assert dialog.ticked_refs() == refs  # no record: every fit ticked
-    v, sg = weighted_mean([(0.0900, 0.002), (0.0910, 0.002), (0.0920, 0.002), (0.0905, 0.003)])
+    v, sg = _saved_mean(plugin, refs)
     assert dialog.average_text() == f"{v:.4f} ± {sg:.4f} m/ns"
     assert dialog.average_meta_text() == "4 fits on 3 lines · t0 from 9.8 to 30.0 ns"
     assert message_log == []
@@ -342,9 +363,7 @@ def test_grid_dialog_apply_of_an_average_sets_grid_velocity_and_record_not_line_
 
     plugin.open_grid_velocity_dialog("A")
 
-    expected, _ = weighted_mean(
-        [(0.0900, 0.002), (0.0910, 0.002), (0.0920, 0.002), (0.0905, 0.003)]
-    )
+    expected, _ = _saved_mean(plugin, refs)
     grid = s.grid("A")
     assert grid.velocity.surface_velocity == pytest.approx(expected, rel=1e-12)  # unrounded
     record = grid.velocity_source
@@ -376,7 +395,9 @@ def test_grid_dialog_a_picked_row_records_that_lines_fit(plugin, drive_dialog, m
     plugin.open_grid_velocity_dialog("A")
 
     grid = s.grid("A")
-    assert grid.velocity == VelocityModel.constant(0.0920)
+    picked = s.line_for_key(refs[2][0]).velocity_fits[refs[2][1]]
+    assert grid.velocity == VelocityModel.constant(picked.v_m_ns)
+    assert grid.velocity.surface_velocity == pytest.approx(0.0920, abs=1e-12)
     (member,) = grid.velocity_source.members
     assert grid.velocity_source.method == METHOD_FIT
     assert (member.line_key, member.fit_id, member.line_label) == (*refs[2], "FILE__002")
@@ -550,8 +571,9 @@ def test_grid_dialog_the_note_names_a_member_that_cannot_be_measured(plugin, mes
 
     note = _dialog(plugin).source_note_text()
 
-    assert f"{record.members[0].line_label}'s fit at {bad.t0_ns:.1f} ns: " in note
-    assert note.endswith("cannot be measured at the current time zero")
+    assert note.endswith(
+        f"{record.members[0].line_label}'s fit at {bad.t0_ns:.1f} ns: cannot be measured"
+    )
     assert message_log == []
 
 
@@ -636,8 +658,8 @@ def test_grid_dialog_an_unusable_fit_on_one_line_leaves_another_lines_fit_1_usab
     dialog = _dialog(plugin)
 
     assert _rows(dialog) == [(k1, "fit-1"), (k2, "fit-1")]
-    assert "cannot be fitted at this time zero" in dialog.flag_text(0)
-    assert "cannot be fitted" not in dialog.flag_text(1)
+    assert "cannot be measured: " in dialog.flag_text(0)
+    assert "cannot be measured" not in dialog.flag_text(1)
     assert dialog.ticked_refs() == [(k2, "fit-1")]
     assert dialog.table.item(1, 0).flags() & Qt.ItemFlag.ItemIsUserCheckable
     assert not dialog.table.item(0, 0).flags() & Qt.ItemFlag.ItemIsUserCheckable
@@ -765,6 +787,117 @@ def _hyperbola_fit(plugin, key):
         tuple((tr, float(ti)) for tr, ti in zip(traces, t, strict=True)),
         "2026-11-10T00:00:00+00:00",
     )
+
+
+# ---- GPS lines: fits measured by the wheel, never across a carry (#262) --------
+
+
+@pytest.fixture
+def gps_grid(qgis_app, tmp_path):
+    """Grid G in the GPS lines' CRS with two GPS lines on it: FILE__001 walked
+    with a squeeze, FILE__002 carried. Returns the session and the two keys."""
+    from nsgeo_qgis.session import SiteSession
+
+    session = SiteSession()
+    session.new_site(tmp_path)
+    session.set_site_crs(CRS)
+    session.add_grid(Grid("G", (0.0, 0.0), 0.0, 10.0, 15.0, CRS, 0.5))
+    lines = [
+        walked_gps_line(
+            tmp_path / "raw", name, walk, n_traces=WALK_N, traces_per_metre=WALK_TPM, grid_id="G"
+        )
+        for name, walk in (("FILE__001.DZT", SQUEEZED_WALK), ("FILE__002.DZT", CARRIED_WALK))
+    ]
+    session.add_lines(lines)
+    return session, [session.line_key(line) for line in lines]
+
+
+def _gps_dialog(session):
+    from nsgeo_qgis.ui.velocity_dialog import VelocityDialog
+
+    return VelocityDialog(session, grid_id="G")
+
+
+def _gps_record(session, refs):
+    """A record of `refs` as they are stored, as Apply wrote it before #262."""
+    members = []
+    for key, fit_id in refs:
+        line = session.line_for_key(key)
+        members.append(SourceFit.of(key, fit_id, line.path.stem, line.velocity_fits[fit_id]))
+    return VelocitySource.from_fits(members, applied_at="2026-11-21T00:00:00Z")
+
+
+def test_a_gps_fit_is_listed_at_its_wheel_velocity(gps_grid, message_log):
+    session, (squeezed, _) = gps_grid
+    old = fit_saved_on(session.line_for_key(squeezed).distance_along())  # by the GPS
+    assert old.v_m_ns == pytest.approx(0.04, rel=0.05)
+    session.add_velocity_fit(squeezed, old)
+
+    dialog = _gps_dialog(session)
+
+    assert _rows(dialog) == [(squeezed, "fit-1")]
+    v = float(dialog.table.item(0, 3).text().split(" ± ")[0])
+    assert v == pytest.approx(0.1, abs=5e-4)  # the wheel's, not the GPS's
+    assert dialog.average_text().startswith(dialog.table.item(0, 3).text().split(" ± ")[0])
+    assert message_log == []
+
+
+def test_an_applied_velocity_whose_fit_changed_is_flagged_not_changed(gps_grid, message_log):
+    session, (squeezed, _) = gps_grid
+    old = fit_saved_on(session.line_for_key(squeezed).distance_along())
+    fit_id = session.add_velocity_fit(squeezed, old)
+    record = _gps_record(session, [(squeezed, fit_id)])
+    session.apply_grid_velocity("G", VelocityModel.constant(old.v_m_ns), record)
+    before = session.grid("G")
+
+    dialog = _gps_dialog(session)
+
+    new = float(dialog.table.item(0, 3).text().split(" ± ")[0])
+    note = dialog.source_note_text()
+    assert f"FILE__001's fit at {old.t0_ns:.1f} ns now gives {new:.4f}" in note
+    assert "time zero changed" not in note
+    assert f"applied {old.v_m_ns:.4f}; now measures {new:.4f}" in dialog.flag_text(0)
+    assert "time zero" not in dialog.flag_text(0)
+    session.apply_grid_velocity("G", dialog.velocity(), dialog.chosen_source())  # untouched
+    grid = session.grid("G")
+    assert grid.velocity == before.velocity == VelocityModel.constant(old.v_m_ns)
+    assert grid.velocity_source == record
+    assert message_log == []
+
+
+def test_a_fit_across_a_carry_is_listed_and_cannot_be_applied(gps_grid, message_log):
+    # Saved while FILE__002 was Even: on True distance its clicks lie either side
+    # of the carry. Listed beside the other line's usable fit, never applied.
+    session, (squeezed, carried) = gps_grid
+    session.add_velocity_fit(
+        squeezed, fit_saved_on(session.line_for_key(squeezed).distance_along())
+    )
+    old = fit_saved_on(np.arange(WALK_N) / WALK_TPM)
+    session.add_velocity_fit(carried, old)
+    record = _gps_record(session, [(carried, "fit-1")])
+    session.apply_grid_velocity("G", VelocityModel.constant(old.v_m_ns), record)
+
+    dialog = _gps_dialog(session)
+
+    assert _rows(dialog) == [(squeezed, "fit-1"), (carried, "fit-1")]
+    assert CROSSES_CARRY_FIT in dialog.flag_text(1)
+    assert "time zero" not in dialog.flag_text(1)
+    assert f"{old.v_m_ns:.4f}" not in dialog.table.item(1, 3).text()
+    assert not dialog.table.item(1, 0).flags() & Qt.ItemFlag.ItemIsUserCheckable
+    assert dialog.ticked_refs() == []  # the record's one member cannot be ticked
+    assert f"FILE__002's fit at {old.t0_ns:.1f} ns: {CROSSES_CARRY_FIT}" in (
+        dialog.source_note_text()
+    )
+    dialog.set_ticked([(squeezed, "fit-1"), (carried, "fit-1")])
+    assert dialog.ticked_refs() == [(squeezed, "fit-1")]
+    dialog.select_row(0)
+    held = dialog.spin.value()
+    dialog.select_row(1)
+    assert dialog.highlighted_ref() == (carried, "fit-1")
+    assert dialog.spin.value() == held  # the carried fit's stored v is never loaded
+    source = dialog.chosen_source()
+    assert [(m.line_key, m.fit_id) for m in source.members] == [(squeezed, "fit-1")]
+    assert message_log == []
 
 
 # ---- real data: four lines of Grid 2 ---------------------------------------------

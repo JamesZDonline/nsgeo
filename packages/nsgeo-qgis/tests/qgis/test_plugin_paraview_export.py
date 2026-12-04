@@ -14,6 +14,7 @@ import pytest
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
+from nsgeo.processing import Radargram, StepStack
 from nsgeo.slices import CubeFrame, VolumeSettings, VolumeStopped
 from nsgeo.velocity import VelocityModel
 from nsgeo_qgis import paraview_export, slices_engine
@@ -36,6 +37,7 @@ from plugin_testing import (
     Dock,
     needs_real_data,
     spin_until,
+    wait_for_site,
 )
 
 
@@ -305,7 +307,7 @@ def test_the_standalone_engine_holds_both_dock_engines_back(synth_site, monkeypa
             assert len(started_tasks) == started + 1  # only the export's own engine started
             assert own.wait_for_preparation(60_000)
         # No deadlock: what was held runs now, and finishes.
-        assert dock.site_engine.wait_until_idle(60_000)
+        wait_for_site(dock.site_engine, 60_000)
         assert spin_until(lambda: dock.engine.is_prepared, 60_000)
         assert dock.site_engine.grid_state("Grid A") == "ready"
         assert not dock.engine.has_live_task and not dock.site_engine.has_live_task
@@ -313,6 +315,7 @@ def test_the_standalone_engine_holds_both_dock_engines_back(synth_site, monkeypa
     finally:
         own.dispose()
         dock.refiner.shutdown()
+        dock.fill_worker.shutdown()
         dock.site_engine.cancel()
         dock.site_engine.wait_until_idle(20_000)
         dock.engine.wait_for_preparation(20_000)
@@ -345,11 +348,12 @@ def test_an_engine_whose_task_outlives_its_span_still_holds_both_dock_engines_ba
         assert not dock.engine.has_live_task and not dock.site_engine.has_live_task
         assert own.wait_for_preparation(60_000)
         assert spin_until(lambda: own not in dock._foreign, 20_000)
-        assert dock.site_engine.wait_until_idle(60_000)
+        wait_for_site(dock.site_engine, 60_000)
         assert spin_until(lambda: dock.engine.is_prepared, 60_000)
     finally:
         own.dispose()
         dock.refiner.shutdown()
+        dock.fill_worker.shutdown()
         dock.site_engine.cancel()
         dock.site_engine.wait_until_idle(20_000)
         dock.engine.wait_for_preparation(20_000)
@@ -397,6 +401,7 @@ def test_a_second_export_is_refused_while_the_first_exports_engine_is_live(synth
     finally:
         own.dispose()
         dock.refiner.shutdown()
+        dock.fill_worker.shutdown()
         dock.site_engine.cancel()
         dock.site_engine.wait_until_idle(20_000)
         dock.engine.wait_for_preparation(20_000)
@@ -1196,3 +1201,129 @@ def test_pick_depths_answer_cut_keys_by_the_exports_rule(built_site):
     assert got[0] == pytest.approx(want)
     # another clock, a cut on another grid, a deleted cut
     assert got[1:] == [None, None, None]
+
+
+# ---- time zero is read once, from channel 0 (#219, #218) ------------------------------------
+
+
+def test_a_line_whose_zero_cannot_be_read_is_read_and_logged_once(synth_site, monkeypatch):
+    """#219: the 3-D view calls pick_depths on every refresh."""
+    session, dock, export = synth_site
+    keys = session.keys()
+    rows = [(keys[0], _pick(keys[0], 5, 10.0)), (keys[1], _pick(keys[1], 5, 10.0))]
+    session.line_for_key(keys[0]).path.unlink()
+    reads: list[str] = []
+    original = Line.load
+
+    def counting(self):
+        reads.append(self.path.name)
+        return original(self)
+
+    monkeypatch.setattr(Line, "load", counting)
+    logged: list[str] = []
+    monkeypatch.setattr(paraview_export, "_log", logged.append)
+    first_name = session.line_for_key(keys[0]).path.name
+
+    def line0_reads():
+        return reads.count(first_name)
+
+    for _ in range(2):
+        got = export.pick_depths(GRID.id, rows)
+        assert got[0] is None and isinstance(got[1], float)
+    assert line0_reads() == 1
+    assert [m for m in logged if keys[0] in m] == logged and len(logged) == 1
+    # a changed preset is a new question: asked and logged again
+    session.site.presets["p"] = [
+        *STEPS_ZERO,
+        {"step": "dewow", "params": {}, "enabled": False},
+    ]
+    export.pick_depths(GRID.id, rows)
+    assert line0_reads() == 2 and len(logged) == 2 and keys[0] in logged[1]
+    # a new 3-D view tries the line again
+    ParaViewExport(session, dock).pick_depths(GRID.id, rows)
+    assert line0_reads() == 3 and len(logged) == 3 and keys[0] in logged[2]
+
+
+def test_a_kept_zero_failure_does_not_grow_its_traceback(synth_site):
+    """#219: a re-raise must not pile each refresh's call stack onto the kept exception."""
+    session, _dock, export = synth_site
+    keys = session.keys()
+    rows = [(keys[0], _pick(keys[0], 5, 10.0))]
+    session.line_for_key(keys[0]).path.unlink()
+    steps = list(session.site.presets["p"])
+    export.pick_depths(GRID.id, rows)
+    memo = export._zero_memo(keys[0], steps)
+
+    def depth():
+        n, tb = 0, export._zero_failures[memo].__traceback__
+        while tb is not None:
+            n, tb = n + 1, tb.tb_next
+        return n
+
+    export.pick_depths(GRID.id, rows)
+    after_second = depth()
+    export.pick_depths(GRID.id, rows)
+    assert depth() == after_second
+
+
+def test_on_a_two_channel_line_the_3d_work_reads_channel_0(qgis_app, tmp_path):
+    """#218. Synthetic on purpose: every real file so far has one channel."""
+    from plugin_testing import synthetic_dzt
+    from tests.synthetic import write_dzt
+
+    n_samples, n_traces = 512, 60
+    rng = np.random.default_rng(7)
+    data = (rng.normal(size=(2, n_samples, n_traces)) * 1e4).astype(np.int32)
+    data[0, 80:84, :] = 5_000_000  # channel 0's first arrival
+    data[1, 130:134, :] = 5_000_000  # channel 1's, 50 samples later
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    two = raw / "TWO__001.DZT"
+    write_dzt(two, data, n_channels=2)
+    one = synthetic_dzt(raw, "ONE__001.DZT", n_traces=n_traces)
+    folder = tmp_path / "my site"
+    folder.mkdir()
+    session = SiteSession()
+    session.new_site(folder)
+    session.add_grid(GRID)
+    session.add_lines(
+        [
+            Line.open(path, GridPlacement("Grid A", "y", 0.5 + i, 0.0, 1, path.stem))
+            for i, path in enumerate([two, one])
+        ]
+    )
+    session.site.presets["p"] = list(STEPS_ZERO)
+    dock = Dock(session)
+    try:
+        export = ParaViewExport(session, dock)
+        key0 = session.keys()[0]
+        session.open_line(key0)
+        profiles = session.line_for_key(key0).load()
+        session.set_profiles(key0, profiles)
+
+        def zero_of_channel(i):
+            stack = StepStack.from_dicts([dict(s) for s in STEPS_ZERO])
+            stack.source = Radargram.from_profile(profiles[i])
+            return float(stack.zero_ns())
+
+        zero0, zero1 = zero_of_channel(0), zero_of_channel(1)
+        session.set_channel(key0, 1)
+        assert abs(zero1 - zero0) > 5.0
+        rows = [(key0, _pick(key0, 30, 12.0, zero_ns=zero1))]
+        got = export.fill(GRID.id, export.defaults(GRID.id), progress=_noop)
+        placed = place_picks(rows, got.lines, got.prov, got.frame, got.velocity)[0]
+        assert export.pick_depths(GRID.id, rows)[0] == pytest.approx(placed.depth_m, abs=1e-9)
+        # the record range of a fresh export, with the panel not prepared, is the engine's
+        source = export.source_choice(GRID.id, export.defaults(GRID.id))
+        fresh = ParaViewExport(session, dock)
+        assert fresh._panel_engine(source) is None  # the fallback path, not the engine's bounds
+        unprepared = fresh._record_range(source)
+        dock2 = Dock(session)
+        try:
+            dock2.engine.set_source(source)
+            assert dock2.engine.wait_for_preparation(60_000)
+            assert unprepared == pytest.approx(dock2.engine.prepared_z_bounds(), abs=1e-9)
+        finally:
+            dock2.dispose()
+    finally:
+        dock.dispose()

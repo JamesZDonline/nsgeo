@@ -75,14 +75,15 @@ them live here:
   0.25 m cell) with no exception and no change in total coverage. A
   velocity-only edit is deliberately excluded from the fingerprint,
   since that relabels depths without rebinning -- but an edit to the
-  chosen grid's velocity still drops any resident `_cube` (never the
-  lines or the plans), because `cube()` freezes a `Provenance` snapshot
-  at build time and `provenance()` reads velocity live; without this, an
-  export's recorded velocity would depend on whether a cube happened to
-  be resident. Only the chosen grid's own edit does (M12 final review
-  I2): `grids_changed` fires for every grid, and a site holds one engine
-  per grid, so dropping on any edit threw away every resident cube in
-  the site for one grid's velocity.
+  chosen grid's velocity relabels any resident `_cube`'s provenance in
+  place (its blocks shared; never the lines or the plans), because
+  `cube()` freezes a `Provenance` snapshot at build time and
+  `provenance()` reads velocity live; without this, an export's recorded
+  velocity would depend on whether a cube happened to be resident. Until
+  #171 §1 the cube was dropped instead and rebuilt on the GUI thread.
+  Only the chosen grid's own edit does (M12 final review I2):
+  `grids_changed` fires for every grid, and a site holds one engine per
+  grid.
 * **Two real preparations must never run at once.** `_generation` decides
   whose RESULT is kept, never whether a superseded task is still actually
   executing -- and two of them reading the same lines on two worker
@@ -133,6 +134,7 @@ from typing import Any
 import nsgeo
 import numpy as np
 from nsgeo.geometry import GridPlacement, TrackPlacement
+from nsgeo.model import line_record
 from nsgeo.processing import Radargram, StepStack, build_step, step_title
 from nsgeo.slices import (
     CubeFrame,
@@ -150,15 +152,16 @@ from nsgeo.slices import (
     covered_cells,
     finish_slice,
     limit_over_slices,
+    north_up_plans_nbytes,
     plan_fill,
     plan_line,
-    plan_windows,
     smooth,
     stream_slice,
 )
 from qgis.core import QgsApplication, QgsTask
 from qgis.PyQt.QtCore import QEventLoop, QObject, QTimer
 
+from nsgeo_qgis.fill_jobs import FillJob
 from nsgeo_qgis.line_edit import same_placement
 from nsgeo_qgis.log import log as _log
 from nsgeo_qgis.slices_plan import (
@@ -179,6 +182,7 @@ from nsgeo_qgis.slices_plan import (
     limit_windows,
     preset_transform_conflict,
 )
+from nsgeo_qgis.stretch_jobs import GridStretch, StretchJob, WindowSource, shared_windows
 
 #: How much of the previous redraw timing survives into the reported one.
 #: A plain last-value readout flickers between 2 ms and 9 ms on a drag and
@@ -201,6 +205,10 @@ _CANCEL_TIMEOUT_MS = 250
 #: (clearing the source), so `None` cannot double as "nothing queued" the
 #: way it usually would.
 _NOT_QUEUED = object()
+
+
+def _ignore() -> None:
+    """A detached engine's `on_grid_moved`: its moves no longer matter."""
 
 
 def solve_key(values: np.ndarray) -> bytes:
@@ -293,6 +301,48 @@ class PendingSolve:
         return self._engine._land(self._plan, self.key, self.solved, self.ms)
 
 
+#: The share of a minimum-curvature fill's progress that is the plan itself.
+CURVATURE_SHARE = 0.7
+
+
+def build_fill(
+    populated: np.ndarray,
+    cell: float,
+    settings: FinishSettings,
+    *,
+    should_stop: Callable[[], bool] | None = None,
+    progress: Callable[[float], None] | None = None,
+) -> tuple[SliceFill, FillWeights | None]:
+    """The one fill rule (plan call 5): the fill for these settings and, for
+    minimum curvature, the kriging stand-in at the same max distance and
+    search radius. Progress covers both: the plan to `CURVATURE_SHARE`, the
+    preview after it, ending at 1.0."""
+    md, sr = settings.max_distance_m, settings.search_radius_m
+    curvature = settings.method == "min_curvature"
+    share = CURVATURE_SHARE if curvature else 1.0
+
+    def first(part: float) -> None:
+        if progress is not None:
+            progress(part * share)
+
+    fill = plan_fill(
+        populated, cell, settings.method, md, sr, should_stop=should_stop, progress=first
+    )
+    preview: FillWeights | None = None
+    if isinstance(fill, CurvaturePlan):
+
+        def second(part: float) -> None:
+            if progress is not None:
+                progress(share + part * (1.0 - share))
+
+        built = plan_fill(
+            populated, cell, PREVIEW_METHOD, md, sr, should_stop=should_stop, progress=second
+        )
+        assert isinstance(built, FillWeights)  # kriging plans weights
+        preview = built
+    return fill, preview
+
+
 class SliceEngine(QObject):
     """Everything between a chosen source and a slice. Owns no widgets."""
 
@@ -363,6 +413,11 @@ class SliceEngine(QObject):
         #: the kriging weights built with it (plan call 5); for any other
         #: method `preview` is None.
         self._weights: tuple[tuple[Any, ...], SliceFill, FillWeights | None] | None = None
+        #: Counts every `_drop_fill`, so a `FillJob` made before a drop can tell
+        #: it must not land (#193). `_rebuild_geometry` puts it back when the
+        #: frame is unchanged (a dz edit moves nothing a fill depends on).
+        self._fill_epoch = 0
+        self._disposed = False
         #: Slices solved on that plan, unsmoothed, least recently used first
         #: (plan call 8), keyed by `solve_key`; at most `SOLVED_SLICES_KEPT`.
         #: Written on the GUI thread only, and dropped with the plan.
@@ -418,6 +473,10 @@ class SliceEngine(QObject):
         # and emits both, and the re-preparation `grids_changed` starts
         # leaves nothing for this one to do (line editing spec §4.5).
         session.lines_changed.connect(self._on_lines_changed)
+        # A trim, an Undo or an edge move changes a line's columns, not its placement, and
+        # the session says so with `trims_changed` alone (trim spec §3: no trimmed value
+        # reaches a product). The fingerprint holds the trims, so the same path re-prepares.
+        session.trims_changed.connect(self._on_trims_changed)
 
     # ---- state ------------------------------------------------------------
     @property
@@ -442,6 +501,16 @@ class SliceEngine(QObject):
         reading `is_running`, whose meaning is unchanged.
         """
         return self._running or bool(self._pending)
+
+    @property
+    def pending_tasks(self) -> int:
+        """How many of this engine's tasks have not run `finished` yet.
+
+        Only the `_pending` half of `has_live_task` (which is `_running or
+        bool(_pending)`), as a count, for a report that must name what
+        keeps the engine busy.
+        """
+        return len(self._pending)
 
     @property
     def line_count(self) -> int:
@@ -540,12 +609,29 @@ class SliceEngine(QObject):
             self._cube_generation += 1
         self._cube_held = cube
 
+    def _relabel_cube_for_velocity(self) -> None:
+        """Ruling Q, as changed by #171 §1: the held cube takes the live provenance.
+
+        Velocity relabels depths and the provenance, never a value, so the cube is
+        replaced by a copy sharing its blocks (`dataclasses.replace`, nothing copied)
+        and NOT through the `_cube` setter: `cube_generation` holds, so a cut keyed on
+        it keeps its solve. Dropping it instead left two cubes alive while a cut still
+        held the old one, stalled the Whole-site view on its next band move, and paid
+        the rebuild on the GUI thread."""
+        cube = self._cube_held
+        if cube is None:
+            return
+        # Only the velocity: the cube was still built when it was, from what it was.
+        provenance = dataclasses.replace(cube.provenance, velocity=self.provenance().velocity)
+        self._cube_held = dataclasses.replace(cube, provenance=provenance)
+
     @property
     def cube_generation(self) -> int:
-        """Counts every change of the resident cube: a build, `drop_cube`, a
-        re-source, a resolution or velocity change, `clear`. What a cut's
-        section is fingerprinted by: a rebuild with the same source, frame and
-        axis is a new cube, and `id()` of one nothing holds could repeat."""
+        """Counts every change of the resident cube's values: a build, `drop_cube`,
+        a re-source, a resolution change, `clear`. A velocity edit relabels the cube
+        in place and moves it not (Ruling Q, #171 §1). What a cut's section is
+        fingerprinted by: a rebuild with the same source, frame and axis is a new
+        cube, and `id()` of one nothing holds could repeat."""
         return self._cube_generation
 
     @property
@@ -813,7 +899,7 @@ class SliceEngine(QObject):
             self._grid_fp = self._grid_fingerprint(grid) if grid is not None else None
             self._grid_seen = grid
             self._placements = {
-                key: self._without_label(self.session.line_for_key(key).placement)
+                key: self._fingerprint(self.session.line_for_key(key))
                 for key in self.session.keys()  # noqa: SIM118 -- SiteSession.keys(), not a dict
             }
             for key in choice.line_keys:
@@ -832,7 +918,7 @@ class SliceEngine(QObject):
                             "left out of this source"
                         )
                         continue
-                    jobs.append((key, line, line.trace_coords(frames)))
+                    jobs.append((key, line, line.trace_coords_kept(frames)))
                 except Exception as exc:  # noqa: BLE001 -- a missing grid or a stale key
                     self._report(f"{key}: {exc}")
             if not jobs:
@@ -896,8 +982,12 @@ class SliceEngine(QObject):
                 if task.isCanceled():
                     return None
                 try:
-                    profiles = line.load()
-                    radargram = Radargram.from_profile(profiles[0])
+                    # Through the gate: a trimmed trace never reaches the cube.
+                    radargram = line_record(line)
+                    if radargram.n_traces == 0:
+                        failures.append(f"{key}: every trace is trimmed; left out of this source")
+                        task.setProgress(100.0 * (index + 1) / total)
+                        continue
                     # The raw record's, never `result`'s: see `median_first_break`.
                     first_break = _raw_first_break(radargram)
                     stack = self._build_stack(steps, transform)
@@ -912,6 +1002,7 @@ class SliceEngine(QObject):
                             coords=coords,
                             zero_ns=float(result.zero_ns),
                             first_break_ns=first_break,
+                            trace_index=radargram.trace_index,
                         )
                     )
                 except Exception as exc:  # noqa: BLE001 -- one bad line must not
@@ -1098,6 +1189,7 @@ class SliceEngine(QObject):
         # The slices solved on a kept plan stay with it: a solve depends on the
         # plan and the values alone (plan call 8).
         held = (self._weights, self._solved, self._last_solve_ms)
+        old_frame, old_epoch = self._frame, self._fill_epoch
         self._plans = None
         self._covered = None
         self._cube = None
@@ -1117,6 +1209,10 @@ class SliceEngine(QObject):
             return
         self._frame = CubeFrame.for_grid(grid, res.cell)
         self._z = ZAxis.from_range(res.t0_ns, res.t1_ns, res.dz_ns)
+        if old_frame == self._frame:
+            # Nothing a fill depends on moved (a z edit): a job in flight for
+            # this frame may still land. Any other change dropped for good.
+            self._fill_epoch = old_epoch
         if held[0] is not None and held[0][0][0] == self._frame:
             self._weights, self._solved, self._last_solve_ms = held
         self._choose_mode()
@@ -1160,14 +1256,14 @@ class SliceEngine(QObject):
         `cube()` freezes a `Provenance` snapshot into the `SliceCube` the
         moment it is built; a resident cube built before a velocity edit
         would otherwise export the STALE velocity forever, while a
-        streaming source (no cube held) always reads the fresh one. Only
-        `self._cube` is dropped -- the prepared lines and the plans do not
-        depend on velocity at all, so dropping them would pay 0.9 s for
-        nothing -- and only when the chosen grid itself changed
-        (`_grid_seen`, M12 final review I2). An edit to another grid
-        leaves this cube's provenance true; a site's `SiteEngine` holds
-        one engine per grid, and dropping every cube for one grid's
-        velocity rebuilt them all on the UI thread on the next tick.
+        streaming source (no cube held) always reads the fresh one. So the
+        held cube is relabelled with the live provenance, its blocks shared
+        (`_relabel_cube_for_velocity`; until #171 §1 it was dropped and
+        rebuilt). Nothing else is touched -- the prepared lines, the plans
+        and the cube's values do not depend on velocity at all -- and only
+        when the chosen grid itself changed (`_grid_seen`, M12 final review
+        I2). An edit to another grid leaves this cube's provenance true; a
+        site's `SiteEngine` holds one engine per grid.
         """
         if self._choice is None:
             return
@@ -1190,8 +1286,14 @@ class SliceEngine(QObject):
                 self._report(f"could not re-prepare after the grid changed: {exc}")
             return
         if grid != self._grid_seen:
-            self._cube = None  # Ruling Q: this grid's velocity changed
+            self._relabel_cube_for_velocity()  # Ruling Q: this grid's velocity changed
         self._grid_seen = grid
+
+    @classmethod
+    def _fingerprint(cls, line: Any) -> tuple[Any, tuple[Any, ...]]:
+        """What a prepared line's coordinates and columns were made from: where it sits,
+        without its label, and which traces were trimmed out of it."""
+        return (cls._without_label(line.placement), tuple(line.trims))
 
     @staticmethod
     def _without_label(placement: Any) -> Any:
@@ -1222,13 +1324,15 @@ class SliceEngine(QObject):
             if old is None:
                 continue
             try:
-                new = self._without_label(self.session.line_for_key(key).placement)
+                new = self._fingerprint(self.session.line_for_key(key))
             except KeyError:
                 continue
-            if isinstance(old, GridPlacement) and isinstance(new, GridPlacement):
-                if not same_placement(old, new):
+            if old[1] != new[1]:
+                return True  # a trim edit re-prepares, as a move does
+            if isinstance(old[0], GridPlacement) and isinstance(new[0], GridPlacement):
+                if not same_placement(old[0], new[0]):
                     return True
-            elif old != new:
+            elif old[0] != new[0]:
                 return True
         return False
 
@@ -1269,6 +1373,20 @@ class SliceEngine(QObject):
                 self._report(f"could not re-prepare after a line moved: {exc}")
         except Exception as exc:  # noqa: BLE001 -- a slot must report, never raise
             self._report(f"could not follow the line change: {exc}")
+
+    def _on_trims_changed(self, key: str) -> None:
+        """React to `trims_changed`: a line this source holds lost or regained traces, so
+        it is re-prepared as a moved line is (`_on_lines_changed`). A line this source does
+        not hold, or a kept-row edit (the trims as they were), changes nothing. A slot: it
+        reports, never raises."""
+        try:
+            choice = self._choice
+            if choice is None or key not in choice.line_keys:
+                return
+        except Exception as exc:  # noqa: BLE001 -- a slot must report, never raise
+            self._report(f"could not follow the trim: {exc}")
+            return
+        self._on_lines_changed()
 
     def _hand_over_the_move(self, grid_id: str) -> None:
         """R-P2 (M12): the chosen grid moved and an owner re-prepares.
@@ -1392,6 +1510,51 @@ class SliceEngine(QObject):
         self._weights = None
         self._solved = OrderedDict()
         self._last_solve_ms = None
+        self._fill_epoch += 1
+
+    def fill_key(self, finish: SliceFinish) -> tuple[Any, ...]:
+        """The key a fill built for `finish` is held under."""
+        if self._frame is None:
+            raise RuntimeError("no frame: nothing to build a fill for")
+        return self._weights_key(self._frame, self.finish_settings(finish))
+
+    def fill_held(self, coverage: np.ndarray, finish: SliceFinish) -> bool:
+        """Whether a fill for `finish` over these cells is held, so a draw
+        would build nothing. False with no frame or no choice."""
+        if self._frame is None or self._choice is None or not self.session.is_open:
+            return False
+        held = self._held_fill(coverage > 0, self._frame, self.finish_settings(finish))
+        return held is not None
+
+    def fill_job(self, coverage: np.ndarray, finish: SliceFinish) -> FillJob:
+        """A job that builds this fill off the GUI thread (#193). The held fill
+        is dropped first, as `_fill_for` does, so the memory peak is the same;
+        the job lands only while nothing it was made for has moved."""
+        frame, _ = self._require_geometry()
+        settings = self.finish_settings(finish)
+        assert self._choice is not None
+        self._drop_fill()
+        return FillJob(
+            self,
+            (coverage > 0).copy(),
+            frame,
+            settings,
+            self._choice.grid_id,
+            self._weights_key(frame, settings),
+            self._fill_epoch,
+        )
+
+    def _land_fill(self, job: FillJob) -> bool:
+        """Hold what `job` built, if the engine still wants it."""
+        if (
+            self._disposed
+            or job.fill is None
+            or job.epoch != self._fill_epoch
+            or job.frame != self._frame
+        ):
+            return False
+        self._weights = (job.key, job.fill, job.preview)
+        return True
 
     def _held_fill(
         self, populated: np.ndarray, frame: CubeFrame, settings: FinishSettings
@@ -1420,13 +1583,7 @@ class SliceEngine(QObject):
         # the new ones are built would double the peak, about 0.9 GB more at
         # the cell cap (`MAX_FRAME_CELLS`).
         self._drop_fill()
-        md, sr = settings.max_distance_m, settings.search_radius_m
-        fill = plan_fill(populated, frame.cell, settings.method, md, sr)
-        preview: FillWeights | None = None
-        if isinstance(fill, CurvaturePlan):
-            built = plan_fill(populated, frame.cell, PREVIEW_METHOD, md, sr)
-            assert isinstance(built, FillWeights)  # kriging plans weights
-            preview = built
+        fill, preview = build_fill(populated, frame.cell, settings)
         self._weights = (self._weights_key(frame, settings), fill, preview)
         return fill, preview
 
@@ -1726,12 +1883,7 @@ class SliceEngine(QObject):
         slices (interpolation spec §7).
         """
         _, z = self._require_geometry()
-        if finish.method == "min_curvature":
-            windows = list(limit_windows(z, thickness_levels))
-        else:
-            windows = list(plan_windows(z, thickness_levels, thickness_levels))
-            if windows[-1].k1 < z.nz:
-                windows.append(SliceWindow(windows[-1].k1, z.nz))
+        windows = shared_windows(z, thickness_levels, finish.method == "min_curvature")
         draw = self.preview if preview else self.finish
         if self._mode == "resident":
             cube = self.cube()
@@ -1740,6 +1892,80 @@ class SliceEngine(QObject):
         else:
             slices = (draw(*self._slice(w), finish) for w in windows)
         return limit_over_slices(slices, clip)
+
+    def window_source(self) -> WindowSource:
+        """A frozen snapshot that slices as `_slice` does, for a job on a worker
+        (#193). Taken on the GUI thread: plans are made (and in resident mode
+        the cube built) here, so the worker only reads. Raises as `_slice`
+        does when no lines are prepared."""
+        frame, z = self._require_geometry()
+        if not self._lines:
+            raise RuntimeError("no lines are prepared")
+        plans = self._ensure_plans()
+        cube = self.cube() if self._mode == "resident" else None
+        return WindowSource(frame, z, cube=cube, lines=self._lines, plans=plans)
+
+    def stretch_parts(self, finish: SliceFinish, fill: FillJob | None = None) -> GridStretch:
+        """What this engine contributes to a stretch job: its snapshot, its
+        finish settings and cell, and the fill it will use, which is `fill`'s
+        result when a fill job is given, else what is held for these settings
+        (None when nothing is: the job builds). The solved cache is copied
+        only when the held plan is the one in use."""
+        frame, _ = self._require_geometry()
+        settings = self.finish_settings(finish)
+        held = None
+        solved: dict[bytes, np.ndarray] = {}
+        weights = self._weights
+        key = self._weights_key(frame, settings)
+        if fill is None and weights is not None and weights[0] == key:
+            held = (weights[1], weights[2])
+            solved = dict(self._solved)
+        return GridStretch(
+            self.window_source(),
+            settings,
+            frame.cell,
+            fill_job=fill,
+            held=held,
+            solved=solved,
+            touch=self.touch_solved if solved else None,
+        )
+
+    def touch_solved(self, keys: Sequence[bytes]) -> None:
+        """Mark `keys` recently used, in order, where still cached: a stretch
+        job read them from its copy (#236), as `stretch_limit` reads its own."""
+        for key in keys:
+            if key in self._solved:
+                self._solved.move_to_end(key)
+
+    def stretch_job(
+        self,
+        thickness_levels: int,
+        clip: Any,
+        finish: SliceFinish,
+        *,
+        fill: FillJob | None = None,
+    ) -> StretchJob:
+        """`stretch_limit` as a job for a worker (#193): the same windows and
+        the same arithmetic, so `job.limit` and `job.final` equal what
+        `stretch_limit` returns. Minimum curvature is final only when every
+        window is solved on the plan held; otherwise the kriging preview's
+        provisional limit.
+
+        Obligation: the caller passes a fill job for every grid whose fill is
+        not held for these settings. Otherwise the job builds that fill itself
+        on the worker while the engine still holds the old one, so the memory
+        peak is old plus new.
+        """
+        _, z = self._require_geometry()
+        curvature = finish.method == "min_curvature"
+        windows = shared_windows(z, thickness_levels, curvature)
+        return StretchJob(
+            {"": self.stretch_parts(finish, fill)},
+            [{"": w} for w in windows],
+            clip,
+            curvature=curvature,
+            site=False,
+        )
 
     def cube(self) -> SliceCube:
         """The resident cube, built on first use and cached.
@@ -1836,7 +2062,13 @@ class SliceEngine(QObject):
         )
 
     def status_text(self) -> str:
-        return format_status(self._mode, len(self._lines), self.estimate, self._redraw_ms)
+        return format_status(
+            self._mode,
+            len(self._lines),
+            self.estimate,
+            self._redraw_ms,
+            extra_bytes=north_up_plans_nbytes(),
+        )
 
     # ---- lifecycle --------------------------------------------------------
     def clear(self) -> None:
@@ -1898,6 +2130,7 @@ class SliceEngine(QObject):
         # applied by anything -- exactly right for an engine that is being
         # torn down and must dispatch nothing further.
         self._dispatching = True
+        self._disposed = True
         # nsgeo-qgis fix round 1 (M11, Task 3): stop any in-flight
         # preparation FIRST. Every caller of this method before Task 3's
         # SlicesDock always called wait_for_preparation() itself before
@@ -1935,11 +2168,41 @@ class SliceEngine(QObject):
             self.session.grids_changed.disconnect(self._on_grids_changed)
         with contextlib.suppress(TypeError, RuntimeError):
             self.session.lines_changed.disconnect(self._on_lines_changed)
+        with contextlib.suppress(TypeError, RuntimeError):
+            self.session.trims_changed.disconnect(self._on_trims_changed)
         self.clear()
         self.on_prepared = None
         self.on_error = None
         self.on_progress = None
         self.on_grid_moved = None
+
+    def detach(self) -> None:
+        """Cut this engine off from the session and from its owner, and nothing more.
+
+        For an owner that has dropped the engine while its task still runs
+        (`SiteEngine._retire`): the engine must neither answer the session's
+        signals (a second cancel wait, a "no longer exists" report) nor call
+        back into the owner. It does NOT cancel, clear or touch `_pending`: a
+        running task still ends, and `has_live_task` turns False when its
+        `finished` has run. `on_grid_moved` becomes a no-op, not None: None
+        would bring back this engine's own re-preparation on a move. Safe to
+        call twice; disconnecting a slot that is not connected is ignored.
+        Called from inside this engine's own `wait_for_preparation`, that wait
+        later puts its owner's `on_prepared` back; the owner must then ignore
+        a callback for a grid it no longer prepares (`SiteEngine` does).
+        """
+        for signal, slot in (
+            (self.session.site_closed, self.clear),
+            (self.session.grids_changed, self._on_grids_changed),
+            (self.session.lines_changed, self._on_lines_changed),
+            (self.session.trims_changed, self._on_trims_changed),
+        ):
+            with contextlib.suppress(TypeError, RuntimeError):
+                signal.disconnect(slot)
+        self.on_error = None
+        self.on_prepared = None
+        self.on_progress = None
+        self.on_grid_moved = _ignore
 
     def wait_for_preparation(
         self,

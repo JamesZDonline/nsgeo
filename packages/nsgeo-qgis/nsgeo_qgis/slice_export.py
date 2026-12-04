@@ -43,7 +43,7 @@ reviewer of this task does:
   cell size with a nearest-cell gather and recorded a 15-18% loss at rotated
   azimuths; half the cell replaced it until the bilinear rule.
 * **The taps are not shared with the live view.** The export runs on a worker
-  thread, so it never calls `to_north_up` (its `lru_cache` of plans is what
+  thread, so it never calls `to_north_up` (its two cached plans are what
   `SliceLayer.update` draws through on the GUI thread) and never touches a live
   engine. A grid's taps are built once per export and every band after the first
   is one gather. The file still equals what the live view draws at the live cell
@@ -854,7 +854,7 @@ def cube_record(
     frame: CubeFrame,
     z: ZAxis,
     view: ViewSettings,
-    npz_path: Path,
+    written: Path,
     *,
     line_keys: Sequence[str],
     time_base: str,
@@ -913,7 +913,7 @@ def cube_record(
         # which clock `z` is on: "time_zero" (each line reads 0 at its first break) or "radar"
         "time_base": time_base,
         "z": {"t0_ns": z.t0_ns, "t1_ns": t1_ns, "dz_ns": z.dz_ns},
-        "array": line_key(npz_path, root),
+        "array": line_key(written, root),
         # --- how it was BEING READ: changes nothing in the array ---
         "view": view.to_dict(),
     }

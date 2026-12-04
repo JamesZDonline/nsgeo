@@ -111,13 +111,11 @@ stay exactly where they are.
 | **Pick** | Turns pick mode on and off. Click the profile to make a pick. |
 | **Velocity** | Turns velocity mode on and off. Click a diffraction hyperbola on the profile, or drag a box around it to trace it, to measure the radar velocity from it. Ctrl+click (Cmd+click on a Mac) does the same with velocity mode off. |
 | **Cut** | Turns cut mode on and off. Click points on a grid to draw a line, and the profile shows the vertical section beneath it (see [Step 8](#step-8-draw-a-cut)). |
-| **Surface from picks…** | Makes a surface from the picks you have selected on the map (see [Making a surface from picks](#making-a-surface-from-picks)). |
-| **3D view** | Opens QGIS's 3-D view of the grid the Slices panel shows: its picks at their depths and its surfaces, with depth stretched (see [The 3D view](#the-3d-view)). |
+| **3D Analysis ▾** | The 3-D tools. **Surface from picks…** makes a surface from the picks you have selected on the map (see [Making a surface from picks](#making-a-surface-from-picks)). **3D view** opens QGIS's 3-D view of the grid the Slices panel shows: its picks at their depths and its surfaces, with depth stretched (see [The 3D view](#the-3d-view)). **Export for ParaView…** writes one grid's volume for ParaView (see [Step 9](#step-9-export-for-paraview)). |
 | **Panels ▾** | Shows or hides each nsgeo panel, and switches layouts (see [The panels](#the-panels)). |
 
-**Save site**, **Add grid…**, **Add data**, **Cut**, **Surface from
-picks…** and **3D view** stay greyed out until a site is open, and **Pick** and **Velocity** until a
-line is open.
+**Save site**, **Add grid…**, **Add data**, **Cut** and **3D Analysis** stay greyed
+out until a site is open, and **Pick** and **Velocity** until a line is open.
 
 ### The panels
 
@@ -149,9 +147,20 @@ any other QGIS panel.
   leaves hatched blank space. Zoom and pan stay on the same stretch of ground
   when another line on the same grid, parallel to it and walked in either
   direction, opens or is hovered on the map, and they come back after a glance
-  at a cross-line. **Fit** shows the whole grid length, and **1:1** shows one trace
-  per screen pixel. The arrow under the distance axis shows which way the line
-  was walked. The mouse wheel zooms, and dragging with the middle button pans.
+  at a cross-line. **Fit** is a button with a menu (**Fit**, **Fit width** and
+  **Fit height**): it shows the whole grid length and the whole record, or just
+  one of the two, and the button repeats whichever you picked last. **1:1**
+  shows true scale, a metre down as long as a metre along the line, at the
+  line's velocity; it is greyed out where the line has no velocity or no
+  distance along it. **Trim traces**, after **1:1**, cuts spin filler out of the
+  line (see [Trimming traces](#trimming-traces)); it is greyed out until a line is
+  open. The **Show slice band** checkbox, next to the colormap,
+  hides or shows the depth window of the slice on the profile. Click an axis
+  beside the profile to show it in ns, samples or metres of depth. The read-out
+  above the profile gives the position under the pointer in those units, and the
+  length of the stretch while you drag a selection. The arrow under the
+  distance axis shows which way the line was walked. The mouse wheel zooms, and
+  dragging with the middle button pans.
 - **nsgeo Processing** (right) holds the processing steps for the open line:
   **Add step**, **Remove**, **↑** and **↓**, **Difference**, **Apply to grid…** and
   **Presets**.
@@ -375,9 +384,20 @@ edge. The message bar tells you how many moved.
 
 A GPS line can be in the table too. It is placed by its track, so its **Offset**,
 **Dir**, **Start** and **Scale** read **—** and cannot change; only its **Label**,
-**Destagger** and **Grid** can. A change to a whole selection and **Measure**
-leave GPS rows alone and say so: "Left 3 GPS line(s) alone: Offset applies to tape
-lines only."
+**Destagger**, **Spacing** and **Grid** can. On a tape line the **Spacing** cell is
+greyed and cannot be typed in. A change to a whole selection and **Measure** leave GPS rows
+alone and say so: "Left 3 GPS line(s) alone: Offset applies to tape lines only." The
+**Spacing** row under **Destagger** has a **True distance** and an **Even** button that act
+on the selected GPS rows, leave tape rows alone and say so.
+
+When the cart is carried over an obstacle, the radar records nothing, so only a few traces
+lie between the two GPS fixes either side of the carry. nsgeo places those traces by the
+wheel from the first fix and leaves the rest of the carry empty, so it draws as one hatched
+gap. Point at the gap and the read-out says "(gap)". The traces the crew spun the wheel for
+afterwards are filler, not ground: **Trim traces** cuts them out. To see every trace one per
+column, set the line's **Spacing** to **Even**: **True distance** draws each trace at its
+distance along the GPS track, with gaps where the cart was carried, and **Even** draws one
+column per trace, with no gaps.
 
 A wheel on rough ground, or one that is slightly out of calibration, makes a
 line read longer or shorter than the grid. **Scale** is the number that corrects
@@ -390,11 +410,15 @@ change the grid's length in **Edit grid…**. The **Note** column flags a scale
 more than 20% from 1, so a deliberately short line caught in a selection stands
 out before you click **OK**.
 
-Fit lines before you measure velocity. A velocity fitted on a line before its
-scale changes keeps the value measured at the old spacing, so refit it
-afterwards. Migration still uses the trace spacing recorded in the file, not the
-fitted one. A site with corrections opened in nsgeo 0.3.0 draws the lines
-uncorrected, and drops the corrections if that version saves it.
+A saved velocity fit follows its line's **Scale**: it is measured again from the
+traces you clicked at the line's new spacing, so its curve stays on its points
+and its velocity changes with the scale. A velocity you have already applied is
+never changed for you: the line's **Set velocity override…** dialog says so, for
+example `applied 0.0950; now measures 0.0998` beside the fit it came from, and
+you can click the fit and **Apply** to take the new value. Migration still uses
+the trace spacing recorded in the file, not the fitted Scale. A site with
+corrections opened in nsgeo 0.3.0 draws the lines uncorrected, and drops the
+corrections if that version saves it.
 
 Stagger shows as a feature that jumps back and forth between lines walked out
 and back. **Destagger (m)** moves every trace of a line forward along that
@@ -487,16 +511,37 @@ that part of the line. It also draws any run past a line's end that is longer
 than 2 m.
 
 **nsgeo Survey** shows a GPS line as its label, **GPS**, its walked length and
-any **without RTK** length. Its profile reads in distance walked, one column to
-each trace. A GPS line, in a grid or not, has no ruler: it is drawn in distance
-walked until true-distance profiles arrive. A hyperbola fit measures along the walked
-distance at the points you click, so fit hyperbolae away from stretches without
-RTK and away from lifts of the cart until true-distance profiles arrive.
+any **without RTK** length. Its profile draws each trace at its true distance
+along the line, so a stretch walked fast or slow is not stretched or squeezed.
+When the cart is carried over an obstacle, the profile shows one hatched gap
+where it was carried; pointing at it reads "(gap)". A GPS
+line, in a grid or not, has no ruler.
+
+On a GPS line, velocity fits, the box tracer and migration measure by the wheel:
+one wheel step a trace, as on a tape line. The GPS can lag behind the cart for a
+stretch, and measuring by it there would give a velocity that is too low. Each
+carry is measured at its GPS length and is a break, since no ground was recorded
+across it, so a fit's points and a traced box stay on one side of it. Click points
+on both sides and the read-out says "These points cross a carry, where the cart was
+lifted; a fit stays on one side of it."; drag a box across one and it says "This box
+crosses a carry, where the cart was lifted; draw it on one side." The profile is
+still drawn at true distance, so where the GPS lags, a hyperbola can look squeezed
+while the velocity it gives is right. A line on **Even** is measured by the wheel
+too, with no carries.
+
+A fit saved before nsgeo measured GPS lines by the wheel is measured again from the
+traces you clicked, so its velocity can change. One whose points cross a carry is
+kept and listed with "crosses a carry, so it cannot be measured", and cannot be
+applied. A velocity you have already applied is never changed for you: where a fit
+it came from now gives another value, the velocity dialog says so, for example
+`L12's fit at 18.0 ns now gives 0.0912`, and you can apply it again. A GPS line
+whose file has no traces per metre has no wheel to measure by, so it is measured by
+its GPS, and while you fit, the Profile panel says "Measured by the GPS: this line
+has no traces per metre."
 
 To set the destagger later, right-click a GPS line (or select several) and
 choose **Set destagger…**. The map, the marks and the picks move with it. nsgeo
-cannot yet measure the destagger from GPS lines; that comes with true-distance
-profiles.
+cannot yet measure the destagger from GPS lines; that comes later.
 
 To put lines that have no grid (or the wrong one) into a grid fitted around
 them, select only GPS lines in **nsgeo Survey**, right-click, and choose **Fit
@@ -577,6 +622,15 @@ changed.
   profile. The strip stops at 120 dB either way. A point outside the record
   sits on the strip's edge, where you can drag it in or right-click it away.
   **Reset**, at the foot of the strip, puts back a flat 0 dB curve after asking.
+- Select a **Time cutoff** step, or a **Time zero** step set to **sample**, and
+  a line on the profile marks it. Drag the line or type the value, and the two
+  always agree. While Time zero is selected the profile shows the processed
+  record without Time zero, to its full depth (a time cutoff after it is left
+  out too), with the rows it crops dimmed above the line, which reads 0 ns.
+  Where a later step refuses that record (migration does), it shows the record
+  Time zero receives instead.
+  Switching its **Mode** to **sample** starts the row at the automatic first
+  break, so nothing moves until you drag.
 
 Nothing runs unless you add it. Your DZT files are only ever read and never
 changed, so any step can be undone.
@@ -609,6 +663,97 @@ line, the depth and the velocity.
 - A pick follows its line, so dragging it on the map does not move it: it goes
   back onto its line when you save the layer's edits. To move a pick along its
   line, delete it and pick again on the profile.
+
+### Trimming traces
+
+The radar records by the wheel. When the crew carries the cart over an obstacle,
+nothing is recorded, and afterwards they spin the wheel on the spot for about the
+distance they carried, so the wheel's count is right for the rest of the line. The
+radar writes a trace for every turn, so the spin leaves a run of **spin filler**: the
+same patch of ground recorded over and over. On a profile it shows as a flat,
+unchanging band. **Trim traces** finds those runs, and lets you cut them out so they
+are not shown as ground.
+
+To trim, open a line and click **Trim traces** in the Profile panel's bar, after
+**1:1**. It is greyed out while no line is open and while a cut is open. **Trim
+traces**, **Pick** and **Velocity** are exclusive: turning one on turns the other
+two off.
+
+While **Trim traces** is on:
+
+- A GPS line on **True distance** is laid out by the wheel: each trace one wheel step
+  from the last, so a spin the GPS squeezed into a short distance spreads out and you
+  can see the filler and where it starts and stops. Each carry stays a hatched gap at
+  its real length, as with **Trim traces** off, so you can still see what lines up with
+  what across it. The metres along the bottom are then the wheel's, plus the carries.
+  Only the drawing changes. Processing still uses the line's **Spacing**, so the picture
+  does not change when you turn **Trim traces** on or off. A tape line, and a GPS line
+  on **Even**, are drawn one column per trace, as they always are.
+- nsgeo's suggestions are dashed orange outlines over the profile, the full height of
+  the record, each with a chip such as `spin? 355–421`. nsgeo looks for traces that
+  barely change from one to the next, and moves an edge onto an operator mark
+  (a mark pressed on the radar) when one is within three traces. On a GPS line, a
+  stretch the GPS squeezed into a short distance is suggested too. A suggestion is at
+  least half a metre of the wheel's traces long (30 traces at 60 traces a metre), the
+  shortest carry nsgeo calls a gap, so a short pause is not offered. Suggestions do not
+  depend on your processing steps. Nothing is trimmed until you say so.
+- A strip over the bottom of the profile, titled **Traces to trim on this line**,
+  lists the stretches, one row each, with its state, its trace numbers and its reason.
+  It covers the bottom of the picture rather than shrinking it, so the profile keeps its
+  size and scale when you turn **Trim traces** on or off. The header counts the rows
+  still to decide (**2 to check**, or **all decided**). Click a row to select its
+  outline; the profile scrolls to it.
+- The states are **Suggested · Spin filler**, **Trimmed · Spin filler**,
+  **Trimmed · Yours** and **Not filler · Spin filler**. A suggestion has two buttons.
+  **Trim** cuts it out. **Not filler** says you looked and it is real data, and nsgeo
+  does not suggest it again. A trimmed or **Not filler** row has **Undo**, which puts
+  the row back as it was: a **Not filler** stretch is suggested again, and a trimmed
+  one is data again.
+- To move an edge, click an outline, which turns solid with a handle on each side,
+  and drag a handle. It snaps to whole traces, and stops at a neighbouring trimmed
+  stretch. A trimmed stretch never overlaps another.
+- To mark a stretch of your own, drag across the profile where there is no outline.
+  Those traces are trimmed at once, as **Trimmed · Yours**, and the row has **Undo**.
+- The read-out over a suggestion adds "suggested: spin filler".
+- The Survey panel shows, beside every line with suggestions still to decide, how
+  many there are. A line with trims and nothing left to decide shows a grey "3
+  trimmed". The map circles the suggestions on the open line.
+
+With **Trim traces** off, nothing about suggestions shows anywhere. Trimmed traces
+are still drawn, as the same hatch as no data, and the read-out over them says
+"(trimmed: traces 355–421)", or "(trimmed: trace 355)" for one. On the map, every
+line's trimmed stretches are drawn grey, in short dashes over the line (the survey
+line's own dash is long), whichever line is open.
+
+Trace numbers never change. A trimmed trace keeps its number, so picks, operator
+marks and the numbers in the read-out mean what they did before.
+
+**Where trimmed traces go.** A trimmed trace leaves everything nsgeo makes from the
+line:
+
+| Product | What happens |
+|---|---|
+| The profile | Drawn as the no-data hatch. Processing never sees the trimmed traces, so a step that averages across traces (background removal, the first break for Time zero, destagger, migration) does not mix them in. |
+| Slices | Built without them. Trimming a stretch rebuilds that line's grid. |
+| Cuts | A section is read from the slices, so it leaves them out too. |
+| The 3D view, Export for ParaView and surfaces | Leave them out, with the picks on them. |
+| Picks | Kept, but drawn grey. A click on a trimmed column makes no pick. **Undo** brings the pick back as it was. |
+| Velocity fits | A saved fit point on a trimmed trace is drawn grey and left out of the fit. **Undo** brings it back. |
+
+The trims are saved with the line in the site file when you press **Save site**. Your
+DZT files are never changed. A site with trims saves in a newer format that nsgeo
+0.4.0 cannot open, so it refuses rather than show the trimmed traces as data. If a
+DZT file is later replaced by a shorter one, the trims are cut to fit it, and one
+wholly past the new end is dropped, with a line in the nsgeo log.
+
+If every trace of a line is trimmed, the profile says "Every trace on this line is
+trimmed", and slices skip the line and name it.
+
+**A tip for the field.** Wait about 15 seconds before you lift the cart and again
+after you set it down, so the GPS has a fix at each end of the carry with little
+data between them. Press an operator mark when you set the cart down and again when
+the spin ends. Then the spin lies wholly after the landing fix, the carry is
+drawn empty by itself, and the suggestion's edges land on your marks, to the trace.
 
 ### Step 7: Build slices
 
@@ -692,13 +837,29 @@ Open the **nsgeo Slices** tab, next to **nsgeo Processing**.
 5. **Display** sets how the slice is coloured. **Colours** offers two choices:
    - **nsgeo colours** uses the **Stretch** and **Palette** below it.
    - **my own colours** keeps whatever you set on the slice layer's
-     **Symbology** page in QGIS. The **Symbology…** button beside the choice
+     **Symbology** page in QGIS. The **Symbology…** button under the choice
      opens that page, where you can pick a colour ramp, type a min and max, or
      use a cumulative cut. Your colours start from what nsgeo was showing.
      Numbers you type stay the same at every depth. A computed range (Min /
      max, Cumulative cut, Mean ± standard deviation) is worked out again for
      each slice, so a dim deep slice still uses the whole ramp. **Stretch** is
      greyed out while your own colours are on.
+
+     **Ramp…** opens QGIS's Select Color Ramp on the slice's colour ramp and
+     leaves it open. As you drag a stop, add one or change its colour, the
+     slice recolours on the map; there is no OK and Apply to click for each
+     try. The title gives the amplitudes the two ends of the ramp stand for
+     on this slice, for example *0 is -0.42, 1 is 0.42*. You can move the
+     depth slider while it is open: a computed range is worked out again for
+     each slice, and your stops keep their places along the ramp. **OK** keeps
+     the ramp and **Cancel** puts back the one you started with. A ramp of
+     hundreds of stops (QGIS's Turbo has 253) is too many to drag: choose it
+     on the Symbology page, then in Ramp… click **Fewer stops**. The ramp is
+     redrawn with the number of stops in the box beside it (7 to start), as
+     close to the original as that many allow. Six or seven keep Turbo's look.
+     Ramp… needs a **Singleband pseudocolor** style with a gradient ramp,
+     which is what your colours start as. It closes, keeping your changes, if you switch back to
+     nsgeo colours, tick **Show coverage** or change scope.
 
    This grid and Whole site each keep their own colours, and the site remembers
    them; a saved cube keeps them too. **Palette** still colours cuts and the
@@ -849,14 +1010,19 @@ table, and they come back when you turn the setting back.
 
 ### Step 9: Export for ParaView
 
-ParaView is a free program for looking at 3-D data. **ParaView…** on the
-**nsgeo Slices** panel (beside **Save cube…** and **Export GeoTIFF…**) writes one
-grid's volume for it: a block you can slice, and an isosurface that draws each
-strong reflection as a surface. The button is on whenever a site is open, in
-either scope, and it needs no prepared slice source. Exporting never changes
-what the Slices panel shows.
+ParaView is a free program for looking at 3-D data. **Export for ParaView…**, in
+the **3D Analysis ▾** drop-down on the nsgeo toolbar, writes one grid's volume for
+it: a block you can slice, and an isosurface that draws each strong reflection as
+a surface. It is on whenever a site is open, in either scope of the Slices panel,
+and it needs no prepared slice source. Exporting never changes what the Slices
+panel shows.
 
-1. Click **ParaView…**. The dialog opens on the panel's grid.
+On a line recorded with more than one channel, the 3-D work reads the first channel,
+whichever channel the Profile panel shows: the slices, surfaces, the 3D view and this
+export.
+
+1. Click **3D Analysis ▾**, then **Export for ParaView…**. The dialog opens on
+   the Slices panel's grid.
    - **3-D resolution** is this grid's own **Cell** and **Depth step**, kept
      apart from the Slices panel's, which the hint beside each box shows. Cells
      finer than the panel's make a bigger, sharper block. A cell so fine the
@@ -936,10 +1102,11 @@ on the clock the grid's preset uses now.
    Select tool: a box, a polygon, or by expression. At least three, not all in a
    straight line, and saved (an unsaved pick is refused until you save the picks
    layer's edits).
-2. Click **Surface from picks…**. Name the surface. **Settings** are folded away
-   and show their values; open them only to change how the surface is drawn
-   between your picks, how far it may follow the reflection from a pick (the
-   window), or the strength test that decides which cells are holes.
+2. Click **3D Analysis ▾**, then **Surface from picks…**. Name the surface.
+   **Settings** are folded away and show their values; open them only to change
+   how the surface is drawn between your picks, how far it may follow the
+   reflection from a pick (the window), or the strength test that decides which
+   cells are holes.
    A pick can belong to several surfaces, so picks already in another surface join
    this one and stay in the other; the dialog says which.
 3. Click **Create and build**. It builds at the grid's 3-D resolution, the one its
@@ -969,9 +1136,9 @@ deleting a surface never deletes a pick.
 
 ### The 3D view
 
-Click **3D view** to open QGIS's own 3-D view of one grid: its saved picks as
-spheres at their depths, and its surfaces. Nothing in it is saved, and opening or
-closing it never marks the site changed.
+Click **3D Analysis ▾**, then **3D view**, to open QGIS's own 3-D view of one
+grid: its saved picks as spheres at their depths, and its surfaces. Nothing in it
+is saved, and opening or closing it never marks the site changed.
 
 - **Which grid.** The grid the Slices panel shows. In **This grid** the view follows
   the panel's grid combo. In **Whole site** it keeps the last grid it showed.
@@ -1076,7 +1243,7 @@ Everything for a site lives in its site folder:
 | `site.nsgeo.gpkg` | A GeoPackage with the map layers: **grids**, **lines**, **cuts**, **marks**, **picks** and (with GPS lines) **rtk_gaps**, and the list of your surfaces. |
 | `surfaces` | One folder per grid with each surface's last build: a mesh, its depths and a fit report. Regenerable: **Rebuild** writes them again. |
 | `slices` | Saved cubes (`.npz`), and exported GeoTIFFs unless you save them elsewhere (mag exports default to the site folder). |
-| `paraview` | One folder per grid for ParaView (Step 9), and a `.cache` of the fill that makes a second export quick. Safe to delete; **ParaView…** writes it again. |
+| `paraview` | One folder per grid for ParaView (Step 9), and a `.cache` of the fill that makes a second export quick. Safe to delete; **Export for ParaView…** writes it again. |
 | your DZT files | Read by nsgeo, never changed. |
 | your magnetometer `.dat` files | Read where they are, never changed or rewritten. The site stores each one's path relative to the survey file, as it does for DZT files. |
 
@@ -1088,12 +1255,14 @@ the site folder.
 
 **Surfaces are saved as you go**, like picks: each surface's name, settings and
 picks are written to `site.nsgeo.gpkg` the moment you change them, with no need to
-**Save site**. The built surfaces and the exports are regenerable files in the
-site folder (`surfaces` and `paraview`), so deleting them loses nothing. One thing
-is saved with **Save site** after all: a build remembers the grid's 3-D settings,
-and those live in `survey.nsgeo.json`. If you close without saving and the build
-was the first use of 3-D on that grid, the surfaces reopen marked stale
-(resolution); **Rebuild** clears it.
+**Save site**. The built surfaces and the exports are regenerable files in the site folder
+(`surfaces` and `paraview`), so deleting them loses nothing, with one exception. One
+thing is saved with **Save site** after all: a build remembers the grid's 3-D
+settings in `survey.nsgeo.json`. If you close without saving, the grid reopens on
+the 3-D settings you last saved. If it had none saved, it takes them from its newest
+built surface, so that surface reopens fresh; that surface is then the only copy of
+those settings, so deleting the `surfaces` folder loses them. A surface built after
+your last save at other settings reopens stale; **Rebuild** clears it.
 
 A few things to know:
 

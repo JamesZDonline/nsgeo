@@ -20,13 +20,25 @@ import datetime as _dt
 import json
 import math
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
 from nsgeo.geometry import Grid, GridPlacement, TrackPlacement
 from nsgeo.mag import MagFile, MagSetup
-from nsgeo.model import Cut, Line, Profile, Site, is_cut_key
+from nsgeo.model import (
+    Cut,
+    Line,
+    Profile,
+    Site,
+    Trim,
+    add_trim_pieces,
+    cut_record,
+    is_cut_key,
+    line_record,
+    move_trim,
+    remove_trim,
+)
 from nsgeo.processing import Radargram, StepStack, retime_ns
 from nsgeo.project import ProjectError, line_key, load_site, save_site
 from nsgeo.slices import NORMALISATION_METHODS
@@ -120,6 +132,11 @@ def _log(message: str, level: Qgis.MessageLevel = Qgis.MessageLevel.Warning) -> 
 COLOUR_SCOPES = ("grid", "site", "mag")
 
 
+def source_radargram(line: Line, profile: Profile) -> Radargram:
+    """The record a stack runs on: the gate's `line_record`."""
+    return line_record(line, profile)
+
+
 def _check_colour_scope(scope: str) -> None:
     if scope not in COLOUR_SCOPES:
         raise ValueError(f"unknown slice scope {scope!r}; expected one of {COLOUR_SCOPES}")
@@ -170,6 +187,8 @@ class SiteSession(QObject):
     # really changed; carries the grid's id. A surface's staleness reads these.
     slice_sources_changed = pyqtSignal(str)
     presets_changed = pyqtSignal()
+    # M17c: a line's trims or kept rows changed; carries the line's key.
+    trims_changed = pyqtSignal(str)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -335,6 +354,14 @@ class SiteSession(QObject):
         *now*. That is the whole reason the package cannot simply be
         renamed: the journals do not follow it, and everything committed
         since the last checkpoint lives in them.
+
+        The check for any code that copies, moves, renames, backs up or
+        syncs the package as a file (#23): call this first and refuse, or
+        move every journal with it. `_resolve_package` is the one such
+        place today. Table operations inside the database
+        (`SiteLayers._rebuild_picks`' renames and drops) are not file
+        operations and need no check: SQLite replays a hot journal on
+        open, as it does for every read.
         """
         found = []
         for suffix in _SQLITE_JOURNALS:
@@ -484,6 +511,21 @@ class SiteSession(QObject):
         if self._site is None:
             return
         had_current_line = self._current_key is not None
+        self._current_key = None
+        self._current_trace = -1
+        self._selection = (-1, -1)
+        self._preview_key = None
+        self._preview_trace = -1
+        if had_current_line:
+            # Same "no line is current" transition remove_line() reports;
+            # a widget bound only to line_opened must not keep a stale line.
+            # Emitted BEFORE the site goes (#12): no line is current or
+            # previewed any more, but the site is still open, so a slot that
+            # reads the session here sees a coherent one. site_closed below
+            # is the signal that says the site itself is gone. A slot must
+            # not open or preview a line here: the site is about to go and
+            # nothing below resets those fields a second time.
+            self.line_opened.emit("")
         self._site = None
         self._json_path = None
         self._root = None
@@ -491,17 +533,8 @@ class SiteSession(QObject):
         self._lines_by_key = {}
         self._profiles.clear()
         self._channel.clear()
-        self._current_key = None
-        self._current_trace = -1
-        self._selection = (-1, -1)
-        self._preview_key = None
-        self._preview_trace = -1
         self._allow_absolute = False
         self._set_dirty(False)
-        if had_current_line:
-            # Same "no line is current" transition remove_line() reports;
-            # a widget bound only to line_opened must not keep a stale line.
-            self.line_opened.emit("")
         self.site_closed.emit()
 
     # ---- keys and lookups -------------------------------------------------
@@ -939,7 +972,83 @@ class SiteSession(QObject):
             placement = dataclasses.replace(line.placement, travel_shift=metres)  # type: ignore[type-var]
             self._replace_line(key, dataclasses.replace(line, placement=placement))
         self._set_dirty(True)
+        # Before the signal, so a view told the line moved never draws the old
+        # record under the new axis; `stack_changed` follows the signal.
+        reattached = self._reattach_gps_sources([key for key, _ in changing])
         self.lines_changed.emit()
+        for key in reattached:
+            self.stack_changed.emit(key)
+
+    def trim(self, key: str, trim: Trim) -> None:
+        """Trim traces `trim.first..trim.last` of the line. Overlap with an
+        existing trim is clipped off the new row, and every part left is its own
+        row (`add_trim_pieces`): a suggestion over a smaller trim is trimmed on
+        both sides."""
+        self._edit_trims(
+            key, lambda line: dataclasses.replace(line, trims=add_trim_pieces(line.trims, trim))
+        )
+
+    def keep(self, key: str, row: Trim) -> None:
+        """Record that the operator kept `row`'s traces against a suggestion. The
+        trims are not touched."""
+        self._edit_trims(key, lambda line: dataclasses.replace(line, kept=(*line.kept, row)))
+
+    def undo_trim(self, key: str, index: int) -> None:
+        """Remove the line's trim row number `index` (`IndexError` if none)."""
+
+        def edit(line: Line) -> Line:
+            if not 0 <= index < len(line.trims):
+                raise IndexError(f"no trim row {index}")
+            return dataclasses.replace(line, trims=remove_trim(line.trims, index))
+
+        self._edit_trims(key, edit)
+
+    def undo_keep(self, key: str, index: int) -> None:
+        """Remove the line's kept row number `index` (`IndexError` if none)."""
+
+        def edit(line: Line) -> Line:
+            if not 0 <= index < len(line.kept):
+                raise IndexError(f"no kept row {index}")
+            return dataclasses.replace(line, kept=line.kept[:index] + line.kept[index + 1 :])
+
+        self._edit_trims(key, edit)
+
+    def move_trim(self, key: str, index: int, first: int, last: int) -> None:
+        """Move the line's trim row `index` to `first..last`, clamped to its neighbours."""
+        self._edit_trims(
+            key,
+            lambda line: dataclasses.replace(line, trims=move_trim(line.trims, index, first, last)),
+        )
+
+    def _edit_trims(self, key: str, edit: Callable[[Line], Line]) -> None:
+        self._require_site()
+        line = self.line_for_key(key)
+        new = edit(line)
+        # `Line` compares by identity, so the trim and kept rows are what say "no change".
+        if (new.trims, new.kept) == (line.trims, line.kept):
+            return
+        self._replace_line(key, new)
+        self._set_dirty(True)
+        # Before the signal, as `set_travel_shift`: a view told the trims changed
+        # never draws the old record.
+        reattached = self._reattach_gps_sources([key])
+        self.trims_changed.emit(key)
+        for k in reattached:
+            self.stack_changed.emit(k)
+
+    def _reattach_gps_sources(self, keys: Iterable[str]) -> list[str]:
+        """A GPS line's source carries its walked distance, so a changed
+        destagger or Spacing re-attaches it. Call after the site is dirty and
+        before `lines_changed`; returns the keys re-attached, for the caller to
+        emit `stack_changed` for afterwards. A line with no stack, or a stack
+        with no source, has nothing to attach."""
+        done = []
+        for key in keys:
+            stack = self._require_site().stacks.get(key)
+            if stack is not None and stack.source is not None:
+                self._attach_source(key, stack)
+                done.append(key)
+        return done
 
     def _drop_lines(self, keys: list[str]) -> tuple[bool, bool]:
         """Take `keys` (all known) out of the site and every per-line
@@ -1012,7 +1121,7 @@ class SiteSession(QObject):
         longer the one the table saw (`CHANGED_ELSEWHERE`), when its new
         grid no longer exists, or (a GPS line's `TrackEdit`) when its new
         grid is in another CRS than the line's track. The rest still apply.
-        A `TrackEdit` changes only a GPS line's grid, label and destagger.
+        A `TrackEdit` changes only a GPS line's grid, label, destagger and Spacing.
 
         A key is the file path, so editing never changes one: the current
         and preview lines, stacks, profiles, velocity, fits and channels all
@@ -1117,9 +1226,23 @@ class SiteSession(QObject):
         rebuilt = {key_of[id(ln)]: ln for ln in site.lines}
         self._lines_by_key.clear()
         self._lines_by_key.update(rebuilt)
+        reattached: list[str] = []
         if applied or reordered:
             self._set_dirty(True)
+            # Only a changed destagger or Spacing changes what the record is;
+            # re-attach before the signal (see `set_travel_shift`).
+            reattached = self._reattach_gps_sources(
+                [
+                    key
+                    for key, old, new in applied
+                    if isinstance(old, TrackPlacement)
+                    and isinstance(new, TrackPlacement)
+                    and (old.travel_shift != new.travel_shift or old.even != new.even)
+                ]
+            )
             self.lines_changed.emit()
+        for key in reattached:
+            self.stack_changed.emit(key)
         return EditOutcome(
             changed=tuple(key for key, _, _ in applied),
             reordered=reordered,
@@ -1407,9 +1530,9 @@ class SiteSession(QObject):
                 return float(stack.zero_ns())
             if not load:
                 return None
-            profiles = self.line_for_key(key).load()
             probe = StepStack.from_dicts(stack.to_dicts())
-            probe.source = Radargram.from_profile(profiles[self.channel(key)])
+            # Through the gate: a trimmed trace must not move the first break.
+            probe.source = line_record(self.line_for_key(key), channel=self.channel(key))
             return float(probe.zero_ns())
         except Exception as exc:  # noqa: BLE001 -- a read must not raise; the caller falls back
             _log(f"could not find where line {key} has its time zero: {exc}")
@@ -1423,7 +1546,9 @@ class SiteSession(QObject):
             # still current.
             stack.source = None
             return
-        stack.source = Radargram.from_profile(profiles[self._channel.get(key, 0)])
+        profile = profiles[self._channel.get(key, 0)]
+        line = self._lines_by_key.get(key)  # a cut has no line: its record is as before
+        stack.source = source_radargram(line, profile) if line is not None else cut_record(profile)
 
     def _touch_stack(self, key: str) -> None:
         self._set_dirty(True)
@@ -1663,6 +1788,29 @@ class SiteSession(QObject):
         if merged is not None:
             self._update_source(grid_id, resolution=merged)
 
+    def restore_slice_resolution(self, grid_id: str, record: dict[str, float | str] | None) -> None:
+        """Put the grid's remembered resolution back exactly as `record` (a copy
+        taken from `slice_resolution` earlier); None removes it, so a field that
+        was only ever seeded is seeded again. For taking an edit back (#193), not
+        for choosing. Marks the survey dirty and emits what `remember_slice_resolution`
+        does."""
+        sources = self._require_site().slice_sources
+        entry = dict(sources.get(grid_id) or {})
+        if record is None:
+            if "resolution" not in entry:
+                return
+            del entry["resolution"]
+        else:
+            if entry.get("resolution") == record:
+                return
+            entry["resolution"] = dict(record)
+        if entry:
+            sources[grid_id] = entry
+        else:
+            sources.pop(grid_id, None)
+        self._set_dirty(True)
+        self.slice_sources_changed.emit(grid_id)
+
     def volume_record(self, grid_id: str) -> dict[str, float | str]:
         """A copy of the grid's remembered 3-D settings (M16), or {}."""
         entry = self._require_site().slice_sources.get(grid_id) or {}
@@ -1787,6 +1935,22 @@ class SiteSession(QObject):
             return
         site = self._require_site()
         site.site_view = {**site.site_view, "resolution": merged}
+        self._set_dirty(True)
+
+    def restore_site_resolution(self, record: dict[str, float | str] | None) -> None:
+        """Put Whole site's remembered resolution back exactly as `record`; None
+        removes it. As `restore_slice_resolution`, for the site (#193)."""
+        site = self._require_site()
+        view = dict(site.site_view)
+        if record is None:
+            if "resolution" not in view:
+                return
+            del view["resolution"]
+        else:
+            if view.get("resolution") == record:
+                return
+            view["resolution"] = dict(record)
+        site.site_view = view
         self._set_dirty(True)
 
     # ---- current line, samples, cursor ------------------------------------
@@ -1964,6 +2128,8 @@ class SiteSession(QObject):
             raise ValueError(f"a pick needs a finite time zero, not {zero_ns!r}")
         line = self.line_for_key(key)
         index = max(0, min(int(trace), line.n_traces - 1))
+        if index in line.trimmed_traces():
+            raise ValueError(f"trace {index} is trimmed; a pick cannot go on it")
         # The view emits a pick for any left click in the widget, and
         # ViewTransform.time_of_y does not clamp -- a click in the top
         # margin yields a time before the record starts. Clamped into the

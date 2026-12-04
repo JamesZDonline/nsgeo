@@ -9,8 +9,9 @@ import numpy as np
 import pytest
 from nsgeo.slices import finish_section, section_columns
 from nsgeo.slices.resample import sample
+from nsgeo.velocity import VelocityModel
 from nsgeo_qgis import cut_sections as cut_sections_module
-from nsgeo_qgis import site_engine as site_engine_module
+from nsgeo_qgis import stretch_jobs as stretch_jobs_module
 from nsgeo_qgis.cut_sections import (
     BUILD_FAILED_TEXT,
     NO_CUBE_TEXT,
@@ -45,6 +46,7 @@ def _shown_with(tmp_path, preset):
     yield dock, session, sections
     sections.dispose()
     dock.refiner.shutdown()
+    dock.fill_worker.shutdown()
     dock.engine.wait_for_preparation(20_000)
     dock.engine.dispose()
     dock.deleteLater()
@@ -117,7 +119,7 @@ def test_whole_site_reads_the_grids_site_engine_without_the_gain(site, monkeypat
     key = session.add_cut("B", H)
     # Whatever the site normalises by, a section is not scaled by it.
     monkeypatch.setattr(
-        site_engine_module,
+        stretch_jobs_module,  # `normalise` lives there since the stretch became a job (#193)
         "normalise",
         lambda method, binned, seams, manual: dict.fromkeys(binned, (2.0, 5.0)),
     )
@@ -328,6 +330,21 @@ def test_a_preview_waiting_for_a_cube_is_announced_when_one_is_held(shown):
     assert changed.calls == [(key,)]
 
 
+def test_only_the_last_preview_waits_for_a_cube(shown):
+    """A hover over many cuts leaves one waiting entry, not one per cut ever previewed;
+    the one previewed last is still announced when a cube is held (#171 §5)."""
+    dock, session, sections = shown
+    keys = [session.add_cut("A", [(1.0, 1.0 + i * 0.5), (5.0, 1.0 + i * 0.5)]) for i in range(4)]
+    dock.engine.drop_cube()
+    for key in keys:
+        assert sections.section(key, build_cube=False).startswith("Select ")
+    assert sections._waiting == {keys[-1]: "cube"}
+    changed = Spy(sections.section_changed)
+    dock.engine.cube()
+    dock.refresh_slice()
+    assert changed.calls == [(keys[-1],)]
+
+
 def test_a_rebuilt_cube_redraws_the_cut_though_nothing_else_moved(shown):
     dock, session, sections = shown
     key = session.add_cut("A", H)
@@ -351,6 +368,27 @@ def test_a_source_that_cannot_be_read_is_logged_critical(shown, message_log, mon
     assert any("boom" in m for m in message_log)
 
 
+def test_a_section_records_the_grids_velocity_now_not_the_cubes_copy(shown):
+    """A cube built before a velocity edit carries the old velocity until it is dropped;
+    the section's rows are the same either way, and its label is the grid's as it is now,
+    the one a later relabel compares against (#171 §1)."""
+    dock, session, sections = shown
+    dock.engine.cube()  # built, with the velocity as it stands
+    site = session.site
+    index = [g.id for g in site.grids].index("A")
+    # The edit lands in the site without the signal, as when the cut is built in the gap
+    # between the edit and the engine's own drop.
+    site.grids[index] = dataclasses.replace(
+        site.grids[index], velocity=VelocityModel.constant(0.09)
+    )
+    assert dock.engine.cube().provenance.velocity != VelocityModel.constant(0.09).to_dict()
+    key = session.add_cut("A", H)
+    got = sections.section(key, build_cube=True)
+    assert isinstance(got, CutSection)
+    doc = json.loads(got.provenance_json)
+    assert doc["cube"]["velocity"] == VelocityModel.constant(0.09).to_dict()
+
+
 def test_the_exact_texts():
     assert PREPARING_TEXT == "{grid} is being prepared again. The cut will redraw when it is ready."
     assert BUILD_FAILED_TEXT == "{grid}'s cube could not be built for this cut: {reason}"
@@ -370,6 +408,26 @@ def test_a_streaming_engine_over_budget_refuses_to_build_a_cube(shown, monkeypat
     assert sections.section(key, build_cube=True) == TOO_BIG_TEXT.format(grid="A")
     assert not engine.has_cube
     assert key not in sections._streamed
+
+
+def test_too_big_is_announced_once_while_it_stands(shown, monkeypatch):
+    """A slice tick changes nothing about a cube too big to hold, so the cut is not
+    announced again on every one; it is when the budget, the source or the cube moves
+    (#171 §4)."""
+    dock, session, sections = shown
+    key = session.add_cut("A", H)
+    engine = dock.engine
+    engine.drop_cube()
+    monkeypatch.setattr(cut_sections_module, "DEFAULT_BUDGET_BYTES", 1)
+    assert sections.section(key, build_cube=True) == TOO_BIG_TEXT.format(grid="A")
+    changed = Spy(sections.section_changed)
+    for _ in range(3):
+        dock.slice_changed.emit()
+    assert changed.calls == []
+    # The engine holding a cube of its own after all: the cut may now read it.
+    engine.cube()
+    dock.slice_changed.emit()
+    assert changed.calls == [(key,)]
 
 
 def test_a_streaming_engine_under_budget_keeps_its_cube_across_a_line_visit(shown):

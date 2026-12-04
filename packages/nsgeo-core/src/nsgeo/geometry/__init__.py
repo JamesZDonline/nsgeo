@@ -5,6 +5,18 @@ from __future__ import annotations
 from nsgeo.geometry.fit import GridFit, fit_grid_from_corners
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement, Placement
+from nsgeo.geometry.spacing import (
+    CARRY_RATIO,
+    MIN_GAP_M,
+    SQUEEZE_FACTOR,
+    SQUEEZE_MIN_TRACES,
+    MeasuringAxis,
+    carry_windows,
+    gap_steps,
+    squeezed,
+    usual_step,
+    wheel_with_carries,
+)
 from nsgeo.geometry.track import (
     END_LIMIT_M,
     Bridge,
@@ -26,20 +38,30 @@ from nsgeo.geometry.track_fit import (
 __all__ = [
     "ALONG_DEG",
     "Bridge",
+    "CARRY_RATIO",
     "END_LIMIT_M",
     "Grid",
     "GridFit",
     "GridPlacement",
+    "MIN_GAP_M",
     "MIN_VOTE_M",
+    "MeasuringAxis",
     "Placement",
+    "SQUEEZE_FACTOR",
+    "SQUEEZE_MIN_TRACES",
     "ToXY",
     "TrackFix",
     "TrackFrame",
     "TrackPlacement",
+    "carry_windows",
     "fit_frame",
     "fit_grid_from_corners",
+    "gap_steps",
     "main_direction",
     "measure_spacing",
     "metres_outside",
+    "squeezed",
     "track_from_log",
+    "usual_step",
+    "wheel_with_carries",
 ]

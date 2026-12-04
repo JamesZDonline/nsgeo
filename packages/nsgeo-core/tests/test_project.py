@@ -13,6 +13,7 @@ from nsgeo.geometry.track import TrackFix, TrackPlacement, track_from_log
 from nsgeo.io.dzg import read_dzg
 from nsgeo.model import Cut
 from nsgeo.model.survey import Line, Site
+from nsgeo.model.trim import Trim
 from nsgeo.processing import StepStack, build_step
 from nsgeo.project import (
     CUTS_SCHEMA_VERSION,
@@ -871,6 +872,7 @@ def test_loads_schema_1_to_5_and_refuses_6(tmp_path):
         {"id": "c", "name": "n", "grid_id": "A", "vertices": [[0, 0], [1e999, 1]]},
         {"id": "c", "name": "n", "grid_id": "A", "vertices": [[0, 0], ["a", 1]]},
         {"id": "c", "name": "n", "grid_id": "A", "vertices": [[0, 0]]},
+        {"id": "c", "name": "n", "grid_id": "A", "vertices": [[1, 1], [1, 1]]},
         {"id": "c", "name": "n", "grid_id": "A", "vertices": "oops"},
         "not an object",
     ],
@@ -1645,3 +1647,75 @@ def test_an_empty_import_presets_is_not_written(tmp_path):
     save_site(_two_grid_site(), path)
     assert "import_presets" not in json.loads(path.read_text())
     assert load_site(path).import_presets == {}
+
+
+def test_gap_m_in_an_old_file_is_ignored(tmp_path):
+    site, _ = _gps_site(tmp_path)
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    doc["lines"][0]["placement"]["gap_m"] = 0.25
+    out.write_text(json.dumps(doc))
+    loaded = load_site(out)
+    assert not hasattr(loaded.lines[0].placement, "gap_m")
+    save_site(loaded, out)
+    assert "gap_m" not in json.loads(out.read_text())["lines"][0]["placement"]
+
+
+def test_even_spacing_round_trips_and_is_saved_only_when_set(tmp_path):
+    site, _ = _gps_site(tmp_path)
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    assert "even" not in json.loads(out.read_text())["lines"][0]["placement"]
+    assert load_site(out).lines[0].placement.even is False
+
+    placement = dataclasses.replace(site.lines[0].placement, even=True)
+    site.lines = [dataclasses.replace(site.lines[0], placement=placement)]
+    save_site(site, out)
+    assert json.loads(out.read_text())["lines"][0]["placement"]["even"] is True
+    assert load_site(out).lines[0].placement.even is True
+
+
+def _with_trims(site):
+    first = site.lines[0]
+    site.lines[0] = dataclasses.replace(
+        first,
+        trims=(Trim(2, 4, "spin", "filler"), Trim(10, 12)),
+        kept=(Trim(20, 25, "spin"),),
+    )
+    return site
+
+
+def test_trims_round_trip(tmp_path, site):
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(_with_trims(site), out)
+    got = load_site(out).lines[0]
+    assert got.trims == (Trim(2, 4, "spin", "filler"), Trim(10, 12))
+    assert got.kept == (Trim(20, 25, "spin"),)
+    assert got.trims[0].reason == "filler"
+
+
+def test_trims_on_a_tape_only_site_save_as_the_track_schema(tmp_path, site):
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(_with_trims(site), out)
+    assert json.loads(out.read_text())["schema_version"] == TRACK_SCHEMA_VERSION
+
+
+def test_trims_past_the_end_are_clipped_on_load(tmp_path, site):
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(_with_trims(site), out)
+    doc = json.loads(out.read_text())
+    doc["lines"][0]["trims"].append({"first": 500, "last": 600, "kind": "yours"})
+    doc["lines"][0]["kept"] = [{"first": 55, "last": 99, "kind": "spin"}]
+    out.write_text(json.dumps(doc))
+    got = load_site(out)
+    assert got.lines[0].trims == (Trim(2, 4, "spin", "filler"), Trim(10, 12))
+    assert got.lines[0].kept == (Trim(55, 59, "spin"),)
+    assert any("trim" in note.lower() for note in got.load_notes)
+
+
+def test_no_trims_writes_no_key(tmp_path, site):
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    entry = json.loads(out.read_text())["lines"][0]
+    assert "trims" not in entry and "kept" not in entry

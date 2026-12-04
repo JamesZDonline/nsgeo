@@ -4,7 +4,15 @@ import dataclasses
 
 import numpy as np
 import pytest
-from nsgeo_qgis.ui.view_transform import MIN_SAMPLE_SPAN, MIN_TRACE_SPAN, ViewTransform, nice_ticks
+from nsgeo_qgis.ui.trace_axis import TraceAxis
+from nsgeo_qgis.ui.view_transform import (
+    MIN_SAMPLE_SPAN,
+    MIN_TRACE_SPAN,
+    ViewTransform,
+    carry_time_window,
+    nice_ticks,
+    true_scale_window,
+)
 
 FIT = ViewTransform.fit(
     n_traces=608, n_samples=512, t0_ns=-11.09, dt_ns=0.2165, width=800, height=300
@@ -243,6 +251,19 @@ def test_snap_cutoff_clamps_into_the_record():
     assert t.snap_cutoff(1e6) == pytest.approx(t.t_end)
 
 
+def test_snap_row_lands_on_row_tops_inside_the_record():
+    t = ViewTransform.fit(10, 100, -2.0, 0.25, 696, 264)
+    assert t.snap_row(-2.1) == -2.0
+    assert t.snap_row(-1.6) == pytest.approx(-1.5)
+    assert t.snap_row(99.0) == pytest.approx(-2.0 + 99 * 0.25)
+
+
+def test_snap_row_clamps_to_the_first_and_last_row_not_the_end():
+    t = ViewTransform.fit(10, 100, -2.0, 0.25, 696, 264)
+    assert t.snap_row(-100.0) == -2.0
+    assert t.snap_row(1e6) == pytest.approx(-2.0 + 99 * 0.25)  # not t_end: one row stays
+
+
 MIR = ViewTransform.fit(
     n_traces=608, n_samples=512, t0_ns=-11.09, dt_ns=0.2165, width=800, height=300, mirrored=True
 )
@@ -320,12 +341,40 @@ def test_a_window_in_blank_space_has_an_empty_source():
     assert z.trace_at(400.0) is None and z.traces_between(0.0, 799.0) is None
 
 
-def test_one_to_one_keeps_the_screen_left_edge():
-    w = ViewTransform.fit(2000, 512, -11.09, 0.2165, 800, 300)
-    plain = w.with_window(500.0, 700.0, 0.0, 20.0).one_to_one()
-    assert (plain.trace_lo, plain.trace_hi) == (500.0, 1300.0)
-    m = dataclasses.replace(w, mirrored=True).with_window(1000.0, 1200.0, 0.0, 20.0).one_to_one()
-    assert (m.trace_lo, m.trace_hi) == (400.0, 1200.0)
+def test_true_scale_sets_the_time_span_to_match_metres_across():
+    t = ViewTransform.fit(200, 512, 0.0, 0.2, 696, 264).with_window(50.0, 100.0, 20.0, 60.0)
+    s = true_scale_window(t, 1 / 60, 20.0)  # 60 traces/m; 0.1 m/ns -> 20 ns per metre of depth
+    across = 696 / (50 / 60)
+    assert s.time_hi - s.time_lo == pytest.approx(264 / across * 20.0)
+    assert (s.time_lo + s.time_hi) / 2 == pytest.approx(40.0)
+    assert (s.trace_lo, s.trace_hi) == pytest.approx((50.0, 100.0))
+
+
+def test_true_scale_keeps_the_record_and_narrows_along_a_long_line():
+    t = ViewTransform.fit(1800, 512, 0.0, 0.2, 696, 264)  # 30 m at 60 traces/m, 102.4 ns
+    s = true_scale_window(t, 1 / 60, 20.0)
+    assert (s.time_lo, s.time_hi) == pytest.approx((0.0, 102.4))
+    assert s.trace_hi - s.trace_lo == pytest.approx(696 / (264 / (102.4 / 20.0)) * 60)
+    assert (s.trace_lo + s.trace_hi) / 2 == pytest.approx(900.0)
+
+
+def test_true_scale_on_a_mirrored_ruler_keeps_the_mirror():
+    t = ViewTransform.fit(200, 512, 0.0, 0.2, 696, 264, bounds=(-20.0, 260.0), mirrored=True)
+    t = t.with_window(50.0, 100.0, 20.0, 60.0)
+    s = true_scale_window(t, 1 / 60, 20.0)
+    across = 696 / (50 / 60)
+    assert s.time_hi - s.time_lo == pytest.approx(264 / across * 20.0)
+    assert (s.time_lo + s.time_hi) / 2 == pytest.approx(40.0)
+    assert (s.trace_lo, s.trace_hi) == pytest.approx((50.0, 100.0))
+    assert s.mirrored and s.bounds == (-20.0, 260.0)
+
+
+def test_true_scale_at_the_clamps_hits_both_minimum_spans():
+    t = ViewTransform.fit(200, 512, 0.0, 0.2, 696, 264).with_window(0.0, 4.0, 0.0, 0.8)
+    s = true_scale_window(t, 1 / 60, 20.0)  # asks for 0.506 ns: the minimum time span wins
+    assert s.time_hi - s.time_lo == pytest.approx(4 * 0.2)
+    s = true_scale_window(ViewTransform.fit(200, 512, 0.0, 0.2, 696, 264), 1 / 60, 20000.0)
+    assert s.trace_hi - s.trace_lo == pytest.approx(4.0)  # asks for 0.81 traces
 
 
 def test_resized_keeps_the_mirror_and_the_bounds():
@@ -341,8 +390,300 @@ def test_bounds_must_be_finite_and_ordered():
 
 def test_traces_between_agrees_with_trace_at_on_column_boundaries():
     w = ViewTransform.fit(2000, 512, -11.09, 0.2165, 800, 300)
-    for t in (w.one_to_one(), dataclasses.replace(w, mirrored=True).one_to_one()):
+    for t in (w, dataclasses.replace(w, mirrored=True)):
         for px in (0, 10, 11, 799):
             c = t.trace_at(float(px))
             assert t.traces_between(float(px), float(px)) == (c, c)
     assert FIT.traces_between(0.0, FIT.x_of_trace(19)) == (0, 19)
+
+
+def _w():
+    return ViewTransform.fit(200, 128, 0.0, 0.25, 696, 264).with_window(50.0, 100.0, 4.0, 12.0)
+
+
+def test_fit_width_shows_every_trace_and_keeps_the_time_window():
+    t = _w().fit_width()
+    assert (t.trace_lo, t.trace_hi) == (0.0, 200.0)
+    assert (t.time_lo, t.time_hi) == pytest.approx((4.0, 12.0))
+
+
+def test_fit_height_shows_the_whole_record_and_keeps_the_trace_window():
+    t = _w().fit_height()
+    assert (t.trace_lo, t.trace_hi) == pytest.approx((50.0, 100.0))
+    assert (t.time_lo, t.time_hi) == pytest.approx((0.0, 32.0))
+
+
+def test_fit_width_on_a_mirrored_ruler_shows_the_ruler():
+    w = ViewTransform.fit(200, 128, 0.0, 0.25, 696, 264, bounds=(-20.0, 260.0), mirrored=True)
+    t = w.with_window(40.0, 90.0, 4.0, 12.0).fit_width()
+    assert (t.trace_lo, t.trace_hi) == (-20.0, 260.0) and t.mirrored
+    assert (t.time_lo, t.time_hi) == pytest.approx((4.0, 12.0))
+
+
+# ---- a time window carried across a clock change (spec §4.8) -------------------
+
+
+def _old():
+    return ViewTransform.fit(200, 512, -11.0, 0.2, 696, 264)  # -11 .. 91.4 ns, radar clock
+
+
+def test_a_whole_record_stays_whole():
+    new = ViewTransform.fit(200, 460, 0.0, 0.2, 696, 264)
+    c = carry_time_window(_old(), new, 0.0, -0.6)
+    assert (c.time_lo, c.time_hi) == pytest.approx((0.0, 92.0))
+
+
+def test_the_top_stays_the_top():
+    old = _old().with_window(0.0, 200.0, -11.0, 4.0)
+    new = ViewTransform.fit(200, 460, 0.0, 0.2, 696, 264)
+    c = carry_time_window(old, new, 0.0, -0.6)
+    assert (c.time_lo, c.time_hi) == pytest.approx((0.0, 15.0))
+
+
+def test_a_window_in_the_middle_keeps_its_radar_times():
+    old = _old().with_window(20.0, 120.0, 30.0, 45.0)
+    new = ViewTransform.fit(200, 460, 0.0, 0.2, 696, 264)
+    c = carry_time_window(old, new, 0.0, -0.6)
+    assert (c.time_lo - 0.6, c.time_hi - 0.6) == pytest.approx((30.0, 45.0))  # radar = zero + t
+    assert (c.trace_lo, c.trace_hi) == pytest.approx((20.0, 120.0))
+
+
+# ---- a trace axis (M17c): screen x linear in metres along the line ------------
+def _axis_vt(distance, *, width=800, height=300, mirrored=False):
+    n = len(distance)
+    ax = TraceAxis.from_distance(distance)
+    return ViewTransform.fit(n, 512, 0.0, 0.2, width, height, mirrored=mirrored, axis=ax), ax
+
+
+def _wspan(ax, t):
+    return float(ax.walk_at(t.trace_hi) - ax.walk_at(t.trace_lo))
+
+
+_UNEVEN = np.concatenate(
+    [np.arange(15) * 0.02, 0.28 + np.arange(1, 16) * 0.05, 0.28 + 0.75 + 1.0 + np.arange(15) * 0.02]
+)
+
+
+def test_an_even_axis_matches_the_linear_transform():
+    d = np.arange(20) * 0.05
+    plain = ViewTransform.fit(20, 512, 0.0, 0.2, 800, 300)
+    vt, _ = _axis_vt(d)
+    for i in np.linspace(0.0, 20.0, 20):
+        assert vt.x_of_trace(i) == pytest.approx(plain.x_of_trace(i), abs=1e-9)
+    for x in np.linspace(0.0, 800.0, 20):
+        assert vt.trace_of_x(x) == pytest.approx(plain.trace_of_x(x), abs=1e-9)
+
+
+def test_x_is_linear_in_metres_along_the_line():
+    vt, ax = _axis_vt(_UNEVEN)
+    w0 = float(ax.walk_at(vt.trace_lo))
+    xs = np.array([vt.x_of_trace(i + 0.5) for i in range(len(_UNEVEN))])
+    m = _UNEVEN - w0
+    k = xs[-1] / m[-1]
+    assert xs == pytest.approx(m * k, abs=1e-6)
+    assert vt.trace_of_x(vt.x_of_trace(7.3)) == pytest.approx(7.3)
+
+
+def test_hover_in_a_gap_finds_no_trace():
+    vt, ax = _axis_vt(_UNEVEN)
+    gaps = np.flatnonzero(np.diff(_UNEVEN) > 6 * 0.02 * 1.01)
+    assert gaps.size
+    g = gaps[0]
+    mid = (_UNEVEN[g] + _UNEVEN[g + 1]) / 2
+    x = vt.x_of_trace(float(ax.units_at_walk(mid)))
+    assert vt.trace_at(x) is None
+    assert vt.trace_index_at(x) in (g, g + 1)
+    assert vt.trace_at(vt.x_of_trace(3.5)) == 3
+
+
+def test_zoom_keeps_the_metre_under_the_pointer():
+    for mirrored in (False, True):
+        vt, ax = _axis_vt(_UNEVEN, mirrored=mirrored)
+        before = float(ax.walk_at(vt.trace_of_x(300.0)))
+        z = vt.zoomed(2.0, 300.0, 100.0)
+        assert float(ax.walk_at(z.trace_of_x(300.0))) == pytest.approx(before, abs=1e-9)
+        assert _wspan(ax, z) == pytest.approx(_wspan(ax, vt) / 2)
+
+
+def test_pan_moves_by_metres():
+    vt, ax = _axis_vt(_UNEVEN)
+    z = vt.zoomed(3.0, 400.0, 100.0)
+    p = z.panned(40.0, 0.0)
+    wl = lambda t: float(ax.walk_at(t.trace_lo))  # noqa: E731
+    wh = lambda t: float(ax.walk_at(t.trace_hi))  # noqa: E731
+    assert wl(z) - wl(p) == pytest.approx(40.0 / 800 * (wh(z) - wl(z)), abs=1e-9)
+
+
+def test_a_window_edge_inside_a_gap_survives_zoom_and_pan():
+    vt, ax = _axis_vt(_UNEVEN)
+    g = int(np.flatnonzero(np.diff(_UNEVEN) > 0.12)[0])
+    mid = (_UNEVEN[g] + _UNEVEN[g + 1]) / 2
+    centre = float(ax.units_at_walk(mid))
+    t = vt.with_window(centre, centre + 12, vt.time_lo, vt.time_hi)
+    assert t.trace_lo == pytest.approx(centre)
+    assert t.trace_at(0.0) is None  # the left edge really is inside the gap
+    for out in (
+        t.zoomed(1.5, 200.0, 10.0),
+        t.zoomed(0.8, 600.0, 10.0),
+        t.fit_width(),
+        true_scale_window(t, 0.02, 20.0),
+    ):
+        assert out.trace_hi > out.trace_lo
+    p = t.panned(1.0, 0.0)
+    span = _wspan(ax, t)
+    moved = float(ax.walk_at(t.trace_lo) - ax.walk_at(p.trace_lo))
+    assert moved == pytest.approx(span / 800, abs=1e-9)
+
+
+def test_true_scale_in_a_stationary_patch_leaves_the_window_alone():
+    d = np.concatenate([np.arange(5) * 0.02, np.full(20, 0.08), 0.08 + np.arange(1, 6) * 0.02])
+    vt, _ = _axis_vt(d)
+    t = vt.with_window(8.0, 12.0, vt.time_lo, vt.time_hi)
+    assert true_scale_window(t, 0.02, 20.0) is t
+
+
+def test_an_axis_must_match_the_trace_count():
+    ax = TraceAxis.from_distance(np.arange(10) * 0.1)
+    with pytest.raises(ValueError):
+        ViewTransform.fit(12, 512, 0.0, 0.2, 800, 300, axis=ax)
+
+
+def test_traces_between_with_an_axis():
+    vt, ax = _axis_vt(_UNEVEN)
+    g = int(np.flatnonzero(np.diff(_UNEVEN) > 0.12)[0])
+    xg = vt.x_of_trace(float(ax.units_at_walk((_UNEVEN[g] + _UNEVEN[g + 1]) / 2)))
+    xa, xb = vt.x_of_trace(g + 0.5), vt.x_of_trace(g + 1.5)
+    assert vt.traces_between(xa - 1, xb + 1) == (g, g + 1)
+    assert vt.traces_between(xg - 0.2, xg + 0.2) is None
+    assert vt.traces_between(0.0, 800.0) == (0, len(_UNEVEN) - 1)
+    m, _ = _axis_vt(_UNEVEN, mirrored=True)
+    n = len(_UNEVEN)
+    assert m.traces_between(m.x_of_trace(n - 1.5), m.x_of_trace(n - 0.5)) == (n - 2, n - 1)
+    assert m.traces_between(m.x_of_trace(g + 1.5) - 1, m.x_of_trace(g + 0.5) + 1) == (g, g + 1)
+
+
+def test_true_scale_is_exact_on_an_uneven_axis():
+    vt, ax = _axis_vt(_UNEVEN)
+    vt = vt.zoomed(3.0, 400.0, 100.0)
+    npm = 20.0  # ns per metre
+    ts = true_scale_window(vt, 0.02, npm)
+    wspan = float(ax.walk_at(ts.trace_hi) - ax.walk_at(ts.trace_lo))
+    across = ts.width / wspan
+    down = ts.height / ((ts.time_hi - ts.time_lo) / npm)
+    assert across == pytest.approx(down, rel=0.01)
+
+
+def test_true_scale_narrows_a_long_line_about_its_middle_metre():
+    vt, ax = _axis_vt(_UNEVEN, height=3000)
+    ts = true_scale_window(vt, 0.02, 20.0)
+    assert (ts.time_lo, ts.time_hi) == (vt.t0_ns, vt.t_end)
+    mid = (float(ax.walk_at(vt.trace_lo)) + float(ax.walk_at(vt.trace_hi))) / 2
+    got = (float(ax.walk_at(ts.trace_lo)) + float(ax.walk_at(ts.trace_hi))) / 2
+    assert got == pytest.approx(mid, abs=1e-6)
+
+
+def test_paint_spans_cover_the_drawn_traces_and_skip_gaps():
+    vt, ax = _axis_vt(_UNEVEN)
+    spans = vt.paint_spans()
+    assert len(spans) >= 3
+    g = int(np.flatnonzero(np.diff(_UNEVEN) > 0.12)[0])
+    gx = vt.x_of_trace(float(ax.units_at_walk((_UNEVEN[g] + _UNEVEN[g + 1]) / 2)))
+    assert all(not (x0 < gx < x1) for x0, x1, _, _ in spans)
+    assert all(x0 < x1 for x0, x1, _, _ in spans)
+    lo, hi = ax.drawn()
+    px_per_m = vt.width / _wspan(ax, vt)
+    assert sum(x1 - x0 for x0, x1, _, _ in spans) == pytest.approx(
+        float((hi - lo).sum()) * px_per_m, abs=1.0
+    )
+    assert spans[0][2] == pytest.approx(0.0) and spans[-1][3] == pytest.approx(len(_UNEVEN))
+
+
+def test_paint_spans_give_the_fractional_columns_a_clipped_window_shows():
+    d = np.arange(30) * 0.02
+    ax = TraceAxis.from_distance(d)
+    vt = ViewTransform.fit(30, 512, 0.0, 0.2, 800, 300, axis=ax)
+    # walk [0.196, 0.59): trace 10 spans walk [0.19, 0.21), so 70 % of it shows
+    w = vt.with_walk_window(0.196, 0.59, vt.time_lo, vt.time_hi)
+    ((x0, x1, c0, c1),) = w.paint_spans()
+    assert (x0, x1) == pytest.approx((0.0, 800.0))
+    assert c0 == pytest.approx(10.3)
+    assert c1 == pytest.approx(w.trace_hi, abs=0.02)
+    assert c1 - c0 == pytest.approx((x1 - x0) / 800 * (w.trace_hi - w.trace_lo), rel=1e-6)
+
+
+def test_paint_spans_columns_stay_linear_in_x_across_runs():
+    vt, ax = _axis_vt(_UNEVEN)
+    w = vt.zoomed(4.0, 300.0, 100.0)
+    spans = [sp for sp in w.paint_spans() if sp[3] - sp[2] > 1.5]  # runs of several traces
+    assert spans
+    for x0, x1, c0, c1 in spans:
+        for f in (0.0, 0.5, 1.0):
+            assert w.trace_of_x(x0 + f * (x1 - x0)) == pytest.approx(c0 + f * (c1 - c0), abs=1e-6)
+
+
+def test_a_mirrored_axis_puts_the_last_trace_on_the_left():
+    vt, _ = _axis_vt(_UNEVEN, mirrored=True)
+    n = len(_UNEVEN)
+    assert vt.x_of_trace(n - 0.5) < vt.x_of_trace(0.5)
+    assert vt.trace_at(5.0) == n - 1
+    spans = vt.paint_spans()
+    assert all(x0 < x1 for x0, x1, _, _ in spans)
+    assert spans[0][0] == pytest.approx(0.0) and spans[0][3] == pytest.approx(n)
+    assert spans[-1][1] == pytest.approx(800.0) and spans[-1][2] == pytest.approx(0.0)
+
+
+def test_repeated_distances_give_finite_transforms():
+    d = np.array([0.0, 0.02, 0.02, 0.02, 0.06, 0.08, 0.08, 0.1, 0.12, 0.14, 0.16, 0.18])
+    vt, _ = _axis_vt(d)
+    for x in (0.0, 100.0, 799.0):
+        assert np.isfinite(vt.trace_of_x(x))
+        assert np.isfinite(vt.x_of_trace(vt.trace_of_x(x)))
+        vt.trace_index_at(x)
+        vt.trace_at(x)
+    for out in (vt.zoomed(2.0, 300.0, 5.0), vt.panned(10.0, 0.0), vt.fit_width()):
+        assert np.isfinite(out.trace_lo) and np.isfinite(out.trace_hi)
+    assert all(np.isfinite(v) for s in vt.paint_spans() for v in s[:2])
+
+
+def _axis_transform(n=400, **kw):
+    d = np.cumsum(np.full(n, 0.05))
+    return ViewTransform.fit(
+        n_traces=n, n_samples=64, t0_ns=0.0, dt_ns=0.2, width=800, height=300,
+        axis=TraceAxis.from_distance(d), **kw,
+    )  # fmt: skip
+
+
+def test_an_axis_transform_interpolates_once_per_trace_lookup_not_three_times(monkeypatch):
+    """I1: the walk window is worked out once, not on every scalar call."""
+    from nsgeo_qgis.ui import trace_axis as ta
+
+    t = _axis_transform()
+    real = ta.metres_at
+    calls = []
+
+    def spy(*a, **k):
+        calls.append(1)
+        return real(*a, **k)
+
+    monkeypatch.setattr(ta, "metres_at", spy)
+    for i in range(50):
+        t.x_of_trace(i + 0.5)
+    assert len(calls) == 50
+    calls.clear()
+    t.trace_of_x(100.0)
+    t.walk_of_x(100.0)
+    assert len(calls) == 0
+    calls.clear()
+    xs = t.x_of_traces(np.arange(50) + 0.5)
+    assert len(calls) == 1
+    np.testing.assert_allclose(xs, [t.x_of_trace(i + 0.5) for i in range(50)])
+
+
+def test_the_walk_window_follows_replace_and_with_window():
+    t = _axis_transform()
+    w = t.with_window(100.0, 200.0, 0.0, 12.0)
+    assert w.x_of_trace(100.0) == pytest.approx(0.0)
+    assert w.x_of_trace(200.0) == pytest.approx(800.0)
+    m = dataclasses.replace(w, mirrored=True)
+    assert m.x_of_trace(100.0) == pytest.approx(800.0)
+    assert w == dataclasses.replace(w) and hash(w) == hash(dataclasses.replace(w))

@@ -78,6 +78,8 @@ def test_only_scale_and_destagger_can_be_edited_on_mag(dialog):
         dlg.down_button,
         dlg.fit_button,
         dlg.measure_button,
+        dlg.true_spacing_button,
+        dlg.even_spacing_button,
     ):
         assert w.isHidden(), w
     assert not dlg.scale_spin.isHidden() and not dlg.destagger_spin.isHidden()

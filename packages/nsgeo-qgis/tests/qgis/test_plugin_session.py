@@ -545,9 +545,9 @@ def test_set_profiles_builds_the_radargram_exactly_once(session, tmp_path, monke
     build_calls: list[object] = []
     original_from_profile = session_module.Radargram.from_profile
 
-    def counting_from_profile(profile):
+    def counting_from_profile(profile, **kwargs):
         build_calls.append(profile)
-        return original_from_profile(profile)
+        return original_from_profile(profile, **kwargs)
 
     monkeypatch.setattr(
         session_module.Radargram, "from_profile", staticmethod(counting_from_profile)
@@ -702,6 +702,44 @@ def test_close_site_emits_line_opened_empty_and_resets_allow_absolute_when_a_lin
     # own this reset rather than relying on always being followed by
     # _install().
     assert session._allow_absolute is False
+
+
+def test_close_site_says_no_line_is_current_while_the_site_is_still_readable(session, tmp_path):
+    # #12: close_site() used to tear the site down first and only then emit
+    # line_opened(""), so every slot that read the session while handling
+    # that "no line is current" signal found an already-closed site. The
+    # session settles this once for all slots: line_opened("") goes out with
+    # no line current or previewed but the site still open, and
+    # site_closed follows once it is gone.
+    session.add_grid(GRID)
+    session.add_lines(_lines(tmp_path, 2))
+    a, b = session.keys()
+    session.append_step(a, build_step("dewow"))
+    session.open_line(a)
+    session.set_preview(b)
+    seen: list = []
+
+    def on_line_opened(key):
+        seen.append(
+            (
+                "line_opened",
+                key,
+                session.is_open,
+                session.current_key,
+                session.preview_key,
+                session.display_key,
+                session.keys(),
+                len(session.stack_for(a, insert=False).entries),
+            )
+        )
+
+    session.line_opened.connect(on_line_opened)
+    session.site_closed.connect(lambda: seen.append(("site_closed", session.is_open)))
+    session.close_site()
+    assert seen == [
+        ("line_opened", "", True, None, None, None, [a, b], 1),
+        ("site_closed", False),
+    ]
 
 
 def test_new_site_refuses_an_occupied_folder_without_touching_what_is_there(qgis_app, tmp_path):
@@ -1485,6 +1523,51 @@ def test_site_resolution_is_remembered_apart_from_each_grid(session):
     got = session.site_resolution()
     got["cell"] = 9.0
     assert session.site_resolution()["cell"] == 0.2
+
+
+def test_restoring_a_slice_resolution_puts_the_record_back_exactly(session):
+    # #193: taking an edit back restores the record, key presence included.
+    session.add_grid(GRID)
+    session.remember_slice_source("A", preset="p", lines=None)
+    session.remember_slice_resolution("A", cell=0.1)
+    before = session.slice_resolution("A")
+    session.remember_slice_resolution("A", cell=0.02, max_distance_spacings=1.0)
+    session.save()
+    seen: list[str] = []
+    session.slice_sources_changed.connect(seen.append)
+    session.restore_slice_resolution("A", before)
+    assert session.slice_resolution("A") == {"cell": 0.1}
+    assert "max_distance_spacings" not in session.slice_resolution("A")
+    assert session.dirty and seen == ["A"]
+    assert session.slice_source("A")["preset"] == "p"
+    # None removes the record, so "chosen or seeded" returns too.
+    session.restore_slice_resolution("A", None)
+    assert session.slice_resolution("A") == {}
+    assert "resolution" not in session.slice_source("A")
+
+
+def test_restoring_to_no_record_leaves_no_entry_behind(session):
+    session.add_grid(GRID)
+    assert session.slice_source("A") is None
+    session.remember_slice_resolution("A", cell=0.1)
+    session.restore_slice_resolution("A", None)
+    assert session.slice_source("A") is None
+
+
+def test_restoring_the_site_resolution_puts_the_record_back_exactly(session):
+    session.add_grid(GRID)
+    session.set_site_view(grids=("A",), transform="none")
+    session.remember_site_resolution(cell=0.2)
+    before = session.site_resolution()
+    session.remember_site_resolution(cell=0.02, max_distance_spacings=1.0)
+    session.save()
+    session.restore_site_resolution(before)
+    assert session.site_resolution() == {"cell": 0.2}
+    assert session.dirty
+    assert session.site_view()["grids"] == ["A"]
+    session.restore_site_resolution(None)
+    assert session.site_resolution() == {}
+    assert session.site_view()["transform"] == "none"
 
 
 def test_removing_a_grid_drops_its_remembered_resolution(session):

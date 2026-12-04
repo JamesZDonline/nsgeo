@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import numbers
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from dataclasses import replace as _dc_replace
 from typing import Any, ClassVar, Final, Protocol
@@ -39,10 +40,41 @@ class Radargram:
     zero_ns: float = 0.0
     #: True once a Time zero step has set the clock.
     zero_set: bool = False
+    #: Metres along the line of each trace, for a GPS line on True distance:
+    #: the wheel's, with each carry at its GPS length (M17c, #262). None for a
+    #: tape line: it keeps `dx_m` alone.
+    trace_x_m: np.ndarray | None = None
+    #: The original trace number of each column, when traces were trimmed out
+    #: of the line. None means every trace, in order. Steps keep the trace
+    #: count, so `replace()` carries it through a stack untouched.
+    trace_index: np.ndarray | None = None
+    #: One flag per step between neighbouring traces: True where the step after
+    #: trace i is a carry, where the cart was lifted (#262). A GPS line's
+    #: record carries them beside its wheel distance in `trace_x_m`, so
+    #: migration leaves each carry empty however short it is. None: no carries.
+    gap_after: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         if np.asarray(self.data).ndim != 2:
             raise ValueError(f"radargram data must be 2-D, got shape {self.data.shape}")
+        if self.trace_x_m is not None and np.asarray(self.trace_x_m).shape != (self.data.shape[1],):
+            raise ValueError(
+                f"trace_x_m needs one distance per trace: {np.asarray(self.trace_x_m).size} "
+                f"for {self.data.shape[1]} traces"
+            )
+        if self.trace_index is not None and np.asarray(self.trace_index).shape != (
+            self.data.shape[1],
+        ):
+            raise ValueError(
+                f"trace_index needs one number per trace: {np.asarray(self.trace_index).size} "
+                f"for {self.data.shape[1]} traces"
+            )
+        n_steps = max(self.data.shape[1] - 1, 0)
+        if self.gap_after is not None and np.asarray(self.gap_after).shape != (n_steps,):
+            raise ValueError(
+                f"gap_after needs one flag per step: {np.asarray(self.gap_after).size} "
+                f"for {n_steps} steps"
+            )
         if not self.dt_ns > 0:
             raise ValueError(f"dt_ns must be positive, got {self.dt_ns}")
 
@@ -69,8 +101,34 @@ class Radargram:
     def replace(self, **changes: Any) -> Radargram:
         return _dc_replace(self, **changes)
 
+    def compact(self, keep: np.ndarray) -> Radargram:
+        """The columns `keep` (positions in this record), with the original
+        trace numbers recorded in `trace_index`. The step between two kept
+        neighbours is flagged in `gap_after` if any step between them was."""
+        keep = np.asarray(keep, dtype=int)
+        was = np.arange(self.n_traces) if self.trace_index is None else self.trace_index
+        gap_after = None
+        if self.gap_after is not None:
+            ahead = np.concatenate([[0], np.cumsum(np.asarray(self.gap_after, dtype=bool))])
+            lo, hi = np.minimum(keep[:-1], keep[1:]), np.maximum(keep[:-1], keep[1:])
+            gap_after = ahead[hi] - ahead[lo] > 0
+        return self.replace(
+            data=self.data[:, keep],
+            trace_x_m=None if self.trace_x_m is None else np.asarray(self.trace_x_m)[keep],
+            trace_index=np.asarray(was)[keep],
+            gap_after=gap_after,
+        )
+
+    def expanded(self, n_traces: int) -> Radargram:
+        """Full width again, NaN in every column with no kept trace. The
+        result has no `trace_x_m`, no `trace_index` and no `gap_after`."""
+        was = np.arange(self.n_traces) if self.trace_index is None else self.trace_index
+        data = np.full((self.n_samples, n_traces), np.nan)
+        data[:, np.asarray(was, dtype=int)] = self.data
+        return self.replace(data=data, trace_x_m=None, trace_index=None, gap_after=None)
+
     @classmethod
-    def from_profile(cls, profile: Any) -> Radargram:
+    def from_profile(cls, profile: Any, *, trace_x_m: np.ndarray | None = None) -> Radargram:
         """Build from a model.Profile without importing it, keeping
         processing independent of the data model.
 
@@ -87,6 +145,7 @@ class Radargram:
             dt_ns=profile.header.dt_ns,
             t0_ns=profile.header.position_ns,
             dx_m=(1.0 / tpm) if tpm > 0 else None,
+            trace_x_m=trace_x_m,
         )
 
 
@@ -129,10 +188,16 @@ class ParamSpec:
     bounds and a unit, choice is a combo box over `choices`, curve is the gain
     curve editor, time is a float two-way time in ns on the radargram's own
     axis (validated like float, but a front end may let the user drag it on
-    the profile instead of typing it). `default` is a value or REQUIRED.
+    the profile instead of typing it), row is an int row of the step's input
+    record counted from its first row (validated like int; a front end may let
+    the user drag it on the profile). `default` is a value or REQUIRED.
+
+    `when` ties a parameter to a mode: a front end shows it only while the
+    named sibling choice holds one of the listed values. The value is still
+    saved and validated whatever the mode.
     """
 
-    KINDS: ClassVar[tuple[str, ...]] = ("float", "int", "choice", "curve", "time")
+    KINDS: ClassVar[tuple[str, ...]] = ("float", "int", "choice", "curve", "time", "row")
 
     name: str
     kind: str
@@ -145,6 +210,9 @@ class ParamSpec:
     min_exclusive: bool = False
     choices: tuple[str, ...] = field(default=())
     help: str = ""
+    #: (name of a sibling choice parameter, the values of it under which this
+    #: parameter applies). None means every mode.
+    when: tuple[str, tuple[str, ...]] | None = None
 
     def __post_init__(self) -> None:
         if self.kind not in self.KINDS:
@@ -159,6 +227,22 @@ class ParamSpec:
             and self.default not in self.choices
         ):
             raise ValueError(f"param {self.name!r} default {self.default!r} is not in choices")
+        if self.when is not None:
+            when = self.when
+            if not (
+                isinstance(when, tuple)
+                and len(when) == 2
+                and isinstance(when[0], str)
+                and isinstance(when[1], tuple)
+                and when[1]
+                and all(isinstance(v, str) for v in when[1])
+            ):
+                raise ValueError(
+                    f"param {self.name!r}: when must be (the name of a sibling choice, "
+                    f"a non-empty tuple of its values), got {when!r}"
+                )
+            if when[0] == self.name:
+                raise ValueError(f"param {self.name!r}: when names the parameter itself")
 
     @property
     def required(self) -> bool:
@@ -236,8 +320,36 @@ def register(cls: type[Any]) -> type[Any]:
     problem = _display_problem(cls)
     if problem is not None:
         raise ValueError(f"step {cls.name!r}: {problem}")
+    problem = _when_problem(cls)
+    if problem is not None:
+        raise ValueError(f"step {cls.name!r}: {problem}")
     _REGISTRY[cls.name] = cls
     return cls
+
+
+def _when_problem(cls: type[Any]) -> str | None:
+    """What is wrong with a parameter's `when` in `cls.schema()`, or None.
+
+    Checked at registration so a typo in a mode name cannot leave a parameter
+    permanently hidden in every front end."""
+    specs = {s.name: s for s in cls.schema()}
+    for spec in specs.values():
+        if spec.when is None:
+            continue
+        sibling, values = spec.when
+        target = specs.get(sibling)
+        if target is None or target.kind != "choice":
+            return (
+                f"parameter {spec.name!r} is tied to {sibling!r}, "
+                "which is not a choice parameter of this step"
+            )
+        unknown = [v for v in values if v not in target.choices]
+        if unknown:
+            return (
+                f"parameter {spec.name!r} is tied to {sibling!r} values {unknown}, "
+                f"which are not among its choices {list(target.choices)}"
+            )
+    return None
 
 
 def _display_problem(cls: type[Any]) -> str | None:
@@ -337,7 +449,7 @@ def _problem(spec: ParamSpec, value: Any) -> tuple[str, Any] | None:
     if spec.kind == "choice":
         if not isinstance(value, str) or value not in spec.choices:
             return f"must be one of {list(spec.choices)}", None
-    elif spec.kind == "int":
+    elif spec.kind in ("int", "row"):
         if not isinstance(value, numbers.Integral) or isinstance(value, (bool, np.bool_)):
             return "must be a whole number", None
     elif spec.kind in ("float", "time"):
@@ -349,11 +461,20 @@ def _problem(spec: ParamSpec, value: Any) -> tuple[str, Any] | None:
         return _curve_problem(spec, value)
     else:
         return None
-    if spec.kind in ("int", "float", "time"):
+    if spec.kind in ("int", "row", "float", "time"):
         reason = _out_of_bounds(spec, value)
         if reason is not None:
             return reason, None
     return None
+
+
+def param_visible(spec: ParamSpec, params: Mapping[str, Any]) -> bool:
+    """Whether `spec` applies under `params`: it has no `when`, or the sibling
+    choice it names holds one of the listed values."""
+    if spec.when is None:
+        return True
+    name, values = spec.when
+    return params.get(name) in values
 
 
 def param_problem(spec: ParamSpec, value: Any) -> str | None:

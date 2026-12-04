@@ -7,6 +7,7 @@ object with no cycles.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -17,10 +18,12 @@ import numpy as np
 
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import Placement
+from nsgeo.geometry.spacing import MeasuringAxis, gap_steps, walk_sign, wheel_with_carries
 from nsgeo.geometry.track import TrackPlacement
 from nsgeo.io.dzt import DztHeader, read_header, read_samples, trace_count
 from nsgeo.mag import MagFile, MagSetup
 from nsgeo.model.cut import Cut
+from nsgeo.model.trim import Trim, kept_index
 from nsgeo.velocity import VelocityModel
 from nsgeo.velocity_fit import StoredFit
 from nsgeo.velocity_source import METHOD_FIT, VelocitySource
@@ -90,6 +93,11 @@ class Line:
     #: The highest fit number this line has ever handed out, so a fit id is
     #: never reused across deletes, saves and loads (spec §8).
     fit_serial: int = 0
+    #: Rows of traces taken out of this line, and suggested rows the user kept
+    #: (trim spec §5.1). Original 0-based trace numbers, sorted. Trims never
+    #: overlap one another; kept rows may overlap anything.
+    trims: tuple[Trim, ...] = ()
+    kept: tuple[Trim, ...] = ()
 
     @property
     def velocity_from_fit(self) -> str | None:
@@ -129,8 +137,57 @@ class Line:
     def distance_along(self) -> np.ndarray:
         return self.placement.distance_along(self.n_traces, self.header)
 
+    def measuring_axis(self) -> MeasuringAxis:
+        """Metres along the line as fits, the tracer and migration measure them (#262).
+
+        A GPS line on True distance: the wheel, with each carry (a gap of
+        `distance_along()`) kept at its GPS length and flagged. A GPS line set to
+        Even: the plain wheel from its first distance, the same way, no carries.
+        A GPS line with no usable traces per metre: its GPS distance, gaps as
+        carries, `by_gps`. Any other line: `distance_along()`, already the wheel.
+        Raises `ValueError` where `distance_along()` does.
+        """
+        distance = self.distance_along()
+        placement = self.placement
+        if not isinstance(placement, TrackPlacement):
+            return MeasuringAxis(distance, np.zeros(max(distance.size - 1, 0), dtype=bool))
+        tpm = float(self.header.traces_per_metre)
+        if not (math.isfinite(tpm) and tpm > 0):
+            return MeasuringAxis(distance, gap_steps(distance), by_gps=True)
+        n = distance.size
+        if placement.even:
+            start = distance[0] if n else 0.0
+            plain = start + walk_sign(distance) * np.arange(n) / tpm
+            return MeasuringAxis(plain, np.zeros(max(n - 1, 0), dtype=bool))
+        wheel = wheel_with_carries(distance, tpm)
+        if wheel is None:  # under 2 traces, or a distance not finite: measured as placed
+            return MeasuringAxis(distance, np.zeros(max(n - 1, 0), dtype=bool))
+        metres, carries = wheel
+        return MeasuringAxis(metres, carries)
+
+    def end_runs(self) -> tuple[float, float]:
+        """Metres placed before the first anchor and after the last (a GPS line only)."""
+        placement = self.placement
+        if not isinstance(placement, TrackPlacement):
+            raise TypeError("only a GPS line has end runs")
+        return placement.end_runs(self.n_traces, self.header)
+
     def trace_coords(self, frames: Mapping[str, Grid]) -> np.ndarray:
         return self.placement.trace_coords(self.n_traces, self.header, frames)
+
+    def kept_index(self) -> np.ndarray:
+        """Original numbers of the traces that are not trimmed, ascending."""
+        return kept_index(self.n_traces, self.trims)
+
+    def trimmed_traces(self) -> frozenset[int]:
+        """Original numbers of the trimmed traces."""
+        return frozenset(i for t in self.trims for i in range(t.first, t.last + 1))
+
+    def distance_along_kept(self) -> np.ndarray:
+        return self.distance_along()[self.kept_index()]
+
+    def trace_coords_kept(self, frames: Mapping[str, Grid]) -> np.ndarray:
+        return self.trace_coords(frames)[self.kept_index()]
 
 
 @dataclass
