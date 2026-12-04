@@ -51,7 +51,7 @@ Bartington Grad601 magnetometer files: reading them, marking missing data, and p
 | `Destripe` | Mag step: sets each sensor-and-direction group's median (or each traverse's) to zero. |
 | `MAG_STEPS` | The mag step names in the order a new grid starts in: Zero the grid, Destripe, Despike. |
 | `MISSING_RUN` | The default run of consecutive 0.00 readings (4) that counts as missing data. |
-| `MagFile` | One Grad601 file on a mag grid: cached readings, per-traverse `scales` and `shifts`, `local_points(grid)` in grid-local metres and `points(grid)` in world coordinates. |
+| `MagFile` | One Grad601 file on a mag grid: cached readings, per-traverse `scales` and `shifts`, `local_points(grid, readings=None)` in grid-local metres and `points(grid)` in world coordinates. |
 | `MagFileError` | Raised, naming the file and row, for a file that does not look like a Grad601 grid file. |
 | `MagReadings` | A mag grid's readings in stored row order, with its `MagSetup` and the notes the steps wrote; what a mag stack runs on. |
 | `MagSetup` | How a download was walked: traverse axis and starting corner, spacing, readings per metre, sensors, zigzag, flipped. `to_dict` and `from_dict` give the survey-JSON form. |

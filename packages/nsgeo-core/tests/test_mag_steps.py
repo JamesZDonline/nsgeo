@@ -71,8 +71,42 @@ def test_a_group_with_no_readings_is_left_alone():
         warnings.simplefilter("error")
         out = Destripe().apply(MagReadings(data, MagSetup()))
     assert np.isnan(out.data[1::4]).all()
+    assert out.notes[0].startswith("3 groups moved ")
     assert out.notes[0].endswith("; 1 left alone (no readings)")
     assert abs(np.nanmedian(out.data[0::4])) < 1e-9
+
+
+def test_destripe_note_for_one_group_gives_one_value():
+    data = np.full((4, 10), 5.0)
+    out = Destripe(by="traverses").apply(MagReadings(data[:1], MagSetup()))
+    assert out.notes == ("1 traverse moved -5.00 nT",)
+    same = Destripe().apply(MagReadings(np.full((4, 10), 2.0), MagSetup(sensors=1, zigzag=False)))
+    assert same.notes[0] == "1 group moved -2.00 nT"
+
+
+def test_destripe_note_with_one_group_moved_and_one_empty():
+    data = np.full((2, 10), 3.0)
+    data[1] = np.nan
+    out = Destripe(by="traverses").apply(MagReadings(data, MagSetup()))
+    assert out.notes == ("1 traverse moved -3.00 nT; 1 left alone (no readings)",)
+
+
+def test_despike_window_is_capped_at_the_traverse():
+    import time
+
+    rng = np.random.default_rng(1)
+    data = rng.normal(size=(60, 240))
+    data[5, 7] = 80.0
+    rec = MagReadings(data, MagSetup())
+    n = data.shape[1]
+    t = time.perf_counter()
+    big = Despike(window_m=1000.0).apply(rec)
+    assert time.perf_counter() - t < 1.0
+    rpm = rec.setup.readings_per_metre
+    same = Despike(window_m=(2 * n - 1) / rpm).apply(rec)
+    assert np.array_equal(big.data, same.data, equal_nan=True)
+    with pytest.raises(ValueError):
+        build_step("mag_despike", window_m=11.0)
 
 
 # Spec section 3's clipped peak: a wide anomaly the sensor saturates on.

@@ -427,6 +427,33 @@ def test_adding_removing_or_moving_a_step_ends_difference_and_unticks(surface_pl
         assert not page.diff_button.isChecked()
 
 
+def test_removing_the_file_unticks_difference(surface_plugin):
+    plugin, session, page = _plugin_with_mag(surface_plugin)
+    session.open_mag_grid("M1")
+    page.list.setCurrentRow(0)
+    page.diff_button.setChecked(True)
+    assert plugin.mag_dock._difference is not None
+    session.remove_mag_file(session.mag_key(session.mag_file_on("M1")))
+    assert plugin.mag_dock._difference is None
+    assert not page.diff_button.isChecked()
+
+
+def test_export_is_off_while_difference_is_on(surface_plugin):
+    plugin, session, page = _plugin_with_mag(surface_plugin)
+    session.open_mag_grid("M1")
+    plugin.mag_dock.refresh(closed_ok=True)
+    button = plugin.mag_dock.export_button
+    normal = button.toolTip()
+    assert button.isEnabled()
+    page.list.setCurrentRow(0)
+    page.diff_button.setChecked(True)
+    assert not button.isEnabled()
+    assert button.toolTip() == "Turn Difference off to export the map."
+    page.diff_button.setChecked(False)
+    assert button.isEnabled()
+    assert button.toolTip() == normal
+
+
 def test_apply_to_mag_grids_leaves_difference_on(surface_plugin, answer_modal):
     plugin, session, page = _plugin_with_mag(surface_plugin)
     session.open_mag_grid("M1")

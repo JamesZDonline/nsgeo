@@ -605,6 +605,7 @@ class NsgeoPlugin:
         self.processing_dock.mag_page.difference_toggled.connect(self.mag_dock.follow_difference)
         self.session.processing_target_changed.connect(self._untick_mag_difference)
         self.session.mag_steps_changed.connect(self._untick_mag_difference)
+        self.session.mag_changed.connect(self._untick_mag_difference)
         self.session.site_closed.connect(self._untick_mag_difference)
         self._live_ramp = LiveRamp(self._own_slice_layer, self.iface.mainWindow())
         self.slices_dock.ramp_requested.connect(self._open_live_ramp)

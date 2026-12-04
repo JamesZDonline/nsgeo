@@ -3,9 +3,10 @@
 No Qt and no `qgis` here, so the cache and the mosaic can be tested on their
 own. A grid's map costs a fraction of a second to a second (plan call P10), so
 a map is kept for as long as nothing it was made from has changed: the file
-object, the file's size and time stamp on disk, the grid's placement and the
-settings. Moving a grid therefore draws it afresh, and dragging the cell back
-to a value already seen costs nothing.
+object, the file's size and time stamp on disk, the grid's placement, the
+grid's steps, the difference step (when one is drawn) and the settings. Moving a
+grid therefore draws it afresh, and dragging the cell back to a value already
+seen costs nothing.
 """
 
 from __future__ import annotations

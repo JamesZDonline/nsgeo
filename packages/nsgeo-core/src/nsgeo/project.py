@@ -458,7 +458,11 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
         ln.velocity_source is not None for ln in site.lines
     )
     has_trims = any(ln.trims or ln.kept for ln in site.lines)
-    has_mag = bool(site.mag_files) or any(g.instrument == "mag" for g in site.grids)
+    has_mag = (
+        bool(site.mag_files)
+        or bool(site.mag_presets)
+        or any(g.instrument == "mag" for g in site.grids)
+    )
     # The highest feature the site holds names the version, so a build that
     # cannot read that feature refuses the file instead of dropping it.
     if has_mag:

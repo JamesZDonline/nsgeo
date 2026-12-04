@@ -58,6 +58,8 @@ from nsgeo_qgis.slice_layer import MAG_LAYER_NAME, SliceLayer
 from nsgeo_qgis.ui.finish_panel import FinishPanel, busy_cursor
 
 DEFAULT_PALETTE = "grey_black_high"
+_EXPORT_TIP = "Write the map shown as a GeoTIFF, in nT"
+_EXPORT_TIP_DIFFERENCE = "Turn Difference off to export the map."
 _IMPORT_FIRST = "Import a magnetometer file to see it here."
 #: The Cell spin's floor when no file is shown: the author's 8 readings per metre.
 _DEFAULT_FLOOR = 0.125
@@ -110,8 +112,8 @@ class MagDock(QgsDockWidget):
         self.engine = MagEngine()
         self._scope = "grid"
         self._map: MagMosaic | None = None
-        #: What the map was last made from, `(grid id, grid key, file)` for each
-        #: grid drawn; compared with the session while the panel is closed.
+        #: What the map was last made from, `(grid id, grid key, file, steps)` for
+        #: each grid drawn; compared with the session while the panel is closed.
         self._drawn: list[tuple[str, tuple[Any, ...], MagFile, str]] = []
         self._status = _IMPORT_FIRST
         self._subtitle = ""
@@ -195,7 +197,7 @@ class MagDock(QgsDockWidget):
         outer.addWidget(display)
 
         self.export_button = QPushButton("Export GeoTIFF…")
-        self.export_button.setToolTip("Write the map shown as a GeoTIFF, in nT")
+        self.export_button.setToolTip(_EXPORT_TIP)
         self.export_button.setEnabled(False)
         outer.addWidget(self.export_button)
 
@@ -435,7 +437,7 @@ class MagDock(QgsDockWidget):
 
     def _drawn_changed(self) -> bool:
         """Whether a grid the layer shows was moved, resized or removed, or its
-        file replaced or removed, since the map was made."""
+        file replaced or removed, or its steps changed, since the map was made."""
         grids = {g.id: g for g in self.session.mag_grids()}
         for grid_id, key, mag, steps in self._drawn:
             grid = grids.get(grid_id)
@@ -453,7 +455,9 @@ class MagDock(QgsDockWidget):
             self._drawn = []
         self._status = status
         self._subtitle = subtitle
-        self.export_button.setEnabled(shown is not None)
+        diff = self._difference is not None
+        self.export_button.setEnabled(shown is not None and not diff)
+        self.export_button.setToolTip(_EXPORT_TIP_DIFFERENCE if diff else _EXPORT_TIP)
         self.status_label.setText(status)
         self.map_changed.emit()
 
