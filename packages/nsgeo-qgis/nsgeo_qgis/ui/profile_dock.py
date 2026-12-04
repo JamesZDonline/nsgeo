@@ -58,16 +58,15 @@ On leaving a ruled view (or clearing it) it files the window under that ruler's
 key (`_held`), and the next line on that ruler starts from it, so a glance at a
 cross-line (another ruler) does not lose the hold. An axis the view shows whole
 -- the whole ruler, or the whole record -- is filed as "whole" rather than as
-numbers: the next line starts at its own
-fit there, so Fit stays Fit across a grid resize, and a record that grows (a
-bypassed step, a longer line) is shown in full instead of cropped to the
-window the shorter one had. A genuine zoom is held in metres (and ns), down to
-`with_window`'s minimum span, with the time window clamped into each line's
-own record. The hold covers opening a line and the hover preview alike, and
-runs on the header-only axes too, so the load that follows does not move it. A
-re-render of the same line keeps the exact transform object (not an equal
-one), so a stack or display change leaves the zoom alone. The held windows are
-forgotten when the site closes.
+numbers: the next line starts at its own fit there, so Fit stays Fit across a
+grid resize, and a record that grows (a bypassed step, a longer line) is shown
+in full instead of cropped to the window the shorter one had. A genuine zoom is
+held in metres (and ns), down to `with_window`'s minimum span, with the time
+window clamped into each line's own record. The hold covers opening a line and
+the hover preview alike, and runs on the header-only axes too, so the load that
+follows does not move it. A re-render of the same line keeps the exact
+transform object (not an equal one), so a stack or display change leaves the
+zoom alone. The held windows are forgotten when the site closes.
 
 Trim traces (#241, spec §4.2): a checkable button after 1:1, enabled while a
 line (not a cut) is the working line. While it is on, the trim strip floats over the
@@ -1285,7 +1284,11 @@ class ProfileDock(QgsDockWidget):
         self.setToolTip(
             f"Preview: {label} — select it on the map to work on it" if is_preview else ""
         )
-        self.view.set_direction(int(getattr(line.placement, "direction", 1)))
+        # The caption's arrow is the way the line was walked along its ruler: a GPS line
+        # placement has no direction, but on a ruler it has one (M17c Plan B).
+        ruled = self._ruled(line)
+        direction = getattr(line.placement, "direction", 1) if ruled is None else ruled.direction
+        self.view.set_direction(int(direction))
         self.image = None
         self.gain_strip.set_headroom(None)  # no image: no band, whichever slot runs first
         profiles = self.session.profiles_for(key)

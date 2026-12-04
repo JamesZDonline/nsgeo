@@ -141,9 +141,11 @@ def test_zigzag_gps_lines_share_the_grid_ruler_and_the_reversed_one_mirrors(show
     _show(session, up)
     assert dock.view.ruler is not None and dock.view.ruler.key == ("A", "y")
     assert not dock.view.transform.mirrored
+    assert dock.view._distance_caption().endswith("→")
     _show(session, down)
     assert dock.view.ruler is not None and dock.view.ruler.key == ("A", "y")
     assert dock.view.transform.mirrored
+    assert dock.view._distance_caption().endswith("←")  # walked toward the low end
 
 
 def test_a_feature_draws_at_the_same_metre_on_both(shown):
