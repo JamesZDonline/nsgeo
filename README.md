@@ -72,7 +72,7 @@ what is coming, and known issues and smaller gaps are tracked in the
 
 ## Roadmap
 
-*Last updated 2026-11-21.* Large pieces of work are numbered milestones (M0,
+*Last updated 2026-12-03.* Large pieces of work are numbered milestones (M0,
 M1, …), each designed in [`docs/superpowers/specs/`](docs/superpowers/specs/)
 before it is built. Smaller requests are issues. This list is updated whenever
 a milestone merges or the plan changes.
@@ -115,6 +115,8 @@ release's notes list everything in it.
 | | Whole site never stuck, never frozen: a fine cell no longer freezes QGIS while its fill and colour stretch are worked out, in Whole site or This grid; the work happens in the background with its progress, a Cancel that puts the picture's settings back, and the last picture kept until the new one lands (Whole site at 0.02 m on ten grids: 197 s frozen before, now the picture in about 93 s with QGIS responsive). Also: a stuck site wait names what holds it, the stretch's memory peak is lower, Export is greyed while an export runs, and the site engine's review follow-ups ([#193], [#166], [#75], [#157], [#235]) | next release |
 | | The profile: a Show slice band checkbox; Fit becomes a button with Fit width and Fit height, and 1:1 shows true scale; each vertical axis shows ns, samples or m, chosen by clicking it; a cursor read-out that gives a selection's length while you drag it; a time zoom stays put when Time zero changes; and Time zero set by dragging its line on the profile, which shows the processed record to full depth while you do ([#131], [#5], [#11], [#14], [#158], [#163], [#238]) | next release |
 | | Move the colour ramp's stops and watch the slice recolour: with my own colours on, Ramp… in the Slices panel keeps QGIS's Select Color Ramp open and live on the slice, its title giving the amplitudes at each end; Fewer stops cuts a ramp such as Turbo's 253 stops down to a handful to drag ([#183]) | next release |
+| | 3-D follow-ups: surfaces stay fresh after an untouched ParaView export and after a reopen without Save site; the 3-D view reports a line it can't read only once, and reads time zero from channel 0, as the volume does; a cut pick in the outlier list moves the profile's cursor to it ([#204], [#203], [#219], [#218], [#228], [#243]) | next release |
+| M18 | Issue cleanup, the first batches: changing a grid's coordinate system keeps unsaved picks and your own picks style; a saved QGIS project takes over the site's restored layer group instead of doubling it; saved velocity fits follow a line's Scale; a grid velocity change keeps a cut's solve, and adding, renaming or deleting a cut refills only the cuts; clearer Whole site wording while it places grids or after a Cancel; closing a site tells the panels before it goes; a sturdier release build; and tests and developer tools tightened from earlier reviews ([#245], [#246], [#247], [#248], [#249], [#250], [#251], [#253], [#254], [#255], [#256], [#257], [#258]) | next release |
 
 ### In progress
 
@@ -122,16 +124,25 @@ release's notes list everything in it.
   Bartington Grad601 files onto magnetometer grids and see them as one mag
   map in a new Mag panel, beside the GPR. Built and brought up to date with main: the import
   is **Add data ▾ ▸ Magnetometer…**, and a site with mag saves as schema 5. Walkthrough
-  passed (18 of 19, one skipped). **Plan B building:** missing readings stay blank on the
-  map (done), then destagger in Edit lines, change a file's setup after import, and export
-  the mag map.
-- **3-D: the follow-ups** ([#204], [#203], [#219], [#218], [#228]). Surfaces
-  stay fresh after an untouched ParaView export and after a reopen without
-  Save site; the 3-D view reads a line it can't read only once, and reads
-  time zero from channel 0, as the volume does; Plan D's tidy-ups, with a
-  cut pick in the outlier list moving the profile's cursor to it.
-  Built and reviewed, with session F's Profile panel merged in;
-  walkthrough next.
+  passed (18 of 19, one skipped). **Plan B built** and through its final review:
+  missing readings stay blank on the map, a typed destagger and stretch for mag
+  traverses in Edit lines, a file's setup changed after import (one file or every
+  file), and the mag map exported as a GeoTIFF. Walkthrough next.
+- **M18: issue cleanup**, in small batches, each its own pull request (the
+  first batches are in Done above). Open now: session H's follow-ups, part 2
+  ([#259], which closes [#236]); the cut follow-ups, part B, which splits the
+  cut code into smaller modules with no other change ([#265], [#171]); and
+  the grid velocity follow-ups ([#266], [#189]). The design and performance
+  items from [#236] moved to their own issue, [#252].
+- **M21: radar formats beyond GSSI**, in four plans. Open Sensors & Software
+  `.DT1`, MALÅ `.rd3`/`.rd7` and RadExplorer SEG-Y lines the way a DZT opens:
+  imported onto a grid, drawn, processed and sliced, with one shared header
+  and a reader per format, so each new format is one module. **M21a:** the
+  shared header and DT1; **M21b:** MALÅ, where of a line chosen as both
+  `.rd3` and `.rd7` only the `.rd7` is ticked; **M21c:** SEG-Y, read as
+  recorded with the export's static shift undone; **M21d:** their GPS logs,
+  for GPS placement, with smoothing for a GPS line without RTK. All four are
+  built on their branches and await their walkthroughs.
 - **M17c: true-distance profiles** ([#134]). A GPS line's profile draws each
   trace at its true distance, with a gap where the cart was lifted; picks,
   the velocity fit and migration follow. GPS lines in a grid share the
@@ -167,6 +178,7 @@ than reworking M16–M17 afterwards.
    outlines with holes and Place by GPS. M17c is in progress (above).
 2. **M18: issue cleanup.** Work through the backlog of open bugs and review
    follow-ups in the [issues](https://github.com/JamesZDonline/nsgeo/issues).
+   In progress (above).
 3. **M19: magnetometer data.** The first instrument other than GPR:
    Bartington Grad601 grids placed on the map with the GPR, cleaned up in
    the Processing panel (zero, destripe, despike) and Edit lines (destagger),
@@ -302,6 +314,7 @@ Grouped by area. The order within a group is not a priority.
 [#185]: https://github.com/JamesZDonline/nsgeo/issues/185
 [#187]: https://github.com/JamesZDonline/nsgeo/issues/187
 [#188]: https://github.com/JamesZDonline/nsgeo/issues/188
+[#189]: https://github.com/JamesZDonline/nsgeo/issues/189
 [#193]: https://github.com/JamesZDonline/nsgeo/issues/193
 [#195]: https://github.com/JamesZDonline/nsgeo/issues/195
 [#197]: https://github.com/JamesZDonline/nsgeo/issues/197
@@ -340,10 +353,28 @@ Grouped by area. The order within a group is not a priority.
 [#232]: https://github.com/JamesZDonline/nsgeo/issues/232
 [#237]: https://github.com/JamesZDonline/nsgeo/issues/237
 [#241]: https://github.com/JamesZDonline/nsgeo/issues/241
+[#243]: https://github.com/JamesZDonline/nsgeo/pull/243
+[#245]: https://github.com/JamesZDonline/nsgeo/pull/245
+[#246]: https://github.com/JamesZDonline/nsgeo/pull/246
+[#247]: https://github.com/JamesZDonline/nsgeo/pull/247
+[#248]: https://github.com/JamesZDonline/nsgeo/pull/248
+[#249]: https://github.com/JamesZDonline/nsgeo/pull/249
+[#250]: https://github.com/JamesZDonline/nsgeo/pull/250
+[#251]: https://github.com/JamesZDonline/nsgeo/pull/251
+[#252]: https://github.com/JamesZDonline/nsgeo/issues/252
+[#253]: https://github.com/JamesZDonline/nsgeo/pull/253
+[#254]: https://github.com/JamesZDonline/nsgeo/pull/254
+[#255]: https://github.com/JamesZDonline/nsgeo/pull/255
+[#256]: https://github.com/JamesZDonline/nsgeo/pull/256
+[#257]: https://github.com/JamesZDonline/nsgeo/pull/257
+[#258]: https://github.com/JamesZDonline/nsgeo/pull/258
+[#259]: https://github.com/JamesZDonline/nsgeo/pull/259
 [#260]: https://github.com/JamesZDonline/nsgeo/pull/260
 [#261]: https://github.com/JamesZDonline/nsgeo/pull/261
 [#262]: https://github.com/JamesZDonline/nsgeo/issues/262
 [#264]: https://github.com/JamesZDonline/nsgeo/pull/264
+[#265]: https://github.com/JamesZDonline/nsgeo/pull/265
+[#266]: https://github.com/JamesZDonline/nsgeo/pull/266
 
 ## Why
 
