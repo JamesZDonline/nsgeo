@@ -71,6 +71,22 @@ def test_each_row_takes_the_next_empty_mag_grid(mag_site, dialog, folder):
     assert [dialog.row_grid(0), dialog.row_grid(1)] == ["M2", "M3"]  # M1 holds a file
 
 
+def test_import_is_greyed_out_until_the_list_has_a_file(dialog, folder):
+    button = dialog.import_button
+    assert not button.isEnabled()
+    assert button.toolTip() == "Add a file to import first."
+    dialog.add_files([synthetic_grad601(folder, "a.dat")])
+    assert button.isEnabled()
+    assert button.toolTip() == ""
+
+
+def test_an_unreadable_file_alone_leaves_import_greyed_out(dialog, folder):
+    ragged = folder / "ragged.dat"
+    ragged.write_text("1 2 3\n4 5\n")
+    dialog.add_files([ragged])
+    assert not dialog.import_button.isEnabled()
+
+
 def test_a_row_with_no_free_grid_has_none_and_import_says_so(mag_site, dialog, folder):
     session, _ = mag_site
     dialog.add_files([synthetic_grad601(folder, "a.dat"), synthetic_grad601(folder, "b.dat")])
