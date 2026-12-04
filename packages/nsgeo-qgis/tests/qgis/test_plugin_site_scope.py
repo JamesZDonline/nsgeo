@@ -57,7 +57,7 @@ from plugin_testing import (
     wait_for_export,
     wait_for_site,
 )
-from qgis.core import QgsProject
+from qgis.core import QgsProject, QgsRasterLayer
 from qgis.PyQt.QtCore import QCoreApplication, QEvent, Qt
 from qgis.PyQt.QtTest import QTest
 from qgis.PyQt.QtWidgets import QMessageBox
@@ -87,7 +87,11 @@ def _close(plugin, answer_modal):
         dock.engine.wait_for_preparation(20_000)
     plugin.unload()
     # unload() leaves the user's layers, and an export's GeoTIFF is one (#270).
-    QgsProject.instance().removeAllMapLayers()
+    # Only rasters: a site layer left behind is still the guard's to report.
+    project = QgsProject.instance()
+    project.removeMapLayers(
+        [i for i, layer in project.mapLayers().items() if isinstance(layer, QgsRasterLayer)]
+    )
     # The export dialog is deleted later; see test_plugin_export_dialog's `make`.
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 

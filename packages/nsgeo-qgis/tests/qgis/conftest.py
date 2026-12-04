@@ -903,8 +903,10 @@ def _no_layer_outlives_its_test(qgis_app):
     reads the project: a plugin test that never unloaded left its `grids`
     layer behind, a Grid dialog several files later opened with that layer
     current in its layer list, and the test failed only in some file orders.
-    Being autouse, this fixture is set up before the test's own fixtures and
-    torn down after them, so it sees the project once they have cleaned up.
+    Being autouse, this fixture is set up before the test's own function-scoped
+    fixtures and torn down after them, so it sees the project once they have
+    cleaned up. A wider-scoped fixture must not add layers to the project: it
+    would be torn down after this check, which would blame the test.
     It removes what it finds, so the leak stops at the test that made it.
     """
     from qgis.core import QgsProject
