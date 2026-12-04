@@ -2021,7 +2021,7 @@ class SiteSession(QObject):
         # numpy out of session.py's imports entirely for one scalar.
         times = [time_ns]
         return (
-            self._pick_distance(line, trace),
+            self._pick_distance(line, trace, self.grid_for_line(line)),
             float(model.depth_at(times)[0]),
             float(model.velocity_at(times)[0]),
         )
@@ -2095,9 +2095,12 @@ class SiteSession(QObject):
         return (float(model.depth_at(times)[0]), float(model.velocity_at(times)[0]))
 
     @staticmethod
-    def _pick_distance(line: Line, index: int) -> float | None:
+    def _pick_distance(line: Line, index: int, grid: Grid | None) -> float | None:
         """Distance along the line at `index`, or None when the line has
-        no distance axis at all. `Line.distance_along()` raises
+        no distance axis at all. On a line drawn on its grid's ruler
+        (`Line.ruled`, `grid` the line's own) it is the metre on that ruler,
+        as the profile draws it (M17c Plan B, spec §4.3); off one, the
+        walked distance. `Line.distance_along()` raises
         `ValueError` for a time-triggered acquisition
         (`traces_per_metre <= 0`); `ProfileDock._safe_distance` and
         `SiteLayers._line_points` already treat that as a property of the
@@ -2110,7 +2113,9 @@ class SiteSession(QObject):
             # the end.
             return None
         try:
-            return float(line.distance_along()[index])
+            ruled = line.ruled(grid)
+            distance = line.distance_along() if ruled is None else ruled.distance
+            return float(distance[index])
         except (ValueError, IndexError):
             return None
 
