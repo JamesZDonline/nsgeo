@@ -91,17 +91,25 @@ def test_destripe_note_with_one_group_moved_and_one_empty():
     assert out.notes == ("1 traverse moved -3.00 nT; 1 left alone (no readings)",)
 
 
-def test_despike_window_is_capped_at_the_traverse():
-    import time
+def test_despike_window_is_capped_at_the_traverse(monkeypatch):
+    import nsgeo.mag.steps as steps
 
     rng = np.random.default_rng(1)
     data = rng.normal(size=(60, 240))
     data[5, 7] = 80.0
     rec = MagReadings(data, MagSetup())
     n = data.shape[1]
-    t = time.perf_counter()
+    widths = []
+    real_windows = steps._windows
+
+    def recording_windows(row_padded, n_, w):
+        widths.append(w)
+        return real_windows(row_padded, n_, w)
+
+    monkeypatch.setattr(steps, "_windows", recording_windows)
     big = Despike(window_m=1000.0).apply(rec)
-    assert time.perf_counter() - t < 1.0
+    assert widths == [2 * n - 1]
+    monkeypatch.setattr(steps, "_windows", real_windows)
     rpm = rec.setup.readings_per_metre
     same = Despike(window_m=(2 * n - 1) / rpm).apply(rec)
     assert np.array_equal(big.data, same.data, equal_nan=True)
