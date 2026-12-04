@@ -354,7 +354,7 @@ def test_new_site_reports_unexpected_errors_without_crashing_or_losing_state(
 
 
 def test_save_with_prompt_reports_unexpected_errors_and_keeps_the_site_dirty(
-    fake_iface, tmp_path, monkeypatch
+    fake_iface, tmp_path, monkeypatch, answer_modal
 ):
     import nsgeo_qgis
 
@@ -372,14 +372,12 @@ def test_save_with_prompt_reports_unexpected_errors_and_keeps_the_site_dirty(
     assert plugin.session.dirty  # never silently marked clean on a failed save
     item = fake_iface.messageBar().currentItem()
     assert item is not None and "simulated disk-full error" in item.text()
-    # No plugin.unload() here: the site is deliberately left dirty, and
-    # unload()'s own dirty-session prompt is this file's business, not
-    # this test's -- see the test_unload_* tests below, which use
-    # answer_modal to drive that prompt directly. Without it, the
-    # _no_unhandled_modals guard would fail this test fast rather than
-    # hang it, but the point stands: that prompt is a separate concern
-    # from save_with_prompt()'s own failure handling, which is what this
-    # test exists to pin.
+    # The site is still dirty, so unload() asks Save or Discard; the
+    # test_unload_* tests below pin that prompt. Discard it here: without
+    # unload() the site's layers stay in the project and steer later tests
+    # (#270: a Grid dialog in another file opened on this test's `grids`).
+    answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
+    plugin.unload()
 
 
 def test_unload_releases_every_toolbar_and_menu_action(fake_iface, qgis_app):
