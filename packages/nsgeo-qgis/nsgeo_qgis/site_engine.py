@@ -855,7 +855,7 @@ class SiteEngine(QObject):
             return {}
         return {
             grid.id: (self._fingerprint(grid), float(grid.default_spacing))
-            for grid in self.session.site.grids
+            for grid in self.session.gpr_grids()
         }
 
     def _drop_stale_caches(self) -> None:

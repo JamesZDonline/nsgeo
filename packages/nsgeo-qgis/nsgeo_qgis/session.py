@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from nsgeo.geometry import Grid, GridPlacement, TrackPlacement
+from nsgeo.mag import MagFile, MagSetup
 from nsgeo.model import (
     Cut,
     Line,
@@ -62,6 +63,7 @@ from nsgeo_qgis.line_edit import (
     length_along,
     same_placement,
     span_m,
+    traverse_row,
     width_across,
 )
 from nsgeo_qgis.scene3d_plan import scene_stretch
@@ -127,7 +129,7 @@ def _log(message: str, level: Qgis.MessageLevel = Qgis.MessageLevel.Warning) -> 
 
 
 #: The slice scopes that each keep their own colours (#180).
-COLOUR_SCOPES = ("grid", "site")
+COLOUR_SCOPES = ("grid", "site", "mag")
 
 
 def source_radargram(line: Line, profile: Profile) -> Radargram:
@@ -166,6 +168,7 @@ class SiteSession(QObject):
     grids_changed = pyqtSignal()
     lines_changed = pyqtSignal()
     cuts_changed = pyqtSignal()
+    mag_changed = pyqtSignal()
     line_opened = pyqtSignal(str)  # "" when no line is current
     line_loaded = pyqtSignal(str)
     trace_changed = pyqtSignal(str, int)
@@ -550,6 +553,148 @@ class SiteSession(QObject):
         self._require_site()
         return list(self._lines_by_key)
 
+    # ---- magnetometer grids and files ---------------------------------------
+    def gpr_grids(self) -> list[Grid]:
+        return [g for g in self._require_site().grids if g.instrument == "gpr"]
+
+    def mag_grids(self) -> list[Grid]:
+        return [g for g in self._require_site().grids if g.instrument == "mag"]
+
+    def mag_key(self, mag: MagFile) -> str:
+        return line_key(mag.path, self.root, allow_absolute=True)
+
+    def mag_files(self) -> list[MagFile]:
+        return list(self._require_site().mag_files)
+
+    def mag_file_on(self, grid_id: str) -> MagFile | None:
+        for m in self._require_site().mag_files:
+            if m.grid_id == grid_id:
+                return m
+        return None
+
+    def mag_for_key(self, key: str) -> MagFile:
+        for m in self._require_site().mag_files:
+            if self.mag_key(m) == key:
+                return m
+        raise KeyError(f"no magnetometer file with key {key!r}")
+
+    def set_mag_file(self, mag: MagFile) -> MagFile | None:
+        """Put `mag` on its grid, replacing and returning that grid's file.
+        The grid must exist and be a magnetometer grid; one file is never
+        on two grids."""
+        site = self._require_site()
+        grid = next((g for g in site.grids if g.id == mag.grid_id), None)
+        if grid is None:
+            raise ValueError(f"mag file {mag.path.name} references unknown grid {mag.grid_id!r}")
+        if grid.instrument != "mag":
+            raise ValueError(
+                f"mag file {mag.path.name} is on grid {mag.grid_id!r}, which is a GPR grid"
+            )
+        key = self.mag_key(mag)
+        for other in site.mag_files:
+            if other.grid_id != mag.grid_id and self.mag_key(other) == key:
+                raise ValueError(f"{mag.path.name} is already on grid {other.grid_id!r}")
+        old = self.mag_file_on(mag.grid_id)
+        site.mag_files = [m for m in site.mag_files if m is not old] + [mag]
+        self._set_dirty(True)
+        self.mag_changed.emit()
+        return old
+
+    def edit_traverses(self, grid_id: str, edits: Sequence[LineEdit]) -> EditOutcome:
+        """Write each edit's scale and destagger into `grid_id`'s file, one
+        correction per traverse, as one change (mag plan B, Q6). A traverse is
+        skipped, and named, when the grid no longer holds that file
+        (`REMOVED`) or the traverse is no longer the one the table saw
+        (`CHANGED_ELSEWHERE`). The file is swapped once, through
+        `set_mag_file`, and only when something changed. `KeyError` for an
+        unknown grid."""
+        self._require_site()
+        grid = self.grid(grid_id)
+        mag = self.mag_file_on(grid_id)
+        keys = [e.key for e in edits]
+        if len(set(keys)) != len(keys):
+            raise ValueError("a traverse may be edited only once per change")
+        skipped: list[Skipped] = []
+        scales = list(mag.scales) if mag is not None else []
+        shifts = list(mag.shifts) if mag is not None else []
+        now = mag.traverses(grid) if mag is not None else ()
+        prefix = self.mag_key(mag) + "#" if mag is not None else None
+        changed: list[str] = []
+        for edit in edits:
+            label = edit.seen.label or edit.key
+            try:
+                row = traverse_row(edit.key)
+            except ValueError:
+                row = -1
+            if mag is None or prefix is None or not edit.key.startswith(prefix):
+                skipped.append(Skipped(edit.key, label, REMOVED))
+                continue
+            if not 0 <= row < len(now) or not same_placement(now[row].placement, edit.seen):
+                skipped.append(Skipped(edit.key, label, CHANGED_ELSEWHERE))
+                continue
+            placed = edit.placed(self._require_site().frames)
+            if not edit.changes(self._require_site().frames):
+                continue
+            scales[row] = placed.scale
+            shifts[row] = placed.travel_shift
+            changed.append(edit.key)
+        if changed and mag is not None:
+            self.set_mag_file(dataclasses.replace(mag, scales=tuple(scales), shifts=tuple(shifts)))
+        return EditOutcome(changed=tuple(changed), skipped=tuple(skipped))
+
+    def change_mag_setup(
+        self, grid_id: str, setup: MagSetup, *, every_file: bool = False
+    ) -> list[str]:
+        """Give `grid_id`'s file `setup`, or every mag file on the site when
+        `every_file` (which also remembers `setup` for the next import). Each
+        file keeps its scales and shifts. Returns the grid ids whose file
+        changed; one `mag_changed` and one dirty mark, only when something did.
+        `KeyError` for a grid with no file."""
+        site = self._require_site()
+        mag = self.mag_file_on(grid_id)
+        if mag is None:
+            raise KeyError(f"grid {grid_id!r} has no magnetometer file")
+        targets = list(site.mag_files) if every_file else [mag]
+        done = [m for m in targets if m.setup != setup]
+        if every_file:
+            self.remember_mag_setup(setup)
+        if not done:
+            return []
+        swap = {id(m): dataclasses.replace(m, setup=setup) for m in done}
+        site.mag_files = [swap.get(id(m), m) for m in site.mag_files]
+        self._set_dirty(True)
+        self.mag_changed.emit()
+        return [m.grid_id for m in done]
+
+    def remove_mag_file(self, key: str) -> None:
+        site = self._require_site()
+        gone = self.mag_for_key(key)
+        site.mag_files = [m for m in site.mag_files if m is not gone]
+        self._set_dirty(True)
+        self.mag_changed.emit()
+
+    def mag_setup(self) -> MagSetup | None:
+        return self._require_site().mag_setup
+
+    def remember_mag_setup(self, setup: MagSetup) -> None:
+        site = self._require_site()
+        if site.mag_setup == setup:
+            return
+        site.mag_setup = setup
+        self._set_dirty(True)
+
+    def mag_view(self) -> dict[str, Any]:
+        return copy.deepcopy(self._require_site().mag_view)
+
+    def set_mag_view(self, **fields: Any) -> None:
+        """Merge the Mag panel's remembered choices; dirty only when changed."""
+        site = self._require_site()
+        new = {**site.mag_view, **copy.deepcopy(fields)}
+        if new == site.mag_view:
+            return
+        site.mag_view = new
+        self._set_dirty(True)
+
     def keys_on_grid(self, grid_id: str) -> list[str]:
         """The keys of every line placed on `grid_id`, in survey order.
         `KeyError` for a grid the site does not have."""
@@ -616,6 +761,8 @@ class SiteSession(QObject):
         for i, g in enumerate(site.grids):
             if g.id == grid.id:
                 old = g
+                if g.instrument != grid.instrument:
+                    raise ValueError("a grid's instrument cannot change")
                 site.grids[i] = grid
                 break
         else:
@@ -674,9 +821,16 @@ class SiteSession(QObject):
         site = self._require_site()
         grid = self.grid(grid_id)
         keys = self.keys_on_grid(grid_id)
-        if keys and not with_lines:
-            raise ValueError(f"grid {grid_id!r} still has {len(keys)} line(s); remove them first")
+        mags = [m for m in site.mag_files if m.grid_id == grid_id]
+        if (keys or mags) and not with_lines:
+            raise ValueError(
+                f"grid {grid_id!r} still has {len(keys) + len(mags)} line(s); remove them first"
+            )
         site.grids.remove(grid)
+        # A mag file is the mag grid's one "line": it goes with the grid.
+        site.mag_files = [m for m in site.mag_files if m.grid_id != grid_id]
+        if site.mag_view.get("grid") == grid_id:
+            site.mag_view = {k: v for k, v in site.mag_view.items() if k != "grid"}
         # M12: the grid's remembered slice source and its place in the
         # site view go with it, so neither outlives the grid on save.
         site.slice_sources.pop(grid_id, None)
@@ -703,6 +857,8 @@ class SiteSession(QObject):
             self.lines_changed.emit()
         if gone_cuts:
             self.cuts_changed.emit()
+        if mags:
+            self.mag_changed.emit()
 
     def set_grid_velocity(self, grid_id: str, model: VelocityModel | None) -> None:
         # The report is empty: a velocity change moves no line.
@@ -727,7 +883,13 @@ class SiteSession(QObject):
         site = self._require_site()
         existing = set(self._lines_by_key)
         keyed: list[tuple[str, Line]] = []
+        mag_ids = {g.id for g in site.grids if g.instrument == "mag"}
         for line in lines:
+            grid_id = getattr(line.placement, "grid_id", None)
+            if grid_id in mag_ids:
+                raise ValueError(
+                    f"grid {grid_id!r} is a magnetometer grid; DZT lines go on GPR grids"
+                )
             key = self.line_key(line)
             if key in existing:
                 raise ValueError(f"line {key!r} is already in the site")
@@ -1000,6 +1162,13 @@ class SiteSession(QObject):
             except KeyError:
                 gone = edit.grid_id or current.grid_id
                 skipped.append(Skipped(edit.key, label, f"its new grid {gone!r} no longer exists"))
+                continue
+            target = new.grid_id
+            if target is not None and frames[target].instrument == "mag":
+                # DZT lines never join a magnetometer grid (M19a; M17b for GPS lines).
+                skipped.append(
+                    Skipped(edit.key, label, f"its new grid {target!r} is a magnetometer grid")
+                )
                 continue
             if isinstance(edit, TrackEdit) and edit.grid_id is not None:
                 grid_crs = frames[edit.grid_id].crs

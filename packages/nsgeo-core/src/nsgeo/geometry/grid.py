@@ -15,6 +15,9 @@ from nsgeo.geometry.affine import local_axes, local_to_world, world_to_local
 from nsgeo.velocity import VelocityModel
 from nsgeo.velocity_source import VelocitySource
 
+#: What a grid is surveyed with. Fixed once the grid exists.
+INSTRUMENTS: tuple[str, ...] = ("gpr", "mag")
+
 
 @dataclass(frozen=True)
 class Grid:
@@ -27,6 +30,11 @@ class Grid:
     default_spacing: float
     velocity: VelocityModel | None = None
     velocity_source: VelocitySource | None = None
+    instrument: str = "gpr"
+
+    def __post_init__(self) -> None:
+        if self.instrument not in INSTRUMENTS:
+            raise ValueError(f"instrument must be one of {INSTRUMENTS}, got {self.instrument!r}")
 
     def axes(self) -> tuple[np.ndarray, np.ndarray]:
         """Unit vectors of grid-local +X and +Y in world coordinates.
