@@ -8,12 +8,25 @@ Signal/slot hazard: an exception raised inside a slot connected via
 `connect()` never reaches whatever emitted the signal -- PyQt prints the
 traceback to stderr and `emit()` returns as if the slot had succeeded. A
 `QAction.triggered` slot (every toolbar action here) and a dock's request
-signal are no exception. Every slot below that does real work -- the file
-actions above all -- guards its own body and reports failure through
-`message()` (which itself never raises: see its docstring) rather than let
-a real-world failure (a full disk, a permissions error, a corrupt survey
-file) disappear into stderr while the user is left thinking nothing
-happened, or worse, that it succeeded.
+signal are no exception. Every slot below that does real work guards its
+own body with a broad `except Exception`, rather than let a real-world
+failure (a full disk, a permissions error, a corrupt survey file) disappear
+into stderr while the user is left thinking nothing happened, or worse,
+that it succeeded. Where the failure goes depends on who started the slot:
+
+- A slot the user triggers -- a toolbar or menu action, a dock's request,
+  a dialog's OK or close, the file actions above all -- reports through
+  `message()` (which itself never raises: see its docstring), on the
+  message bar where the user is looking.
+- A background slot the user did not trigger -- `site_closed`,
+  `QgsProject.layersAdded`, a timer, an export's `on_done` and the like --
+  logs to the QGIS log only (`QgsMessageLog`, or `_log`): a message bar
+  popping up for work nobody asked for, or for a layer that is not even
+  nsgeo's, would be noise.
+
+A slot that does no real work (it only clears a tracker, calls
+`deleteLater()`, or hands straight on to a guarded method) needs no guard
+of its own.
 
 Modal-dialog hazard: QDialog.exec()'s event loop is application-modal --
 it terminates the instant the dialog is hidden, from *any* cause, not only
