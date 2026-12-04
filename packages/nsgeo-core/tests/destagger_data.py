@@ -13,8 +13,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 from nsgeo.destagger import EnvelopeBins, MeasureLine, envelope_bins
-from nsgeo.geometry import GridPlacement
-from nsgeo.io.dzt import read_header, read_samples
+from nsgeo.geometry import GridPlacement, RuledLine
+from nsgeo.io.dzt import DztHeader, read_header, read_samples
 
 from tests.real_data import GPS_LINES, GRID2_LINES
 
@@ -42,6 +42,18 @@ def bins_for(path: Path) -> EnvelopeBins:
 def key_for(path: Path) -> str:
     """Grid folder and file name: the surveys reuse file names."""
     return f"{path.parent.name}/{path.name}"
+
+
+def ruled_for(placement: GridPlacement, header: DztHeader, n_traces: int) -> RuledLine:
+    """A tape line's ruler place as Measure's callers build it: at travel_shift 0."""
+    placed = replace(placement, travel_shift=0.0)
+    return RuledLine(
+        placed.axis,
+        placed.direction,
+        placed.offset,
+        placed.distance_along(n_traces, header),
+        np.zeros(max(n_traces - 1, 0), dtype=bool),
+    )
 
 
 def lines_for(
@@ -82,7 +94,7 @@ def lines_for(
         placement = GridPlacement(
             "G", axis, 0.25 + 0.5 * k, start, direction, f"line {k + 1}", scale, float(shift)
         )
-        out.append(MeasureLine(key_for(path), bins, placement, header))
+        out.append(MeasureLine(key_for(path), bins, ruled_for(placement, header, n), header))
     return out
 
 

@@ -242,7 +242,7 @@ class Canned:
     def __call__(self, lines, should_stop):
         self.seen.append([ln.key for ln in lines])
         results = {ln.key: LineResult(ln.key, "y", LineStatus.GRID, 0.12) for ln in lines}
-        return DestaggerResult({"y": AxisResult("y", 0.12, 0.01, len(lines))}, results)
+        return DestaggerResult({("y", "tape"): AxisResult("y", 0.12, 0.01, len(lines))}, results)
 
 
 def test_measure_reads_the_tape_rows_only_and_names_the_gps_skip(mixed, monkeypatch):

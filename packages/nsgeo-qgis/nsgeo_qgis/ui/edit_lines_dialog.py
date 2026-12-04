@@ -60,7 +60,13 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from nsgeo_qgis.destagger_job import JobLine, MeasureJob, box_value, measure_summary
+from nsgeo_qgis.destagger_job import (
+    JobLine,
+    MeasureJob,
+    box_value,
+    measure_summary,
+    tape_ruled,
+)
 from nsgeo_qgis.line_edit import (
     SAME_M,
     EditOutcome,
@@ -677,8 +683,11 @@ class EditLinesDialog(QDialog):
             lines = []
             for key, placement in snapshot.items():
                 line = self.session.line_for_key(key)
+                # The snapshot is at travel_shift 0, as Measure reads a line (C1).
+                ruled = tape_ruled(line, placement)
+                label = self._label_of(key)
                 lines.append(
-                    JobLine(key, self._label_of(key), line.path, line.header, placement, line)
+                    JobLine(key, label, line.path, line.header, placement, ruled, line, kind="tape")
                 )
         except (KeyError, ProjectError) as exc:
             self._say(self._unavailable(exc))

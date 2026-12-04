@@ -13,11 +13,12 @@ from nsgeo.destagger import (
     LineStatus,
     envelope_bins,
 )
-from nsgeo.destagger.measure import ONE_WAY
+from nsgeo.destagger.measure import NO_DISTANCE, ONE_WAY
 from nsgeo.geometry import GridPlacement
 from nsgeo.io.dzt import read_header, read_samples
+from nsgeo.model import Line
 from nsgeo.model.survey import clear_profile_cache
-from nsgeo_qgis.destagger_job import JobLine, MeasureJob, box_value, measure_summary
+from nsgeo_qgis.destagger_job import JobLine, MeasureJob, box_value, measure_summary, tape_ruled
 from plugin_testing import synthetic_dzt
 
 
@@ -28,8 +29,14 @@ def _job_lines(tmp_path, n=4, **kw):
         placement = GridPlacement(
             "G", "y", 0.25 + 0.5 * i, 0.0 if i % 2 == 0 else 10.0, 1 - 2 * (i % 2)
         )
-        out.append(JobLine(path.name, f"line {i + 1}", path, read_header(path), placement))
+        out.append(_job_line(path.name, f"line {i + 1}", path, placement))
     return out
+
+
+def _job_line(key, label, path, placement, kind="tape"):
+    """A row as the dialog sends it: its ruler place at travel_shift 0 (spec §4.4)."""
+    ruled = tape_ruled(Line.open(path, placement), placement)
+    return JobLine(key, label, path, read_header(path), placement, ruled, kind=kind)
 
 
 def _count_reads(monkeypatch):
@@ -102,7 +109,7 @@ def test_a_grid_walked_one_way_is_not_read(tmp_path, monkeypatch):
     """Nothing on it can be measured whatever the data, so the job says so at once
     instead of reading every file first (walkthrough D1)."""
     lines = [
-        JobLine(ln.key, ln.label, ln.path, ln.header, replace(ln.placement, direction=-1))
+        _job_line(ln.key, ln.label, ln.path, replace(ln.placement, direction=-1))
         for ln in _job_lines(tmp_path)
     ]
     calls = _count_reads(monkeypatch)
@@ -111,7 +118,7 @@ def test_a_grid_walked_one_way_is_not_read(tmp_path, monkeypatch):
     job.run(lambda: False)
     assert calls == []
     assert job.result is not None
-    assert job.result.axes["y"].reason == ONE_WAY
+    assert job.result.axes[("y", "tape")].reason == ONE_WAY
     assert not job.stopped
     labels = {ln.key: ln.label for ln in lines}
     assert measure_summary(job.result, list(labels), {}, labels) == (
@@ -128,7 +135,7 @@ def test_a_multi_channel_file_is_measured_on_its_first_channel(tmp_path, monkeyp
     path = tmp_path / "TWO.DZT"
     write_dzt(path, data, n_channels=2)
     header = read_header(path)
-    line = JobLine("TWO", "two", path, header, GridPlacement("G", "y", 0.25, 0.0, 1))
+    line = _job_line("TWO", "two", path, GridPlacement("G", "y", 0.25, 0.0, 1))
     # A neighbour walked back, so the grid is worth reading (a lone line is not).
     (back,) = _job_lines(tmp_path, n=2)[1:]
     monkeypatch.setattr(job_module, "measure_destagger", lambda ls, stop: DestaggerResult({}, {}))
@@ -144,8 +151,12 @@ def test_a_multi_channel_file_is_measured_on_its_first_channel(tmp_path, monkeyp
     )
 
 
-def _axis(axis, value, used=10, spread=0.02, reason=""):
-    return AxisResult(axis, value, spread if value is not None else math.nan, used, reason)
+def _axis(axis, value, used=10, spread=0.02, reason="", kind="tape"):
+    return AxisResult(axis, value, spread if value is not None else math.nan, used, reason, kind)
+
+
+def _axes(*results):
+    return {(a.axis, a.kind): a for a in results}
 
 
 def _line(key, axis, status, value=None, reason=""):
@@ -153,16 +164,14 @@ def _line(key, axis, status, value=None, reason=""):
 
 
 def test_box_value_takes_the_axis_with_more_lines():
-    result = DestaggerResult({"x": _axis("x", 0.1, used=5), "y": _axis("y", 0.2, used=9)}, {})
+    result = DestaggerResult(_axes(_axis("x", 0.1, used=5), _axis("y", 0.2, used=9)), {})
     assert box_value(result) == 0.2
     # Ruling 14: the larger axis failed, so the smaller one that measured sets the box.
     failed = DestaggerResult(
-        {"x": _axis("x", 0.1, used=5), "y": _axis("y", None, used=9, reason="r")}, {}
+        _axes(_axis("x", 0.1, used=5), _axis("y", None, used=9, reason="r")), {}
     )
     assert box_value(failed) == 0.1
-    none = DestaggerResult(
-        {"x": _axis("x", None, reason="a"), "y": _axis("y", None, reason="b")}, {}
-    )
+    none = DestaggerResult(_axes(_axis("x", None, reason="a"), _axis("y", None, reason="b")), {})
     assert box_value(none) is None
     assert box_value(DestaggerResult({}, {})) is None
 
@@ -171,11 +180,11 @@ LABELS = {f"k{i}": f"L{i}" for i in range(12)}
 
 
 def test_summary_words():
-    ok = DestaggerResult({"y": _axis("y", 0.152, used=58, spread=0.011)}, {})
+    ok = DestaggerResult(_axes(_axis("y", 0.152, used=58, spread=0.011)), {})
     assert measure_summary(ok, [], {}, LABELS) == "Measured +0.152 m from 58 lines (±0.011 m)."
 
     two = DestaggerResult(
-        {"x": _axis("x", -0.1, used=8, spread=0.02), "y": _axis("y", 0.2, used=9, spread=0.03)}, {}
+        _axes(_axis("x", -0.1, used=8, spread=0.02), _axis("y", 0.2, used=9, spread=0.03)), {}
     )
     assert measure_summary(two, [], {}, LABELS) == (
         "Along x: measured -0.100 m from 8 lines (±0.020 m). "
@@ -183,25 +192,99 @@ def test_summary_words():
     )
 
     reason = "every line was walked the same way, so there is no stagger to measure"
-    one_failed = DestaggerResult({"y": _axis("y", None, reason=reason)}, {})
+    one_failed = DestaggerResult(_axes(_axis("y", None, reason=reason)), {})
     assert measure_summary(one_failed, ["k0"], {}, LABELS) == (
         f"Could not measure: {reason}. Nothing was changed."
     )
 
     half = DestaggerResult(
-        {"x": _axis("x", 0.1, used=8, spread=0.02), "y": _axis("y", None, reason="why")}, {}
+        _axes(_axis("x", 0.1, used=8, spread=0.02), _axis("y", None, reason="why")), {}
     )
     assert measure_summary(half, [], {}, LABELS) == (
         "Along x: measured +0.100 m from 8 lines (±0.020 m). "
         "Along y: could not measure (why); nothing changed there."
     )
-    both = DestaggerResult(
-        {"x": _axis("x", None, reason="a"), "y": _axis("y", None, reason="b")}, {}
-    )
+    both = DestaggerResult(_axes(_axis("x", None, reason="a"), _axis("y", None, reason="b")), {})
     assert measure_summary(both, ["k0"], {}, LABELS) == (
         "Along x: could not measure (a); nothing changed there. "
         "Along y: could not measure (b); nothing changed there."
     )
+
+
+def test_summary_names_the_kind_when_both_were_measured():
+    both = DestaggerResult(
+        _axes(
+            _axis("y", 0.1, used=8, spread=0.01),
+            _axis("y", 0.24, used=6, spread=0.02, kind="gps"),
+        ),
+        {},
+    )
+    assert measure_summary(both, [], {}, LABELS) == (
+        "Along y, tape lines: measured +0.100 m from 8 lines (±0.010 m). "
+        "Along y, GPS lines: measured +0.240 m from 6 lines (±0.020 m)."
+    )
+    half = DestaggerResult(
+        _axes(_axis("y", 0.1, used=8, spread=0.01), _axis("y", None, reason="why", kind="gps")),
+        {},
+    )
+    assert measure_summary(half, [], {}, LABELS) == (
+        "Along y, tape lines: measured +0.100 m from 8 lines (±0.010 m). "
+        "Along y, GPS lines: could not measure (why); nothing changed there."
+    )
+    # The box takes the measured group with the most lines, whatever its kind.
+    assert box_value(both) == 0.1
+
+
+def test_summary_of_gps_lines_alone_reads_as_before():
+    gps = DestaggerResult(_axes(_axis("y", 0.24, used=6, spread=0.02, kind="gps")), {})
+    assert measure_summary(gps, [], {}, LABELS) == "Measured +0.240 m from 6 lines (±0.020 m)."
+    two = DestaggerResult(
+        _axes(_axis("x", -0.1, used=8, kind="gps"), _axis("y", 0.2, used=9, kind="gps")), {}
+    )
+    assert measure_summary(two, [], {}, LABELS) == (
+        "Along x: measured -0.100 m from 8 lines (±0.020 m). "
+        "Along y: measured +0.200 m from 9 lines (±0.020 m)."
+    )
+
+
+def test_the_job_measures_each_row_on_its_ruler_and_by_kind(tmp_path, monkeypatch):
+    lines = _job_lines(tmp_path)
+    lines[3] = replace(lines[3], kind="gps")
+    seen: list = []
+
+    def canned(ls, stop):
+        seen.extend(ls)
+        return DestaggerResult({}, {})
+
+    monkeypatch.setattr(job_module, "measure_destagger", canned)
+    MeasureJob(lines, {}).run(lambda: False)
+    assert [ln.kind for ln in seen] == ["tape", "tape", "tape", "gps"]
+    assert all(got.ruled is sent.ruled for got, sent in zip(seen, lines))
+
+
+def test_a_one_way_kind_beside_a_one_way_kind_is_not_read(tmp_path, monkeypatch):
+    """Tape rows all walked forward and GPS rows all walked back: neither kind was walked
+    both ways among its own, so nothing is read (kinds are measured apart, spec §4.4)."""
+    lines = _job_lines(tmp_path)
+    lines = [replace(ln, kind="gps") if ln.ruled.direction < 0 else ln for ln in lines]
+    calls = _count_reads(monkeypatch)
+    job = MeasureJob(lines, {})
+    job.run(lambda: False)
+    assert calls == []
+    assert job.result is not None
+    assert list(job.result.axes) == [("y", "tape"), ("y", "gps")]
+
+
+def test_a_tape_row_recorded_on_a_timer_is_named_not_raised(tmp_path):
+    """It has no distance, so it has no ruler place to read: Measure leaves it out as
+    before, with its reason."""
+    lines = _job_lines(tmp_path)
+    path = synthetic_dzt(tmp_path / "timer", "TIMER.DZT", n_traces=60, traces_per_metre=0.0)
+    lines.append(_job_line("timer", "timer", path, GridPlacement("G", "y", 2.25, 0.0, 1)))
+    job = MeasureJob(lines, {})
+    job.run(lambda: False)
+    assert job.result is not None
+    assert job.result.lines["timer"].reason == NO_DISTANCE
 
 
 def test_summary_groups():
@@ -217,7 +300,7 @@ def test_summary_groups():
         ),
         "k9": _line("k9", "y", LineStatus.OWN, 0.9),
     }
-    result = DestaggerResult({"y": _axis("y", 0.1, used=6, spread=0.01)}, lines)
+    result = DestaggerResult(_axes(_axis("y", 0.1, used=6, spread=0.01)), lines)
     filled = ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"]
     text = measure_summary(result, filled, {"k7": "boom"}, LABELS)
     assert text == (
@@ -231,14 +314,14 @@ def test_summary_groups():
 
 def test_summary_names_at_most_six_per_group():
     lines = {f"k{i}": _line(f"k{i}", "y", LineStatus.OWN, 0.2 + i / 100) for i in range(9)}
-    result = DestaggerResult({"y": _axis("y", 0.1, used=9, spread=0.01)}, lines)
+    result = DestaggerResult(_axes(_axis("y", 0.1, used=9, spread=0.01)), lines)
     text = measure_summary(result, list(lines), {}, LABELS)
     assert text.endswith("L5 +0.250, and 3 more.")
     assert "L6" not in text
 
 
 def test_box_value_of_a_single_axis():
-    assert box_value(DestaggerResult({"x": _axis("x", 0.3, used=3)}, {})) == 0.3
+    assert box_value(DestaggerResult(_axes(_axis("x", 0.3, used=3)), {})) == 0.3
 
 
 def test_the_cap_applies_to_the_semicolon_groups_too():
@@ -246,7 +329,7 @@ def test_the_cap_applies_to_the_semicolon_groups_too():
         f"k{i}": _line(f"k{i}", "y", LineStatus.CHANGES if i % 2 else LineStatus.NO_MATCH, 0.1)
         for i in range(8)
     }
-    result = DestaggerResult({"y": _axis("y", 0.1, used=8, spread=0.01)}, lines)
+    result = DestaggerResult(_axes(_axis("y", 0.1, used=8, spread=0.01)), lines)
     text = measure_summary(result, list(lines), {}, LABELS)
     assert text.endswith("L5 changes partway along; and 2 more.")
     assert "L6" not in text
@@ -274,7 +357,7 @@ def test_when_every_axis_failed_the_excluded_lines_are_still_named():
             "k3", "y", LineStatus.NOT_MEASURED, None, "its grid's value could not be measured"
         ),
     }
-    result = DestaggerResult({"y": _axis("y", None, used=0, reason=reason)}, lines)
+    result = DestaggerResult(_axes(_axis("y", None, used=0, reason=reason)), lines)
     text = measure_summary(result, ["k0", "k1", "k2", "k3", "k4"], {"k4": "gone"}, LABELS)
     assert text == (
         f"Could not measure: {reason}. Nothing was changed. "
@@ -291,7 +374,7 @@ def test_a_one_way_summary_is_only_the_failure_sentence():
         )
         for i in range(4)
     }
-    result = DestaggerResult({"y": _axis("y", None, reason=reason)}, lines)
+    result = DestaggerResult(_axes(_axis("y", None, reason=reason)), lines)
     assert measure_summary(result, list(lines), {}, LABELS) == (
         f"Could not measure: {reason}. Nothing was changed."
     )
@@ -299,7 +382,7 @@ def test_a_one_way_summary_is_only_the_failure_sentence():
 
 def test_no_limit_names_every_line():
     lines = {f"k{i}": _line(f"k{i}", "y", LineStatus.OWN, 0.2 + i / 100) for i in range(9)}
-    result = DestaggerResult({"y": _axis("y", 0.1, used=9, spread=0.01)}, lines)
+    result = DestaggerResult(_axes(_axis("y", 0.1, used=9, spread=0.01)), lines)
     text = measure_summary(result, list(lines), {}, LABELS, limit=None)
     assert "more" not in text
     assert text.endswith("L8 +0.280.")

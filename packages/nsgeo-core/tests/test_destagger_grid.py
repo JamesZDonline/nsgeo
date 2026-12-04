@@ -29,6 +29,7 @@ from tests.destagger_data import (
     lines_for,
     needs_grid1,
     needs_grid2,
+    ruled_for,
     with_header,
 )
 from tests.real_data import GPS_LINES, GRID2_LINES
@@ -46,7 +47,7 @@ def grid1_lines():
 
 @needs_grid1
 def test_grid1_unfitted_gives_the_value_found_by_eye(grid1_unfitted):
-    axis = grid1_unfitted.axes["y"]
+    axis = grid1_unfitted.axes[("y", "tape")]
     assert axis.destagger == pytest.approx(0.15, abs=0.02)
     assert axis.spread_m < 0.02
     assert axis.lines_used == 60
@@ -55,15 +56,15 @@ def test_grid1_unfitted_gives_the_value_found_by_eye(grid1_unfitted):
 @needs_grid1
 def test_grid1_fitted_gives_the_whole_grid_value():
     result = measure_destagger(lines_for(GPS_LINES, GRID1_LENGTH, fitted=True))
-    assert result.axes["y"].destagger == pytest.approx(-0.065, abs=0.02)
+    assert result.axes[("y", "tape")].destagger == pytest.approx(-0.065, abs=0.02)
 
 
 @needs_grid2
 def test_grid2_unfitted_and_fitted():
     unfitted = measure_destagger(lines_for(GRID2_LINES, GRID2_LENGTH))
     fitted = measure_destagger(lines_for(GRID2_LINES, GRID2_LENGTH, fitted=True))
-    assert unfitted.axes["y"].destagger == pytest.approx(0.165, abs=0.02)
-    assert fitted.axes["y"].destagger == pytest.approx(-0.059, abs=0.02)
+    assert unfitted.axes[("y", "tape")].destagger == pytest.approx(0.165, abs=0.02)
+    assert fitted.axes[("y", "tape")].destagger == pytest.approx(-0.059, abs=0.02)
 
 
 @needs_grid1
@@ -79,8 +80,8 @@ def test_the_current_destagger_is_ignored(grid1_unfitted):
 @needs_grid1
 def test_mirrored_lines_give_the_same_values(grid1_unfitted):
     mirrored = measure_destagger(lines_for(GPS_LINES, GRID1_LENGTH, mirrored=True))
-    assert mirrored.axes["y"].destagger == pytest.approx(
-        grid1_unfitted.axes["y"].destagger, abs=0.005
+    assert mirrored.axes[("y", "tape")].destagger == pytest.approx(
+        grid1_unfitted.axes[("y", "tape")].destagger, abs=0.005
     )
     flipped = [
         k for k, ln in grid1_unfitted.lines.items() if mirrored.lines[k].status is not ln.status
@@ -114,10 +115,10 @@ def test_when_every_line_is_too_short_the_axis_says_none_could_be_measured(tmp_p
         placement = GridPlacement(
             "G", "y", 0.25 + 0.5 * i, 0.0 if i % 2 == 0 else 5.0, 1 - 2 * (i % 2)
         )
-        lines.append(MeasureLine(path.name, bins, placement, header))
+        lines.append(MeasureLine(path.name, bins, ruled_for(placement, header, 300), header))
     result = measure_destagger(lines)
-    assert result.axes["y"].destagger is None
-    assert result.axes["y"].reason == m.NO_LINES
+    assert result.axes[("y", "tape")].destagger is None
+    assert result.axes[("y", "tape")].reason == m.NO_LINES
     assert all(
         ln.status is LineStatus.NOT_MEASURED and ln.reason == m.TOO_SHORT
         for ln in result.lines.values()
@@ -138,13 +139,18 @@ def test_a_line_without_a_distance_axis_is_not_measured(grid1_lines):
     assert line.status is LineStatus.NOT_MEASURED
     assert line.reason == m.NO_DISTANCE
     assert line.destagger is None
-    assert result.axes["y"].destagger == pytest.approx(0.15, abs=0.02)
+    assert result.axes[("y", "tape")].destagger == pytest.approx(0.15, abs=0.02)
 
 
 @needs_grid1
 def test_a_short_line_is_not_measured(grid1_lines):
     lines = list(grid1_lines)
-    lines[30] = replace(lines[30], bins=replace(lines[30].bins, data=lines[30].bins.data[:, :300]))
+    short = lines[30]
+    lines[30] = replace(
+        short,
+        bins=replace(short.bins, data=short.bins.data[:, :300]),
+        ruled=replace(short.ruled, distance=short.ruled.distance[:300], carries=np.zeros(299)),
+    )
     line = measure_destagger(lines).lines[lines[30].key]
     assert line.status is LineStatus.NOT_MEASURED
     assert line.reason == m.TOO_SHORT
@@ -163,14 +169,19 @@ def test_a_line_with_other_time_settings_is_not_measured(grid1_lines):
 def test_lines_all_walked_one_way_measure_nothing(grid1_lines):
     """Every line keeps its own exclusion reason: with no opposite neighbour that is
     NO_NEIGHBOUR, and the axis says ONE_WAY."""
-    lines = [replace(ln, placement=replace(ln.placement, direction=1)) for ln in grid1_lines]
+    lines = [replace(ln, ruled=replace(ln.ruled, direction=1)) for ln in grid1_lines]
     result = measure_destagger(lines)
-    assert result.axes["y"].destagger is None
-    assert result.axes["y"].reason == m.ONE_WAY
+    assert result.axes[("y", "tape")].destagger is None
+    assert result.axes[("y", "tape")].reason == m.ONE_WAY
     assert all(
         ln.status is LineStatus.NOT_MEASURED and ln.reason == m.NO_NEIGHBOUR
         for ln in result.lines.values()
     )
+
+
+def _runs(lines):
+    """Each line's (axis, kind, direction), as `one_way_result` reads them."""
+    return {ln.key: (ln.ruled.axis, ln.kind, ln.ruled.direction) for ln in lines}
 
 
 def _same_result(got, expected):
@@ -190,39 +201,37 @@ def _same_result(got, expected):
 def test_a_one_way_grid_is_known_from_its_placements_alone(grid1_lines, direction):
     """`one_way_result` gives what reading and measuring every line gives, so a grid
     walked one way need not be read (walkthrough D1)."""
-    lines = [
-        replace(ln, placement=replace(ln.placement, direction=direction)) for ln in grid1_lines
-    ]
-    got = m.one_way_result({ln.key: ln.placement for ln in lines})
+    lines = [replace(ln, ruled=replace(ln.ruled, direction=direction)) for ln in grid1_lines]
+    got = m.one_way_result(_runs(lines))
     _same_result(got, measure_destagger(lines))
 
 
 @needs_grid1
 def test_a_lone_line_is_known_from_its_placement_alone(grid1_lines):
-    got = m.one_way_result({grid1_lines[0].key: grid1_lines[0].placement})
+    got = m.one_way_result(_runs(grid1_lines[:1]))
     _same_result(got, measure_destagger(grid1_lines[:1]))
 
 
 @needs_grid1
 def test_a_grid_walked_both_ways_must_be_read(grid1_lines):
-    assert m.one_way_result({ln.key: ln.placement for ln in grid1_lines}) is None
+    assert m.one_way_result(_runs(grid1_lines)) is None
     # One axis walked both ways is enough, even beside an axis walked one way.
     x = [
-        replace(ln, key=f"x{k}", placement=replace(ln.placement, axis="x", direction=1))
+        replace(ln, key=f"x{k}", ruled=replace(ln.ruled, axis="x", direction=1))
         for k, ln in enumerate(grid1_lines[:4])
     ]
-    assert m.one_way_result({ln.key: ln.placement for ln in grid1_lines + x}) is None
+    assert m.one_way_result(_runs(grid1_lines + x)) is None
 
 
 @needs_grid1
 def test_a_line_with_no_opposite_neighbour_is_not_measured(grid1_lines):
     lines = list(grid1_lines)
-    lines[0] = replace(lines[0], placement=replace(lines[0].placement, direction=-1))
+    lines[0] = replace(lines[0], ruled=replace(lines[0].ruled, direction=-1))
     result = measure_destagger(lines)
     line = result.lines[lines[0].key]
     assert line.status is LineStatus.NOT_MEASURED
     assert line.reason == m.NO_NEIGHBOUR
-    assert result.axes["y"].lines_used == 59  # line 2 still has line 3
+    assert result.axes[("y", "tape")].lines_used == 59  # line 2 still has line 3
 
 
 @needs_grid1
@@ -235,8 +244,8 @@ def test_unrelated_lines_have_no_clear_match():
     b = lines_for(GRID2_LINES, GRID2_LENGTH)
     lines = [a[k] if k % 2 == 0 else b[k] for k in range(60)]
     result = measure_destagger(lines)
-    assert result.axes["y"].destagger is None
-    assert result.axes["y"].reason == m.UNCLEAR
+    assert result.axes[("y", "tape")].destagger is None
+    assert result.axes[("y", "tape")].reason == m.UNCLEAR
     assert all(ln.reason == m.AXIS_FAILED for ln in result.lines.values())
 
 
@@ -248,8 +257,8 @@ def test_the_search_range_grows_with_the_lines():
 @needs_grid1
 def test_too_few_lines_measure_nothing(grid1_lines):
     result = measure_destagger(grid1_lines[:3])
-    assert result.axes["y"].destagger is None
-    assert result.axes["y"].reason == m.TOO_FEW
+    assert result.axes[("y", "tape")].destagger is None
+    assert result.axes[("y", "tape")].reason == m.TOO_FEW
     assert all(ln.reason == m.AXIS_FAILED for ln in result.lines.values())
 
 
@@ -259,9 +268,9 @@ def test_each_axis_is_measured_on_its_own():
     y = lines_for(GPS_LINES, GRID1_LENGTH, axis="y")
     x = lines_for(GRID2_LINES, GRID2_LENGTH, axis="x")
     result = measure_destagger(y + x)
-    assert set(result.axes) == {"x", "y"}
-    assert result.axes["y"].destagger == pytest.approx(0.152, abs=0.02)
-    assert result.axes["x"].destagger == pytest.approx(0.165, abs=0.02)
+    assert set(result.axes) == {("x", "tape"), ("y", "tape")}
+    assert result.axes[("y", "tape")].destagger == pytest.approx(0.152, abs=0.02)
+    assert result.axes[("x", "tape")].destagger == pytest.approx(0.165, abs=0.02)
     assert len(result.lines) == 120
 
 
