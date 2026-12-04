@@ -10,6 +10,7 @@ to a value already seen costs nothing.
 
 from __future__ import annotations
 
+import json
 import os
 from collections import OrderedDict
 from collections.abc import Sequence
@@ -18,7 +19,8 @@ from typing import Any
 
 import numpy as np
 from nsgeo.geometry import Grid
-from nsgeo.mag import DEFAULT_CELL_M, MagFile, display_centre, grid_map, mosaic
+from nsgeo.mag import DEFAULT_CELL_M, MagFile, MagReadings, display_centre, grid_map, mosaic
+from nsgeo.processing import StepStack
 from nsgeo.render import PercentileClip
 from nsgeo.slices import CubeFrame, SiteLattice, limit_over_slices
 
@@ -66,17 +68,32 @@ class MagEngine:
         self._maps: OrderedDict[tuple[Any, ...], tuple[CubeFrame, np.ndarray]] = OrderedDict()
 
     def grid_map(
-        self, mag: MagFile, grid: Grid, settings: MagSettings
+        self,
+        mag: MagFile,
+        grid: Grid,
+        settings: MagSettings,
+        steps: str = "",
+        difference: int | None = None,
     ) -> tuple[CubeFrame, np.ndarray]:
-        """The frame over `grid` and its finished map, computed once per input set."""
+        """The frame over `grid` and its finished map, computed once per input set.
+
+        `steps` is the canonical JSON of the grid's step dicts (`""` for none): the
+        readings are run through them before binning. `difference=i` draws what step
+        `i` changed (before minus after) instead of the result."""
         stat = os.stat(mag.path)
-        key = (mag, stat.st_size, stat.st_mtime_ns, _grid_key(grid), settings)
+        key = (mag, stat.st_size, stat.st_mtime_ns, _grid_key(grid), settings, steps, difference)
         hit = self._maps.get(key)
         if hit is not None:
             self._maps.move_to_end(key)
             return hit
         finish = settings.finish.in_metres(mag.setup.spacing_m)
-        made = grid_map(mag, grid, settings.cell, finish)
+        readings = None
+        if steps or difference is not None:
+            stack = StepStack.from_dicts(json.loads(steps) if steps else [])
+            stack.source = MagReadings(mag.readings(), mag.setup)  # type: ignore[assignment]
+            shown = stack.result() if difference is None else stack.difference(difference)
+            readings = shown.data
+        made = grid_map(mag, grid, settings.cell, finish, readings)
         self._maps[key] = made
         while len(self._maps) > self._max:
             self._maps.popitem(last=False)
@@ -84,7 +101,7 @@ class MagEngine:
 
     def mosaic(
         self,
-        items: Sequence[tuple[MagFile, Grid]],
+        items: Sequence[tuple[MagFile, Grid, str]],
         settings: MagSettings,
         *,
         max_pixels: int = SITE_MAX_PIXELS,
@@ -97,9 +114,9 @@ class MagEngine:
         if not items:
             return None
         crs = items[0][1].crs
-        drawn = [(m, g) for m, g in items if g.crs == crs]
-        left_out = tuple(g.id for _, g in items if g.crs != crs)
-        maps = [self.grid_map(m, g, settings) for m, g in drawn]
+        drawn = [(m, g, s) for m, g, s in items if g.crs == crs]
+        left_out = tuple(g.id for _, g, _ in items if g.crs != crs)
+        maps = [self.grid_map(m, g, settings, s) for m, g, s in drawn]
         lattice, array = mosaic(
             maps,
             settings.cell,
@@ -107,7 +124,7 @@ class MagEngine:
             max_pixels=max_pixels,
             max_covered=max_covered,
         )
-        return MagMosaic(array, lattice, tuple(g.id for _, g in drawn), left_out)
+        return MagMosaic(array, lattice, tuple(g.id for _, g, _ in drawn), left_out)
 
     def clear(self) -> None:
         self._maps.clear()

@@ -279,6 +279,14 @@ class Site:
     #: "max_distance_spacings", "smooth_x_m", "smooth_y_m"}, "palette": str}`.
     #: Every key is optional; a missing key is the default.
     mag_view: dict[str, Any] = field(default_factory=dict)
+
+    #: Each mag grid's processing steps, as (step, params, enabled) dicts,
+    #: keyed by grid id. A grid with no entry has the default stack
+    #: (`default_mag_stack`). Re-run on the file's readings each time; the
+    #: raw file is never rewritten.
+    mag_stacks: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    #: Named mag stacks, kept apart from `presets` so a GPR menu never lists one.
+    mag_presets: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     #: The site's PINNED CRS (P9, R9): the file's `"crs"`, the CRS fixed when
     #: the site gained its first GPS line, or one set on a grid-free site.
     #: Never copied from a grid on load. `effective_crs()` is the answer to ask.
@@ -335,6 +343,11 @@ class Site:
             if cut.grid_id in mag_grids:
                 raise ValueError(
                     f"cut {cut.name!r} is on grid {cut.grid_id!r}, which is a magnetometer grid"
+                )
+        for grid_id in self.mag_stacks:
+            if grid_id not in mag_grids:
+                raise ValueError(
+                    f"grid {grid_id!r} has magnetometer steps but is not a magnetometer grid"
                 )
         per_grid: dict[str, int] = {}
         for mag in self.mag_files:

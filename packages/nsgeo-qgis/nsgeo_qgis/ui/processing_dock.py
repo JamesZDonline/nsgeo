@@ -213,7 +213,7 @@ class ProcessingDock(QgsDockWidget):
         # The registry's groups in processing order (#82). Unipolar steps
         # are the amplitude transforms: slices take them from the Slices
         # panel's Transform combo, and nobody adds one to a profile.
-        for group, names in grouped_steps():
+        for group, names in grouped_steps("gpr"):
             names = [n for n in names if not is_unipolar(get_step(n))]
             if not names:
                 continue

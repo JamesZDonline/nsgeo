@@ -86,6 +86,18 @@ def test_a_file_longer_than_its_grid_is_left_off_past_the_edge_not_stretched(tmp
     np.testing.assert_array_equal(walked, np.tile(np.arange(32), (8, 1)))
 
 
+def test_grid_map_draws_the_readings_it_is_given(tmp_path):
+    mag, grid = _four_by_two(tmp_path)
+    settings = FinishSettings("kriging", 0.1875, 0.375)
+    _, plain = grid_map(mag, grid, 0.125, settings)
+    _, shifted = grid_map(mag, grid, 0.125, settings, readings=mag.readings() - 5.0)
+    assert np.isfinite(shifted).sum() == np.isfinite(plain).sum()
+    both = np.isfinite(plain)
+    np.testing.assert_allclose(shifted[both], plain[both] - 5.0, atol=1e-4)
+    with pytest.raises(ValueError, match="readings are"):
+        grid_map(mag, grid, 0.125, settings, readings=np.zeros((2, 2)))
+
+
 def _const_grid(tmp_path, name, origin, value):
     setup = MagSetup(axis="x", spacing_m=0.25, first_offset_m=0.125, sensors=1)
     grid = Grid(name, origin, 0.0, 2.0, 2.0, CRS, 0.25, instrument="mag")

@@ -7,7 +7,7 @@ import dataclasses
 import pytest
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
-from nsgeo.mag import MagFile, MagSetup
+from nsgeo.mag import MagFile, MagSetup, default_mag_stack
 from nsgeo.model.survey import Line
 from nsgeo_qgis.session import SiteSession
 from plugin_testing import synthetic_dzt, synthetic_grad601
@@ -178,3 +178,125 @@ def test_a_gpr_site_has_no_mag(qgis_app, tmp_path):
     s.add_grid(Grid("A", (0.0, 0.0), 0.0, 5.0, 5.0, "EPSG:32616", 1.0))
     assert s.mag_files() == [] and s.mag_grids() == [] and s.mag_setup() is None
     assert [g.id for g in s.gpr_grids()] == ["A"]
+
+
+def _on_off(session, grid):
+    return [(d["step"], d["enabled"]) for d in session.mag_steps(grid)]
+
+
+def test_a_new_mag_grid_has_the_default_steps(mag_site):
+    session, _ = mag_site
+    assert _on_off(session, "M1") == [
+        ("mag_zero", True),
+        ("mag_destripe", False),
+        ("mag_despike", False),
+    ]
+    assert session.mag_steps("M2") == default_mag_stack()
+    assert [e[1] for e in session.mag_stack_for("M1").entries] == [True, False, False]
+    assert session.mag_stack_for("M2").source is None
+    with pytest.raises(KeyError):
+        session.mag_stack_for("G1")
+    with pytest.raises(KeyError):
+        session.mag_steps("nope")
+    assert not session.dirty
+
+
+def test_changing_a_step_dirties_and_announces(mag_site):
+    session, _ = mag_site
+    changed = Spy(session.mag_steps_changed)
+    session.set_mag_step_enabled("M1", 1, True)
+    assert changed.calls == [("M1",)] and session.dirty
+    assert _on_off(session, "M1")[1] == ("mag_destripe", True)
+    session.set_mag_step_enabled("M1", 1, True)  # already on: nothing to say
+    assert len(changed.calls) == 1
+    session.set_mag_step_params("M1", 2, {"threshold": 8.0})
+    assert len(changed.calls) == 2
+    assert session.mag_steps("M1")[2]["params"]["threshold"] == 8.0
+    with pytest.raises(ValueError):
+        session.set_mag_step_params("M1", 2, {"threshold": -1.0})
+    assert len(changed.calls) == 2
+    assert session.mag_steps("M1")[2]["params"]["threshold"] == 8.0
+
+
+def test_steps_can_be_added_repeated_moved_and_removed(mag_site):
+    session, _ = mag_site
+    changed = Spy(session.mag_steps_changed)
+    session.append_mag_step("M1", "mag_despike")
+    session.append_mag_step("M1", "mag_despike")
+    names = [d["step"] for d in session.mag_steps("M1")]
+    assert names == ["mag_zero", "mag_destripe", "mag_despike", "mag_despike", "mag_despike"]
+    assert session.mag_steps("M1")[-1]["enabled"] is True
+    session.set_mag_step_params("M1", 4, {"window_m": 1.25})
+    session.move_mag_step("M1", 4, 0)
+    assert session.mag_steps("M1")[0]["params"]["window_m"] == 1.25
+    stack = session.mag_stack_for("M1")
+    assert len(stack) == 5
+    before = len(changed.calls)
+    for _ in range(5):
+        session.remove_mag_step("M1", 0)
+    assert len(changed.calls) == before + 5
+    assert session.mag_steps("M1") == []
+    raw = session.mag_file_on("M1").readings()
+    assert session.mag_stack_for("M1").result().data.tolist() == raw.tolist()
+    n = len(changed.calls)
+    with pytest.raises(ValueError):
+        session.append_mag_step("M1", "dewow")
+    assert len(changed.calls) == n
+
+
+def test_steps_stay_when_the_file_is_replaced_or_its_setup_changes(mag_site):
+    session, root = mag_site
+    session.set_mag_step_enabled("M1", 1, True)
+    saved = session.mag_steps("M1")
+    first = session.mag_stack_for("M1")
+    new = MagFile.open(
+        synthetic_grad601(root / "raw" / "mag", "m1b.dat", value=9.0), "M1", MagSetup()
+    )
+    session.set_mag_file(new)
+    assert session.mag_steps("M1") == saved
+    stack = session.mag_stack_for("M1")
+    assert stack is not first
+    assert stack.source.data is new.readings()
+    session.change_mag_setup("M1", MagSetup(zigzag=False))
+    assert session.mag_steps("M1") == saved
+    now = session.mag_file_on("M1")
+    assert session.mag_stack_for("M1").source.data is now.readings()
+    assert session.mag_stack_for("M1").source.setup == now.setup
+
+
+def test_removing_a_mag_grid_drops_its_steps(mag_site):
+    session, _ = mag_site
+    session.set_mag_step_enabled("M1", 1, True)
+    session.set_mag_step_enabled("M2", 1, True)
+    session.remove_grid("M1", with_lines=True)
+    assert set(session.site.mag_stacks) == {"M2"}
+    session.save()  # validates
+    session.set_mag_step_enabled("M2", 2, True)
+    session.remove_grid("M2")
+    assert session.site.mag_stacks == {}
+    session.save()
+
+
+def test_apply_mag_steps_to_and_presets_touch_only_mag_grids(mag_site):
+    session, _ = mag_site
+    session.set_mag_step_enabled("M1", 2, True)
+    changed = Spy(session.mag_steps_changed)
+    with pytest.raises(KeyError):
+        session.apply_mag_steps_to("M1", ["M2", "G1"])
+    assert changed.calls == [] and "M2" not in session.site.mag_stacks
+    assert session.apply_mag_steps_to("M1", ["M1", "M2"]) == ["M2"]
+    assert changed.calls == [("M2",)]
+    assert session.mag_steps("M2") == session.mag_steps("M1")
+
+    presets = Spy(session.presets_changed)
+    session.save_mag_preset(" tidy ", "M1")
+    assert presets.calls == [()]
+    assert session.mag_preset_names() == ["tidy"]
+    assert session.preset_names() == []
+    session.remove_mag_step("M2", 0)
+    session.apply_mag_preset("tidy", "M2")
+    assert session.mag_steps("M2") == session.mag_steps("M1")
+    session.delete_mag_preset("tidy")
+    assert session.mag_preset_names() == [] and len(presets.calls) == 2
+    with pytest.raises(ValueError):
+        session.save_mag_preset("  ", "M1")

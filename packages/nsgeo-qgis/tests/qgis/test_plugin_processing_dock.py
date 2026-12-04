@@ -1133,3 +1133,10 @@ def test_editing_the_threshold_in_first_break_mode_does_not_seed(qgis_app, tmp_p
     params = session.stack_for(key).entries[0][0].params
     assert params == {"mode": "first_break", "sample": 9, "threshold": 0.3}
     assert dock.form.message.text() == ""
+
+
+def test_add_step_lists_no_mag_step(opened):
+    _, dock, _ = opened
+    offered = [name for _, names in _menu_layout(dock.add_menu) for name in names]
+    assert offered and all(step_instrument(n) == "gpr" for n in offered)
+    assert not any(n.startswith("mag_") for n in offered)

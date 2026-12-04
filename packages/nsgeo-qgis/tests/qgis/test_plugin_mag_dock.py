@@ -427,3 +427,19 @@ def test_change_setup_is_offered_for_the_shown_file(world):
     assert asked == ["M1"]
     dock.show_grid("M2")
     assert not dock.setup_button.isEnabled()
+
+
+def test_the_map_follows_the_grids_steps(world):
+    dock = world.dock
+    dock.show_grid("M1")
+
+    def median():
+        finite = dock.current_map().array
+        return float(np.median(finite[np.isfinite(finite)]))
+
+    assert median() == pytest.approx(0.0, abs=0.2)
+    world.session.set_mag_step_enabled("M1", 0, False)
+    QCoreApplication.processEvents()
+    assert median() == pytest.approx(6.5, abs=0.5)
+    world.session.set_mag_step_enabled("M1", 0, True)
+    assert median() == pytest.approx(0.0, abs=0.2)

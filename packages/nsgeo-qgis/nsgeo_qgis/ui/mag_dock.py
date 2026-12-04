@@ -19,6 +19,7 @@ what goes wrong is reported through `error` and the status line, never raised.
 from __future__ import annotations
 
 import dataclasses
+import json
 import math
 from typing import Any
 
@@ -105,7 +106,7 @@ class MagDock(QgsDockWidget):
         self._map: MagMosaic | None = None
         #: What the map was last made from, `(grid id, grid key, file)` for each
         #: grid drawn; compared with the session while the panel is closed.
-        self._drawn: list[tuple[str, tuple[Any, ...], MagFile]] = []
+        self._drawn: list[tuple[str, tuple[Any, ...], MagFile, str]] = []
         self._status = _IMPORT_FIRST
         self._subtitle = ""
         #: True while the widgets are being set from the session or the grid
@@ -216,6 +217,7 @@ class MagDock(QgsDockWidget):
         session.site_closed.connect(self._on_site_closed)
         session.grids_changed.connect(self._on_sources_changed)
         session.mag_changed.connect(self._on_sources_changed)
+        session.mag_steps_changed.connect(self._on_steps_changed)
         if session.is_open:
             self._on_site_opened()
         else:
@@ -312,8 +314,9 @@ class MagDock(QgsDockWidget):
             self._set_map(None, message, "")
             self.error.emit(message)
 
-    def _items(self) -> tuple[list[tuple[MagFile, Grid]], str]:
-        """The `(file, grid)` pairs to draw, and the status when there are none."""
+    def _items(self) -> tuple[list[tuple[MagFile, Grid, str]], str]:
+        """The `(file, grid, steps)` triples to draw, and the status when there are none.
+        `steps` is the grid's saved steps as canonical JSON, for the engine's cache."""
         session = self.session
         grids = {g.id: g for g in session.mag_grids()}
         if self._scope == "grid":
@@ -323,19 +326,22 @@ class MagDock(QgsDockWidget):
             mag = session.mag_file_on(grid_id)
             if mag is None:
                 return [], f"Grid {grid_id} has no magnetometer file yet."
-            return [(mag, grids[grid_id])], ""
+            return [(mag, grids[grid_id], self._steps_of(grid_id))], ""
         items = []
         for grid in session.mag_grids():
             mag = session.mag_file_on(grid.id)
             if mag is not None:
-                items.append((mag, grid))
+                items.append((mag, grid, self._steps_of(grid.id)))
         return items, ("" if items else _IMPORT_FIRST)
+
+    def _steps_of(self, grid_id: str) -> str:
+        return json.dumps(self.session.mag_steps(grid_id), sort_keys=True)
 
     def _compute(self) -> None:
         items, status = self._items()
         shown = self.engine.mosaic(items, self.settings()) if items else None
         self._drawn = (
-            [(g.id, _grid_key(g), m) for m, g in items if g.id in shown.grids]
+            [(g.id, _grid_key(g), m, s) for m, g, s in items if g.id in shown.grids]
             if shown is not None
             else []
         )
@@ -358,11 +364,13 @@ class MagDock(QgsDockWidget):
         """Whether a grid the layer shows was moved, resized or removed, or its
         file replaced or removed, since the map was made."""
         grids = {g.id: g for g in self.session.mag_grids()}
-        for grid_id, key, mag in self._drawn:
+        for grid_id, key, mag, steps in self._drawn:
             grid = grids.get(grid_id)
             if grid is None or _grid_key(grid) != key:
                 return True
             if self.session.mag_file_on(grid_id) is not mag:
+                return True
+            if self._steps_of(grid_id) != steps:
                 return True
         return False
 
@@ -487,7 +495,7 @@ class MagDock(QgsDockWidget):
         rates = []
         if self.session.is_open:
             items, _ = self._items()
-            rates = [m.setup.readings_per_metre for m, _g in items]
+            rates = [m.setup.readings_per_metre for m, _g, _s in items]
         floor = math.ceil(1000.0 / max(rates) - 1e-9) / 1000.0 if rates else _DEFAULT_FLOOR
         floor = min(floor, self.cell_spin.maximum())
         before = self.cell_spin.value()
@@ -527,6 +535,17 @@ class MagDock(QgsDockWidget):
             elif self._map is not None and self._drawn_changed():
                 # Closed, with a map on the canvas that no longer matches the
                 # session: redraw it, or clear it when nothing is left.
+                self.refresh(closed_ok=True)
+        except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
+            self.error.emit(f"could not update the Mag panel: {exc}")
+
+    def _on_steps_changed(self, grid_id: str) -> None:
+        """`mag_steps_changed`: redraw when the grid is on the map; while closed, with
+        a map on the canvas, redraw it only if the change touches a drawn grid."""
+        try:
+            if self.isVisible():
+                self.refresh()
+            elif self._map is not None and self._drawn_changed():
                 self.refresh(closed_ok=True)
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             self.error.emit(f"could not update the Mag panel: {exc}")
