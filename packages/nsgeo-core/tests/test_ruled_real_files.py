@@ -57,3 +57,6 @@ def test_every_real_gps_line_is_ruled_along_y_without_turning_back(dzts):
         assert ruled.distance.shape == (line.n_traces,)
         assert ruled.carries.shape == (line.n_traces - 1,)
         assert np.all(np.diff(ruled.distance) * ruled.direction >= -1e-9), line.path.name
+    # Walked zigzag, file 1 up the fitted grid: the lines alternate, starting forward.
+    rs = [line.ruled(grid) for line in lines]
+    assert [r.direction for r in rs] == [1 if i % 2 == 0 else -1 for i in range(len(rs))]
