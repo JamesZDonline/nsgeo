@@ -288,25 +288,39 @@ class ViewTransform:
         """The whole record down; the trace window is kept."""
         return self.with_window(self.trace_lo, self.trace_hi, self.t0_ns, self.t_end)
 
-    def zoomed(self, factor: float, anchor_x: float, anchor_y: float) -> ViewTransform:
-        """Scale both spans by 1/factor keeping the data point under the
-        anchor pixel fixed. Clamped by with_window."""
+    def zoomed(
+        self,
+        factor: float,
+        anchor_x: float,
+        anchor_y: float,
+        *,
+        across: bool = True,
+        down: bool = True,
+    ) -> ViewTransform:
+        """Scale the spans by 1/factor keeping the data point under the
+        anchor pixel fixed. `across=False` keeps the window along the line
+        and `down=False` the time window as they were. Clamped by
+        with_window."""
         if self.axis is not None:
-            return self._zoomed_walk(factor, anchor_x, anchor_y)
-        at = self.trace_of_x(anchor_x)
+            return self._zoomed_walk(factor, anchor_x, anchor_y, across=across, down=down)
+        lo, hi = self.trace_lo, self.trace_hi
+        if across:
+            at = self.trace_of_x(anchor_x)
+            t_span = (hi - lo) / factor
+            fx = anchor_x / self.width
+            # Mirrored, the anchor sits fx of the way from the window's high end.
+            hi = at + fx * t_span if self.mirrored else at - fx * t_span + t_span
+            lo = hi - t_span
+        return self.with_window(lo, hi, *self._zoomed_time(factor, anchor_y, down))
+
+    def _zoomed_time(self, factor: float, anchor_y: float, down: bool) -> tuple[float, float]:
+        """The time window `zoomed` gives: scaled about the anchor, or as it was."""
+        if not down:
+            return self.time_lo, self.time_hi
         tt = self.time_of_y(anchor_y)
-        t_span = (self.trace_hi - self.trace_lo) / factor
         s_span = (self.time_hi - self.time_lo) / factor
-        fx = anchor_x / self.width
-        fy = anchor_y / self.height
-        # Mirrored, the anchor sits fx of the way from the window's high end.
-        t_hi = at + fx * t_span if self.mirrored else at - fx * t_span + t_span
-        return self.with_window(
-            t_hi - t_span,
-            t_hi,
-            tt - fy * s_span,
-            tt - fy * s_span + s_span,
-        )
+        tlo = tt - anchor_y / self.height * s_span
+        return tlo, tlo + s_span
 
     def panned(self, dx_px: float, dy_px: float) -> ViewTransform:
         """Drag by (dx, dy) pixels: positive dx moves the data right, i.e.
@@ -333,18 +347,19 @@ class ViewTransform:
             time_hi,
         )
 
-    def _zoomed_walk(self, factor: float, anchor_x: float, anchor_y: float) -> ViewTransform:
+    def _zoomed_walk(
+        self, factor: float, anchor_x: float, anchor_y: float, *, across: bool, down: bool
+    ) -> ViewTransform:
+        tlo, thi = self._zoomed_time(factor, anchor_y, down)
+        if not across:
+            # Kept in trace units: a round trip through metres could move it.
+            return self.with_window(self.trace_lo, self.trace_hi, tlo, thi)
         wlo, whi = self._walk_window()
         aw = self.walk_of_x(anchor_x)
-        tt = self.time_of_y(anchor_y)
         w_span = (whi - wlo) / factor
-        s_span = (self.time_hi - self.time_lo) / factor
         fx = anchor_x / self.width
-        fy = anchor_y / self.height
         w_hi = aw + fx * w_span if self.mirrored else aw - fx * w_span + w_span
-        return self.with_walk_window(
-            w_hi - w_span, w_hi, tt - fy * s_span, tt - fy * s_span + s_span
-        )
+        return self.with_walk_window(w_hi - w_span, w_hi, tlo, thi)
 
     def _panned_walk(self, dx_px: float, dy_px: float) -> ViewTransform:
         wlo, whi = self._walk_window()
