@@ -97,6 +97,10 @@ Coordinate frames and trace placement.
 | `usual_step` | The median step between neighbouring traces along a line. |
 | `wheel_with_carries` | A GPS line's distance laid out by the wheel, one trace every 1 / traces per metre, with each gap step kept at its GPS length; and the gap flags. `None` without a usable traces per metre. |
 | `MeasuringAxis` | Metres along a line as fits, the tracer and migration measure them (`Line.measuring_axis()`): `metres` per trace, `carries` per step (a break no measurement reaches across, `crosses_carry(first, last)`), and `by_gps` for a GPS line measured by its GPS for want of traces per metre. |
+| `GridRun`, `grid_run` | Which grid axis a grid-local track runs along (within `ALONG_DEG`; `None` at an angle or under `MIN_VOTE_M` long), its `direction` (+1/-1) and mean cross `offset`. |
+| `RuledLine` | A line on its grid's ruler (`Line.ruled(grid)`): `axis`, `direction`, `offset`, `distance` per trace in metres on the ruler, and `carries` per step. A GPS line's is its projection on the axis it runs along, kept from turning back; its walked distance is untouched. |
+| `monotonic_along` | A projection with no step against its direction: a backward or flat stretch is spread between its neighbours, one at the end runs on at the usual step. |
+| `wheel_on_ruler` | `wheel_with_carries` re-based to start at a ruled distance and run the way the ruler runs; `None` where the wheel is. |
 | `ToXY` | The projection a track is placed with: `(lon, lat)` arrays in degrees to `(x, y)` arrays in metres. |
 | `END_LIMIT_M` | A start or end run longer than this many metres (2.0) is flagged. |
 
