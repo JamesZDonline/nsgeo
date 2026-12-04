@@ -24,7 +24,7 @@ from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
-from nsgeo.geometry import Grid, GridPlacement, TrackPlacement
+from nsgeo.geometry import Grid, GridPlacement, RuledLine, TrackPlacement
 from nsgeo.model import (
     Cut,
     Line,
@@ -194,6 +194,13 @@ class SiteSession(QObject):
         self._root: Path | None = None
         self._gpkg_path: Path | None = None
         self._lines_by_key: dict[str, Line] = {}
+        #: `ruled_for`'s cache: per line object, the line and grid it was worked out for
+        #: and the result. A placement change makes a new `Line` and a grid edit a new
+        #: `Grid`, so an entry is used only while both are the very same objects. Keyed by
+        #: `id`, not `line_key`: the key costs path arithmetic on every look-up, and a
+        #: profile looks up every line on its grid. The entry holds the line, so its id is
+        #: not reused while the entry lives.
+        self._ruled: dict[int, tuple[Line, Grid | None, RuledLine | None]] = {}
         self._dirty = False
         self._allow_absolute = False
         self._profiles: dict[str, list[Profile]] = {}
@@ -333,6 +340,7 @@ class SiteSession(QObject):
         # One resolve() per line, exactly once, at install time -- not on
         # every cursor event. line_for_key()/keys() read this map only.
         self._lines_by_key = {self.line_key(ln): ln for ln in site.lines}
+        self._ruled.clear()
         self._profiles.clear()
         self._channel.clear()
         self._current_key = None
@@ -528,6 +536,7 @@ class SiteSession(QObject):
         self._root = None
         self._gpkg_path = None
         self._lines_by_key = {}
+        self._ruled.clear()
         self._profiles.clear()
         self._channel.clear()
         self._allow_absolute = False
@@ -576,6 +585,32 @@ class SiteSession(QObject):
     def grid_for_line(self, line: Line) -> Grid | None:
         grid_id = getattr(line.placement, "grid_id", None)
         return self._require_site().frames.get(grid_id) if grid_id is not None else None
+
+    def ruled_for(self, line: Line) -> RuledLine | None:
+        """`line` on its grid's ruler (`Line.ruled` with `grid_for_line`, M17c Plan B):
+        a tape line as placed, a GPS line in a grid it runs along. None off a ruler (a GPS
+        line at an angle, in no grid or in one the site no longer has) and where
+        `distance_along()` raises.
+
+        Worked out once per line and kept (spec §5 Speed): a profile draws against every
+        line on its grid, and a pick reads its line's ruler. Used again only while the line
+        and its grid are the very same objects: a placement change replaces the `Line`, a
+        grid edit the `Grid`. Emptied when the site closes; entries for lines the site no
+        longer holds are dropped once they outnumber its lines.
+        """
+        grid = self.grid_for_line(line)
+        kept = self._ruled.get(id(line))
+        if kept is not None and kept[0] is line and kept[1] is grid:
+            return kept[2]
+        try:
+            ruled = line.ruled(grid)
+        except ValueError:
+            ruled = None
+        if len(self._ruled) >= 2 * len(self._lines_by_key) + 8:
+            live = {id(ln) for ln in self._lines_by_key.values()}
+            self._ruled = {k: v for k, v in self._ruled.items() if k in live}
+        self._ruled[id(line)] = (line, grid, ruled)
+        return ruled
 
     # ---- the site's CRS ---------------------------------------------------
     def site_crs(self) -> str | None:
@@ -2021,7 +2056,7 @@ class SiteSession(QObject):
         # numpy out of session.py's imports entirely for one scalar.
         times = [time_ns]
         return (
-            self._pick_distance(line, trace, self.grid_for_line(line)),
+            self._pick_distance(line, trace),
             float(model.depth_at(times)[0]),
             float(model.velocity_at(times)[0]),
         )
@@ -2094,13 +2129,12 @@ class SiteSession(QObject):
         times = [time_ns]
         return (float(model.depth_at(times)[0]), float(model.velocity_at(times)[0]))
 
-    @staticmethod
-    def _pick_distance(line: Line, index: int, grid: Grid | None) -> float | None:
+    def _pick_distance(self, line: Line, index: int) -> float | None:
         """Distance along the line at `index`, or None when the line has
         no distance axis at all. On a line drawn on its grid's ruler
-        (`Line.ruled`, `grid` the line's own) it is the metre on that ruler,
-        as the profile draws it (M17c Plan B, spec §4.3); off one, the
-        walked distance. `Line.distance_along()` raises
+        (`ruled_for`, kept, so following many picks places the line once) it
+        is the metre on that ruler, as the profile draws it (M17c Plan B,
+        spec §4.3); off one, the walked distance. `Line.distance_along()` raises
         `ValueError` for a time-triggered acquisition
         (`traces_per_metre <= 0`); `ProfileDock._safe_distance` and
         `SiteLayers._line_points` already treat that as a property of the
@@ -2113,7 +2147,7 @@ class SiteSession(QObject):
             # the end.
             return None
         try:
-            ruled = line.ruled(grid)
+            ruled = self.ruled_for(line)
             distance = line.distance_along() if ruled is None else ruled.distance
             return float(distance[index])
         except (ValueError, IndexError):

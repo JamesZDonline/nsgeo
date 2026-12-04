@@ -280,3 +280,117 @@ def test_a_pick_off_a_ruler_records_the_walked_metre(shown):
     t = 20
     walked = session.line_for_key(key).distance_along()[t]
     assert session.derived_pick_fields(key, t, 10.0)[0] == walked
+
+
+# ---- the ruled-line cache (spec §5 Speed) --------------------------------------------------
+
+
+@pytest.fixture
+def counted(monkeypatch):
+    """The file names `Line.ruled` is computed for, in order."""
+    seen: list[str] = []
+    original = Line.ruled
+
+    def ruled(self, grid):
+        seen.append(self.path.name)
+        return original(self, grid)
+
+    monkeypatch.setattr(Line, "ruled", ruled)
+    return seen
+
+
+def _four(session, raw):
+    return _add(session, _up(raw), _down(raw), _carried_up(raw), _carried_down(raw))
+
+
+def test_a_second_render_of_a_ruled_line_computes_no_ruled_line(shown, counted):
+    session, dock, raw = shown
+    keys = _four(session, raw)
+    _show(session, keys[0])
+    assert dock.view.ruler is not None and dock.view.ruler.key == ("A", "y")
+    counted.clear()
+    dock._render()
+    assert counted == []
+    _show(session, keys[1])  # another line on the same grid: every line is ruled already
+    assert counted == []
+
+
+def test_a_placement_change_recomputes_that_line_only(shown, counted):
+    session, dock, raw = shown
+    keys = _four(session, raw)
+    _show(session, keys[0])
+    counted.clear()
+    session.set_travel_shift([keys[1]], 0.3)
+    QCoreApplication.processEvents()
+    assert counted == ["FILE__002.DZT"]
+    np.testing.assert_allclose(
+        session.ruled_for(session.line_for_key(keys[1])).distance, _ruled(session, keys[1]).distance
+    )
+
+
+def test_a_grid_edit_recomputes_every_line_on_it(shown, counted):
+    import dataclasses
+
+    session, dock, raw = shown
+    keys = _four(session, raw)
+    _show(session, keys[0])
+    counted.clear()
+    session.replace_grid(dataclasses.replace(session.grid("A"), size_y=7.0))
+    QCoreApplication.processEvents()
+    assert sorted(counted) == [f"FILE__00{i}.DZT" for i in range(1, 5)]
+
+
+def test_the_cache_is_emptied_when_the_site_closes(shown, counted):
+    session, dock, raw = shown
+    keys = _four(session, raw)
+    line = session.line_for_key(keys[0])
+    first = session.ruled_for(line)
+    assert first is not None and session.ruled_for(line) is first
+    path = session.json_path
+    session.save()
+    session.close_site()
+    session.open_site(path)
+    counted.clear()
+    again = session.ruled_for(session.line_for_key(keys[0]))
+    assert counted == ["FILE__001.DZT"] and again is not first
+
+
+def test_ruled_for_is_none_off_a_ruler(shown):
+    session, dock, raw = shown
+    angled = _walk(raw, "FILE__006.DZT", {0: (4.0, 4.0), N - 1: (0.0, 0.0)})
+    keys = _add(session, angled, _down(raw, grid_id=None), _down(raw, "FILE__007.DZT", grid_id="Z"))
+    for key in keys:
+        assert session.ruled_for(session.line_for_key(key)) is None
+
+
+def test_picks_on_a_ruled_line_read_it_once(shown, counted):
+    session, dock, raw = shown
+    (key,) = _add(session, _down(raw))
+    counted.clear()
+    got = [session.derived_pick_fields(key, t, 10.0)[0] for t in (5, 20, 40)]
+    assert counted == ["FILE__002.DZT"]
+    np.testing.assert_allclose(got, _ruled(session, key).distance[[5, 20, 40]])
+
+
+def test_a_zoom_carries_to_a_mirrored_neighbour_in_ruler_metres(shown):
+    session, dock, raw = shown
+    up, down = _add(session, _up(raw), _down(raw))
+    _show(session, up)
+    r = dock.view.image_rect()
+    dock.view.zoom_at(4.0, r.width() / 2, r.height() / 2)
+    held = dock.view.window_m()
+    assert held is not None and held[1] - held[0] < 4.0  # really zoomed in
+    assert not dock.view.transform.mirrored
+    _show(session, down)
+    assert dock.view.ruler.key == ("A", "y")
+    assert dock.view.transform.mirrored
+    assert dock.view.window_m() == pytest.approx(held, abs=0.05)
+
+
+def test_the_cache_does_not_grow_with_every_edit(shown):
+    session, dock, raw = shown
+    (key,) = _add(session, _down(raw))
+    for i in range(40):
+        session.set_travel_shift([key], 0.01 * (i + 1))
+        assert session.ruled_for(session.line_for_key(key)) is not None
+    assert len(session._ruled) <= 2 * len(session.keys()) + 8

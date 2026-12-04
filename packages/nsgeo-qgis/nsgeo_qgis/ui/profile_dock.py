@@ -864,14 +864,11 @@ class ProfileDock(QgsDockWidget):
             return None
 
     def _ruled(self, line: Any) -> RuledLine | None:
-        """`line` on its grid's ruler (`Line.ruled`, M17c Plan B): a tape line as placed, a
-        GPS line in a grid it runs along. None off a ruler (a GPS line at an angle, in no
-        grid or in one the site no longer has) and where `distance_along()` raises."""
-        try:
-            ruled: RuledLine | None = line.ruled(self.session.grid_for_line(line))
-        except ValueError:
-            return None
-        return ruled
+        """`line` on its grid's ruler (`SiteSession.ruled_for`, kept by the session, M17c
+        Plan B): a tape line as placed, a GPS line in a grid it runs along. None off a ruler
+        (a GPS line at an angle, in no grid or in one the site no longer has) and where
+        `distance_along()` raises."""
+        return self.session.ruled_for(line)
 
     def _ruler_for(self, line: Any, distance: Any) -> Ruler | None:
         """The ruler `line` is drawn against: its grid's, over every line on
