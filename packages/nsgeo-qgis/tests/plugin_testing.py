@@ -171,6 +171,28 @@ def hyperbola_stored_fit(
     return _HYPERBOLA_FITS[cache_key]
 
 
+def synthetic_grad601(
+    folder: Path,
+    name: str,
+    rows: int = 8,
+    readings: int = 32,
+    value: float = 5.0,
+    missing: tuple[tuple[int, int, int], ...] = (),
+) -> Path:
+    """A small Grad601 file written into `folder`: tab-separated, 2 decimals, CRLF.
+
+    Each row ramps by 0.1 per reading from `value`; `missing` holds
+    `(row, col0, n)` runs of zeros (the download's no-data marker)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    values = value + 0.1 * np.arange(readings)[None, :] + np.zeros((rows, 1))
+    for row, col0, n in missing:
+        values[row, col0 : col0 + n] = 0.0
+    lines = ["\t".join(f"{v:.2f}" for v in r) for r in values]
+    path = folder / name
+    path.write_bytes(("\r\n".join(lines) + "\r\n").encode("ascii"))
+    return path
+
+
 def apply_fit(session: Any, key: str, fit_id: str, applied_at: str | None = None) -> Any:
     """Set line `key`'s velocity from its stored fit `fit_id`, with a
     one-member record of it: what the strip's Apply to line does after Save

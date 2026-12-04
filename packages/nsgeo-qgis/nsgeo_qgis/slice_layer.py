@@ -71,9 +71,13 @@ _CREATION_OPTIONS = ["INTERLEAVE=BAND", "TILED=NO", "BIGTIFF=IF_SAFER"]
 LAYER_NAME = "Slice (live preview)"
 #: M12 spec 4.5: the same one layer, renamed while the dock shows the whole site.
 SITE_LAYER_NAME = "Site slice (live preview)"
+#: M19a: the magnetometer map, a second layer beside the slice.
+MAG_LAYER_NAME = "Mag (live preview)"
 
 
-def build_shader(lut: np.ndarray, limit: float, unipolar: bool) -> QgsRasterShader:
+def build_shader(
+    lut: np.ndarray, limit: float, unipolar: bool, centre: float = 0.0
+) -> QgsRasterShader:
     """A 256-stop ramp from a core colour table.
 
     The core's LUT is the authority on colour, here as in the profile
@@ -81,9 +85,12 @@ def build_shader(lut: np.ndarray, limit: float, unipolar: bool) -> QgsRasterShad
     rather than a subsample: it is rebuilt only when the palette or the
     limit changes, never per tick, and a subsampled ramp would
     interpolate across the non-linear stretch of `amp_heat`.
+
+    A bipolar ramp runs `centre - limit` to `centre + limit` (a magnetometer
+    map is centred on its median, M19a); a unipolar one ignores `centre`.
     """
-    lo = 0.0 if unipolar else -float(limit)
-    hi = float(limit)
+    lo = 0.0 if unipolar else float(centre) - float(limit)
+    hi = float(limit) if unipolar else float(centre) + float(limit)
     items = [
         QgsColorRampShader.ColorRampItem(
             lo + (hi - lo) * i / 255.0,
@@ -109,14 +116,65 @@ def apply_smooth_resampling(layer: QgsRasterLayer) -> None:
     layer.setResamplingStage(Qgis.RasterResamplingStage.ResampleFilter)
 
 
-def apply_renderer(layer: QgsRasterLayer, colormap_name: str, limit: float, unipolar: bool) -> None:
+def apply_renderer(
+    layer: QgsRasterLayer,
+    colormap_name: str,
+    limit: float,
+    unipolar: bool,
+    centre: float = 0.0,
+) -> None:
     """The slice look on `layer`: pseudocolour ramp over band 1 at `limit`, smooth zoomed in."""
-    shader = build_shader(colormap(colormap_name), limit, unipolar)
+    shader = build_shader(colormap(colormap_name), limit, unipolar, centre)
     renderer = QgsSingleBandPseudoColorRenderer(layer.dataProvider(), 1, shader)
-    renderer.setClassificationMin(0.0 if unipolar else -float(limit))
-    renderer.setClassificationMax(float(limit))
+    renderer.setClassificationMin(0.0 if unipolar else float(centre) - float(limit))
+    renderer.setClassificationMax(float(limit) if unipolar else float(centre) + float(limit))
     layer.setRenderer(renderer)
     apply_smooth_resampling(layer)
+
+
+def insert_above(group: Any, layer: Any, anchor: Any | None) -> None:
+    """Add `layer` to `group` directly above `anchor`'s node, or at the bottom
+    when `anchor` is None, deleted, or not in the group. The one rule for where
+    a layer sits over the Mag layer: the slice and every export use it."""
+    if anchor is not None and not sip.isdeleted(anchor):
+        node = group.findLayer(anchor.id())
+        if node is not None:
+            group.insertLayer(group.children().index(node), layer)
+            return
+    group.addLayer(layer)
+
+
+def insert_below(group: Any, layer: Any, anchor: Any | None) -> None:
+    """Add `layer` to `group` directly below `anchor`'s node; at the bottom when
+    `anchor` is None, deleted, or not in the group. Mag exports sit under the Mag layer."""
+    if anchor is not None and not sip.isdeleted(anchor):
+        node = group.findLayer(anchor.id())
+        if node is not None:
+            group.insertLayer(group.children().index(node) + 1, layer)
+            return
+    group.addLayer(layer)
+
+
+def top_of_exports(group: Any, anchor: Any | None) -> Any | None:
+    """The layer the live slice goes above: the top of the run of rasters sitting
+    directly above `anchor` (the GPR exports), else `anchor` itself. The slice is
+    above every export and the Mag layer."""
+    if anchor is None or sip.isdeleted(anchor):
+        return anchor
+    node = group.findLayer(anchor.id())
+    if node is None:
+        return anchor
+    kids = group.children()
+    i = kids.index(node)
+    top = anchor
+    # Any raster there counts, even a user's own: under the live slice is harmless.
+    while i > 0:
+        layer = kids[i - 1].layer() if hasattr(kids[i - 1], "layer") else None
+        if not isinstance(layer, QgsRasterLayer):
+            break
+        top = layer
+        i -= 1
+    return top
 
 
 def cache_root() -> Path | None:
@@ -223,6 +281,11 @@ class SliceLayer(QObject):
         #: requested name rather than `layer.name()`, so a user's rename is
         #: not undone on the next tick.
         self._name: str | None = None
+        #: A layer this one must sit directly above in the site group, when
+        #: that one is in it (M19a: the GPR slice over the mag map, so the
+        #: slice is never hidden under an opaque mag raster, whichever of the
+        #: two is drawn or re-created first). `None`: join at the bottom.
+        self.above: SliceLayer | None = None
 
     # ---- the one thing this class does -------------------------------
     def update(
@@ -270,6 +333,7 @@ class SliceLayer(QObject):
         name: str = LAYER_NAME,
         own: bool = False,
         own_style: str | None = None,
+        centre: float = 0.0,
     ) -> None:
         """Draw an array that is already north-up on `geotransform` (M12: the
         site lattice, spec 4.5). Every path to the map comes through here, so
@@ -329,7 +393,7 @@ class SliceLayer(QObject):
             seeded = None
             if own:
                 seeded = self._apply_own(
-                    own_style, colormap_name, limit, unipolar, array, tuple(geotransform)
+                    own_style, colormap_name, limit, unipolar, array, tuple(geotransform), centre
                 )
             else:
                 value = float(limit() if callable(limit) else limit)
@@ -341,9 +405,9 @@ class SliceLayer(QObject):
                     # Leaving the user's colours: their brightness, saturation,
                     # blending and resampling go too, not only their renderer.
                     own_colours.apply_style_text(self.layer, self._plain_style)
-                key = ("nsgeo", colormap_name, value, bool(unipolar))
+                key = ("nsgeo", colormap_name, value, bool(unipolar), float(centre))
                 if key != self._renderer_key:
-                    self._apply_renderer(colormap_name, value, unipolar)
+                    self._apply_renderer(colormap_name, value, unipolar, centre)
                     self._renderer_key = key
             self.layer.setCustomProperty("nsgeo/window", subtitle)
             self.layer.serverProperties().setAbstract(subtitle)
@@ -363,6 +427,7 @@ class SliceLayer(QObject):
         unipolar: bool,
         array: np.ndarray,
         geotransform: tuple[float, ...],
+        centre: float = 0.0,
     ) -> str | None:
         """Put the user's style on once, then refit it to this slice. Returns
         the style when it was seeded from the palette here (to report), else
@@ -374,21 +439,27 @@ class SliceLayer(QObject):
         assert self.layer is not None
         seeded = None
         if own_style is None:
-            seeded = self._seed(colormap_name, limit, unipolar)
+            seeded = self._seed(colormap_name, limit, unipolar, centre)
         elif self._renderer_key != ("own", own_style):
             try:
                 own_colours.apply_style_text(self.layer, own_style)
                 self._renderer_key = ("own", own_style)
             except ValueError as exc:
                 _log(f"could not use the saved slice colours, so the palette's are used: {exc}")
-                seeded = self._seed(colormap_name, limit, unipolar)
+                seeded = self._seed(colormap_name, limit, unipolar, centre)
         own_colours.refit(self.layer, array, geotransform, self._view())
         return seeded
 
-    def _seed(self, colormap_name: str, limit: float | Callable[[], float], unipolar: bool) -> str:
+    def _seed(
+        self,
+        colormap_name: str,
+        limit: float | Callable[[], float],
+        unipolar: bool,
+        centre: float = 0.0,
+    ) -> str:
         assert self.layer is not None
         value = float(limit() if callable(limit) else limit)
-        own_colours.seed_style(self.layer, colormap_name, value, unipolar)
+        own_colours.seed_style(self.layer, colormap_name, value, unipolar, centre)
         text = own_colours.style_text(self.layer)
         self._renderer_key = ("own", text)
         return text
@@ -474,8 +545,11 @@ class SliceLayer(QObject):
         if group is None or sip.isdeleted(group):
             return
         assert self.layer is not None
-        if group.findLayer(self.layer.id()) is None:
-            group.addLayer(self.layer)
+        if group.findLayer(self.layer.id()) is not None:
+            return
+        other = self.above
+        anchor = top_of_exports(group, other.layer if other is not None else None)
+        insert_above(group, self.layer, anchor)
 
     def _sweep(self) -> None:
         """Delete every scratch file but the two that may be wanted, and
@@ -621,11 +695,13 @@ class SliceLayer(QObject):
         self._plain_style = own_colours.style_text(layer)
         self._ensure_group_membership()
 
-    def _apply_renderer(self, colormap_name: str, limit: float, unipolar: bool) -> None:
+    def _apply_renderer(
+        self, colormap_name: str, limit: float, unipolar: bool, centre: float = 0.0
+    ) -> None:
         assert self.layer is not None
         # A fresh layer's first draw, and any new renderer. Each tick's
         # repoint sets the resampling again in `_repoint`.
-        apply_renderer(self.layer, colormap_name, limit, unipolar)
+        apply_renderer(self.layer, colormap_name, limit, unipolar, centre)
 
     # ---- lifecycle ------------------------------------------------------
     def clear(self) -> None:
