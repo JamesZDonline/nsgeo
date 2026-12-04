@@ -76,7 +76,7 @@ issues and smaller gaps are tracked in the
 
 ## Roadmap
 
-*Last updated 2026-12-03.* Large pieces of work are numbered milestones (M0,
+*Last updated 2026-12-04.* Large pieces of work are numbered milestones (M0,
 M1, …), each designed in [`docs/superpowers/specs/`](docs/superpowers/specs/)
 before it is built. Smaller requests are issues. This list is updated whenever
 a milestone merges or the plan changes.
@@ -159,6 +159,9 @@ release's notes list everything in it.
   cross; the profile is still drawn at true distance. Saved fits are measured
   again from their traces, and an applied velocity is never rewritten, only
   flagged where a fit now gives another value.
+- **Zoom one axis on the profile** ([#275], [#276]): Ctrl+wheel zooms along
+  the line only and Shift+wheel in time only; the plain wheel still zooms
+  both. Built; awaits a try in QGIS.
 
 ### Next, in order
 
@@ -374,6 +377,8 @@ Grouped by area. The order within a group is not a priority.
 [#265]: https://github.com/JamesZDonline/nsgeo/pull/265
 [#266]: https://github.com/JamesZDonline/nsgeo/pull/266
 [#267]: https://github.com/JamesZDonline/nsgeo/pull/267
+[#275]: https://github.com/JamesZDonline/nsgeo/issues/275
+[#276]: https://github.com/JamesZDonline/nsgeo/pull/276
 
 ## Why
 
