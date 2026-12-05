@@ -159,28 +159,6 @@ def test_grid_dialog_lists_every_fit_on_the_grids_lines_only(plugin, message_log
     assert message_log == []
 
 
-@pytest.fixture
-def shown(qgis_app):
-    """`show(dialog)`: the dialog shown at a fixed size, so real clicks land
-    on real cell geometry; hidden and deleted after the test."""
-    from qgis.PyQt.QtWidgets import QApplication
-
-    dialogs = []
-
-    def show(dialog):
-        dialogs.append(dialog)
-        dialog.resize(800, 500)
-        dialog.show()
-        QApplication.processEvents()
-        return dialog
-
-    yield show
-    for dialog in dialogs:
-        dialog.hide()
-        dialog.deleteLater()
-    QApplication.processEvents()
-
-
 def test_grid_dialog_sorts_by_a_clicked_column_and_keeps_ticks_and_selection(
     plugin, shown, message_log
 ):
@@ -242,7 +220,7 @@ def test_grid_dialog_stars_lines_with_their_own_velocity_and_names_them(plugin, 
     s = plugin.session
     refs = _save_spread(plugin)
     assert _dialog(plugin).starred_note_text() == ""
-    s.set_line_velocity(refs[2][0], VelocityModel.constant(0.0889))
+    s.apply_line_velocity(refs[2][0], VelocityModel.constant(0.0889), None)
 
     dialog = _dialog(plugin)
 
@@ -262,8 +240,8 @@ def test_grid_dialog_names_several_lines_with_their_own_velocities(plugin, messa
     s = plugin.session
     k1, k2, k3, _ = _keys(plugin)
     _save_spread(plugin)
-    s.set_line_velocity(k3, VelocityModel.constant(0.0912))
-    s.set_line_velocity(k1, VelocityModel.constant(0.0889))
+    s.apply_line_velocity(k3, VelocityModel.constant(0.0912), None)
+    s.apply_line_velocity(k1, VelocityModel.constant(0.0889), None)
     assert _dialog(plugin).starred_note_text() == (
         "* FILE__001 (0.0889) and FILE__003 (0.0912) have their own velocities. "
         "Apply doesn't change them."
@@ -358,7 +336,7 @@ def test_grid_dialog_apply_of_an_average_sets_grid_velocity_and_record_not_line_
     s = plugin.session
     refs = _save_spread(plugin)
     k1, k2, k3, k4 = _keys(plugin)
-    s.set_line_velocity(k2, VelocityModel.constant(0.0889))
+    s.apply_line_velocity(k2, VelocityModel.constant(0.0889), None)
     drive_dialog(QDialog, "exec", lambda d: (d.use_average_button.click(), d.accept()))
 
     plugin.open_grid_velocity_dialog("A")
@@ -697,7 +675,7 @@ def test_grid_dialog_with_no_fits_says_so_and_still_applies_a_typed_velocity(
 
 
 def test_grid_dialog_opens_on_the_grids_velocity(plugin, message_log):
-    plugin.session.set_grid_velocity("A", VelocityModel.constant(0.0888))
+    plugin.session.apply_grid_velocity("A", VelocityModel.constant(0.0888), None)
     assert _dialog(plugin).spin.value() == pytest.approx(0.0888)
     assert message_log == []
 

@@ -1210,7 +1210,7 @@ class SliceEngine(QObject):
         see `_hand_over_the_move`.
 
         When the fingerprint has NOT changed, `replace_grid` may still
-        have run -- `set_grid_velocity` goes through it too, and
+        have run -- `apply_grid_velocity` goes through it too, and
         `grids_changed` carries no information about which grid or which
         field changed. `provenance()` reads `grid_depth_velocity` LIVE, but
         `cube()` freezes a `Provenance` snapshot into the `SliceCube` the
@@ -2003,6 +2003,16 @@ class SliceEngine(QObject):
         KeyError. The cube's own arrays are still correct, so losing the
         depth LABEL is the only honest consequence -- blanking the map
         and breaking "Save cube..." and "Export GeoTIFF" is not.
+
+        A resident cube freezes this record, and only an edit to the chosen
+        grid itself refreshes it (`_on_grids_changed` relabels the cube, or
+        re-prepares when the grid moved). On a grid with no velocity of its
+        own, a new first line in survey order (e.g. the first one removed,
+        or a line moved in ahead of it or away from it) changes the header
+        `grid_depth_velocity` falls back to without touching the grid, so
+        the cube keeps the old velocity until it is relabelled or rebuilt.
+        Accepted with spec 10's rule (#189): header dielectrics normally
+        agree across a grid.
         """
         if self._choice is None:
             raise RuntimeError("no source is chosen")

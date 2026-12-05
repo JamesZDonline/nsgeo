@@ -1058,7 +1058,7 @@ def test_a_refill_keeps_or_clears_the_lines_selection_as_measured(linked):
     fired = []
     layer.selectionChanged.connect(lambda *_: fired.append(1))
 
-    session.set_line_velocity(keys[0], VelocityModel([(0.0, 0.2)]))
+    session.apply_line_velocity(keys[0], VelocityModel([(0.0, 0.2)]), None)
 
     new_ids = sorted(_feature_id(layers, k) for k in keys)
     assert new_ids != old_ids

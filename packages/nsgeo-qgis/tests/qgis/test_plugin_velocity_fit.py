@@ -706,7 +706,7 @@ def test_profile_label_names_the_grids_source(plugin, message_log):
     one = VelocitySource.from_fits(members[:1], applied_at=None)
     s.apply_grid_velocity("A", VelocityModel.constant(0.09), one)
     assert velocity_source(s, key) == "Grid A, fit on FILE__001"
-    s.set_grid_velocity("A", VelocityModel.constant(0.09))
+    s.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert velocity_source(s, key) == "Grid A"
     assert message_log == []
 
@@ -898,7 +898,7 @@ def test_a_fit_saved_on_a_rescaled_line_reads_as_fitted(plugin):
     # #161: a fit saved at Scale 1.05 was measured at that spacing; the dialog
     # must not stretch it a second time.
     from nsgeo_qgis.line_edit import LineEdit
-    from nsgeo_qgis.ui.velocity_dialog import fits_at_line_zero
+    from nsgeo_qgis.ui.velocity_fits import fits_at_line_zero
 
     s, dock = plugin.session, _velocity_on(plugin)
     key = s.keys()[0]
@@ -1070,7 +1070,7 @@ def test_add_velocity_fit_and_applying_it_dirty_and_announce(plugin):
     heard.clear()
     apply_fit(s, key, fit_id)
     assert s.line_for_key(key).velocity_from_fit == fit_id and heard == [1]
-    s.set_line_velocity(key, VelocityModel.constant(0.1))  # a typed number drops the record
+    s.apply_line_velocity(key, VelocityModel.constant(0.1), None)  # a typed number drops the record
     assert s.line_for_key(key).velocity_from_fit is None
     assert s.add_velocity_fit(key, stored) != fit_id
 

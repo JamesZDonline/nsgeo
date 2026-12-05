@@ -939,6 +939,28 @@ def make_site():
         engine.dispose()
 
 
+@pytest.fixture
+def shown(qgis_app):
+    """`show(dialog)`: a velocity dialog shown at a fixed size, so real clicks
+    land on real cell geometry; hidden and deleted after the test."""
+    from qgis.PyQt.QtWidgets import QApplication
+
+    dialogs = []
+
+    def show(dialog):
+        dialogs.append(dialog)
+        dialog.resize(800, 500)
+        dialog.show()
+        QApplication.processEvents()
+        return dialog
+
+    yield show
+    for dialog in dialogs:
+        dialog.hide()
+        dialog.deleteLater()
+    QApplication.processEvents()
+
+
 @pytest.fixture(autouse=True)
 def _fill_budget_from_env(monkeypatch):
     """`NSGEO_FILL_BUDGET_S` replaces the fill's wait on the GUI thread for the

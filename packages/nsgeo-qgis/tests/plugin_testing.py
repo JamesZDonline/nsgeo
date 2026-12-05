@@ -206,6 +206,15 @@ def apply_fit(session: Any, key: str, fit_id: str, applied_at: str | None = None
     return record
 
 
+def override_every_line(session: Any, velocity: float = 0.12) -> None:
+    """The hazard input of grid velocity spec 10: every line, so the grid's
+    first line in survey order and the first prepared line too, carries an
+    override unlike the grid's velocity, which no slice may use."""
+    from nsgeo.velocity import VelocityModel
+
+    session.set_lines_velocity(session.keys(), VelocityModel.constant(velocity))
+
+
 def send_move_while_pressed(widget: Any, local_pos: Any, held_button: Any = None) -> None:
     """A mouse move sent *while a button is logically held* (between a
     `QTest.mousePress` and the matching `mouseRelease`) is not reliably

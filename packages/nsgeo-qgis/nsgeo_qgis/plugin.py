@@ -173,9 +173,9 @@ from nsgeo_qgis.surface_plan import (
 )
 from nsgeo_qgis.surfaces import Surfaces
 from nsgeo_qgis.ui.add_data_dialog import AddDataDialog, opening_mode
+from nsgeo_qgis.ui.busy import busy_cursor
 from nsgeo_qgis.ui.edit_lines_dialog import EditLinesDialog
 from nsgeo_qgis.ui.export_dialog import ExportDialog
-from nsgeo_qgis.ui.finish_panel import busy_cursor
 from nsgeo_qgis.ui.grid_dialog import DEFAULT_SPACING, GridDialog
 from nsgeo_qgis.ui.line_choice_dialog import LineChoiceDialog
 from nsgeo_qgis.ui.live_ramp import LiveRamp

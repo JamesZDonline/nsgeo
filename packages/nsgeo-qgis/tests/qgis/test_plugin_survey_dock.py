@@ -131,7 +131,7 @@ def test_status_shows_dirty_state(dock):
 
 def test_line_velocity_override_is_marked(dock):
     session, dock = dock
-    session.set_line_velocity("raw/FILE__001.DZT", VelocityModel.constant(0.095))
+    session.apply_line_velocity("raw/FILE__001.DZT", VelocityModel.constant(0.095), None)
     assert "v 0.095*" in dock.item_for_key("raw/FILE__001.DZT").text(0)
 
 
@@ -149,7 +149,7 @@ def test_line_with_no_fits_shows_no_fit_mark(dock):
 def test_line_fit_count_singular_and_plural_after_the_override_marker(dock):
     session, dock = dock
     key = "raw/FILE__001.DZT"
-    session.set_line_velocity(key, VelocityModel.constant(0.095))
+    session.apply_line_velocity(key, VelocityModel.constant(0.095), None)
     session.add_velocity_fit(key, _fit(20.0))
     assert dock.item_for_key(key).text(0).endswith(" · v 0.095* · 1 fit")
     session.add_velocity_fit(key, _fit(25.0))
@@ -229,7 +229,7 @@ def test_grid_row_names_where_its_velocity_came_from(dock):
         _grid_item(dock, "A").text(0).endswith(" · v 0.090 (fit on FILE__003) · 6 fits on 3 lines")
     )
 
-    session.set_grid_velocity("A", VelocityModel.constant(0.0898))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.0898), None)
     assert _grid_item(dock, "A").text(0).endswith(" · v 0.090 · 6 fits on 3 lines")
 
 
@@ -2209,7 +2209,7 @@ def test_bulk_items_grey_out_as_the_spec_says(dock, answer_modal):
     assert not _action(menu, "Clear velocity override on 3 lines").isEnabled()
     assert _action(menu, "Set velocity for 3 lines…").isEnabled()
     _presets(session)
-    session.set_line_velocity(KEYS[1], MODEL)
+    session.apply_line_velocity(KEYS[1], MODEL, None)
     session.open_line(KEYS[0])
     menu = _selected_menu(dock, KEYS)
     assert _action(menu, "Apply preset to 3 lines").isEnabled()
@@ -2284,7 +2284,7 @@ def test_apply_steps_action_leaves_the_open_line_out(dock, answer_modal):
 def test_clear_velocity_action_names_how_many_and_the_fits(dock, answer_modal):
     session, dock = dock
     _with_fit_record(session, KEYS[0])
-    session.set_line_velocity(KEYS[1], MODEL)
+    session.apply_line_velocity(KEYS[1], MODEL, None)
     session.save()
     reports, changes = [], []
     dock.report.connect(reports.append)
@@ -2336,7 +2336,7 @@ def test_removal_text_names_what_goes_with_one_line(dock):
     key = KEYS[0]
     assert "Also removed" not in dock._removal_text([], [key])
     session.append_step(key, build_step("dewow"))
-    session.set_line_velocity(key, MODEL)
+    session.apply_line_velocity(key, MODEL, None)
     for t in (30.0, 40.0):
         session.add_velocity_fit(key, _fit(t))
     text = dock._removal_text([], [key])
@@ -2346,7 +2346,7 @@ def test_removal_text_names_what_goes_with_one_line(dock):
     )
     assert text.index("Also removed") < text.index("The DZT file on disk")
     session.remove_step(key, 0)  # a stack with no step is nothing to lose
-    session.set_line_velocity(key, None)
+    session.apply_line_velocity(key, None, None)
     assert "Also removed: its 2 saved velocity fits." in dock._removal_text([], [key])
 
 
@@ -2354,7 +2354,7 @@ def test_removal_text_names_what_goes_with_several_lines(dock):
     session, dock = dock
     for k in KEYS[:2]:
         session.append_step(k, build_step("dewow"))
-    session.set_line_velocity(KEYS[0], MODEL)
+    session.apply_line_velocity(KEYS[0], MODEL, None)
     for t in (30.0, 40.0):
         session.add_velocity_fit(KEYS[0], _fit(t))
     session.add_velocity_fit(KEYS[1], _fit(30.0))

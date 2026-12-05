@@ -49,6 +49,7 @@ from plugin_testing import (
     connect_message_log,
     layout_width,
     needs_real_data,
+    override_every_line,
     slow_jobs,
     spin_until,
     synthetic_dzt,
@@ -1651,13 +1652,6 @@ def test_deleting_a_contributing_line_does_not_blank_a_still_valid_slice(docked)
     )
 
 
-def _override_every_line(session, velocity=0.12):
-    """The hazard input (spec 12): the grid's first line in survey order, and
-    the first prepared line, each carry an override unlike the grid's velocity."""
-    for key in session.keys():  # noqa: SIM118 -- SiteSession.keys(), not a dict
-        session.set_line_velocity(key, VelocityModel.constant(velocity))
-
-
 def _two_fit_record(session):
     members = [
         SourceFit(
@@ -1677,8 +1671,8 @@ def _two_fit_record(session):
 
 def test_slice_label_and_readout_use_the_grids_velocity(docked, message_log):
     dock, session = docked
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
-    _override_every_line(session)
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
+    override_every_line(session)
     _ready(dock)
     dock.thickness_spin.setValue(4.0)
     dock.slice_slider.setValue(10)
@@ -1695,7 +1689,7 @@ def test_slice_label_and_readout_use_the_grids_velocity(docked, message_log):
 def test_slice_label_names_the_grids_record(docked, message_log):
     dock, session = docked
     session.apply_grid_velocity("A", VelocityModel.constant(0.09), _two_fit_record(session))
-    _override_every_line(session)
+    override_every_line(session)
     _ready(dock)
     dock.slice_slider.setValue(10)
     assert dock.velocity_label.text() == "v = 0.090 m/ns (Grid A, average of 2 fits)"
@@ -1708,7 +1702,7 @@ def test_a_live_grid_apply_relabels_the_prepared_slice(docked, message_log):
     label and the readout's metres standing while Export GeoTIFF (through
     `_resolved_velocity`) already used the new velocity."""
     dock, session = docked
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     _ready(dock)
     dock.thickness_spin.setValue(4.0)
     dock.slice_slider.setValue(10)
@@ -1756,7 +1750,7 @@ def test_a_slice_survives_losing_every_line_of_a_grid_with_no_velocity(docked, m
 
 def test_slice_label_without_a_grid_velocity_names_the_header_and_line(docked, message_log):
     dock, session = docked
-    _override_every_line(session)
+    override_every_line(session)
     _ready(dock)
     dock.slice_slider.setValue(10)
     first = session.line_for_key(session.keys_on_grid("A")[0])
@@ -1776,7 +1770,7 @@ def test_grid_velocity_label_covers_each_tier(docked):
     assert (
         grid_velocity_label(session, "A") == f"header ε {first.header.epsr:g}, {line_label(first)}"
     )
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert grid_velocity_label(session, "A") == "Grid A"
     session.apply_grid_velocity("A", VelocityModel.constant(0.09), _two_fit_record(session))
     assert grid_velocity_label(session, "A") == "Grid A, average of 2 fits"
@@ -5091,8 +5085,8 @@ def test_real_grid2_slice_depth_follows_the_grid_with_an_override_on_the_first_l
     )
     session.site.presets["p"] = list(PRESET)
     session.presets_changed.emit()
-    session.set_grid_velocity("G2", VelocityModel.constant(0.09))
-    session.set_line_velocity(session.keys_on_grid("G2")[0], VelocityModel.constant(0.12))
+    session.apply_grid_velocity("G2", VelocityModel.constant(0.09), None)
+    session.apply_line_velocity(session.keys_on_grid("G2")[0], VelocityModel.constant(0.12), None)
     dock = SlicesDock(session)
     try:
         _ready(dock)
@@ -5103,7 +5097,7 @@ def test_real_grid2_slice_depth_follows_the_grid_with_an_override_on_the_first_l
         lo_m, hi_m = window_depths_m(
             dock.engine.z, dock.current_window(), VelocityModel.constant(0.09)
         )
-        assert f"{lo_m:.2f}" in dock.readout.text()
+        assert f"{lo_m:.2f}" in dock.readout.text() and f"{hi_m:.2f}" in dock.readout.text()
         assert message_log == []
     finally:
         dock.engine.wait_for_preparation(60_000)

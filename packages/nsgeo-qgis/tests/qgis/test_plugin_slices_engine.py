@@ -51,6 +51,7 @@ from plugin_testing import (
     REAL_DZT,
     needs_real_data,
     open_gps,
+    override_every_line,
     spin_until,
     synthetic_dzt,
     synthetic_gps_dzt,
@@ -1004,7 +1005,7 @@ def test_a_velocity_only_grid_edit_does_not_re_prepare(sourced):
     engine, session, _, prepared = sourced
     _prepare(engine, session)
     count = len(prepared)
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert engine.wait_for_preparation(2_000)
     assert len(prepared) == count, "a velocity change re-prepared"
 
@@ -1126,7 +1127,7 @@ def test_a_velocity_edit_relabels_a_resident_cube_rather_than_serving_stale_prov
     count = len(prepared)
     time.sleep(1.1)  # `built_utc` is to the second: a relabel must not move it
 
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert engine.wait_for_preparation(2_000)
     assert len(prepared) == count, "a velocity edit re-prepared the lines"
     assert engine.line_count == line_count
@@ -1150,7 +1151,7 @@ def test_a_velocity_edit_with_no_cube_held_builds_none(sourced):
     _prepare(engine, session)
     assert not engine.has_cube
     generation = engine.cube_generation
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert not engine.has_cube
     assert engine.cube_generation == generation
     assert engine.provenance().velocity == VelocityModel.constant(0.09).to_dict()
@@ -1524,17 +1525,10 @@ def test_provenance_velocity_is_none_when_all_prepared_lines_removed(sourced):
     assert engine.cube() is not None  # arrays are still there
 
 
-def _override_every_line(session, velocity=0.12):
-    """The hazard input: the grid's first line in survey order, and the first
-    prepared line, each carry an override unlike the grid's velocity."""
-    for key in session.keys():  # noqa: SIM118 -- SiteSession.keys(), not a dict
-        session.set_line_velocity(key, VelocityModel.constant(velocity))
-
-
 def test_slice_provenance_velocity_is_the_grids_not_the_first_lines_override(sourced):
     engine, session, errors, _ = sourced
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
-    _override_every_line(session)
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
+    override_every_line(session)
     _prepare(engine, session)
     assert engine.provenance().velocity == VelocityModel.constant(0.09).to_dict()
     assert errors == []
@@ -1542,7 +1536,7 @@ def test_slice_provenance_velocity_is_the_grids_not_the_first_lines_override(sou
 
 def test_slice_provenance_velocity_falls_back_to_the_grids_first_line_header(sourced):
     engine, session, errors, _ = sourced
-    _override_every_line(session)
+    override_every_line(session)
     _prepare(engine, session)
     assert engine.provenance().velocity == session.grid_depth_velocity("A").to_dict()
     assert engine.provenance().velocity != VelocityModel.constant(0.12).to_dict()
@@ -1575,7 +1569,7 @@ def test_with_a_grid_moved_hook_a_move_clears_and_hands_over_instead_of_re_prepa
 
     # A velocity-only edit is still not a move.
     _prepare(engine, session)
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert moved == [1]
     assert engine.is_prepared
 

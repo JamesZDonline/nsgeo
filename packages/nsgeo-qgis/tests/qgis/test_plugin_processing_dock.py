@@ -534,7 +534,7 @@ def test_the_velocity_is_prefilled_from_the_line(opened):
 def test_the_prefill_follows_a_line_velocity_override(opened):
     """A line that carries a measured velocity starts there instead."""
     session, dock, key = opened
-    session.set_line_velocity(key, VelocityModel.constant(0.0733))
+    session.apply_line_velocity(key, VelocityModel.constant(0.0733), None)
 
     dialog = dock.build_add_dialog("migrate_fk")
 
@@ -547,7 +547,7 @@ def test_the_prefill_is_a_seed_not_a_link(opened):
     session, dock, key = opened
     session.append_step(key, build_step("migrate_fk", velocity_m_ns=0.0733))
 
-    session.set_line_velocity(key, VelocityModel.constant(0.0900))
+    session.apply_line_velocity(key, VelocityModel.constant(0.0900), None)
 
     step, _ = session.stack_for(key).entries[0]
     assert step.params["velocity_m_ns"] == pytest.approx(0.0733)

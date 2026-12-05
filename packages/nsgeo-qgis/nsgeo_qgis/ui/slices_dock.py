@@ -106,9 +106,10 @@ from nsgeo_qgis.slices_plan import (
     window_levels,
 )
 from nsgeo_qgis.ui import site_scope
+from nsgeo_qgis.ui.busy import busy_cursor
 from nsgeo_qgis.ui.fill_flow import FillFlow
 from nsgeo_qgis.ui.fill_picture import FillPicture
-from nsgeo_qgis.ui.finish_panel import FinishPanel, busy_cursor
+from nsgeo_qgis.ui.finish_panel import FinishPanel
 from nsgeo_qgis.ui.folds import remember_folds
 from nsgeo_qgis.ui.profile_dock import grid_velocity_label
 from nsgeo_qgis.ui.refine_flow import RefineFlow

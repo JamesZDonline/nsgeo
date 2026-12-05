@@ -16,7 +16,6 @@ import dataclasses
 import json
 import math
 import os
-import re
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +30,7 @@ from nsgeo.processing.base import build_step, get_step, param_problem, step_titl
 from nsgeo.processing.stack import StepStack
 from nsgeo.slices.interpolate import METHODS
 from nsgeo.velocity import VelocityModel
-from nsgeo.velocity_fit import StoredFit
+from nsgeo.velocity_fit import StoredFit, fit_number
 from nsgeo.velocity_source import SourceFit, VelocitySource
 
 __all__ = [
@@ -65,7 +64,6 @@ READABLE_SCHEMA_VERSIONS = (
     TRACK_SCHEMA_VERSION,
     MAG_SCHEMA_VERSION,
 )
-_FIT_ID = re.compile(r"fit-(\d+)")
 
 
 class ProjectError(Exception):
@@ -805,6 +803,13 @@ def _repair_steps(
     return out
 
 
+def _finite_fit(fit: StoredFit | None) -> bool:
+    """True when `fit` exists and every number a record copies from it is finite."""
+    if fit is None:
+        return False
+    return all(map(math.isfinite, (fit.t0_ns, fit.v_m_ns, fit.v_stderr_m_ns, fit.zero_ns)))
+
+
 def _load_trims(
     entry: dict[str, Any], field: str, line: Line, notes: list[str]
 ) -> tuple[Trim, ...]:
@@ -887,19 +892,18 @@ def load_site(path: str | Path) -> Site:
                 ) from exc
         else:
             # An older file's pick becomes a one-member record (spec §7.1).
-            # A pick naming a fit that is gone is dropped, as before.
+            # A pick naming a fit that is gone is dropped, as before, and so is
+            # one naming a hand-edited fit holding a number that is not finite:
+            # its record would save, and then refuse to load (#189).
             from_fit = entry.get("velocity_from_fit")
-            if isinstance(from_fit, str) and from_fit in fits:
+            if isinstance(from_fit, str) and _finite_fit(fits.get(from_fit)):
                 label = placement.label or Path(entry["path"]).stem
                 member = SourceFit.of(key, from_fit, label, fits[from_fit])
                 source = VelocitySource.from_fits([member], None)
         serial = entry.get("fit_serial", 0)
         if not isinstance(serial, int) or isinstance(serial, bool) or serial < 0:
             serial = 0
-        for fid in fits:
-            found = _FIT_ID.fullmatch(fid)
-            if found:
-                serial = max(serial, int(found.group(1)))
+        serial = max([serial, *map(fit_number, fits)])
         line = Line.open(dzt, placement, velocity=velocity)
         trims = _load_trims(entry, "trims", line, load_notes)
         kept = _load_trims(entry, "kept", line, load_notes)

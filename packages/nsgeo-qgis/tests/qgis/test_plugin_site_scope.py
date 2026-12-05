@@ -1023,8 +1023,8 @@ def test_the_readout_names_each_grids_depth_and_any_absent_grid(site3_factory, o
     site = site3_factory(samples={"C": 128})  # C records a quarter of the time
     v_a = VelocityModel(layers=((0.0, 0.10),))
     v_b = VelocityModel(layers=((0.0, 0.06),))
-    site.session.set_grid_velocity("A", v_a)
-    site.session.set_grid_velocity("B", v_b)
+    site.session.apply_grid_velocity("A", v_a, None)
+    site.session.apply_grid_velocity("B", v_b, None)
     site.session.save()
     plugin = open_plugin(site)
     dock = whole_site(plugin)
@@ -1057,10 +1057,10 @@ def test_the_readout_names_each_grids_depth_and_any_absent_grid(site3_factory, o
 def test_whole_site_uses_each_grids_velocity(plugin, message_log):
     session = plugin.session
     v_a = VelocityModel.constant(0.09)
-    session.set_grid_velocity("A", v_a)
+    session.apply_grid_velocity("A", v_a, None)
     # the hazard: every line, first of each grid included, overrides
     for key in session.keys():  # noqa: SIM118 -- SiteSession.keys(), not a dict
-        session.set_line_velocity(key, VelocityModel.constant(0.12))
+        session.apply_line_velocity(key, VelocityModel.constant(0.12), None)
     dock = whole_site(plugin)
     velocities = dock.site_velocities()
     assert velocities["A"] == v_a == session.grid_depth_velocity("A")
@@ -1130,7 +1130,7 @@ def test_a_velocity_edit_keeps_the_site_stretch_and_a_spacing_edit_re_measures_i
 
     monkeypatch.setattr(site, "stretch_job", counted)
     assert dock.stretch_combo.currentIndex() == 0  # shared across the site
-    session.set_grid_velocity("B", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("B", VelocityModel.constant(0.09), None)
     _events()
     drawn(dock)
     assert calls == [], "a velocity edit re-measured the stretch"

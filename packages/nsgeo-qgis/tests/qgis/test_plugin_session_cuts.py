@@ -94,9 +94,9 @@ def test_remove_grid_drops_its_cuts_and_keeps_the_others(session):
 def test_grid_depth_velocity_is_the_grids_then_the_first_lines_header(session, tmp_path):
     session.add_grid(GRID)
     model = VelocityModel.constant(0.09)
-    session.set_grid_velocity("A", model)
+    session.apply_grid_velocity("A", model, None)
     assert session.grid_depth_velocity("A") == model
-    session.set_grid_velocity("A", None)
+    session.apply_grid_velocity("A", None, None)
     with pytest.raises(KeyError):
         session.grid_depth_velocity("A")
     session.add_lines(_lines(tmp_path, 3))
@@ -105,8 +105,8 @@ def test_grid_depth_velocity_is_the_grids_then_the_first_lines_header(session, t
     assert session.grid_depth_velocity("A") == header
     # A line override never moves a cut (spec call 16): not the second line's,
     # and not the first's either.
-    session.set_line_velocity(keys[1], VelocityModel.constant(0.05))
-    session.set_line_velocity(keys[0], VelocityModel.constant(0.07))
+    session.apply_line_velocity(keys[1], VelocityModel.constant(0.05), None)
+    session.apply_line_velocity(keys[0], VelocityModel.constant(0.07), None)
     assert session.grid_depth_velocity("A") == header
     with pytest.raises(KeyError):
         session.grid_depth_velocity("nope")
@@ -123,6 +123,21 @@ def test_grid_depth_velocity_takes_the_first_lines_header_when_dielectrics_diffe
     session.add_lines(lines)
     assert session.grid_depth_velocity("A") == VelocityModel.from_dielectric(9.0)
     assert session.grid_depth_velocity("A") != VelocityModel.from_dielectric(25.0)
+
+
+def test_grid_depth_line_is_the_line_whose_header_the_grid_falls_back_to(session, tmp_path):
+    session.add_grid(GRID)
+    with pytest.raises(KeyError):
+        session.grid_depth_line("A")  # no velocity and no line: as grid_depth_velocity
+    with pytest.raises(KeyError):
+        session.grid_depth_line("nope")
+    session.add_lines(_lines(tmp_path, 3))
+    keys = session.keys_on_grid("A")
+    assert session.grid_depth_line("A") == keys[0]
+    session.remove_line(keys[0])
+    assert session.grid_depth_line("A") == keys[1]
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
+    assert session.grid_depth_line("A") is None  # the grid's own velocity: no line
 
 
 def test_cuts_survive_save_and_reopen(session, tmp_path):
@@ -172,7 +187,7 @@ def test_open_preview_trace_and_selection_accept_cut_keys(session):
 def test_resolved_velocity_of_a_cut_is_its_grids(session, tmp_path):
     session.add_grid(GRID)
     model = VelocityModel.constant(0.09)
-    session.set_grid_velocity("A", model)
+    session.apply_grid_velocity("A", model, None)
     key = session.add_cut("A", V)
     assert session.resolved_velocity(key) == model == session.grid_depth_velocity("A")
 

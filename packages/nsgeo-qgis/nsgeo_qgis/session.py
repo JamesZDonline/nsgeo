@@ -43,7 +43,7 @@ from nsgeo.processing import Radargram, StepStack, retime_ns
 from nsgeo.project import ProjectError, line_key, load_site, save_site
 from nsgeo.slices import NORMALISATION_METHODS
 from nsgeo.velocity import VelocityModel, resolve_velocity
-from nsgeo.velocity_fit import StoredFit
+from nsgeo.velocity_fit import StoredFit, fit_number
 from nsgeo.velocity_source import SourceFit, VelocitySource
 from qgis.core import Qgis, QgsMessageLog
 from qgis.PyQt.QtCore import QObject, pyqtSignal
@@ -153,12 +153,6 @@ def _merge_resolution(
         **{k: v if isinstance(v, str) else float(v) for k, v in fields.items() if v is not None},
     }
     return None if new == old else new
-
-
-def _fit_number(fit_id: str) -> int:
-    """N of an id of the form `fit-N`; any other id counts as 0."""
-    match = re.fullmatch(r"fit-(\d+)", fit_id)
-    return int(match.group(1)) if match else 0
 
 
 class SiteSession(QObject):
@@ -860,19 +854,13 @@ class SiteSession(QObject):
         if mags:
             self.mag_changed.emit()
 
-    def set_grid_velocity(self, grid_id: str, model: VelocityModel | None) -> None:
-        # The report is empty: a velocity change moves no line.
-        # A bare number has no source: the record goes (grid velocity spec §7.2).
-        self.replace_grid(
-            dataclasses.replace(self.grid(grid_id), velocity=model, velocity_source=None)
-        )
-
     def apply_grid_velocity(
         self, grid_id: str, model: VelocityModel | None, source: VelocitySource | None
     ) -> None:
         """Set a grid's velocity and the record of where it came from, in one
         `grids_changed`. Nothing changes, signals or marks the survey dirty when
-        the grid already holds both (an untouched Apply, spec 7.2 rule 1)."""
+        the grid already holds both (an untouched Apply, spec 7.2 rule 1).
+        A bare number, typed or cleared, has no record: `source` None."""
         grid = self.grid(grid_id)
         if grid.velocity == model and grid.velocity_source == source:
             return
@@ -1271,16 +1259,6 @@ class SiteSession(QObject):
         outcome = self.edit_lines(edits)
         return dataclasses.replace(outcome, skipped=tuple(skipped) + outcome.skipped)
 
-    def set_line_velocity(self, key: str, model: VelocityModel | None) -> None:
-        site = self._require_site()
-        line = self.line_for_key(key)
-        # A bare number has no source: the record goes (grid velocity spec §7.2).
-        new_line = dataclasses.replace(line, velocity=model, velocity_source=None)
-        site.lines[site.lines.index(line)] = new_line
-        self._lines_by_key[key] = new_line  # same key: only the object changed
-        self._set_dirty(True)
-        self.lines_changed.emit()
-
     def set_lines_velocity(self, keys: Iterable[str], model: VelocityModel | None) -> list[str]:
         """Set (or, with None, clear) the velocity override of every line in
         `keys` and drop each one's velocity source record, as one change: one
@@ -1313,7 +1291,8 @@ class SiteSession(QObject):
     ) -> None:
         """Set a line's velocity and the record of where it came from, in one
         `lines_changed`. Nothing changes, signals or marks the survey dirty when
-        the line already holds both (an untouched Apply, spec 7.2 rule 1)."""
+        the line already holds both (an untouched Apply, spec 7.2 rule 1).
+        A bare number, typed or cleared, has no record: `source` None."""
         site = self._require_site()
         line = self.line_for_key(key)
         if line.velocity == model and line.velocity_source == source:
@@ -1326,10 +1305,10 @@ class SiteSession(QObject):
 
     def add_velocity_fit(self, key: str, fit: StoredFit) -> str:
         """Store a hyperbola fit on the line under a fresh id and return it.
-        Stores only: no velocity changes (`set_line_velocity` does that)."""
+        Stores only: no velocity changes (`apply_line_velocity` does that)."""
         site = self._require_site()
         line = self.line_for_key(key)
-        highest = max((_fit_number(i) for i in line.velocity_fits), default=0)
+        highest = max((fit_number(i) for i in line.velocity_fits), default=0)
         n = max(line.fit_serial, highest) + 1
         fit_id = f"fit-{n}"
         new_line = dataclasses.replace(
@@ -1476,13 +1455,23 @@ class SiteSession(QObject):
         velocity of the grid's first line in survey order. That line's own
         override is ignored: a line override must never move a cut pick or a
         slice's depths. `KeyError` when the grid has neither."""
-        grid = self.grid(grid_id)
-        if grid.velocity is not None:
-            return grid.velocity
+        key = self.grid_depth_line(grid_id)
+        if key is not None:
+            return VelocityModel.from_dielectric(self.line_for_key(key).header.epsr)
+        velocity = self.grid(grid_id).velocity
+        assert velocity is not None  # grid_depth_line returns None only then
+        return velocity
+
+    def grid_depth_line(self, grid_id: str) -> str | None:
+        """The key of the line whose header `grid_depth_velocity` uses for
+        `grid_id`: its first line in survey order, or None when the grid has
+        a velocity of its own. `KeyError` as `grid_depth_velocity` raises."""
+        if self.grid(grid_id).velocity is not None:
+            return None
         keys = self.keys_on_grid(grid_id)
         if not keys:
             raise KeyError(f"grid {grid_id!r} has no velocity and no line to take one from")
-        return VelocityModel.from_dielectric(self.line_for_key(keys[0]).header.epsr)
+        return keys[0]
 
     # ---- stacks -----------------------------------------------------------
     def stack_for(self, key: str, *, insert: bool = True) -> StepStack:

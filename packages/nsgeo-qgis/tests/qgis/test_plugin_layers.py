@@ -3322,7 +3322,7 @@ def test_a_pick_on_a_line_with_no_distance_axis_keeps_its_place_but_follows_the_
         assert row.geometry().isEmpty()
         assert row["depth_m"] == pytest.approx(depth, abs=1e-12)
         assert row["velocity_m_ns"] == pytest.approx(velocity, abs=1e-12)
-        session.set_line_velocity(bad_key, VelocityModel.constant(0.07))
+        session.apply_line_velocity(bad_key, VelocityModel.constant(0.07), None)
     assert _rows(layers)[bad_key]["velocity_m_ns"] == pytest.approx(0.07)
     assert layers.follow_lines() == 0
     pt = rows["raw/FILE__001.DZT"].geometry().asPoint()
@@ -3335,10 +3335,10 @@ def test_a_picks_depth_and_velocity_follow_the_lines_velocity(populated, source)
     key = "raw/FILE__001.DZT"
     layers.write_pick(_a_pick(trace=7, time_ns=12.5))
     if source == "grid":
-        session.set_grid_velocity("A", VelocityModel.constant(0.07))
+        session.apply_grid_velocity("A", VelocityModel.constant(0.07), None)
         expected = 0.07
     elif source == "override":
-        session.set_line_velocity(key, VelocityModel.constant(0.11))
+        session.apply_line_velocity(key, VelocityModel.constant(0.11), None)
         expected = 0.11
     else:
         fit_id = session.add_velocity_fit(
@@ -3395,7 +3395,7 @@ def test_follow_lines_writes_only_the_picks_whose_fields_change(populated, monke
     real = layers.follow_lines
     counts: list[int] = []
     monkeypatch.setattr(layers, "follow_lines", lambda: counts.append(real()) or counts[-1])
-    session.set_line_velocity("raw/FILE__002.DZT", VelocityModel.constant(0.12))
+    session.apply_line_velocity("raw/FILE__002.DZT", VelocityModel.constant(0.12), None)
     assert counts == [1]
 
 
