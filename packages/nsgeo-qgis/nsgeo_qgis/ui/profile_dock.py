@@ -1591,11 +1591,6 @@ class ProfileDock(QgsDockWidget):
         shown = self._cut_shown
         return shown if shown is not None and shown.key == key else None
 
-    def _cut_pick_points(self, key: str) -> tuple[list[tuple[int, float]], int]:
-        """`_cut_pick_rows` without the row ids."""
-        points, _, other = self._cut_pick_rows(key)
-        return points, other
-
     def _cut_pick_rows(self, key: str) -> tuple[list[tuple[int, float]], list[int], int]:
         """A cut's picks as (column, time) on the section on screen, their row
         ids in the same order (#36), and how many were left out for being on

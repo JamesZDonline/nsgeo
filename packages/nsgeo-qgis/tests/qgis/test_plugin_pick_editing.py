@@ -124,8 +124,9 @@ def test_delete_pick_refuses_a_line_that_is_not_the_working_one(populated):  # n
 def test_delete_pick_refuses_a_fid_that_is_not_on_the_line(populated):  # noqa: F811
     session, _, _ = populated
     _loaded_pick(session)
-    with pytest.raises(KeyError):
+    with pytest.raises(LookupError) as raised:
         session.delete_pick(KEY1, _only_fid(session) + 100)
+    assert str(raised.value).startswith(f"{KEY1} has no pick with id")  # no KeyError quotes
     assert len(session.picks_for(KEY1)) == 1
 
 
@@ -155,8 +156,11 @@ def test_delete_pick_goes_ahead_while_another_pick_has_unsaved_edits(populated):
         layer.changeAttributeValue(fid_a, layer.fields().indexOf("note"), "typing")
         session.delete_pick(KEY1, fid_b)
         assert layers.pick_rows([fid_b]) == []
+        assert layer.commitChanges()  # the other row's edit still saves
     finally:
-        layer.rollBack()
+        if layer.isEditable():
+            layer.rollBack()
+    assert [p.note for p in session.picks_for(KEY1)] == ["typing"]
 
 
 def test_undo_after_a_delete_puts_the_pick_back_exactly(populated):  # noqa: F811
@@ -242,6 +246,19 @@ def test_undo_of_a_pick_removed_on_the_map_says_so(populated):  # noqa: F811
     assert session.undo_pick() == (
         f"The pick at trace 30, 20.0 ns on {KEY1} was already removed; nothing to undo for it."
     )
+
+
+def test_undo_does_not_delete_another_pick_that_took_the_rows_id(populated):  # noqa: F811
+    """A picks rebuild (a CRS change) copies rows into a fresh table, and their ids
+    with them or not: an id in the history must still name the same pick."""
+    session, layers, _ = populated
+    _loaded_pick(session, trace=30, time_ns=20.0)
+    fid = _only_fid(session)
+    _set(layers.layers["picks"], fid, trace=12, created="2020-01-01T00:00:00+00:00")
+    assert session.undo_pick() == (
+        f"The pick at trace 30, 20.0 ns on {KEY1} was already removed; nothing to undo for it."
+    )
+    assert len(session.picks_for(KEY1)) == 1
 
 
 def test_undo_acts_on_another_line_and_names_it(populated):  # noqa: F811

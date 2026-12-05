@@ -3183,3 +3183,35 @@ def test_ctrl_z_wins_over_an_application_undo_shortcut(view):
     v.setFocus()
     QTest.keyClick(v, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
     assert got == [1] and app_undo == []
+
+
+def test_ctrl_z_with_a_child_of_the_view_focused_is_not_a_pick_undo(view):
+    """The trim strip is the view's child, and its buttons take focus: Ctrl+Z there must
+    not reach the view's pick undo, nor be kept from the application's own Undo."""
+    from qgis.PyQt.QtGui import QKeySequence
+    from qgis.PyQt.QtWidgets import QAction, QPushButton
+
+    v, _ = view
+    button = QPushButton("Undo", v)
+    button.show()
+    app_undo = []
+    action = QAction(v.window())
+    action.setShortcut(QKeySequence(QKeySequence.StandardKey.Undo))
+    action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+    action.triggered.connect(lambda: app_undo.append(1))
+    v.window().addAction(action)
+    got = []
+    v.undo_key_pressed.connect(lambda: got.append(1))
+    button.setFocus()
+    QTest.keyClick(button, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert got == []
+
+
+def test_a_pick_drawn_outside_the_image_cannot_be_deleted(view):
+    v, _ = view
+    # A pick at the very top of the record: its tip sits on the image's top edge,
+    # and one just above the shown window is clipped away entirely.
+    v.set_picks([(100, v.transform.time_of_y(-5))])
+    ((x, y),) = v._pick_positions(v.transform)
+    assert y < 0
+    assert v.pick_at(x, 0) is None

@@ -328,8 +328,10 @@ class ProfileView(QWidget):
         try:
             if event.type() == QEvent.Type.LayoutRequest:
                 self.place_overlay()
-            elif event.type() == QEvent.Type.ShortcutOverride and event.matches(
-                QKeySequence.StandardKey.Undo
+            elif (
+                event.type() == QEvent.Type.ShortcutOverride
+                and event.matches(QKeySequence.StandardKey.Undo)
+                and self._has_own_focus()
             ):
                 # Claim Undo before QGIS's own Undo action sees it, so Ctrl+Z here
                 # reaches `keyPressEvent` (#36). Only while the view has focus.
@@ -339,9 +341,18 @@ class ProfileView(QWidget):
             _log(f"could not handle a view event: {exc}", Qgis.MessageLevel.Warning)
         return super().event(event)
 
+    def _has_own_focus(self) -> bool:
+        """Whether a key event here is the view's own: not one passed up from a child
+        that has focus, such as a button on the trim strip, whose Ctrl+Z is not a pick
+        undo (#36)."""
+        # The window's focus child, not QApplication's: that one is None while the
+        # window is inactive, and a key event passed up still came from the child.
+        focus = self.window().focusWidget()
+        return focus is None or focus is self or not self.isAncestorOf(focus)
+
     def keyPressEvent(self, event: Any) -> None:  # noqa: N802
         try:
-            if event.matches(QKeySequence.StandardKey.Undo):
+            if event.matches(QKeySequence.StandardKey.Undo) and self._has_own_focus():
                 self.undo_key_pressed.emit()
                 event.accept()
                 return
@@ -1416,8 +1427,11 @@ class ProfileView(QWidget):
         Nearest in SCREEN space, as for the velocity discard: trace and ns scale apart."""
         if self.transform is None:
             return None
+        t = self.transform
         nearest: tuple[float, int] | None = None
-        for i, (px, py) in enumerate(self._pick_positions(self.transform)):
+        for i, (px, py) in enumerate(self._pick_positions(t)):
+            if not (0 <= px < t.width and 0 <= py <= t.height):
+                continue  # clipped away by the paint: a pick nobody can see
             d = math.hypot(px - x, py - y)
             if d <= PICK_GRAB_PX and (nearest is None or d < nearest[0]):
                 nearest = (d, i)

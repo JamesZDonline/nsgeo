@@ -2322,7 +2322,7 @@ class SiteSession(QObject):
 
         Refuses like `add_pick`, raising: `key` must be the working line or cut
         (ValueError), a store must be attached (RuntimeError), and `fid` must be one of
-        `key`'s picks (KeyError). A pick with unsaved edits in the picks layer's edit
+        `key`'s picks (LookupError). A pick with unsaved edits in the picks layer's edit
         buffer is refused too (ValueError): its row on disk is not what the user sees, the
         rule surfaces follow. Other picks can be deleted while the layer is being edited.
         `picks_changed` follows the delete; nothing is dirtied, as for `add_pick`.
@@ -2336,7 +2336,8 @@ class SiteSession(QObject):
         if store is None:
             raise RuntimeError("no pick store is attached to this session; cannot delete a pick")
         if all(row_fid != fid for row_fid, _ in store.pick_ids_for(key)):
-            raise KeyError(f"{key} has no pick with id {fid}")
+            # LookupError, not KeyError: str() of a KeyError quotes its message.
+            raise LookupError(f"{key} has no pick with id {fid}")
         if store.unsaved_among([fid]):
             raise ValueError(
                 "this pick has unsaved edits on the map; "
@@ -2379,7 +2380,14 @@ class SiteSession(QObject):
             return f"Put back the pick {place}."
         self._pick_history.pop()
         rows = store.pick_rows([action.fid])
-        if not rows:
+        made = action.pick
+        # The id must still name the pick that was made: a picks rebuild (a CRS change)
+        # copies rows into a fresh table, so an id alone could name another pick.
+        if not rows or (rows[0].pick.line_key, rows[0].pick.trace, rows[0].pick.created) != (
+            made.line_key,
+            made.trace,
+            made.created,
+        ):
             return f"The pick {place} was already removed; nothing to undo for it."
         now = rows[0].pick
         if (

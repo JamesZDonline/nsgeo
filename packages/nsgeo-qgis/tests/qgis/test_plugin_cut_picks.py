@@ -319,7 +319,7 @@ def test_the_profile_places_every_cut_pick_from_one_source_lookup(opened, monkey
     lookups = []
     real = sections.source_for
     monkeypatch.setattr(sections, "source_for", lambda g: lookups.append(g) or real(g))
-    points, other = plugin.profile_dock._cut_pick_points(key)
+    points, _, other = plugin.profile_dock._cut_pick_rows(key)
     assert other == 0
     distances = [row["distance_m"] for row in _rows(plugin)]
     assert sorted(points) == sorted((sections.column_at(key, d), T) for d in distances)
