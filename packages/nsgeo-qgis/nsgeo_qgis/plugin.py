@@ -3095,7 +3095,9 @@ class NsgeoPlugin:
                 self.session.site,
                 QgsProject.instance().transformContext(),
             )
-        except Exception as exc:  # noqa: BLE001 -- reached from QAction.triggered slots
+        except Exception as exc:  # noqa: BLE001 -- reached from slots: Open site...,
+            # New site's first grid, and grids_changed/lines_changed, which here
+            # always follow an edit the user just made, so the bar is the place.
             self.message(f"could not move the map to the site: {exc}", Qgis.MessageLevel.Warning)
             return True
 

@@ -204,3 +204,41 @@ def test_a_qgis_project_read_keeps_its_saved_view(plugin, tmp_path, monkeypatch)
     extent = plugin.canvas.extent()
     assert extent.center().x() == pytest.approx(saved_view.center().x(), abs=1.0)
     assert extent.center().y() == pytest.approx(saved_view.center().y(), abs=1.0)
+
+
+def test_a_lon_lat_canvas_gets_a_margin_of_metres_not_degrees(plugin, tmp_path):
+    plugin.canvas.setDestinationCrs(QgsCoordinateReferenceSystem("EPSG:4326"))
+    plugin.choose(_site(tmp_path / "b", GRID_B))
+
+    plugin.open_site()
+
+    extent = plugin.canvas.extent()
+    assert _holds(extent, _footprint(GRID_B, plugin.canvas))
+    assert extent.width() < 0.01 and extent.height() < 0.01  # under a kilometre
+
+
+def test_a_failed_zoom_is_reported_and_not_tried_again(plugin, tmp_path, monkeypatch, message_log):
+    import nsgeo_qgis.plugin as plugin_module
+
+    tries = []
+
+    def boom(*_a):
+        tries.append(1)
+        raise RuntimeError("kaboom")
+
+    monkeypatch.setattr(plugin_module, "zoom_to_site", boom)
+    plugin.choose(_site(tmp_path / "a", GRID_A))
+    plugin.open_site()  # a slot: must report, never raise
+    assert plugin.session.is_open
+    assert any("could not move the map to the site: kaboom" in m for m in message_log)
+    assert len(tries) == 1
+
+    folder = tmp_path / "new"
+    folder.mkdir()
+    plugin.choose(folder)
+    plugin.new_site()
+    message_log.clear()
+    plugin.session.add_grid(GRID_A)  # grids_changed: the pending zoom fails, reported
+    assert any("kaboom" in m for m in message_log)
+    plugin.session.add_grid(GRID_B)  # and is not tried again
+    assert len(tries) == 2

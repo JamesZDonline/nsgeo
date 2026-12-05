@@ -11,14 +11,20 @@ from __future__ import annotations
 import numpy as np
 from nsgeo.geometry import TrackPlacement
 from nsgeo.model import Site
-from qgis.core import QgsCoordinateTransformContext, QgsRectangle
+from qgis.core import (
+    Qgis,
+    QgsCoordinateReferenceSystem,
+    QgsCoordinateTransformContext,
+    QgsRectangle,
+    QgsUnitTypes,
+)
 
 from nsgeo_qgis.site_geometry import EDGE_POINTS, transform_points
 
 #: The margin around the site, as a share of its larger side, on each side.
 MARGIN = 0.1
-#: The least margin, in canvas units, so a single short line is not shown edge to edge.
-MIN_MARGIN = 1.0
+#: The least margin, in metres, so a single short line is not shown edge to edge.
+MIN_MARGIN_M = 1.0
 
 
 def _grid_outline(grid) -> np.ndarray:
@@ -38,15 +44,17 @@ def _grid_outline(grid) -> np.ndarray:
 
 
 def site_extent(
-    site: Site, crs: str, context: QgsCoordinateTransformContext
+    site: Site, target: QgsCoordinateReferenceSystem, context: QgsCoordinateTransformContext
 ) -> QgsRectangle | None:
     """The bounds of `site`'s grids and GPS tracks in `crs`, or None when it has neither.
 
     A tape line lies on its grid, so only a GPS line adds anything. One that
     cannot be placed (`Line.trace_coords` raises ValueError) is left out, as
     the map leaves it out. A transform that cannot be made raises, as
-    `transform_points` does.
+    `transform_points` does. The least margin is a metre, in `target`'s
+    units: a degree of margin would leave a site a speck in EPSG:4326.
     """
+    crs = target.authid() or target.toWkt()
     parts: list[np.ndarray] = []
     for grid in site.grids:
         parts.append(transform_points(_grid_outline(grid), grid.crs, crs, context))
@@ -68,14 +76,20 @@ def site_extent(
         return None
     xmin, ymin = points.min(axis=0)
     xmax, ymax = points.max(axis=0)
-    pad = max(MARGIN * max(xmax - xmin, ymax - ymin), MIN_MARGIN)
+    least = MIN_MARGIN_M * QgsUnitTypes.fromUnitToUnitFactor(
+        Qgis.DistanceUnit.Meters, target.mapUnits()
+    )
+    pad = max(MARGIN * max(xmax - xmin, ymax - ymin), least)
     return QgsRectangle(xmin - pad, ymin - pad, xmax + pad, ymax + pad)
 
 
 def zoom_to_site(canvas, site: Site, context: QgsCoordinateTransformContext) -> bool:
-    """Show `site` on `canvas`. False, with the view left alone, when there is nothing to show."""
+    """Show `site` on `canvas`. False, with the view left alone, when there is
+    nothing to show, or when the canvas has no CRS to move the site into."""
     target = canvas.mapSettings().destinationCrs()
-    extent = site_extent(site, target.authid() or target.toWkt(), context)
+    if not target.isValid():
+        return False
+    extent = site_extent(site, target, context)
     if extent is None:
         return False
     canvas.setExtent(extent)
