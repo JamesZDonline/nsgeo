@@ -20,6 +20,7 @@ __all__ = [
     "FixedRange",
     "Normalizer",
     "PercentileClip",
+    "RangeHistogram",
     "UNIPOLAR_COLORMAPS",
     "UnipolarClip",
     "colormap",
@@ -28,6 +29,7 @@ __all__ = [
     "display_range",
     "fitted_stops",
     "gradient_stops",
+    "range_histogram",
     "row_envelope",
     "sample_stride",
     "section_rgba8",
@@ -495,3 +497,33 @@ def display_range(
     if not (math.isfinite(lo) and math.isfinite(hi)) or hi <= lo:
         return None
     return lo, hi
+
+
+@dataclass(frozen=True)
+class RangeHistogram:
+    """A slice counted over a colour range (#239): `counts` per equal bin from
+    the range's low end to its high end, and the shares (0–1) of the finite
+    values that fall `below` and `above` it."""
+
+    counts: np.ndarray
+    below: float
+    above: float
+
+
+def range_histogram(values: np.ndarray, lo: float, hi: float, bins: int) -> RangeHistogram:
+    """Count `values` into `bins` equal bins from `lo` to `hi`, `hi` itself in
+    the last, for the histogram drawn behind a colour ramp's stops (#239).
+
+    NaN and infinities are nodata and are not counted, nor in either share.
+    No finite value, a range with no width or no bins: every count is 0 and
+    both shares are 0.
+    """
+    size = max(int(bins), 0)
+    flat = np.asarray(values, dtype=float).ravel()
+    finite = flat[np.isfinite(flat)]
+    if size == 0 or finite.size == 0 or not (math.isfinite(lo) and math.isfinite(hi)) or hi <= lo:
+        return RangeHistogram(np.zeros(size, dtype=np.int64), 0.0, 0.0)
+    counts, _ = np.histogram(finite, bins=size, range=(float(lo), float(hi)))
+    below = float(np.count_nonzero(finite < lo)) / finite.size
+    above = float(np.count_nonzero(finite > hi)) / finite.size
+    return RangeHistogram(counts.astype(np.int64), below, above)
