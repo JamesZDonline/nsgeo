@@ -837,6 +837,19 @@ Open the **nsgeo Slices** tab, next to **nsgeo Processing**.
    size you choose (see step 6).
 5. **Display** sets how the slice is coloured. **Colours** offers two choices:
    - **nsgeo colours** uses the **Stretch** and **Palette** below it.
+     **Stretch** starts on **this slice**: each slice uses the whole ramp,
+     so a faint deep slice is as easy to read as a strong shallow one.
+     **shared across the cube** (in Whole site, **shared across the site**)
+     measures one stretch over every depth instead, so the colours compare
+     from slice to slice; it is worked out in the background and the slice
+     is recoloured when it is ready. When you change something that rescales
+     the values (the thickness, the transform, the preset or lines, the
+     normalisation, a gain, the interpolation or a grid's line spacing), the
+     map keeps the slice it has, and the panel says **Working out the colour
+     stretch…**, until the new shared stretch is measured. The new slice is
+     then drawn once, in its shared colours. If the stretch cannot be worked
+     out, the slice is drawn with its own stretch instead. A new cell keeps the shared stretch it has until the new
+     one is ready. A saved cube remembers the stretch it was saved with.
    - **my own colours** keeps whatever you set on the slice layer's
      **Symbology** page in QGIS. The **Symbology…** button under the choice
      opens that page, where you can pick a colour ramp, type a min and max, or

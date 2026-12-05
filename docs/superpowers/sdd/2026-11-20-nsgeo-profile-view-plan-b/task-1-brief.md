@@ -36,19 +36,31 @@ def test_a_same_line_take_down_through_rule_1_does_not_set_the_header_flag(opene
     # (today it moves by the new zero: (39.35, 49.35) -> (41.25, 51.25)).
     ...
 
+
 def test_the_fit_button_keeps_its_widest_width_after_a_font_change(opened):
     session, dock, key, line = opened
-    f = dock.fit_button.font(); f.setPointSizeF(f.pointSizeF() * 1.25); dock.fit_button.setFont(f)
+    f = dock.fit_button.font()
+    f.setPointSizeF(f.pointSizeF() * 1.25)
+    dock.fit_button.setFont(f)
     QTest.qWait(50)
     xs = set()
     for action in (dock.fit_all_action, dock.fit_width_action, dock.fit_height_action):
-        action.trigger(); QTest.qWait(50); xs.add(dock.one_to_one_button.x())
+        action.trigger()
+        QTest.qWait(50)
+        xs.add(dock.one_to_one_button.x())
     assert len(xs) == 1
+
 
 def test_set_axes_refuses_a_non_finite_clock_and_changes_nothing(view):
     v, rg = view
     before = (v.transform, v._distance, v.ruler)
-    v.set_axes(rg.n_traces, rg.n_samples, float("nan"), rg.dt_ns, distance_along=np.arange(rg.n_traces) / 30.0)
+    v.set_axes(
+        rg.n_traces,
+        rg.n_samples,
+        float("nan"),
+        rg.dt_ns,
+        distance_along=np.arange(rg.n_traces) / 30.0,
+    )
     assert (v.transform, v._distance, v.ruler) == before
     v.set_axes(rg.n_traces, rg.n_samples, rg.t0_ns, float("inf"))
     assert (v.transform, v._distance, v.ruler) == before
