@@ -180,7 +180,7 @@ Steps:
 
 - [ ] Run the core and pure tiers, and the QGIS tier for cuts, profile, map link and picks, locally. Record the counts and skips.
 - [ ] Measure the first lines-cut open on Sunnyside G1 (lines processed, gain) and a repeat open, offscreen, and record both in `cut_lines.py`'s docstring as the cut modules do.
-- [ ] Write `/home/jameszd/Documents/GitHub/firstmate/data/cut-wiggle/walkthrough.md`: numbered steps on a copy of `~/nsgeo-pr259-walk/Sunnyside.orig` (G1/G2, lines 0.5 m apart) comparing a lines cut with Slice mode, each with what to do and what to expect.
+- [ ] Write `/home/jameszd/Documents/GitHub/firstmate/data/cut-wiggle/walkthrough.md`: numbered steps on a copy of `~/nsgeo-reference/Sunnyside.orig` (G1/G2, lines 0.5 m apart) comparing a lines cut with Slice mode, each with what to do and what to expect.
 - [ ] Open the PR: "Fixes #215", what changed, and the design answers it follows. CI must be green on every required job, including QGIS 3.40 and 4.x.
 
 ## Follow-ups (not in this plan)
