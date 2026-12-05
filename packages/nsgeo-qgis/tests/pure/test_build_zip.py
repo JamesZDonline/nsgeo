@@ -1,8 +1,8 @@
 """build_zip.py: the release zip's contents, refusals and reproducibility.
 
 The git-backed tests skip where git or a .git checkout is absent (older QGIS
-Docker images had no git). `check_tag` and `read_versions` only read files,
-so their tests use the git-free `tree` fixture and run everywhere.
+Docker images had no git). `check_tag` only reads files, so its tests use
+the git-free `tree` fixture and run everywhere.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -29,7 +30,9 @@ ROOT = Path(__file__).resolve().parents[4]
 # UTC, so the zip's entry times can be pinned: the build must stamp them with
 # the HEAD commit's committer time in UTC (02:05:06 here, an even second, as a
 # zip entry keeps only even ones). The author time is left to default to now,
-# so a build that read it instead would be caught too.
+# so a build that read it instead would be caught too. The timestamp test also
+# sets the machine's own zone away from UTC, where it can, because the CI
+# runners run in UTC and would not catch a build that used local time.
 COMMITTER_DATE = "2001-02-03T04:05:06+02:00"
 COMMITTER_DATE_UTC = (2001, 2, 3, 2, 5, 6)
 
@@ -109,8 +112,22 @@ def test_the_zip_has_one_top_level_folder_and_vendors_the_core(repo, tmp_path):
     assert all("\\" not in n for n in names)
 
 
+@pytest.fixture
+def tokyo_time(monkeypatch):
+    """The process's local zone set to UTC+9 for one test, where `time.tzset`
+    exists (not on Windows), and put back after it."""
+    if not hasattr(time, "tzset"):
+        yield
+        return
+    monkeypatch.setenv("TZ", "Asia/Tokyo")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
 @needs_git
-def test_every_entry_is_stamped_with_the_head_commit_time_in_utc(repo, tmp_path):
+def test_every_entry_is_stamped_with_the_head_commit_time_in_utc(repo, tmp_path, tokyo_time):
     z = zipfile.ZipFile(build_zip.build_zip(repo, tmp_path / "out"))
     assert git(repo, "log", "-1", "--format=%cI") == COMMITTER_DATE
     assert {info.date_time for info in z.infolist()} == {COMMITTER_DATE_UTC}
@@ -206,7 +223,7 @@ def test_two_builds_of_one_commit_are_identical(repo, tmp_path):
 # unusable instead of failing on its "not a git repository" error.
 
 
-def test_main_builds_from_any_cwd_and_reports_errors(real_repo, tmp_path, capsys, monkeypatch):
+def test_main_reports_errors_from_any_cwd(real_repo, tmp_path, capsys, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert build_zip.main(["--out", str(tmp_path / "o"), "--tag", "v9.9.9"]) == 1
     assert "v9.9.9" in capsys.readouterr().err
