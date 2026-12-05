@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 from itertools import chain
 from typing import TYPE_CHECKING, Any
 
@@ -42,12 +43,15 @@ from nsgeo.slices import (
     stream_slice,
 )
 
+from nsgeo_qgis import fill_jobs
+from nsgeo_qgis.fill_jobs import solve_key
 from nsgeo_qgis.slices_plan import limit_windows
 
 if TYPE_CHECKING:
     from nsgeo_qgis.fill_jobs import FillJob
 
 
+@dataclass(frozen=True, init=False, eq=False)
 class WindowSource:
     """A frozen snapshot of what slices a grid: its frame, z axis and either the
     resident cube or the prepared lines and their plans.
@@ -56,8 +60,14 @@ class WindowSource:
     nor `stream_slice` writes what it reads (fancy indexing copies, results are
     fresh arrays), so nothing here is copied except the line and plan lists,
     which are held as tuples so a later in-place change of the engine's lists
-    cannot reach a running job.
+    cannot reach a running job. Frozen, so nothing rebinds them either (#236).
     """
+
+    frame: CubeFrame
+    z: ZAxis
+    cube: SliceCube | None
+    lines: tuple[PreparedLine, ...]
+    plans: tuple[LinePlan, ...]
 
     def __init__(
         self,
@@ -68,16 +78,26 @@ class WindowSource:
         lines: Sequence[PreparedLine],
         plans: Sequence[LinePlan],
     ) -> None:
-        self.frame = frame
-        self.z = z
-        self._cube = cube
-        self._lines = tuple(lines)
-        self._plans = tuple(plans)
+        object.__setattr__(self, "frame", frame)
+        object.__setattr__(self, "z", z)
+        object.__setattr__(self, "cube", cube)
+        object.__setattr__(self, "lines", tuple(lines))
+        object.__setattr__(self, "plans", tuple(plans))
+
+    @cached_property
+    def _coverage(self) -> np.ndarray:
+        """The resident cube's coverage, the same for every window: built once,
+        on the worker, at the first window (#236). Read-only, as every window
+        shares it."""
+        assert self.cube is not None
+        coverage = self.cube.coverage()
+        coverage.setflags(write=False)
+        return coverage
 
     def slice(self, window: SliceWindow) -> tuple[np.ndarray, np.ndarray]:
-        if self._cube is not None:
-            return self._cube.slice_levels(window.k0, window.k1), self._cube.coverage()
-        return stream_slice(self._lines, self._plans, self.frame, self.z, window.k0, window.k1)
+        if self.cube is not None:
+            return self.cube.slice_levels(window.k0, window.k1), self._coverage
+        return stream_slice(self.lines, self.plans, self.frame, self.z, window.k0, window.k1)
 
 
 # ---- the pure measurement ---------------------------------------------------
@@ -152,13 +172,10 @@ class _Fills:
             fill, preview = self._held
             assert fill is not None
             return fill, preview
-        # Lazy: the engine imports this module. The one fill rule lives there.
-        from nsgeo_qgis.slices_engine import build_fill
-
         populated = coverage > 0
         key = populated.tobytes()
         if key not in self._built:
-            self._built[key] = build_fill(
+            self._built[key] = fill_jobs.build_fill(
                 populated, self._cell, self._settings, should_stop=self._should_stop
             )
         return self._built[key]
@@ -182,6 +199,13 @@ class GridStretch:
     touch: Callable[[Sequence[bytes]], None] | None = None
 
 
+def solved_draw(solved: np.ndarray, cell: float, settings: FinishSettings) -> np.ndarray:
+    """A cached minimum-curvature solve as it is drawn: smoothed by the
+    settings. The one copy `draw_window`, `SliceEngine.finish` and
+    `SliceEngine.stretch_limit` share (#236)."""
+    return smooth(solved, cell, settings.smooth_x_m, settings.smooth_y_m)
+
+
 def draw_window(
     values: np.ndarray,
     coverage: np.ndarray,
@@ -195,10 +219,16 @@ def draw_window(
 ) -> np.ndarray:
     """One window as the stretch draws it. `mode` is `"fill"` (the fill),
     `"solved"` (a cached minimum-curvature solve, smoothed; `_Unsolved` when not
-    cached; its key appended to `used`) or `"preview"` (the kriging stand-in)."""
-    if mode == "solved":
-        from nsgeo_qgis.slices_engine import solve_key
+    cached; its key appended to `used`) or `"preview"` (the kriging stand-in).
 
+    Each is what an engine draws, re-expressed here because this runs on a
+    worker over captured state, never a live engine: `"fill"` is
+    `SliceEngine.finish` (`finish_slice` on the fill), `"preview"` is
+    `SliceEngine.preview`, and `"solved"` is `SliceEngine.finish` on a cached
+    solve (`solved_draw`, shared). The `==` tests that pin them equal are
+    `test_this_grids_stretch_job_equals_stretch_limit` and
+    `test_the_sites_stretch_job_equals_stretch_limit` (`test_plugin_stretch_jobs.py`)."""
+    if mode == "solved":
         if not fills.holds(coverage):
             raise _Unsolved
         key = solve_key(values)
@@ -207,7 +237,7 @@ def draw_window(
             raise _Unsolved
         if used is not None:
             used.append(key)
-        return smooth(hit, cell, settings.smooth_x_m, settings.smooth_y_m)
+        return solved_draw(hit, cell, settings)
     fill, preview = fills.get(coverage)
     if mode == "preview":
         assert preview is not None  # built with the plan

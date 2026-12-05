@@ -946,3 +946,29 @@ def make_site():
     for engine in made:
         engine.wait_until_idle(20_000)
         engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _fill_budget_from_env(monkeypatch):
+    """`NSGEO_FILL_BUDGET_S` replaces the fill's wait on the GUI thread for the
+    run (#236): at a tiny budget such as 0.0001 every fill goes to the worker,
+    as it would on a runner many times slower than CI. A test that waits for
+    what it checks passes either way; one that assumes a quick fill draws in the
+    tick that asked for it fails. Unset, the budget is the plugin's own."""
+    budget = os.environ.get("NSGEO_FILL_BUDGET_S")
+    if budget:
+        from nsgeo_qgis.ui import fill_flow
+
+        monkeypatch.setattr(fill_flow, "FILL_BUDGET_S", float(budget))
+
+
+def pytest_terminal_summary(terminalreporter):
+    """The slow-fill fixtures' calibration, when this run made one (#236):
+    each run's build times against the reference machine's, so the fixtures'
+    margins rest on every CI run rather than one observation."""
+    fill_flow_tests = sys.modules.get("test_plugin_fill_flow")
+    lines = fill_flow_tests.calibration_report() if fill_flow_tests is not None else []
+    if lines:
+        terminalreporter.write_sep("-", "slow-fill calibration")
+        for line in lines:
+            terminalreporter.write_line(line)

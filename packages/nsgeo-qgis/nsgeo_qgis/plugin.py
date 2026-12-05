@@ -8,12 +8,25 @@ Signal/slot hazard: an exception raised inside a slot connected via
 `connect()` never reaches whatever emitted the signal -- PyQt prints the
 traceback to stderr and `emit()` returns as if the slot had succeeded. A
 `QAction.triggered` slot (every toolbar action here) and a dock's request
-signal are no exception. Every slot below that does real work -- the file
-actions above all -- guards its own body and reports failure through
-`message()` (which itself never raises: see its docstring) rather than let
-a real-world failure (a full disk, a permissions error, a corrupt survey
-file) disappear into stderr while the user is left thinking nothing
-happened, or worse, that it succeeded.
+signal are no exception. Every slot below that does real work guards its
+own body with a broad `except Exception`, rather than let a real-world
+failure (a full disk, a permissions error, a corrupt survey file) disappear
+into stderr while the user is left thinking nothing happened, or worse,
+that it succeeded. Where the failure goes depends on who started the slot:
+
+- A slot the user triggers -- a toolbar or menu action, a dock's request,
+  a dialog's OK or close, the file actions above all -- reports through
+  `message()` (which itself never raises: see its docstring), on the
+  message bar where the user is looking.
+- A background slot the user did not trigger -- `site_closed`,
+  `QgsProject.layersAdded`, a timer, an export's `on_done` and the like --
+  logs to the QGIS log only (`QgsMessageLog`, or `_log`): a message bar
+  popping up for work nobody asked for, or for a layer that is not even
+  nsgeo's, would be noise.
+
+A slot that does no real work (it only clears a tracker, calls
+`deleteLater()`, or hands straight on to a guarded method) needs no guard
+of its own.
 
 Modal-dialog hazard: QDialog.exec()'s event loop is application-modal --
 it terminates the instant the dialog is hidden, from *any* cause, not only
@@ -2992,7 +3005,12 @@ class NsgeoPlugin:
             pass
 
     def show_about(self) -> None:
-        self.message(f"plugin {plugin_version()} · core {nsgeo.__version__} · {build_label()}")
+        try:
+            text = f"plugin {plugin_version()} · core {nsgeo.__version__} · {build_label()}"
+        except Exception as exc:  # noqa: BLE001 -- a QAction.triggered slot
+            self.message(f"could not read the version: {exc}", Qgis.MessageLevel.Warning)
+            return
+        self.message(text)
 
     # ---- site files -------------------------------------------------------
     def new_site(self) -> None:
@@ -3133,6 +3151,24 @@ class NsgeoPlugin:
         proposed: Grid | None = None,
         move_keys: Sequence[str] = (),
     ) -> None:
+        # A slot of the toolbar's Add grid and the Survey panel's add and edit
+        # grid requests: guarded, so a failure reaches the message bar and
+        # never the swallowing signal (#15).
+        try:
+            self._open_grid_dialog(
+                grid_id, instrument=instrument, proposed=proposed, move_keys=move_keys
+            )
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            self.message(f"could not open the grid dialog: {exc}", Qgis.MessageLevel.Critical)
+
+    def _open_grid_dialog(
+        self,
+        grid_id: str | None,
+        *,
+        instrument: str,
+        proposed: Grid | None,
+        move_keys: Sequence[str],
+    ) -> None:
         # Fix round 4, Finding 1 (critical): GridDialog must be
         # modeless. QDialog.exec()'s application-modal event loop
         # terminates the instant the dialog is hidden -- verified
@@ -3252,43 +3288,52 @@ class NsgeoPlugin:
                                     )
                         except (ValueError, KeyError) as exc:
                             self.message(str(exc), Qgis.MessageLevel.Critical)
+            except Exception as exc:  # noqa: BLE001 -- see the module docstring
+                self.message(f"could not save the grid: {exc}", Qgis.MessageLevel.Critical)
             finally:
-                # Fix round 2, Finding 4 (still applies to a modeless
-                # dialog): finished() can fire while a map pick is still
-                # in progress -- the map tool active, with neither a
-                # click nor the tool's cancelled signal ever having fired
-                # to release it. Left alone, that tool would later call
-                # back into the pick's ending (a click, a switch to
-                # another tool) against a `dialog` about to be deleted,
-                # raising RuntimeError out of a signal-connected slot.
-                canvas = self.iface.mapCanvas()
-                tool = canvas.mapTool()
-                if isinstance(tool, PickPointTool):
-                    # unsetMapTool() -> deactivate() -> cancelled -> the
-                    # pick's end() would otherwise re-show `dialog` --
-                    # already finished here, and about to be
-                    # deleteLater()'d below regardless -- for one
-                    # event-loop turn before its own deletion actually
-                    # runs (round 3, Finding 3). blockSignals() lets
-                    # deactivate()'s own cleanup (clearing the snap
-                    # marker) run without re-triggering that.
-                    tool.blockSignals(True)
-                    canvas.unsetMapTool(tool)
-                    # blockSignals() above is exactly why this cannot
-                    # lean on the pick's own ending for the disposal or
-                    # the message: those are suppressed here on purpose.
-                    _finish_with_pick_tool(tool)
-                self._pop_pick_message()
-                # Fix round 1, Finding 3: `dialog` is parented to the
-                # main window and nothing else ever deleted it, so
-                # every grid dialog opened stayed alive (with its full
-                # widget tree) for the life of the QGIS session --
-                # harmless for one dialog, but a segfault at
-                # interpreter shutdown once enough of them pile up
-                # alongside a QgsMapCanvas and the canvas items a map
-                # tool left in its scene (verified with gdb).
-                dialog.deleteLater()
-                self._grid_dialog = None
+                try:
+                    # Fix round 2, Finding 4 (still applies to a modeless
+                    # dialog): finished() can fire while a map pick is still
+                    # in progress -- the map tool active, with neither a
+                    # click nor the tool's cancelled signal ever having fired
+                    # to release it. Left alone, that tool would later call
+                    # back into the pick's ending (a click, a switch to
+                    # another tool) against a `dialog` about to be deleted,
+                    # raising RuntimeError out of a signal-connected slot.
+                    canvas = self.iface.mapCanvas()
+                    tool = canvas.mapTool()
+                    if isinstance(tool, PickPointTool):
+                        # unsetMapTool() -> deactivate() -> cancelled -> the
+                        # pick's end() would otherwise re-show `dialog` --
+                        # already finished here, and about to be
+                        # deleteLater()'d below regardless -- for one
+                        # event-loop turn before its own deletion actually
+                        # runs (round 3, Finding 3). blockSignals() lets
+                        # deactivate()'s own cleanup (clearing the snap
+                        # marker) run without re-triggering that.
+                        tool.blockSignals(True)
+                        canvas.unsetMapTool(tool)
+                        # blockSignals() above is exactly why this cannot
+                        # lean on the pick's own ending for the disposal or
+                        # the message: those are suppressed here on purpose.
+                        _finish_with_pick_tool(tool)
+                    self._pop_pick_message()
+                except Exception as exc:  # noqa: BLE001 -- see the module docstring
+                    self.message(
+                        f"could not close the grid dialog cleanly: {exc}",
+                        Qgis.MessageLevel.Warning,
+                    )
+                finally:
+                    # Fix round 1, Finding 3: `dialog` is parented to the
+                    # main window and nothing else ever deleted it, so
+                    # every grid dialog opened stayed alive (with its full
+                    # widget tree) for the life of the QGIS session --
+                    # harmless for one dialog, but a segfault at
+                    # interpreter shutdown once enough of them pile up
+                    # alongside a QgsMapCanvas and the canvas items a map
+                    # tool left in its scene (verified with gdb).
+                    dialog.deleteLater()
+                    self._grid_dialog = None
 
         def clear_if_current() -> None:
             # Fix round 5, Finding 6: `finished` above is the only path
@@ -3314,7 +3359,13 @@ class NsgeoPlugin:
             # give it back (dispose() is idempotent). Held by a local
             # reference: `dialog` is already gone here.
             if overlay is not None:
-                overlay.dispose()
+                try:
+                    overlay.dispose()
+                except Exception as exc:  # noqa: BLE001 -- a slot on destroyed
+                    self.message(
+                        f"could not take the grid outline off the map: {exc}",
+                        Qgis.MessageLevel.Warning,
+                    )
 
         overlay = dialog.overlay
         dialog.finished.connect(finished)
@@ -3705,8 +3756,12 @@ class NsgeoPlugin:
             # already did the session write (and its own identity re-checks).
             try:
                 dialog.dispose_overlay()  # the preview leaves the map, however it closed
-                dialog.deleteLater()
+            except Exception as exc:  # noqa: BLE001 -- see the module docstring
+                self.message(
+                    f"could not take the preview off the map: {exc}", Qgis.MessageLevel.Warning
+                )
             finally:
+                dialog.deleteLater()
                 self._add_data_dialog = None
 
         def clear_if_current() -> None:
@@ -3720,7 +3775,13 @@ class NsgeoPlugin:
             # destroyed without finished() still gives it back (idempotent,
             # held by a local reference since `dialog` is gone).
             if overlay is not None:
-                overlay.dispose()
+                try:
+                    overlay.dispose()
+                except Exception as exc:  # noqa: BLE001 -- a slot on destroyed
+                    self.message(
+                        f"could not take the preview off the map: {exc}",
+                        Qgis.MessageLevel.Warning,
+                    )
 
         overlay = dialog.overlay
         dialog.imported.connect(imported)
@@ -3773,6 +3834,11 @@ class NsgeoPlugin:
                         if dialog.outcome.skipped
                         else Qgis.MessageLevel.Info,
                     )
+            except Exception as exc:  # noqa: BLE001 -- see the module docstring
+                self.message(
+                    f"Edit lines · {grid_id}: could not report the edit: {exc}",
+                    Qgis.MessageLevel.Warning,
+                )
             finally:
                 dialog.deleteLater()
                 if self._edit_lines_dialogs.get(grid_id) is dialog:
@@ -4005,8 +4071,12 @@ class NsgeoPlugin:
         dock = self.profile_dock
 
         def light(ref: tuple[str, str] | None) -> None:
-            if dock is not None:
-                dock.highlight_saved_fit(*(ref if ref is not None else ("", None)))
+            # Also a slot on the dialog's fit_highlighted: it reports, never raises.
+            try:
+                if dock is not None:
+                    dock.highlight_saved_fit(*(ref if ref is not None else ("", None)))
+            except Exception as exc:  # noqa: BLE001 -- see the module docstring
+                self.message(f"could not light the fit: {exc}", Qgis.MessageLevel.Warning)
 
         try:
             dialog.fit_highlighted.connect(light)

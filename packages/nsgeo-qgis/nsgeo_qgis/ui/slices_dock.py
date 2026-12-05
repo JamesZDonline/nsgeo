@@ -267,6 +267,15 @@ class _OpensWideScrollArea(QScrollArea):
             return QSize(0, 0)
 
 
+def _values_scale(key: tuple[Any, ...]) -> tuple[Any, ...]:
+    """What in This grid's stretch key (`SlicesDock._stretch_key`) sets the
+    values' scale: the thickness, the source and the finish (in metres, so a
+    line-spacing edit too). Not the engine's mode, which only says how the cube
+    is held (#236)."""
+    n_levels, choice, _mode, finish_m = key
+    return (n_levels, choice, finish_m)
+
+
 class SlicesDock(QgsDockWidget):
     #: Ask the plugin to open `LineChoiceDialog` (spec 9.1's one dialog).
     #: A request, not the dialog itself -- the dock owns no dialogs, the
@@ -344,8 +353,16 @@ class SlicesDock(QgsDockWidget):
         #: cell is still being worked out and the engine's frame has moved on.
         self._shown_frame: CubeFrame | None = None
         #: The limit the map layer has now (the last one `display_limit` gave),
-        #: kept until the stretch for the new picture lands.
+        #: kept until the stretch for the new picture lands, and the scale of
+        #: the values it was measured over (`_values_scale`, #236).
         self._limit_shown: float | None = None
+        self._limit_shown_scale: tuple[Any, ...] | None = None
+        #: The stretch key a rescaled draw waits for, the picture kept on the
+        #: map meanwhile (`_waits_for_stretch`, #236), or None.
+        self._stretch_awaited: tuple[Any, ...] | None = None
+        #: Set for the one draw on the slice's own limit after the stretch it
+        #: waited for failed or was cancelled: it asks for no stretch.
+        self._without_stretch = False
         #: The previewed slice's `(values, coverage)` and solve key, for the
         #: refine the rest timer starts.
         self._refine_slice: tuple[np.ndarray, np.ndarray] | None = None
@@ -825,6 +842,9 @@ class SlicesDock(QgsDockWidget):
 
         self.stretch_combo = QComboBox()
         self.stretch_combo.addItems(["shared across the cube", "this slice"])
+        # Each slice on its own until the user (or a saved cube's view) picks
+        # the shared stretch (#236). Whole site reads this combo too, by index.
+        self.stretch_combo.setCurrentIndex(1)
         display_form.addRow("Stretch", self.stretch_combo)
 
         self.palette_combo = QComboBox()
@@ -3053,12 +3073,18 @@ class SlicesDock(QgsDockWidget):
                     # keeps its picture, and the flow draws when it lands (#193).
                     self.show_refine()
                     return
+                if self._waits_for_stretch(window, finish):
+                    # The picture stays, with the values it was coloured for,
+                    # and the landing draws (#236, the owner's choice (B)).
+                    self.show_refine()
+                    return
                 shown = maybe
                 # A preview is a drawn array too: Cancel goes back to it (#193).
                 self._record_picture(finish)
             self._values = shown
             self._shown_frame = self.engine.frame
             self._window = window
+            self._stretch_awaited = None
             self._update_readout(window)
             lo_ns, hi_ns = window_times_ns(self.engine.z, window)
             self.window_changed.emit(lo_ns, hi_ns)
@@ -3189,6 +3215,49 @@ class SlicesDock(QgsDockWidget):
             and not self.coverage_check.isChecked()
         )
 
+    def _waits_for_stretch(self, window: SliceWindow, finish: SliceFinish) -> bool:
+        """Whether this draw waits for its shared stretch with the picture kept
+        (#236, the owner's choice (B) after the walkthrough). On the shared
+        stretch, values rescaled since the picture was drawn (`_values_scale`)
+        are coloured once, by their own shared stretch: never by the slice's own
+        limit first (ruling (b)'s two colour changes) nor by the old shared
+        limit, measured over other values. Only while that stretch is being
+        measured: one that cannot start, fails or is cancelled leaves the draw
+        to the slice's own limit (`display_limit`), so the picture never sticks.
+        A new cell lays the same values out again and does not wait."""
+        if self._without_stretch or self._values is None or self._limit_shown is None:
+            return False
+        if not self._shared_stretch_wanted():
+            return False
+        key = self._stretch_key(window, finish)
+        if self._limit_shown_scale == _values_scale(key):
+            return False
+        if self._grid_refine.held_stretch(key) is not None:
+            return False
+        if self.engine.weights_cached(finish):
+            clip = self._stretch_clip()
+            self.fill_flow.request_stretch(
+                key, lambda: self.engine.stretch_job(window.n_levels, clip, finish)
+            )
+        if not self.fill_flow.measuring(key):
+            return False
+        self._stretch_awaited = key
+        return True
+
+    def _draw_without_stretch(self) -> None:
+        """The stretch a draw waited for failed or was cancelled: draw on the
+        slice's own limit now, without asking for it again (the next draw does)."""
+        self._without_stretch = True
+        try:
+            self.refresh_slice()
+        finally:
+            self._without_stretch = False
+
+    def _show_limit(self, limit: float, key: tuple[Any, ...]) -> None:
+        """`limit`, the shared stretch for `key`, is what the map layer has now."""
+        self._limit_shown = limit
+        self._limit_shown_scale = _values_scale(key)
+
     def _stretch_clip(self) -> Any:
         return UnipolarClip() if self.engine.output_unipolar else PercentileClip()
 
@@ -3206,6 +3275,7 @@ class SlicesDock(QgsDockWidget):
         """Nothing is drawn: no frame, no limit and no picture to go back to."""
         self._shown_frame = None
         self._limit_shown = None
+        self._stretch_awaited = None
         self.fill_picture.forget()
 
     def _record_picture(self, finish: SliceFinish) -> None:
@@ -3418,13 +3488,19 @@ class SlicesDock(QgsDockWidget):
             if self._scope == "site":
                 self._site.on_stretch_landed(key, limit, final)
                 return
+            if key == self._stretch_awaited:
+                # The draw that waited for it (#236, choice (B)) happens now.
+                self._stretch_awaited = None
+                self._grid_refine.land_stretch(key, limit, final)
+                self.refresh_slice()
+                return
             window = self._window
             if window is None:
                 return
             if key != self._stretch_key(window, self.grid_finish.value()):
                 return
             self._grid_refine.land_stretch(key, limit, final)
-            self._limit_shown = limit
+            self._show_limit(limit, key)
             self._update_legend_label()
             self.show_refine()
             self.slice_changed.emit()
@@ -3446,8 +3522,20 @@ class SlicesDock(QgsDockWidget):
                 self.show_refine()
                 self.error.emit(text)
                 return
+            if self._scope == "site":
+                awaited = self._site.stretch_awaited is not None
+                self._site.stretch_awaited = None
+            else:
+                awaited = self._stretch_awaited is not None
+                self._stretch_awaited = None
             self.show_refine()
             self.error.emit(f"could not work out the {what}: {message}")
+            if awaited and what == "colour stretch":
+                # Choice (B) kept the picture for this stretch: never left stuck.
+                if self._scope == "site":
+                    self._site.draw_without_stretch()
+                else:
+                    self._draw_without_stretch()
         except Exception:  # noqa: BLE001 -- from the worker's poll timer
             _log(f"could not report a failed fill: {message}")
 
@@ -3463,7 +3551,11 @@ class SlicesDock(QgsDockWidget):
             if self._scope == "site":
                 self._site.on_fill_cancelled()
             else:
+                awaited, self._stretch_awaited = self._stretch_awaited, None
                 self.fill_picture.cancelled(self.grid_combo.currentText())
+                if awaited is not None and self._stretch_awaited is None:
+                    # Choice (B) kept the picture for this stretch: never stuck.
+                    self._draw_without_stretch()
             self.show_refine()
         except Exception as exc:  # noqa: BLE001 -- reached from the Cancel link
             self.error.emit(f"could not cancel the fill: {exc}")
@@ -3646,8 +3738,10 @@ class SlicesDock(QgsDockWidget):
 
         The shared limit is measured on the fill worker (#193), never here: a
         miss asks `FillFlow.request_stretch` and returns the limit the layer has
-        (`_limit_shown`), or the shown slice's own limit with nothing drawn; the
-        landing re-emits `slice_changed`.
+        (`_limit_shown`) while the values are on the scale it was measured over;
+        rescaled values are not drawn until their stretch lands
+        (`_waits_for_stretch`, #236), or else on the shown slice's own limit.
+        The landing re-emits `slice_changed`.
         """
         if self._scope == "site":
             return self._site.display_limit()
@@ -3668,16 +3762,24 @@ class SlicesDock(QgsDockWidget):
         key = self._stretch_key(window, finish)
         held = self._grid_refine.held_stretch(key)
         if held is not None:
-            self._limit_shown = held
+            self._show_limit(held, key)
             return held
         # Measured on the worker (#193): the map keeps the limit it has until the
         # stretch lands, and the dock then re-emits `slice_changed`. Not before
         # the fill it reads is held (or being worked out).
-        if self.engine.weights_cached(finish):
+        if self.engine.weights_cached(finish) and not self._without_stretch:
             self.fill_flow.request_stretch(
                 key, lambda: self.engine.stretch_job(window.n_levels, clip, finish)
             )
-        if self._limit_shown is not None:
+        # Kept only while the values are on the scale it was measured over: a
+        # new cell or a re-preparation lays out the same values again, but a
+        # new thickness, source or finish rescales them, and the old limit
+        # would wash the slice out or clip it. A draw of rescaled values waits
+        # for the new stretch with the picture kept (`_waits_for_stretch`, #236,
+        # the owner's choice (B)), so it reaches here only when that stretch is
+        # not being measured (the flow latched, or it failed or was cancelled):
+        # the slice then shows its own limit rather than stay stuck.
+        if self._limit_shown is not None and self._limit_shown_scale == _values_scale(key):
             return self._limit_shown
         if self._values is None:
             return 1.0

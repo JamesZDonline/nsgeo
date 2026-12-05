@@ -24,8 +24,8 @@ from nsgeo.slices import (
     window_times_ns,
 )
 from nsgeo.velocity import VelocityModel
+from nsgeo_qgis import fill_jobs, slices_engine, stretch_jobs
 from nsgeo_qgis import site_engine as site_engine_module
-from nsgeo_qgis import slices_engine
 from nsgeo_qgis.export_task import running_export
 from nsgeo_qgis.line_edit import LineEdit
 from nsgeo_qgis.slice_layer import LAYER_NAME, SITE_LAYER_NAME
@@ -36,6 +36,7 @@ from nsgeo_qgis.slices_plan import (
     PREVIEW_INDICATOR,
     REFINE_REST_MS,
     REFINING_GRIDS_INDICATOR,
+    STRETCH_WORKING_INDICATOR,
     SliceFinish,
     default_cell,
     format_bytes,
@@ -145,6 +146,12 @@ def whole_site(plugin):
     return dock
 
 
+def whole_site_shared(plugin):
+    """Whole site on the shared stretch, which the panel no longer starts on (#236)."""
+    plugin.slices_dock.stretch_combo.setCurrentIndex(0)
+    return whole_site(plugin)
+
+
 def export_via_dialog(plugin, drive_dialog, target, **options):
     """Press Export, answer the export dialog as a user would, wait for the task."""
     shown = drive_export_dialog(drive_dialog, path=target, **options)
@@ -192,6 +199,7 @@ def test_the_scope_switch_swaps_the_source_controls(plugin):
     assert not dock.save_button.isHidden()
     assert dock.export_button.text() == "Export GeoTIFF…"
     assert dock.stretch_combo.itemText(0) == "shared across the cube"
+    assert dock.stretch_combo.currentText() == "this slice"  # the default (#236)
 
     whole_site(plugin)
     assert dock.site_scope_button.isChecked() and not dock.grid_scope_button.isChecked()
@@ -201,7 +209,7 @@ def test_the_scope_switch_swaps_the_source_controls(plugin):
     assert dock.save_button.isHidden()
     assert dock.export_button.text() == "Export site GeoTIFF…"
     assert dock.stretch_combo.itemText(0) == "shared across the site"
-    assert dock.stretch_combo.currentIndex() == 0
+    assert dock.stretch_combo.currentIndex() == 1  # "this slice", the default (#236)
     table = dock.site_panel.table
     headers = [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())]
     assert headers == ["✓", "Grid", "Preset", "Lines", "State"]
@@ -1079,7 +1087,7 @@ def test_the_profile_band_follows_the_site_window(plugin):
 def test_the_shared_stretch_is_measured_once_not_on_every_slider_move(plugin, monkeypatch):
     """Task 3 measured `shared_limit` at ~3 s on a large streaming site: it
     is cached by what it measures over, never by the slider."""
-    dock = whole_site(plugin)
+    dock = whole_site_shared(plugin)
     site = dock.site_engine
     real = site.stretch_job
     calls: list[str] = []
@@ -1110,7 +1118,7 @@ def test_a_velocity_edit_keeps_the_site_stretch_and_a_spacing_edit_re_measures_i
     """Final review I2: the cached stretch goes only on a change to the
     values drawn. A velocity edit relabels depths; a spacing edit changes
     each grid's max distance in metres and the seams."""
-    dock = whole_site(plugin)
+    dock = whole_site_shared(plugin)
     session = plugin.session
     site = dock.site_engine
     real = site.stretch_job
@@ -2918,6 +2926,8 @@ def test_a_site_tick_hashes_each_grids_slice_once(plugin, monkeypatch, solved):
 
     monkeypatch.setattr(slices_engine, "solve_key", counting)
     monkeypatch.setattr(site_engine_module, "solve_key", counting)
+    # The stretch job hashes too (on its worker), since #236 through its own name.
+    monkeypatch.setattr(stretch_jobs, "solve_key", counting)
     real = site.slice_at
     ticks: list[int] = []
 
@@ -2979,13 +2989,13 @@ def test_a_max_distance_edit_cancels_the_site_list_before_rebuilding(plugin, mon
     gate = threading.Event()
     _held_first_list(site, gate, monkeypatch)
     building: list[bool] = []
-    real_fill = slices_engine.plan_fill
+    real_fill = fill_jobs.plan_fill
 
     def watching(*args, **kwargs):
         building.append(dock.refiner.busy)
         return real_fill(*args, **kwargs)
 
-    monkeypatch.setattr(slices_engine, "plan_fill", watching)
+    monkeypatch.setattr(fill_jobs, "plan_fill", watching)
     try:
         dock.slice_slider.setValue(30)
         _events()
@@ -3019,13 +3029,13 @@ def test_a_site_rest_during_a_finish_edits_pause_builds_nothing(plugin, monkeypa
     scope = dock._site
     starts = _starts(dock, monkeypatch)
     building: list[int] = []
-    real_fill = slices_engine.plan_fill
+    real_fill = fill_jobs.plan_fill
 
     def watching(*args, **kwargs):
         building.append(1)
         return real_fill(*args, **kwargs)
 
-    monkeypatch.setattr(slices_engine, "plan_fill", watching)
+    monkeypatch.setattr(fill_jobs, "plan_fill", watching)
     dock.slice_slider.setValue(30)
     _events()
     drawn(dock)
@@ -3109,12 +3119,136 @@ def test_a_grid_leaving_the_site_cancels_a_stretch_list(plugin, monkeypatch):
     assert list(site.ready_grids) == ["A", "B"]
 
 
+def _site_limit_settled(dock) -> float:
+    """The site's display limit once the fills and the stretch it asks for have landed."""
+    dock.display_limit()
+    _pump_until(lambda: not dock.fill_flow.working and not dock.fill_flow.stretching, 60.0)
+    _events()
+    return dock.display_limit()
+
+
+class _FailingStretch:
+    """A stretch job that fails on the worker, as one out of memory would."""
+
+    fraction, final, limit = 0.0, False, None
+
+    def run(self, should_stop):
+        raise RuntimeError("out of memory")
+
+
+def _site_draws(dock) -> list[tuple[float, np.ndarray]]:
+    """Each draw the map is told of: the limit and the slice it draws."""
+    drawn: list[tuple[float, np.ndarray]] = []
+    dock.slice_changed.connect(
+        lambda: drawn.append((dock.display_limit(), np.array(dock._site.slice.array)))
+    )
+    return drawn
+
+
+def _thicker(dock) -> None:
+    dock.thickness_spin.setValue(dock.thickness_spin.value() + 6 * dock.dz_spin.value())
+
+
+def _rescaled_and_waiting(dock) -> None:
+    """A thickness change, its tick and its fills run: the stretch is measured."""
+    _thicker(dock)
+    _pump_until(
+        lambda: (
+            not dock._site.tick.isActive()
+            and not dock.fill_flow.working
+            and (dock.fill_flow.stretching or dock._site.stretch_awaited is None)
+        ),
+        60.0,
+    )
+
+
+def test_a_rescaling_change_keeps_the_site_picture_until_the_shared_stretch_lands(plugin):
+    """#236, the owner's choice (B) on Whole site, replacing ruling (b)'s
+    per-slice step: on the shared stretch, a thickness change rescales the
+    values, so the picture stays (and the stretch is said to be worked out)
+    until the new shared stretch lands, then is drawn once, with it."""
+    dock = whole_site_shared(plugin)
+    scope = dock._site
+    old_shared = _site_limit_settled(dock)
+    before = np.array(scope.slice.array)
+    drawn = _site_draws(dock)
+    _rescaled_and_waiting(dock)
+    assert dock.fill_flow.stretching, "the fixture's stretch lands before it is looked at"
+    assert drawn == [], "drew before the shared stretch landed"
+    assert np.array_equal(scope.slice.array, before, equal_nan=True)
+    assert STRETCH_WORKING_INDICATOR in dock.refine_label.text()
+    new_shared = _site_limit_settled(dock)
+    assert new_shared != pytest.approx(old_shared), "the fixture must move the limit"
+    assert len(drawn) == 1, "one colour change, when the stretch lands"
+    limit, values = drawn[0]
+    assert limit == pytest.approx(new_shared)
+    assert not np.array_equal(values, before, equal_nan=True), "the new thickness drawn"
+
+
+def test_a_failed_site_stretch_draws_the_slice_on_its_own_limit(plugin, monkeypatch):
+    """Choice (B) never leaves the site's picture stuck: when the stretch it
+    waits for fails, the slice is drawn on its own limit, the error said once."""
+    from nsgeo.slices import limit_over_slices
+
+    dock = whole_site_shared(plugin)
+    scope = dock._site
+    _site_limit_settled(dock)
+    errors: list[str] = []
+    dock.error.connect(errors.append)
+    monkeypatch.setattr(scope, "_stretch_job", lambda *a, **k: _FailingStretch())
+    drawn = _site_draws(dock)
+    _thicker(dock)
+    _pump_until(lambda: bool(drawn), 60.0)
+    _events()
+    clip = UnipolarClip() if scope.unipolar() else PercentileClip()
+    limit, values = drawn[0]
+    assert limit == pytest.approx(limit_over_slices((values,), clip))
+    assert len(drawn) == 1
+    assert len([e for e in errors if "colour stretch" in e]) == 1, errors
+    assert not dock.fill_flow.stretching
+
+
+def test_a_cancelled_site_stretch_draws_the_slice_on_its_own_limit(plugin):
+    """Cancel while the site's stretch is worked out after a rescaling change:
+    the slice is drawn on its own limit rather than left at the old settings."""
+    from nsgeo.slices import limit_over_slices
+
+    dock = whole_site_shared(plugin)
+    scope = dock._site
+    _site_limit_settled(dock)
+    drawn = _site_draws(dock)
+    _rescaled_and_waiting(dock)
+    assert dock.fill_flow.stretching and drawn == []
+    dock.fill_flow.cancel()
+    _events()
+    assert len(drawn) == 1, "the picture stayed stuck"
+    clip = UnipolarClip() if scope.unipolar() else PercentileClip()
+    limit, values = drawn[0]
+    assert limit == pytest.approx(limit_over_slices((values,), clip))
+
+
+def test_a_site_cell_change_keeps_the_shared_limit_until_the_new_one_lands(plugin):
+    """The other side of ruling (b): a cell change lays the same values out on
+    another lattice, so the last shared limit stands until the new one lands."""
+    dock = plugin.slices_dock
+    dock.stretch_combo.setCurrentIndex(0)  # shared across the site
+    dock = whole_site(plugin)
+    old_shared = _site_limit_settled(dock)
+    drawn: list[float] = []
+    dock.slice_changed.connect(lambda: drawn.append(dock.display_limit()))
+    dock.cell_spin.setValue(dock.cell_spin.value() * 2)
+    dock.flush_debounce()
+    _pump_until(lambda: bool(drawn), 60.0)
+    assert drawn[0] == pytest.approx(old_shared)
+    _site_limit_settled(dock)
+
+
 def test_the_site_stretch_with_minimum_curvature_uses_twelve_windows(plugin, monkeypatch):
     """Plan call 7 and Ruling R3: minimum curvature's site stretch finishes
     at most the twelve `limit_windows` per grid. Until each grid's window of
     each is solved it is provisional, the same measurement over their kriging
     previews, and the slice is redrawn with the final one once they are."""
-    dock = whole_site(plugin)
+    dock = whole_site_shared(plugin)
     site, scope = dock.site_engine, dock._site
     dock.thickness_spin.setValue(2.0)
     settle(dock)
