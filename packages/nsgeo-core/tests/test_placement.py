@@ -213,3 +213,11 @@ def test_trace_coords_also_refuses_a_time_triggered_line(tmp_path, frames):
     pl = GridPlacement(grid_id="G", axis="y", offset=0.0)
     with pytest.raises(ValueError, match="traces_per_metre"):
         pl.trace_coords(10, read_header(p), frames)
+
+
+def test_trace_local_is_what_trace_coords_takes_to_the_world(header):
+    grid = Grid("R", (512345.0, 4512345.0), 17.0, 20.0, 20.0, "EPSG:32617", 0.5)
+    p = GridPlacement("R", "y", 2.5, start_along=1.0, scale=0.95, travel_shift=0.1)
+    local = p.trace_local(10, header)
+    np.testing.assert_array_equal(local, p.local(10, 60.0))
+    np.testing.assert_array_equal(p.trace_coords(10, header, {"R": grid}), grid.to_world(local))

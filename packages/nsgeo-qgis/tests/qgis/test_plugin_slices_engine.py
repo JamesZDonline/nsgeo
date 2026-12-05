@@ -138,6 +138,37 @@ def test_the_estimate_follows_a_new_cell_size_and_a_new_line_set(sourced):
     assert engine.estimate.cube_bytes == engine.cube().nbytes
 
 
+def test_a_rotated_grid_far_from_the_origin_bins_each_line_in_one_column(qgis_app, tmp_path):
+    """#269. Lines whose offsets are whole numbers of cells sit exactly on cell
+    boundaries; on a grid turned 17 degrees at UTM coordinates, binning them
+    through world coordinates scattered each line across two columns. They
+    are binned in grid-local metres, as the mag map bins its traverses."""
+    session = SiteSession()
+    session.new_site(tmp_path)
+    session.add_grid(Grid("R", (512345.0, 4512345.0), 17.0, 6.0, 6.0, "EPSG:32617", 0.5))
+    for i in range(4):
+        p = synthetic_dzt(tmp_path / "raw", f"FILE__00{i + 1}.DZT", n_traces=60)
+        session.add_lines([Line.open(p, GridPlacement("R", "y", 1.0 + i, 0.0, 1, p.stem))])
+    session.site.presets["p"] = list(PRESET)
+    errors: list[str] = []
+    engine = SliceEngine(session, on_error=errors.append)
+    try:
+        engine.set_source(
+            SourceChoice(
+                grid_id="R", preset="p", transform="amp_envelope", line_keys=tuple(session.keys())
+            )
+        )
+        assert engine.wait_for_preparation(20_000), "preparation did not finish"
+        engine.set_resolution(Resolution(cell=0.05, dz_ns=0.5, t0_ns=2.0, t1_ns=30.0))
+        _, coverage = engine.slice_at(SliceWindow(4, 14))
+        assert errors == []
+        columns = np.flatnonzero((coverage > 0).any(axis=0))
+        assert columns.size == 4, f"four lines filled columns {columns.tolist()}"
+        assert engine.estimate.cube_bytes == engine.cube().nbytes
+    finally:
+        engine.dispose()
+
+
 def test_no_transform_leaves_the_data_bipolar_and_says_so(sourced):
     engine, session, errors, _ = sourced
     _prepare(engine, session, transform=NO_TRANSFORM)

@@ -239,11 +239,11 @@ def _covered(grid: ExportGrid, cache: CoveredCache | None = None) -> int:
     on ten grids of 400 lines), and the dialog asks for many pixels at one cell.
     The cache keeps a reference to the lines it keyed on, so their ids stay theirs."""
     if cache is None:
-        return covered_cells(grid.frame, (line.coords for line in grid.lines))
+        return covered_cells(grid.frame, grid.lines)
     key = (grid.grid_id, grid.frame, tuple(id(line) for line in grid.lines))
     hit = cache.get(key)
     if hit is None:
-        count = covered_cells(grid.frame, (line.coords for line in grid.lines))
+        count = covered_cells(grid.frame, grid.lines)
         hit = cache[key] = (grid.lines, count)
     return hit[1]
 

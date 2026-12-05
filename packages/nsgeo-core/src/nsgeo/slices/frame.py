@@ -111,7 +111,27 @@ class CubeFrame:
         on which undefined behaviour a platform happens to choose.
         """
         world = np.asarray(world, dtype=float)
-        local = self.to_local(world)
+        tol = 64.0 * np.finfo(float).eps * np.maximum(1.0, np.abs(world).max(axis=1))
+        return self._ids(self.to_local(world), tol)
+
+    def local_cell_index(self, local: np.ndarray) -> np.ndarray:
+        """(n, 2) frame-local metres -> (n,) flat cell ids; -1 when outside.
+
+        `cell_index` without the trip from world coordinates. A grid line's
+        traces are placed in grid-local metres, and a line whose offset is a
+        whole number of cells sits exactly on a cell boundary there; taking it
+        out to a rotated world position and back adds enough round-off to
+        scatter the line across two cells (#269). Binned from its own metres
+        it stays in one. The edge tolerance is sized to these metres, so a
+        point on the far edge (a grid's last line) stays in the last cell, as
+        `cell_index` keeps it, and the finiteness guard is the same.
+        """
+        local = np.asarray(local, dtype=float).reshape(-1, 2)
+        tol = 64.0 * np.finfo(float).eps * np.maximum(1.0, np.abs(local).max(axis=1))
+        return self._ids(local, tol)
+
+    def _ids(self, local: np.ndarray, tol: np.ndarray) -> np.ndarray:
+        """Flat ids of frame-local points, keeping those within `tol` of the outer edge."""
         position = local / self.cell
         bound = np.iinfo(np.intp).max / 4.0
         finite = (np.isfinite(position) & (np.abs(position) < bound)).all(axis=1)
@@ -120,7 +140,6 @@ class CubeFrame:
         ix = np.floor(safe[:, 0] / self.cell).astype(np.intp)
         iy = np.floor(safe[:, 1] / self.cell).astype(np.intp)
 
-        tol = 64.0 * np.finfo(float).eps * np.maximum(1.0, np.abs(world).max(axis=1))
         ix = np.where((ix == -1) & (safe[:, 0] >= -tol), 0, ix)
         iy = np.where((iy == -1) & (safe[:, 1] >= -tol), 0, iy)
         ix = np.where((ix == self.nx) & (safe[:, 0] <= self.nx * self.cell + tol), self.nx - 1, ix)

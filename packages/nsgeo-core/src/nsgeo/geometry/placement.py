@@ -96,10 +96,13 @@ class GridPlacement:
     def distance_along(self, n_traces: int, header: DztHeader) -> np.ndarray:
         return self.along(n_traces, self._per_metre(header))
 
+    def trace_local(self, n_traces: int, header: DztHeader) -> np.ndarray:
+        """(n_traces, 2) grid-local metres: what `trace_coords` takes to the world."""
+        return self.local(n_traces, self._per_metre(header))
+
     def trace_coords(
         self, n_traces: int, header: DztHeader, frames: Mapping[str, Grid]
     ) -> np.ndarray:
         if self.grid_id not in frames:
             raise KeyError(f"no grid frame named {self.grid_id!r}")
-        local = self.local(n_traces, self._per_metre(header))
-        return frames[self.grid_id].to_world(local)
+        return frames[self.grid_id].to_world(self.trace_local(n_traces, header))

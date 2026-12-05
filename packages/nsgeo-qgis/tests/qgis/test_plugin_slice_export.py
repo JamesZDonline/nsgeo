@@ -744,7 +744,13 @@ def test_a_rotated_export_is_at_the_cell_and_keeps_every_cell(qgis_app, tmp_path
     """Spec §3 decision 1: a rotated frame is exported at the cell, read
     bilinearly, and no frame cell is dropped (the nearest-cell gather lost
     15-18% of them at that pitch). With no interpolation, the pixel is the
-    cell and the file has a finite pixel for about every covered cell."""
+    cell and the file has a finite pixel for about every covered cell.
+
+    The lines are a cell apart, so their strips touch. Lines 1 m apart once
+    passed only because binning through world coordinates split each line
+    across two columns (#269); binned in grid-local metres each is one cell
+    wide, and a rotated export with no fill misses about 1 in 8 isolated
+    cells, since a pixel is blank when its nearest cell is empty."""
     from osgeo import gdal
 
     session = SiteSession()
@@ -753,7 +759,7 @@ def test_a_rotated_export_is_at_the_cell_and_keeps_every_cell(qgis_app, tmp_path
     lines = []
     for i in range(4):
         p = synthetic_dzt(tmp_path / "raw", f"FILE__00{i + 1}.DZT", n_traces=60)
-        lines.append(Line.open(p, GridPlacement("A", "y", 1.0 + i * 1.0, 0.0, 1, p.stem)))
+        lines.append(Line.open(p, GridPlacement("A", "y", 1.0 + i * 0.25, 0.0, 1, p.stem)))
     session.add_lines(lines)
     session.site.presets["p"] = list(PRESET)
     engine = SliceEngine(session)

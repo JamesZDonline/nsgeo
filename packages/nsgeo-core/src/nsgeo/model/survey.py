@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 
 from nsgeo.geometry.grid import Grid
-from nsgeo.geometry.placement import Placement
+from nsgeo.geometry.placement import GridPlacement, Placement
 from nsgeo.geometry.spacing import MeasuringAxis, gap_steps, walk_sign, wheel_with_carries
 from nsgeo.geometry.track import TrackPlacement
 from nsgeo.io.dzt import DztHeader, read_header, read_samples, trace_count
@@ -188,6 +188,15 @@ class Line:
 
     def trace_coords_kept(self, frames: Mapping[str, Grid]) -> np.ndarray:
         return self.trace_coords(frames)[self.kept_index()]
+
+    def trace_local_kept(self) -> np.ndarray | None:
+        """The kept traces in their grid's own metres, or None for a line not
+        placed in a grid (a GPS line has only world coordinates). Slices bin
+        these, not the world coordinates, for a grid line (#269)."""
+        placement = self.placement
+        if not isinstance(placement, GridPlacement):
+            return None
+        return placement.trace_local(self.n_traces, self.header)[self.kept_index()]
 
 
 @dataclass
