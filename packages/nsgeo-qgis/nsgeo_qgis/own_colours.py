@@ -273,7 +273,12 @@ def follows_each_slice(layer: QgsRasterLayer | None) -> bool:
     """Whether the style's range is computed and worked out again for each new
     slice (#240): Min/max, Cumulative cut or Mean ± SD over the whole slice or
     the current canvas. "Updated canvas" is QGIS's to refit, not each slice's."""
-    rule = range_rule(layer)
+    return is_computed(range_rule(layer))
+
+
+def is_computed(rule: QgsRasterMinMaxOrigin | None) -> bool:
+    """Whether min/max settings from `range_rule` are worked out again for
+    each new slice, as `follows_each_slice` says of a layer's."""
     return rule is not None and rule.limits() in _KINDS and rule.extent() != EXTENT_UPDATED
 
 
