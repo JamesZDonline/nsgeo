@@ -10,7 +10,7 @@ import pytest
 from nsgeo.slices import finish_section, section_columns
 from nsgeo.slices.resample import sample
 from nsgeo.velocity import VelocityModel
-from nsgeo_qgis import cut_sections as cut_sections_module
+from nsgeo_qgis import cut_cubes as cut_cubes_module
 from nsgeo_qgis import stretch_jobs as stretch_jobs_module
 from nsgeo_qgis.cut_sections import (
     BUILD_FAILED_TEXT,
@@ -404,7 +404,7 @@ def test_a_streaming_engine_over_budget_refuses_to_build_a_cube(shown, monkeypat
     engine = dock.engine
     engine.drop_cube()
     assert engine.mode == "streaming" and not engine.has_cube
-    monkeypatch.setattr(cut_sections_module, "DEFAULT_BUDGET_BYTES", 1)
+    monkeypatch.setattr(cut_cubes_module, "DEFAULT_BUDGET_BYTES", 1)
     assert sections.section(key, build_cube=True) == TOO_BIG_TEXT.format(grid="A")
     assert not engine.has_cube
     assert key not in sections._streamed
@@ -418,7 +418,7 @@ def test_too_big_is_announced_once_while_it_stands(shown, monkeypatch):
     key = session.add_cut("A", H)
     engine = dock.engine
     engine.drop_cube()
-    monkeypatch.setattr(cut_sections_module, "DEFAULT_BUDGET_BYTES", 1)
+    monkeypatch.setattr(cut_cubes_module, "DEFAULT_BUDGET_BYTES", 1)
     assert sections.section(key, build_cube=True) == TOO_BIG_TEXT.format(grid="A")
     changed = Spy(sections.section_changed)
     for _ in range(3):
