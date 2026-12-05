@@ -186,7 +186,7 @@ class ProfileView(QWidget):
     # the row.
     pick_delete_requested = pyqtSignal(int)
     # The platform's Undo key while the view has focus (#36).
-    undo_requested = pyqtSignal()
+    undo_key_pressed = pyqtSignal()
     # A box dragged in velocity mode: first trace, last trace, top ns, bottom ns,
     # on the drawn axis, ordered and clipped to the radargram.
     velocity_box_drawn = pyqtSignal(int, int, float, float)
@@ -342,7 +342,7 @@ class ProfileView(QWidget):
     def keyPressEvent(self, event: Any) -> None:  # noqa: N802
         try:
             if event.matches(QKeySequence.StandardKey.Undo):
-                self.undo_requested.emit()
+                self.undo_key_pressed.emit()
                 event.accept()
                 return
         except Exception as exc:  # noqa: BLE001 -- see the module docstring

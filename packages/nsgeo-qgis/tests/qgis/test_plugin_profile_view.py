@@ -3160,7 +3160,7 @@ def test_the_outlined_marker_is_drawn_in_the_cursor_colour(view):
 def test_ctrl_z_on_the_view_asks_for_undo(view):
     v, _ = view
     got = []
-    v.undo_requested.connect(lambda: got.append(1))
+    v.undo_key_pressed.connect(lambda: got.append(1))
     QTest.keyClick(v, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
     assert got == [1]
     QTest.keyClick(v, Qt.Key.Key_Y, Qt.KeyboardModifier.ControlModifier)
@@ -3179,7 +3179,7 @@ def test_ctrl_z_wins_over_an_application_undo_shortcut(view):
     action.triggered.connect(lambda: app_undo.append(1))
     v.window().addAction(action)
     got = []
-    v.undo_requested.connect(lambda: got.append(1))
+    v.undo_key_pressed.connect(lambda: got.append(1))
     v.setFocus()
     QTest.keyClick(v, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
     assert got == [1] and app_undo == []

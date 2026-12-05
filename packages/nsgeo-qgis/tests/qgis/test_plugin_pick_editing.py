@@ -7,8 +7,17 @@ session's delete and undo history, and the profile gesture wired end to end.
 from __future__ import annotations
 
 import dataclasses
+import json
 
 import pytest
+from nsgeo.geometry.grid import Grid
+from nsgeo.geometry.placement import GridPlacement
+from nsgeo.model.survey import Line
+from plugin_testing import synthetic_dzt
+from qgis.PyQt.QtCore import QPoint, Qt
+from qgis.PyQt.QtTest import QTest
+from qgis.PyQt.QtWidgets import QMessageBox
+from test_plugin_cut_sections import site  # noqa: F401 -- a fixture
 from test_plugin_layers import KEY1, KEY2, _loaded_pick, populated  # noqa: F401 -- a fixture
 
 
@@ -257,3 +266,185 @@ def test_closing_the_site_clears_the_history(populated):  # noqa: F811
     session.open_site(path)
     assert session.undo_pick() == NOTHING
     assert len(session.picks_for(KEY1)) == 1
+
+
+# ---- the profile, end to end ---------------------------------------------------
+
+GRID = Grid("A", (500.0, 700.0), 12.0, 5.0, 1.0, "EPSG:32616", 0.5)
+NO_MOD = Qt.KeyboardModifier.NoModifier
+SHIFT = Qt.KeyboardModifier.ShiftModifier
+
+
+@pytest.fixture
+def plugin(fake_iface, tmp_path, answer_modal):
+    import nsgeo_qgis
+
+    # The session is dirty and never closed; unload() would prompt to save.
+    answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
+    plugin = nsgeo_qgis.classFactory(fake_iface)
+    plugin.initGui()
+    s = plugin.session
+    s.new_site(tmp_path)
+    s.add_grid(GRID)
+    lines = [
+        Line.open(
+            synthetic_dzt(tmp_path / "raw", f"FILE__00{i}.DZT", n_traces=60),
+            GridPlacement("A", "y", float(i), 0.0),
+        )
+        for i in (1, 2)
+    ]
+    s.add_lines(lines)
+    for key, line in zip(s.keys(), lines, strict=True):
+        s.set_profiles(key, line.load())
+    s.open_line(s.keys()[0])
+    plugin.profile_dock.view.resize(500, 300)
+    try:
+        yield plugin
+    finally:
+        plugin.unload()
+
+
+def _view(plugin):
+    return plugin.profile_dock.view
+
+
+def _local(v, x, y):
+    r = v.image_rect()
+    return QPoint(round(r.left() + x), round(r.top() + y))
+
+
+def _click(v, x, y):
+    QTest.mouseClick(v, Qt.MouseButton.LeftButton, NO_MOD, _local(v, x, y))
+
+
+def _right_click(v, x, y, mods=NO_MOD):
+    QTest.mouseClick(v, Qt.MouseButton.RightButton, mods, _local(v, x, y))
+
+
+def _ctrl_z(v):
+    QTest.keyClick(v, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+
+
+def _check(act):
+    act.setChecked(True)
+    act.triggered.emit(True)
+
+
+def _rows(plugin):
+    return list(plugin.layers.layers["picks"].getFeatures())
+
+
+@pytest.fixture
+def said(plugin, monkeypatch):
+    """What the plugin put on the message bar, in order."""
+    texts = []
+    monkeypatch.setattr(plugin, "message", lambda text, *a, **k: texts.append(text))
+    return texts
+
+
+def test_right_click_on_a_pick_in_the_profile_deletes_it_from_the_layer(plugin, said):
+    v = _view(plugin)
+    _check(plugin.act_pick)
+    _click(v, 40, 30)
+    assert len(_rows(plugin)) == 1
+    ((x, y),) = v._pick_positions(v.transform)
+    _right_click(v, x, y)
+    assert _rows(plugin) == [] and v._picks == []
+    assert said[-1].startswith("Deleted the pick at trace ")
+    assert said[-1].endswith("Ctrl+Z in the profile puts it back.")
+
+
+def test_ctrl_z_in_the_profile_puts_the_deleted_pick_back(plugin, said):
+    v = _view(plugin)
+    _check(plugin.act_pick)
+    _click(v, 40, 30)
+    before = [(f["trace"], f["time_ns"]) for f in _rows(plugin)]
+    ((x, y),) = v._pick_positions(v.transform)
+    _right_click(v, x, y)
+    _ctrl_z(v)
+    assert [(f["trace"], f["time_ns"]) for f in _rows(plugin)] == before
+    assert len(v._picks) == 1
+    assert said[-1].startswith("Put back the pick")
+
+
+def test_ctrl_z_after_a_pick_removes_it(plugin, said):
+    v = _view(plugin)
+    _check(plugin.act_pick)
+    _click(v, 40, 30)
+    _ctrl_z(v)
+    assert _rows(plugin) == [] and v._picks == []
+    assert said[-1].startswith("Removed the pick")
+
+
+def test_ctrl_z_with_nothing_to_undo_says_so(plugin, said):
+    _ctrl_z(_view(plugin))
+    assert said == [
+        "Nothing to undo: no pick has been made or deleted in the profile since the site was "
+        "opened."
+    ]
+
+
+def test_a_refused_delete_is_reported_on_the_message_bar(plugin, said):
+    v = _view(plugin)
+    _check(plugin.act_pick)
+    _click(v, 40, 30)
+    layer = plugin.layers.layers["picks"]
+    [row] = _rows(plugin)
+    layer.startEditing()
+    try:
+        layer.changeAttributeValue(row.id(), layer.fields().indexOf("note"), "typing")
+        ((x, y),) = v._pick_positions(v.transform)
+        _right_click(v, x, y)
+        assert said[-1].startswith("could not delete the pick: this pick has unsaved edits")
+    finally:
+        layer.rollBack()
+    assert len(_rows(plugin)) == 1
+
+
+def test_right_click_on_a_preview_deletes_nothing_and_says_why(plugin):
+    s = plugin.session
+    first, second = s.keys()
+    s.add_pick(first, 20, 10.0)
+    s.open_line(second)
+    s.set_preview(first, 20)
+    v = _view(plugin)
+    assert len(v._picks) == 1  # a preview shows its own line's picks
+    errors = []
+    plugin.profile_dock.error.connect(errors.append)
+    ((x, y),) = v._pick_positions(v.transform)
+    _right_click(v, x, y, SHIFT)
+    assert len(_rows(plugin)) == 1
+    assert errors and "this is a preview" in errors[-1]
+
+
+# ---- on a cut ------------------------------------------------------------------
+
+
+@pytest.fixture
+def opened(site):  # noqa: F811
+    """The plugin with cut `H` on grid A drawn and open as the working cut."""
+    from test_plugin_cut_sections import H
+
+    plugin = site
+    key = plugin.session.add_cut("A", H)
+    plugin.session.open_line(key)
+    plugin.profile_dock.view.resize(500, 300)
+    return plugin, key
+
+
+def test_a_cut_pick_on_another_clock_does_not_shift_which_pick_is_deleted(opened):
+    plugin, key = opened
+    session = plugin.session
+    section = plugin.profile_dock.shown_cut_section(key)
+    assert section is not None
+    other = json.dumps({"kind": "cut", "time_base": "some other clock"})
+    # Written first, so it comes first in the table: not drawn, and must not take index 0.
+    session.add_cut_pick(key, 5, float(section.columns.distance_m[5]), 12.5, other)
+    plugin._on_pick_requested(key, 30, 20.0)
+    v = _view(plugin)
+    assert len(v._picks) == 1
+    _check(plugin.act_pick)
+    ((x, y),) = v._pick_positions(v.transform)
+    _right_click(v, x, y)
+    [left] = session.picks_for(key)
+    assert left.stack_json == other

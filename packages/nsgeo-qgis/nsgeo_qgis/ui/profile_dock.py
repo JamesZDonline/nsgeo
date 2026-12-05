@@ -493,6 +493,10 @@ class _FitButton(QToolButton):
 class ProfileDock(QgsDockWidget):
     error = pyqtSignal(str)
     pick_requested = pyqtSignal(str, int, float)
+    # A pick to delete (#36): the displayed key and the pick's row id. qint64, not int:
+    # a C++ int wraps a fid past 2**31 into another row's.
+    pick_delete_requested = pyqtSignal(str, "qint64")
+    pick_undo_requested = pyqtSignal()  # Ctrl+Z on the profile (#36)
     gain_points_changed = pyqtSignal(list)
     gain_reset_requested = pyqtSignal()
     difference_cleared = pyqtSignal()
@@ -526,6 +530,9 @@ class ProfileDock(QgsDockWidget):
         self._box_note = ""
         self._velocity_fit: HyperbolaFit | None = None
         self._velocity_mode = False
+        # The row id of each pick on the view, parallel to what `_refresh_picks` gave
+        # `view.set_picks`, so a marker's index names its row (#36).
+        self._pick_ids: list[int] = []
         # The working line's saved fits measured again (`fit_at_zero`, None for one
         # that cannot be), with what that measuring read: a repaint with the same
         # inputs reuses them instead of refitting every fit (#262).
@@ -775,6 +782,8 @@ class ProfileDock(QgsDockWidget):
         self.view.range_selected.connect(self._range_selected)
         self.view.selection_cleared.connect(self._selection_cleared)
         self.view.pick_requested.connect(self._pick)
+        self.view.pick_delete_requested.connect(self._on_pick_delete_requested)
+        self.view.undo_key_pressed.connect(self._on_undo_key)
         self.view.velocity_point_requested.connect(self._on_velocity_point_requested)
         self.view.velocity_point_discarded.connect(self._on_velocity_point_discarded)
         self.view.velocity_box_drawn.connect(self._on_velocity_box_drawn)
@@ -1556,22 +1565,24 @@ class ProfileDock(QgsDockWidget):
         whatever is on screen rather than filtering on one.
         """
         key = self._key
+        self._pick_ids = []
         if key is None:
             self.view.set_picks([])
             return
         if is_cut_key(key):
-            points, other = self._cut_pick_points(key)
+            points, ids, other = self._cut_pick_rows(key)
             self.view.set_picks(points)
+            self._pick_ids = ids
             if other != self._cut_other_clock:
                 self._cut_other_clock = other
                 self._apply_cut_title()
             return
         shown = self.shown_zero_ns()
+        rows = self.session.picks_with_ids(key)
         # Each pick is placed by its radar time, whatever zero it was stored
         # against.
-        self.view.set_picks(
-            [(p.trace, retime_ns(p.radar_ns, 0.0, shown)) for p in self.session.picks_for(key)]
-        )
+        self.view.set_picks([(p.trace, retime_ns(p.radar_ns, 0.0, shown)) for _, p in rows])
+        self._pick_ids = [fid for fid, _ in rows]
 
     def shown_cut_section(self, key: str) -> CutSection | None:
         """The section on screen for cut `key`, or None when the dock shows
@@ -1581,8 +1592,14 @@ class ProfileDock(QgsDockWidget):
         return shown if shown is not None and shown.key == key else None
 
     def _cut_pick_points(self, key: str) -> tuple[list[tuple[int, float]], int]:
-        """A cut's picks as (column, time) on the section on screen, and how
-        many were left out for being on another clock.
+        """`_cut_pick_rows` without the row ids."""
+        points, _, other = self._cut_pick_rows(key)
+        return points, other
+
+    def _cut_pick_rows(self, key: str) -> tuple[list[tuple[int, float]], list[int], int]:
+        """A cut's picks as (column, time) on the section on screen, their row
+        ids in the same order (#36), and how many were left out for being on
+        another clock.
 
         A pick whose provenance `time_base` differs from the shown section's
         (a missing one reads as "radar") was made on a cube with another zero;
@@ -1598,22 +1615,24 @@ class ProfileDock(QgsDockWidget):
         sections = self._cut_sections
         shown = self.shown_cut_section(key)
         if sections is None or shown is None:
-            return [], 0
+            return [], [], 0
         base = time_base_of_provenance(shown.provenance_json)
         placed: list[tuple[float, float]] = []
+        ids: list[int] = []
         other = 0
-        for pick in self.session.picks_for(key):
+        for fid, pick in self.session.picks_with_ids(key):
             if pick.distance_m is None:
                 continue
             if time_base_of_provenance(pick.stack_json) != base:
                 other += 1
                 continue
             placed.append((pick.distance_m, pick.time_ns))
+            ids.append(fid)
         # One source lookup for every pick (#171 §5).
         columns = sections.columns_at(key, [d for d, _ in placed]) if placed else []
         if columns is None:
-            return [], other
-        return [(column, t) for column, (_, t) in zip(columns, placed)], other
+            return [], [], other
+        return [(column, t) for column, (_, t) in zip(columns, placed)], ids, other
 
     def _on_trace_changed(self, key: str, index: int) -> None:
         if key != self._key:
@@ -3437,6 +3456,30 @@ class ProfileDock(QgsDockWidget):
             self.session.clear_selection()
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             _log(f"could not clear the selection: {exc}", Qgis.MessageLevel.Critical)
+
+    def _on_pick_delete_requested(self, index: int) -> None:
+        """Relay a right-click on a pick as its key and row id (#36). Refused on a
+        preview, with the same reason `_pick` gives: a preview never edits data, and
+        `session.delete_pick` refuses it independently -- this is the message."""
+        try:
+            if self._preview_key is not None:
+                self.error.emit(
+                    "picks are deleted on the working line; this is a preview — "
+                    "select the line on the map to work on it"
+                )
+                return
+            if self._key is None or not 0 <= index < len(self._pick_ids):
+                _log(f"no pick at index {index} on the profile to delete")
+                return
+            self.pick_delete_requested.emit(self._key, self._pick_ids[index])
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not relay the pick to delete: {exc}", Qgis.MessageLevel.Critical)
+
+    def _on_undo_key(self) -> None:
+        try:
+            self.pick_undo_requested.emit()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not relay the undo: {exc}", Qgis.MessageLevel.Critical)
 
     def _pick(self, trace: int, time_ns: float) -> None:
         if self._preview_key is not None:
