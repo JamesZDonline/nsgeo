@@ -24,6 +24,7 @@ from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from nsgeo.geometry import Grid, GridPlacement, TrackPlacement
 from nsgeo.mag import MagFile, MagSetup
 from nsgeo.model import (
@@ -131,6 +132,38 @@ def _log(message: str, level: Qgis.MessageLevel = Qgis.MessageLevel.Warning) -> 
 #: The slice scopes that each keep their own colours (#180).
 COLOUR_SCOPES = ("grid", "site", "mag")
 
+#: The memory the session may spend on the lines it has shown (#32): their
+#: samples, and what each line's stack keeps (its float copy of them and the
+#: result of every step). Past it, the least recently shown lines are dropped,
+#: and read again in the background if shown again. A line on screen, the
+#: previous working line and a cut are never dropped, so the total can stay
+#: over it while those alone are larger. Measured on Sunnyside: 2-26 MB a line,
+#: about 1.16 GB for all 70 shown. A candidate for a settings page.
+LOADED_LINES_BUDGET_BYTES = 512 * 1024 * 1024
+
+
+def _records_nbytes(arrays: Iterable[np.ndarray], seen: set[int]) -> int:
+    """The bytes behind `arrays`, each buffer counted once across calls that
+    share `seen`: a view counts the array it views, whole, and only the first
+    time any view of it is met."""
+    total = 0
+    for array in arrays:
+        root = array
+        while isinstance(root.base, np.ndarray):
+            root = root.base
+        if id(root) not in seen:
+            seen.add(id(root))
+            total += root.nbytes
+    return total
+
+
+def _radargram_arrays(rg: Radargram) -> list[np.ndarray]:
+    return [
+        value
+        for value in (rg.data, rg.trace_x_m, rg.trace_index, rg.gap_after)
+        if isinstance(value, np.ndarray)
+    ]
+
 
 def source_radargram(line: Line, profile: Profile) -> Radargram:
     """The record a stack runs on: the gate's `line_record`."""
@@ -196,6 +229,9 @@ class SiteSession(QObject):
         self._profiles: dict[str, list[Profile]] = {}
         self._channel: dict[str, int] = {}
         self._current_key: str | None = None
+        # The working line before the current one, kept loaded so two lines
+        # can be compared by switching between them (#32).
+        self._previous_key: str | None = None
         self._current_trace = -1
         self._selection: tuple[int, int] = (-1, -1)
         self._preview_key: str | None = None
@@ -333,6 +369,7 @@ class SiteSession(QObject):
         self._profiles.clear()
         self._channel.clear()
         self._current_key = None
+        self._previous_key = None
         self._current_trace = -1
         self._selection = (-1, -1)
         self._allow_absolute = False
@@ -506,6 +543,7 @@ class SiteSession(QObject):
             return
         had_current_line = self._current_key is not None
         self._current_key = None
+        self._previous_key = None
         self._current_trace = -1
         self._selection = (-1, -1)
         self._preview_key = None
@@ -1065,6 +1103,8 @@ class SiteSession(QObject):
             self._channel.pop(key, None)
         dropped_current = self._current_key in keys
         dropped_preview = self._preview_key in keys
+        if self._previous_key in keys:
+            self._previous_key = None
         if dropped_current:
             self._current_key = None
             self._current_trace = -1
@@ -1395,6 +1435,8 @@ class SiteSession(QObject):
         """
         dropped_current = self._current_key in keys
         dropped_preview = self._preview_key in keys
+        if self._previous_key in keys:
+            self._previous_key = None
         if dropped_current:
             self._current_key = None
             self._current_trace = -1
@@ -1957,6 +1999,8 @@ class SiteSession(QObject):
             # asymmetry is deliberate.
             self.clear_preview()
             return
+        if self._current_key is not None:
+            self._previous_key = self._current_key
         self._current_key = key
         self._current_trace = -1
         self._selection = (-1, -1)
@@ -1968,6 +2012,7 @@ class SiteSession(QObject):
         # drives that render, and ProfileDock clears its own preview on it.
         self._preview_key = None
         self._preview_trace = -1
+        self._shown(key)
         self._open_serial += 1  # before the emit, so every slot of this open reads the same value
         self.line_opened.emit(key)
 
@@ -1997,10 +2042,59 @@ class SiteSession(QObject):
         # line.
         insert = key == self._current_key or key != self._preview_key
         stack = self.stack_for(key, insert=insert)  # validates the key before anything is cached
+        self._profiles.pop(key, None)  # re-inserted last: the most recently shown
         self._profiles[key] = list(profiles)
         self._channel.setdefault(key, 0)
         self._attach_source(key, stack)  # the only build: stack_for saw no profiles yet
+        self._keep_to_budget()
         self.line_loaded.emit(key)
+
+    # ---- the loaded lines' memory (#32) ------------------------------------
+    def loaded_bytes(self) -> int:
+        """The memory the loaded lines hold: their samples and what each
+        line's stack keeps. Arrays shared between them count once. 0 with no
+        site open."""
+        if self._site is None:
+            return 0
+        seen: set[int] = set()
+        return sum(self._line_bytes(key, seen) for key in self._profiles)
+
+    def _line_bytes(self, key: str, seen: set[int]) -> int:
+        arrays = [p.data for p in self._profiles.get(key) or []]
+        stack = self._require_site().stacks.get(key)
+        if stack is not None:
+            for rg in stack.held_records():
+                arrays.extend(_radargram_arrays(rg))
+        return _records_nbytes(arrays, seen)
+
+    def _shown(self, key: str) -> None:
+        """`key` was just put on screen: it becomes the most recently shown
+        loaded line, and the budget is kept."""
+        if key in self._profiles:
+            self._profiles[key] = self._profiles.pop(key)
+        self._keep_to_budget()
+
+    def _keep_to_budget(self) -> None:
+        """Drop the least recently shown lines until the loaded lines fit
+        `LOADED_LINES_BUDGET_BYTES`. Never the working line, the previewed
+        line, the previous working line or a cut, even when those alone are
+        over it. Dropping takes the samples and what the line's stack keeps;
+        the stack's steps stay, so nothing authored is lost, and the loader
+        reads the line again if it is shown."""
+        budget = LOADED_LINES_BUDGET_BYTES
+        if self.loaded_bytes() <= budget:
+            return
+        keep = {self._current_key, self._preview_key, self._previous_key}
+        stacks = self._require_site().stacks
+        for key in list(self._profiles):  # oldest first
+            if key in keep or is_cut_key(key):
+                continue
+            del self._profiles[key]
+            stack = stacks.get(key)
+            if stack is not None:
+                self._attach_source(key, stack)  # no profiles: detaches, and forgets its results
+            if self.loaded_bytes() <= budget:
+                return
 
     def channel(self, key: str) -> int:
         return self._channel.get(key, 0)
@@ -2312,7 +2406,10 @@ class SiteSession(QObject):
             index = min(index, self.line_for_key(key).n_traces - 1)
         if (key, index) == (self._preview_key, self._preview_trace):
             return  # loop guard: a marker update that round-trips is a no-op
+        moved = key != self._preview_key
         self._preview_key, self._preview_trace = key, index
+        if moved:
+            self._shown(key)
         self.preview_changed.emit(key, index)
 
     def clear_preview(self) -> None:
