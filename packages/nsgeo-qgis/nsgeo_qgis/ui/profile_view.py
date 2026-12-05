@@ -1679,9 +1679,7 @@ class ProfileView(QWidget):
                 # selection, pick, velocity gesture or cutoff grab starts.
                 self.axis_menu_requested.emit(side, self.mapToGlobal(event_pos(event).toPoint()))
                 return
-        if event.button() == Qt.MouseButton.RightButton and self._deletes_picks(
-            event.modifiers()
-        ):
+        if event.button() == Qt.MouseButton.RightButton and self._deletes_picks(event.modifiers()):
             # Delete a pick (#36). Ahead of the velocity discard, which a held Shift
             # turns away from: Shift+right-click is about picks, hit or miss. Nothing
             # here touches a left gesture's state, so a right-click landing mid-drag
