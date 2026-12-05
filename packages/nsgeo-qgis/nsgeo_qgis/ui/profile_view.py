@@ -925,10 +925,13 @@ class ProfileView(QWidget):
         self.view_changed.emit()
         self.update()
 
-    def zoom_at(self, factor: float, x: float, y: float) -> None:
+    def zoom_at(
+        self, factor: float, x: float, y: float, *, across: bool = True, down: bool = True
+    ) -> None:
+        """Zoom about (x, y); `across=False` or `down=False` keeps that axis."""
         if self.transform is None:
             return
-        self.transform = self.transform.zoomed(factor, x, y)
+        self.transform = self.transform.zoomed(factor, x, y, across=across, down=down)
         self.view_changed.emit()
         self.update()
 
@@ -1956,13 +1959,24 @@ class ProfileView(QWidget):
                 self.update(QRect(0, 0, self.width(), MARGIN_TOP))
 
     def wheelEvent(self, event: Any) -> None:  # noqa: N802
+        """The wheel zooms both ways about the pointer; with Ctrl held it
+        zooms along the line only, with Shift held time only (both held:
+        both ways)."""
         if self.transform is None:
             return
         try:
             x, y = self._local(event)
-            steps = event.angleDelta().y() / 120.0
+            mods = event.modifiers()
+            ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+            shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+            delta = event.angleDelta()
+            # Some systems (macOS, some Linux mice) turn Shift+wheel into a
+            # sideways scroll, so with Shift a sideways-only delta counts.
+            # Without it a sideways scroll (a trackpad swipe) still does nothing.
+            notch = delta.y() or (delta.x() if shift else 0)
+            steps = notch / 120.0
             if steps:
-                self.zoom_at(1.25**steps, x, y)
+                self.zoom_at(1.25**steps, x, y, across=ctrl or not shift, down=shift or not ctrl)
         except Exception as exc:  # noqa: BLE001 -- see the module docstring:
             # wheelEvent is a Qt-invoked virtual method; an uncaught
             # exception here never reaches anything outside PyQt's own

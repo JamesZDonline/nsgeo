@@ -8,8 +8,8 @@ import weakref
 import numpy as np
 import pytest
 from nsgeo.render import PercentileClip, UnipolarClip
-from nsgeo.slices import SliceWindow, SolveStopped, plan_fill
-from nsgeo_qgis import site_engine, slices_engine, stretch_jobs
+from nsgeo.slices import SliceWindow, SolveStopped
+from nsgeo_qgis import fill_jobs, site_engine, slices_engine, stretch_jobs
 from nsgeo_qgis.slices_plan import SliceFinish
 from test_plugin_site_engine import FINISH, MC, prepared
 from test_plugin_slices_engine import _prepare, sourced  # noqa: F401 -- fixture
@@ -18,10 +18,8 @@ from test_plugin_slices_engine import _prepare, sourced  # noqa: F401 -- fixture
 def _count_builds(monkeypatch) -> list[int]:
     """Count every `build_fill`, the one fill rule, from any thread."""
     calls: list[int] = []
-    real = slices_engine.build_fill
-    monkeypatch.setattr(
-        slices_engine, "build_fill", lambda *a, **k: calls.append(1) or real(*a, **k)
-    )
+    real = fill_jobs.build_fill
+    monkeypatch.setattr(fill_jobs, "build_fill", lambda *a, **k: calls.append(1) or real(*a, **k))
     return calls
 
 
@@ -71,13 +69,47 @@ def test_this_grids_stretch_job_equals_stretch_limit(sourced, monkeypatch, metho
     assert warm.land() is True
 
 
+def test_a_window_source_is_frozen_and_reads_the_coverage_once(sourced, monkeypatch):  # noqa: F811
+    """#236: the snapshot a stretch job reads on the worker cannot be changed
+    after it is taken, and a resident cube's coverage, the same for every
+    window, is built once for the job rather than once a window."""
+    import dataclasses
+
+    from nsgeo.slices import SliceCube
+
+    engine, session, _, _ = sourced
+    _prepare(engine, session)
+    engine.set_always_resident(True)
+    source = engine.window_source()
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        source.frame = None
+    built: list[int] = []
+    real = SliceCube.coverage
+    monkeypatch.setattr(SliceCube, "coverage", lambda self: built.append(1) or real(self))
+    first = source.slice(SliceWindow(0, 2))[1]
+    second = source.slice(SliceWindow(4, 6))[1]
+    assert built == [1]
+    assert np.array_equal(first, second)
+
+
 NORMALISATIONS = ["none", "background", "edge"]
 
 
+#: Kriging at the same reach, the site's third method (#236: the equality tests
+#: had idw and minimum curvature only).
+KRIGING = SliceFinish(method="kriging", max_distance_spacings=1.5)
+
+
+@pytest.mark.parametrize("resident", [False, True], ids=["streaming", "resident"])
 @pytest.mark.parametrize("method", NORMALISATIONS)
-@pytest.mark.parametrize("finish", [FINISH, MC], ids=["idw", "min-curvature-unsolved"])
-def test_the_sites_stretch_job_equals_stretch_limit(site3, make_site, method, finish):
+@pytest.mark.parametrize(
+    "finish", [FINISH, KRIGING, MC], ids=["idw", "kriging", "min-curvature-unsolved"]
+)
+def test_the_sites_stretch_job_equals_stretch_limit(site3, make_site, method, finish, resident):
     site, _ = prepared(make_site, site3)
+    for grid_id in site.ready_grids:
+        site.engine_for(grid_id).set_always_resident(resident)
+        assert site.engine_for(grid_id).mode == ("resident" if resident else "streaming")
     clip = UnipolarClip()
     tick = {"finish": finish, "method": method, "manual": {"B": 2.5}}
     job = site.stretch_job(2.0, clip, **tick)
@@ -105,37 +137,64 @@ def test_a_site_stretch_job_over_solved_windows_is_final(site3, make_site):
     assert (job.limit, job.final) == expected
 
 
-def test_a_window_with_other_covered_cells_gets_its_own_fill(sourced):  # noqa: F811
+@pytest.mark.parametrize("method", ["idw", "min_curvature"])
+def test_a_window_with_other_covered_cells_gets_its_own_fill(sourced, method):  # noqa: F811
     """A held fill built for other covered cells (a line gone) is never reused for
-    a window it does not match, nor replaced: the job builds its own."""
+    a window it does not match, nor replaced: the job builds its own. For
+    minimum curvature (#236) the held plan and its preview both mismatch: the
+    job measures over its own preview, provisional, as the engine does."""
     engine, session, _, _ = sourced
     _prepare(engine, session)
     engine.set_always_resident(False)
-    finish = SliceFinish(method="idw")
+    finish = SliceFinish(method=method)
     clip = PercentileClip()
     _, cov = engine.slice_at(SliceWindow(4, 14))
     narrowed = cov.copy()
     narrowed[:, : cov.shape[1] // 2] = 0
     assert (narrowed > 0).sum() < (cov > 0).sum()
     settings = engine.finish_settings(finish)
-    held = plan_fill(
-        narrowed > 0, engine.frame.cell, "idw", settings.max_distance_m, settings.search_radius_m
-    )
-    engine._weights = (engine._weights_key(engine.frame, settings), held, None)
+    held, preview = fill_jobs.build_fill(narrowed > 0, engine.frame.cell, settings)
+    assert (preview is not None) is (method == "min_curvature")
+    engine._weights = (engine._weights_key(engine.frame, settings), held, preview)
     job = engine.stretch_job(THICKNESS, clip, finish)
     job.run(lambda: False)
     assert engine._weights[1] is held
     expected = engine.stretch_limit(THICKNESS, clip, finish)
+    assert expected[1] is (method != "min_curvature")
     assert engine._weights[1] is not held  # today's path replaces it; the job did not
     assert (job.limit, job.final) == expected
+
+
+def test_a_stop_during_the_jobs_own_build_raises_and_measures_nothing(sourced, monkeypatch):  # noqa: F811
+    """#236: with nothing held the job builds its own fill, and a stop asked
+    while that build runs ends the job there: `SolveStopped`, no limit, and
+    nothing installed in the engine."""
+    engine, session, _, _ = sourced
+    _prepare(engine, session)
+    finish = SliceFinish(method="idw")
+    engine._drop_fill()
+    job = engine.stretch_job(THICKNESS, PercentileClip(), finish)
+    building: list[bool] = []
+    real = fill_jobs.build_fill
+
+    def spy(*args, **kwargs):
+        building.append(True)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(fill_jobs, "build_fill", spy)
+    with pytest.raises(SolveStopped):
+        job.run(lambda: bool(building))
+    assert building == [True], "the stop came inside the job's own build"
+    assert (job.limit, job.final) == (None, False)
+    assert engine._weights is None
 
 
 def test_a_stretch_job_reads_its_fill_jobs_results(site3, make_site, monkeypatch):
     site, _ = prepared(make_site, site3)
     clip = UnipolarClip()
     tick = {"finish": FINISH, "method": "background", "manual": {}}
-    for grid in site.ready_grids:  # every fill held, so only B's is the job's
-        site.engine_for(grid).stretch_parts(FINISH)
+    # The synchronous stretch holds every grid's fill; B's is dropped below,
+    # so only B's is the job's to read.
     site.stretch_limit(2.0, clip, **tick)
     engine_b = site.engine_for("B")
     cov = engine_b.slice_at(SliceWindow(0, 1))[1]

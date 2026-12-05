@@ -39,7 +39,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from nsgeo.slices.stopping import SolveStopped
+from nsgeo.slices.stopping import check, report
 
 COARSEST_UNKNOWNS: int = 500  # coarsening stops at this many unknowns, read at call time
 SMOOTHING_DEGREE: int = 2  # Chebyshev steps a smooth
@@ -165,10 +165,8 @@ def _coarsen(
     coef = np.zeros((len(COARSE_OFFSETS), cs[0], cs[1]), np.float32)
     for py in range(_PERIOD):
         for px in range(_PERIOD):
-            if should_stop is not None and should_stop():
-                raise SolveStopped
-            if progress is not None:
-                progress((py * _PERIOD + px) / (_PERIOD * _PERIOD))
+            check(should_stop)
+            report(progress, (py * _PERIOD + px) / (_PERIOD * _PERIOD))
             probe = np.zeros(cs, np.float32)
             probe[py::_PERIOD, px::_PERIOD] = 1.0
             image = apply_stencil(level.offsets, level.coefficients, prolong(probe, shape) * mask)
@@ -361,14 +359,12 @@ def build_hierarchy(
     """
     levels = [_level(offsets, coefficients, active.copy())]
     while int(levels[-1].active.sum()) > COARSEST_UNKNOWNS and levels[-1].active.shape != (1, 1):
-        if should_stop is not None and should_stop():
-            raise SolveStopped
+        check(should_stop)
         n = len(levels) - 1
         done, share = 1.0 - 0.25**n, 0.75 * 0.25**n
 
         def level_progress(f: float, done: float = done, share: float = share) -> None:
-            if progress is not None:
-                progress(done + share * f)
+            report(progress, done + share * f)
 
         levels.append(_coarsen(levels[-1], should_stop, level_progress))
     cells, inverse = _coarsest_inverse(levels[-1])

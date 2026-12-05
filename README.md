@@ -76,7 +76,7 @@ issues and smaller gaps are tracked in the
 
 ## Roadmap
 
-*Last updated 2026-12-03.* Large pieces of work are numbered milestones (M0,
+*Last updated 2026-12-04.* Large pieces of work are numbered milestones (M0,
 M1, …), each designed in [`docs/superpowers/specs/`](docs/superpowers/specs/)
 before it is built. Smaller requests are issues. This list is updated whenever
 a milestone merges or the plan changes.
@@ -117,23 +117,14 @@ release's notes list everything in it.
 | M17b | Add data and GPS grids, M17's second plan: one Add data ▾ ▸ GPR… dialog with a Grid / GPS switch; GPS lines go into an existing grid or a new one fitted around their tracks, holding every trace and previewed on the map; files GPS cannot place are handed on to Grid mode with their direction and first line guessed; GPS lines in Edit lines, Move to grid and Fit to these tracks; a site with only GPS lines hides them when you zoom out ([#222], [#233]) | next release |
 | | A 3D Analysis ▾ drop-down on the toolbar, after Cut, holds Surface from picks…, 3D view and Export for ParaView…; ParaView… leaves the Slices panel ([#227]) | next release |
 | | Whole site never stuck, never frozen: a fine cell no longer freezes QGIS while its fill and colour stretch are worked out, in Whole site or This grid; the work happens in the background with its progress, a Cancel that puts the picture's settings back, and the last picture kept until the new one lands (Whole site at 0.02 m on ten grids: 197 s frozen before, now the picture in about 93 s with QGIS responsive). Also: a stuck site wait names what holds it, the stretch's memory peak is lower, Export is greyed while an export runs, and the site engine's review follow-ups ([#193], [#166], [#75], [#157], [#235]) | next release |
-| | The profile: a Show slice band checkbox; Fit becomes a button with Fit width and Fit height, and 1:1 shows true scale; each vertical axis shows ns, samples or m, chosen by clicking it; a cursor read-out that gives a selection's length while you drag it; a time zoom stays put when Time zero changes; and Time zero set by dragging its line on the profile, which shows the processed record to full depth while you do ([#131], [#5], [#11], [#14], [#158], [#163], [#238]) | next release |
+| | The profile: a Show slice band checkbox; Fit becomes a button with Fit width and Fit height, and 1:1 shows true scale; each vertical axis shows ns, samples or m, chosen by clicking it; a cursor read-out that gives a selection's length while you drag it; a time zoom stays put when Time zero changes; and Time zero set by dragging its line on the profile, which shows the processed record to full depth while you do; Ctrl+wheel zooms along the line only and Shift+wheel in time only ([#131], [#5], [#11], [#14], [#158], [#163], [#238], [#275], [#276]) | next release |
 | | Move the colour ramp's stops and watch the slice recolour: with my own colours on, Ramp… in the Slices panel keeps QGIS's Select Color Ramp open and live on the slice, its title giving the amplitudes at each end; Fewer stops cuts a ramp such as Turbo's 253 stops down to a handful to drag ([#183]) | next release |
 | | 3-D follow-ups: surfaces stay fresh after an untouched ParaView export and after a reopen without Save site; the 3-D view reports a line it can't read only once, and reads time zero from channel 0, as the volume does; a cut pick in the outlier list moves the profile's cursor to it ([#204], [#203], [#219], [#218], [#228], [#243]) | next release |
 | M18 | Issue cleanup, the first batches: changing a grid's coordinate system keeps unsaved picks and your own picks style; a saved QGIS project takes over the site's restored layer group instead of doubling it; saved velocity fits follow a line's Scale; a grid velocity change keeps a cut's solve, and adding, renaming or deleting a cut refills only the cuts; clearer Whole site wording while it places grids or after a Cancel; closing a site tells the panels before it goes; a sturdier release build; and tests and developer tools tightened from earlier reviews ([#245], [#246], [#247], [#248], [#249], [#250], [#251], [#253], [#254], [#255], [#256], [#257], [#258]) | next release |
+| M19a | Magnetometer grids on the map, M19's first part: Bartington Grad601 files added onto magnetometer grids with Add data ▾ ▸ Magnetometer…, mapped in a new Mag panel one grid at a time or the whole site beside the GPR; missing readings left blank; a typed destagger and stretch per traverse in Edit lines; a file's setup changed after import; the mag map exported as a GeoTIFF in nT. A site with magnetometer data saves as schema 5, which 0.4.0 cannot open ([#267]) | next release |
 
 ### In progress
 
-- **M19a: magnetometer grids on the map**, in two plans. **Plan A:** import
-  Bartington Grad601 files onto magnetometer grids and see them as one mag
-  map in a new Mag panel, beside the GPR. Built and brought up to date with main: the import
-  is **Add data ▾ ▸ Magnetometer…**, and a site with mag saves as schema 5. Walkthrough
-  passed (18 of 19, one skipped). **Plan B built** and through its final review:
-  missing readings stay blank on the map, a typed destagger and stretch for mag
-  traverses in Edit lines, a file's setup changed after import (one file or every
-  file), and the mag map exported as a GeoTIFF. Walkthrough passed (12 of 15; the
-  does-not-fit prompts' wording fixed, the layer order kept, the README and guide
-  wording to read in the pull request). Main merged in; pull request #267 open.
 - **M18: issue cleanup**, in small batches, each its own pull request (the
   first batches are in Done above). Open now: session H's follow-ups, part 2
   ([#259], which closes [#236]); the cut follow-ups, part B, which splits the
@@ -168,6 +159,9 @@ release's notes list everything in it.
   cross; the profile is still drawn at true distance. Saved fits are measured
   again from their traces, and an applied velocity is never rewritten, only
   flagged where a fit now gives another value.
+- **A smooth velocity fit curve** ([#278], [#279]): the drawn fit no longer
+  has corners or a cut-off peak on a long line; its points crowd where the
+  hyperbola bends. Built; awaits a try in QGIS.
 
 ### Next, in order
 
@@ -189,8 +183,9 @@ than reworking M16–M17 afterwards.
    Bartington Grad601 grids placed on the map with the GPR, cleaned up in
    the Processing panel (zero, destripe, despike) and Edit lines (destagger),
    joined into one map with the grids levelled to each other, and a mag strip
-   above the radargram on lines and cuts. Designed, in three parts; the first
-   is ready to plan, now that [#180] has merged.
+   above the radargram on lines and cuts. Designed, in three parts. The first,
+   M19a, is done (above); M19b, the cleanup steps, levelling across grids and
+   Measure on a magnetometer grid, is next to plan.
 
 Not yet placed in the order:
 
@@ -381,6 +376,11 @@ Grouped by area. The order within a group is not a priority.
 [#264]: https://github.com/JamesZDonline/nsgeo/pull/264
 [#265]: https://github.com/JamesZDonline/nsgeo/pull/265
 [#266]: https://github.com/JamesZDonline/nsgeo/pull/266
+[#267]: https://github.com/JamesZDonline/nsgeo/pull/267
+[#275]: https://github.com/JamesZDonline/nsgeo/issues/275
+[#276]: https://github.com/JamesZDonline/nsgeo/pull/276
+[#278]: https://github.com/JamesZDonline/nsgeo/issues/278
+[#279]: https://github.com/JamesZDonline/nsgeo/pull/279
 
 ## Why
 

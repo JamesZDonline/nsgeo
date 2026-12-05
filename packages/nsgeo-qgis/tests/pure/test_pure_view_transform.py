@@ -128,6 +128,31 @@ def test_zoom_keeps_the_point_under_the_anchor_fixed():
     assert (z.trace_hi - z.trace_lo) == pytest.approx(304.0)
 
 
+def test_zoom_across_only_keeps_the_time_window_exactly():
+    """Ctrl+wheel: the span along the line shrinks about the anchor; the
+    time window stays put however many notches are turned (with_window's
+    clamp may round its last bit once, so approx, not ==)."""
+    trace_before = FIT.trace_of_x(600.0)
+    z = FIT.zoomed(2.0, anchor_x=600.0, anchor_y=100.0, down=False)
+    assert z.trace_of_x(600.0) == pytest.approx(trace_before)
+    assert (z.trace_hi - z.trace_lo) == pytest.approx(304.0)
+    assert (z.time_lo, z.time_hi) == pytest.approx((FIT.time_lo, FIT.time_hi), abs=1e-12)
+    for _ in range(20):
+        z = z.zoomed(1.25, anchor_x=123.0, anchor_y=77.0, down=False)
+        z = z.zoomed(0.8, anchor_x=456.0, anchor_y=211.0, down=False)
+    assert (z.time_lo, z.time_hi) == pytest.approx((FIT.time_lo, FIT.time_hi), abs=1e-12)
+
+
+def test_zoom_down_only_keeps_the_trace_window_exactly():
+    """Shift+wheel: the time span shrinks about the anchor; the window
+    along the line is untouched."""
+    time_before = FIT.time_of_y(100.0)
+    z = FIT.zoomed(2.0, anchor_x=600.0, anchor_y=100.0, across=False)
+    assert z.time_of_y(100.0) == pytest.approx(time_before)
+    assert (z.time_hi - z.time_lo) == pytest.approx((FIT.time_hi - FIT.time_lo) / 2)
+    assert (z.trace_lo, z.trace_hi) == (FIT.trace_lo, FIT.trace_hi)
+
+
 def test_minimum_span_constants_are_four():
     """`MIN_TRACE_SPAN`/`MIN_SAMPLE_SPAN` are in the brief's public interface
     list; pin their literal values here, not just "some minimum exists" --
@@ -290,6 +315,14 @@ def test_mirrored_zoom_keeps_the_point_under_the_anchor_fixed():
     z = MIR.zoomed(2.0, anchor_x=600.0, anchor_y=100.0)
     assert z.trace_of_x(600.0) == pytest.approx(before)
     assert z.trace_hi - z.trace_lo == pytest.approx(304.0)
+
+
+def test_mirrored_zoom_across_only_keeps_the_point_and_the_time_window():
+    before = MIR.trace_of_x(600.0)
+    z = MIR.zoomed(2.0, anchor_x=600.0, anchor_y=100.0, down=False)
+    assert z.trace_of_x(600.0) == pytest.approx(before)
+    assert z.trace_hi - z.trace_lo == pytest.approx(304.0)
+    assert (z.time_lo, z.time_hi) == pytest.approx((MIR.time_lo, MIR.time_hi), abs=1e-12)
 
 
 def test_mirrored_pan_moves_the_data_with_the_pointer():
@@ -503,6 +536,22 @@ def test_zoom_keeps_the_metre_under_the_pointer():
         z = vt.zoomed(2.0, 300.0, 100.0)
         assert float(ax.walk_at(z.trace_of_x(300.0))) == pytest.approx(before, abs=1e-9)
         assert _wspan(ax, z) == pytest.approx(_wspan(ax, vt) / 2)
+
+
+def test_zoom_on_one_axis_keeps_the_other_in_metres_too():
+    for mirrored in (False, True):
+        vt, ax = _axis_vt(_UNEVEN, mirrored=mirrored)
+        before = float(ax.walk_at(vt.trace_of_x(300.0)))
+        across = vt.zoomed(2.0, 300.0, 100.0, down=False)
+        assert float(ax.walk_at(across.trace_of_x(300.0))) == pytest.approx(before, abs=1e-9)
+        assert _wspan(ax, across) == pytest.approx(_wspan(ax, vt) / 2)
+        assert (across.time_lo, across.time_hi) == pytest.approx(
+            (vt.time_lo, vt.time_hi), abs=1e-12
+        )
+        down = vt.zoomed(2.0, 300.0, 100.0, across=False)
+        assert (down.trace_lo, down.trace_hi) == (vt.trace_lo, vt.trace_hi)
+        assert down.time_of_y(100.0) == pytest.approx(vt.time_of_y(100.0))
+        assert (down.time_hi - down.time_lo) == pytest.approx((vt.time_hi - vt.time_lo) / 2)
 
 
 def test_pan_moves_by_metres():

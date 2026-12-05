@@ -22,7 +22,7 @@ from nsgeo.slices import (
 )
 from nsgeo.slices.section import curvature_margin_cells
 from nsgeo.velocity import VelocityModel
-from nsgeo_qgis import cut_sections as cut_sections_module
+from nsgeo_qgis import cut_solve as cut_solve_module
 from nsgeo_qgis.cut_sections import (
     CUT_REDRAW_MS,
     CUT_SOLVE_REST_MS,
@@ -49,7 +49,7 @@ def _to_min_curvature(dock):
 @pytest.fixture
 def ran(monkeypatch):
     """Every job the cut worker runs, on a short rest and with a pause per job."""
-    monkeypatch.setattr(cut_sections_module, "CUT_SOLVE_REST_MS", 20)
+    monkeypatch.setattr(cut_solve_module, "CUT_SOLVE_REST_MS", 20)
     log = SimpleNamespace(levels=[], threads=[], running=0, pause=0.0, gate=None)
     real = CutLevelJob.run
 
@@ -212,7 +212,7 @@ def test_a_settings_change_discards_the_solve(working):
 
 
 def test_a_pick_while_kriging_stands_in_records_kriging(site, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(cut_sections_module, "CUT_SOLVE_REST_MS", 60_000)  # never within the test
+    monkeypatch.setattr(cut_solve_module, "CUT_SOLVE_REST_MS", 60_000)  # never within the test
     plugin = site
     _to_min_curvature(plugin.slices_dock)
     key = plugin.session.add_cut("A", H)
@@ -306,7 +306,7 @@ def test_deleting_the_working_cut_mid_solve_stops_the_worker(working, message_lo
     assert spin_until(lambda: len(ran.levels) >= 3)
     session.remove_cut(key)
     # The next cut must not arm a solve of its own while this is checked.
-    monkeypatch.setattr(cut_sections_module, "CUT_SOLVE_REST_MS", 600_000)
+    monkeypatch.setattr(cut_solve_module, "CUT_SOLVE_REST_MS", 600_000)
     assert spin_until(lambda: ran.running == 0)
     count = len(ran.levels)
     other = session.add_cut("A", [(1.0, 2.0), (5.0, 2.0)])
@@ -582,7 +582,7 @@ def test_a_failed_solve_is_not_retried_by_a_redraw(working, monkeypatch):
     for _ in range(3):
         sections.section(key, build_cube=True)
         QCoreApplication.processEvents()
-        time.sleep(3 * cut_sections_module.CUT_SOLVE_REST_MS / 1000.0)
+        time.sleep(3 * cut_solve_module.CUT_SOLVE_REST_MS / 1000.0)
         QCoreApplication.processEvents()
     assert sections._working is None, "a redraw re-armed the failed solve"
     assert len(ran.levels) == landed
@@ -655,8 +655,8 @@ def _spy_paths(monkeypatch):
     """Which solver each depth went through."""
     calls = SimpleNamespace(crops=0, whole=0)
     crops, whole = (
-        cut_sections_module.solve_section_level,
-        cut_sections_module.solve_section_level_whole,
+        cut_solve_module.solve_section_level,
+        cut_solve_module.solve_section_level_whole,
     )
 
     def on_crops(*a, **k):
@@ -667,8 +667,8 @@ def _spy_paths(monkeypatch):
         calls.whole += 1
         return whole(*a, **k)
 
-    monkeypatch.setattr(cut_sections_module, "solve_section_level", on_crops)
-    monkeypatch.setattr(cut_sections_module, "solve_section_level_whole", on_whole)
+    monkeypatch.setattr(cut_solve_module, "solve_section_level", on_crops)
+    monkeypatch.setattr(cut_solve_module, "solve_section_level_whole", on_whole)
     return calls
 
 

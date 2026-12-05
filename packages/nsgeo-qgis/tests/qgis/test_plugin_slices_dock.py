@@ -28,6 +28,7 @@ from nsgeo_qgis.slices_plan import (
     PREVIEW_INDICATOR,
     REFINE_REST_MS,
     REFINING_SLICE_INDICATOR,
+    STRETCH_WORKING_INDICATOR,
     Resolution,
     SliceFinish,
     clock_change_note,
@@ -757,6 +758,17 @@ def _ready(dock):
     dock.dz_spin.setValue(0.5)
     dock.cell_spin.setValue(0.25)
     dock.flush_debounce()  # applies the pending Resolution change immediately
+    _drawn(dock)
+
+
+def _drawn(dock):
+    """Wait for the background draw (#193, #236): a fill over the budget is
+    drawn from the fill worker when it lands, not in the call that asked for it.
+    These tests check what the panel shows, not how quickly it shows it, so they
+    pass at any `FILL_BUDGET_S` (`NSGEO_FILL_BUDGET_S=0.0001` sends every fill
+    to the worker)."""
+    assert spin_until(lambda: not dock.fill_flow.working, 60_000), "the fill never landed"
+    QCoreApplication.processEvents()
 
 
 def _limit(dock):
@@ -784,6 +796,7 @@ def test_the_seeded_default_resolution_actually_slices(docked):
     dock.prepare()
     assert dock.engine.wait_for_preparation(20_000)
     dock.flush_debounce()  # apply the SEEDED default resolution, no overrides
+    _drawn(dock)
     header = session.line_for_key(session.keys()[0]).header
     assert dock.z0_spin.value() == pytest.approx(header.position_ns)
     assert dock.current_values() is not None
@@ -862,6 +875,7 @@ def test_the_readout_slice_count_agrees_with_the_export_band_count(docked):
     dock.z0_spin.setValue(header.position_ns)
     dock.z1_spin.setValue(header.position_ns + (header.n_samples - 1) * header.dt_ns)
     dock.flush_debounce()
+    _drawn(dock)
     z = dock.engine.z
 
     thickness_levels, step_levels = 23, 11
@@ -918,6 +932,7 @@ def _set_finish(dock, **fields):
         panel.smooth_y_spin.setValue(fields["smooth_y_m"])
     dock._finish_debounce.stop()
     dock._on_finish_timeout()
+    _drawn(dock)
 
 
 def _finished_by_the_core(dock, window, *, method, max_distance_m, search_radius_m=None):
@@ -971,6 +986,7 @@ def test_the_max_distance_is_a_distance_and_survives_a_cell_size_change(docked):
     assert dock.engine.finish_settings(dock.slice_finish()).max_distance_m == pytest.approx(0.375)
     dock.cell_spin.setValue(0.125)
     dock.flush_debounce()
+    _drawn(dock)
     assert dock.engine.frame.cell == pytest.approx(0.125)
     assert dock.grid_finish.max_distance_spin.value() == pytest.approx(0.75)
     assert dock.engine.finish_settings(dock.slice_finish()).max_distance_m == pytest.approx(0.375)
@@ -1008,6 +1024,7 @@ def test_max_distance_follows_a_line_spacing_edit(docked):
     dock.refresh_slice()
     before = dock.current_values().copy()
     session.replace_grid(dataclasses.replace(GRID, default_spacing=1.0))
+    _drawn(dock)  # the redraw the edit asked for, from the worker or at once
     assert dock.grid_finish.max_distance_spin.value() == pytest.approx(0.75)
     assert dock.grid_finish.max_distance_metres.text() == "= 0.75 m"
     assert dock.engine.finish_settings(dock.slice_finish()).max_distance_m == pytest.approx(0.75)
@@ -1093,6 +1110,7 @@ def test_a_finish_edit_redraws_and_is_remembered_for_the_grid(docked_two_grids):
     assert dock._finish_debounce.isActive()
     dock._finish_debounce.stop()
     dock._on_finish_timeout()  # the debounce, flushed
+    _drawn(dock)
     np.testing.assert_array_equal(
         dock.current_values(),
         dock.engine.finish(*dock.engine.slice_at(window), SliceFinish(method="idw")),
@@ -1288,6 +1306,7 @@ def test_the_shared_stretch_follows_a_finish_change(docked):
     that changes them (smoothing flattens peaks) changes the limit: the cache
     is keyed on the finish in metres, not served stale."""
     dock, _ = docked
+    dock.stretch_combo.setCurrentIndex(0)  # shared, no longer the default (#236)
     _ready(dock)
     first = _limit(dock)
     assert first > 0.0
@@ -1306,6 +1325,117 @@ def test_the_shared_stretch_follows_a_finish_change(docked):
     assert smoothed == pytest.approx(expected)
     _set_finish(dock, smooth_x_m=0.0, smooth_y_m=0.0)
     assert _limit(dock) == pytest.approx(first)
+
+
+class _FailingStretch:
+    """A stretch job that fails on the worker, as one out of memory would."""
+
+    fraction, final, limit = 0.0, False, None
+
+    def run(self, should_stop):
+        raise RuntimeError("out of memory")
+
+
+def _thicker(dock) -> None:
+    """A change that rescales the values: the window averages more levels."""
+    dock.thickness_spin.setValue(dock.thickness_spin.value() + 6 * dock.dz_spin.value())
+
+
+def _record_draws(dock) -> list[tuple[float, np.ndarray]]:
+    """Each draw the map is told of: the limit and the values it draws with."""
+    drawn: list[tuple[float, np.ndarray]] = []
+    dock.slice_changed.connect(
+        lambda: drawn.append((dock.display_limit(), np.array(dock.current_values())))
+    )
+    return drawn
+
+
+def test_a_rescaling_change_keeps_the_picture_until_the_shared_stretch_lands(docked):
+    """#236, the owner's choice (B) after the walkthrough, replacing ruling (b)'s
+    per-slice step: on the shared stretch, a change that rescales the values
+    (here the thickness, which averages more levels) keeps the picture on the
+    map, and says the stretch is being worked out, until the new shared
+    stretch lands; then it draws once, with it. Neither the slice's own limit
+    nor the old shared one ever colours the rescaled values."""
+    dock, _ = docked
+    dock.stretch_combo.setCurrentIndex(0)  # shared across the cube
+    _ready(dock)
+    old_shared = _limit(dock)
+    before = np.array(dock.current_values())
+    drawn = _record_draws(dock)
+    _thicker(dock)
+    _drawn(dock)  # the fill, at any budget; the stretch follows it
+    assert dock.fill_flow.stretching, "the fixture's stretch lands before it is looked at"
+    assert drawn == [], "drew before the shared stretch landed"
+    assert np.array_equal(dock.current_values(), before, equal_nan=True)
+    assert STRETCH_WORKING_INDICATOR in dock.refine_label.text()
+    new_shared = _limit(dock)
+    assert new_shared != pytest.approx(old_shared), "the fixture must move the limit"
+    assert len(drawn) == 1, "one colour change, when the stretch lands"
+    limit, values = drawn[0]
+    assert limit == pytest.approx(new_shared)
+    assert not np.array_equal(values, before, equal_nan=True), "the new thickness drawn"
+
+
+def test_a_failed_shared_stretch_draws_the_slice_on_its_own_limit(docked, monkeypatch):
+    """Choice (B) never leaves the picture stuck: when the stretch it waits for
+    fails, the slice is drawn on its own limit (the error said once), and the
+    next draw asks for the stretch again."""
+    from nsgeo.slices import limit_over_slices
+
+    dock, _ = docked
+    dock.stretch_combo.setCurrentIndex(0)
+    _ready(dock)
+    _limit(dock)
+    errors: list[str] = []
+    dock.error.connect(errors.append)
+    monkeypatch.setattr(dock.engine, "stretch_job", lambda *a, **k: _FailingStretch())
+    drawn = _record_draws(dock)
+    _thicker(dock)
+    assert spin_until(lambda: bool(drawn), 30_000), "the picture stayed stuck"
+    clip = UnipolarClip() if dock.engine.output_unipolar else PercentileClip()
+    limit, values = drawn[0]
+    assert limit == pytest.approx(limit_over_slices((values,), clip))
+    assert len(drawn) == 1
+    assert len([e for e in errors if "colour stretch" in e]) == 1, errors
+    assert not dock.fill_flow.stretching
+
+
+def test_a_cancelled_shared_stretch_draws_the_slice_on_its_own_limit(docked):
+    """Cancel while the stretch is worked out after a rescaling change: the
+    slice is drawn on its own limit rather than left at the old settings."""
+    from nsgeo.slices import limit_over_slices
+
+    dock, _ = docked
+    dock.stretch_combo.setCurrentIndex(0)
+    _ready(dock)
+    _limit(dock)
+    drawn = _record_draws(dock)
+    _thicker(dock)
+    _drawn(dock)
+    assert dock.fill_flow.stretching and drawn == []
+    dock.fill_flow.cancel()
+    QCoreApplication.processEvents()
+    assert len(drawn) == 1, "the picture stayed stuck"
+    clip = UnipolarClip() if dock.engine.output_unipolar else PercentileClip()
+    limit, values = drawn[0]
+    assert limit == pytest.approx(limit_over_slices((values,), clip))
+
+
+def test_a_cell_change_keeps_the_shared_limit_until_the_new_one_lands(docked):
+    """The other side of #236's ruling (b): a cell change interpolates the same
+    values at another cell, so the last shared limit stands until the new one
+    lands (#193), with no per-slice step between."""
+    dock, _ = docked
+    dock.stretch_combo.setCurrentIndex(0)  # shared across the cube
+    _ready(dock)
+    old_shared = _limit(dock)
+    drawn: list[float] = []
+    dock.slice_changed.connect(lambda: drawn.append(dock.display_limit()))
+    dock.cell_spin.setValue(0.2)
+    dock.flush_debounce()
+    _drawn(dock)
+    assert drawn and drawn[0] == pytest.approx(old_shared)
 
 
 def test_the_coverage_toggle_shows_trace_counts_not_amplitudes(docked):
@@ -1330,13 +1460,14 @@ def test_the_coverage_toggle_shows_trace_counts_not_amplitudes(docked):
     assert limit == pytest.approx(float(np.nanmax(coverage)))
     assert dock.display_unipolar() is True, "a trace count is never negative"
     dock.coverage_check.setChecked(False)
+    _drawn(dock)
     assert not np.allclose(np.nan_to_num(dock.current_values()), np.nan_to_num(coverage))
     assert dock.display_limit() != pytest.approx(limit)
 
 
 def test_the_coverage_toggle_pins_ruling_ab_in_this_slice_mode_too(docked):
     """Cheap cluster (final review): the test above only ever exercises
-    the DEFAULT stretch ("shared across the cube") -- `display_limit()`
+    the shared stretch ("shared across the cube", the default until #236) -- `display_limit()`
     checks `coverage_check` first, before branching on the stretch combo
     at all, but nothing pinned that the coverage branch actually wins
     over "this slice" too."""
@@ -1417,6 +1548,7 @@ def test_a_resolution_change_is_debounced_into_one_rebuild(docked):
         dock.cell_spin.setValue(value)
     assert rebuilds == [], "nothing should have rebuilt while the value was still moving"
     dock.flush_debounce()
+    _drawn(dock)  # one draw, now or when the fill lands
     assert len(rebuilds) == 1
 
 
@@ -1429,12 +1561,14 @@ def test_a_preparation_triggers_exactly_one_rebuild_not_several(docked):
     dock, _ = docked
     assert dock.engine.wait_for_preparation(20_000)
     dock.flush_debounce()
+    _drawn(dock)
     seen: list[int] = []
     errors: list[str] = []
     dock.slice_changed.connect(lambda: seen.append(1))
     dock.error.connect(errors.append)
     dock.transform_combo.set_value("amp_abs")  # re-prepares on its own (spec 9.1)
     assert dock.engine.wait_for_preparation(20_000)
+    _drawn(dock)  # one draw, now or when the fill lands
     assert len(seen) == 1, "one preparation must mean exactly one rebuild, not several"
     assert not any("colormap" in e for e in errors), errors
 
@@ -1454,6 +1588,7 @@ def test_a_resolution_change_touching_dz_is_still_one_rebuild(docked):
     dock.z0_spin.setValue(0.0)
     dock.z1_spin.setValue(50.0)
     dock.flush_debounce()
+    _drawn(dock)  # one draw, now or when the fill lands
     assert len(rebuilds) == 1
 
 
@@ -1865,6 +2000,34 @@ def test_restore_cube_brings_every_control_back_ruling_al(docked):
     assert dock.cell_spin.value() == record["cell"]
     # A record without colours (#180) leaves them as they were: the default.
     assert dock.view_settings() == dataclasses.replace(view, colours="nsgeo")
+
+
+def test_the_stretch_starts_on_this_slice(docked):
+    """The captain's call (#236): a panel with no saved choice stretches each
+    slice on its own, the shared stretch being one pick away."""
+    dock, _ = docked
+    names = [dock.stretch_combo.itemText(i) for i in range(dock.stretch_combo.count())]
+    assert names == ["shared across the cube", "this slice"]
+    assert dock.stretch_combo.currentText() == "this slice"
+
+
+def test_a_saved_cube_keeps_its_shared_stretch_over_the_default(docked):
+    """A saved view restores its own stretch, so a cube saved on the shared
+    stretch opens on it although the panel starts on "this slice" (#236)."""
+    dock, session = docked
+    assert dock.engine.wait_for_preparation(20_000)
+    dock.flush_debounce()
+    _drawn(dock)
+    view = ViewSettings(
+        1.0, 1.0, 0.0, dock.palette_combo.currentText(), "shared across the cube", False
+    )
+    _save_cube(dock, session, "A__shared", view)
+    assert dock.stretch_combo.currentText() == "this slice"
+    dock.restore_cube("A__shared")
+    assert dock.engine.wait_for_preparation(20_000)
+    _drawn(dock)
+    assert dock.stretch_combo.currentText() == "shared across the cube"
+    assert dock.view_settings().stretch == "shared across the cube"
 
 
 def test_restore_cube_refuses_a_missing_grid(docked):
@@ -2368,6 +2531,7 @@ def test_the_coverage_legend_says_what_a_blank_cell_means(docked):
     # And back: an amplitude legend still names its transform, and makes
     # no claim about blank cells, which the fill has covered over.
     dock.coverage_check.setChecked(False)
+    _drawn(dock)
     amplitude = dock.legend_label.text()
     assert "traces" not in amplitude, amplitude
     assert "blank" not in amplitude.lower(), amplitude
@@ -2821,6 +2985,7 @@ def _switch(dock, grid_id):
     dock.grid_combo.setCurrentText(grid_id)
     dock.flush_debounce()
     assert dock.engine.wait_for_preparation(20_000)
+    _drawn(dock)
 
 
 def _settle_sources(dock, session):
@@ -2932,6 +3097,7 @@ def test_reopening_a_survey_restores_a_remembered_resolution_without_dirtying_it
         assert dock2.grid_finish.max_distance_spin.value() == pytest.approx(1.5)
         dock2.flush_debounce()
         assert dock2.engine.wait_for_preparation(20_000)
+        _drawn(dock2)
         # The restored values reached the engine and drew a slice.
         assert dock2.engine.frame.cell == pytest.approx(0.15)
         assert dock2.engine.z.t0_ns == pytest.approx(2.0)
@@ -2964,6 +3130,7 @@ def test_a_remembered_z_range_is_clamped_to_the_prepared_lines_but_kept(docked_t
     assert (dock.z0_spin.value(), dock.z1_spin.value()) == _snapped_bounds(dock)
     assert session.slice_resolution("A") == wide
     assert not session.dirty
+    _drawn(dock)
     assert dock.current_values() is not None
 
 
@@ -2987,6 +3154,7 @@ def test_a_remembered_z_range_wholly_outside_the_data_falls_back_to_the_prepared
     assert dock.engine.wait_for_preparation(20_000)
     assert (dock.z0_spin.value(), dock.z1_spin.value()) == _snapped_bounds(dock)
     assert errors == []
+    _drawn(dock)
     assert dock.current_values() is not None
     # The remembered values stand, for a later crop that frees the range.
     assert session.slice_resolution("A") == beyond
@@ -3029,6 +3197,7 @@ def test_a_bound_set_after_the_empty_range_fallback_keeps_the_range_shown(docked
         assert reopened.slice_resolution("A") == {"t0_ns": shown_z0, "t1_ns": z1}
         assert (dock2.z0_spin.value(), dock2.z1_spin.value()) == (shown_z0, z1)
         assert dock2.engine.z.t0_ns == pytest.approx(shown_z0)
+        _drawn(dock2)
         assert dock2.current_values() is not None
         assert not reopened.dirty
     finally:
@@ -3077,6 +3246,7 @@ def test_a_hand_resolution_on_an_empty_grid_survives_its_lines_arriving(qgis_app
         dock.flush_debounce()
         assert dock.engine.z.dz_ns == pytest.approx(0.5)
         assert dock.engine.z.t_end_ns == pytest.approx(30.0, abs=0.5)
+        _drawn(dock)
         assert dock.current_values() is not None
         assert session.slice_resolution("A") == remembered
     finally:
@@ -3450,7 +3620,7 @@ def test_a_draw_hashes_its_slice_once(docked, monkeypatch):
     """Finding 1: hashing a slice costs about 7 ms at a million cells, and a
     draw needs its key two or three times, so it is computed once and passed
     on, through the rest's job too."""
-    from nsgeo_qgis import slices_engine
+    from nsgeo_qgis import slices_engine, stretch_jobs
     from nsgeo_qgis.ui import slices_dock
 
     dock, _ = docked
@@ -3463,6 +3633,8 @@ def test_a_draw_hashes_its_slice_once(docked, monkeypatch):
 
     monkeypatch.setattr(slices_engine, "solve_key", counting)
     monkeypatch.setattr(slices_dock, "solve_key", counting)
+    # The stretch job hashes too (on its worker), since #236 through its own name.
+    monkeypatch.setattr(stretch_jobs, "solve_key", counting)
     dock.slice_slider.setValue(20)  # slow: the preview
     assert dock.provisional and len(hashes) == 1
     hashes.clear()
@@ -3516,7 +3688,7 @@ def test_a_redraw_keeps_its_own_solve_but_a_new_plan_cancels_it(docked, monkeypa
     rebuilds the plan but leaves the values, and so the solve key, as they
     were: that solve could never land, so it is cancelled before the new plan
     is built, and the rest restarts."""
-    from nsgeo_qgis import slices_engine
+    from nsgeo_qgis import fill_jobs
 
     dock, _ = docked
     _minimum_curvature(dock, 500.0)
@@ -3541,13 +3713,13 @@ def test_a_redraw_keeps_its_own_solve_but_a_new_plan_cancels_it(docked, monkeypa
 
     monkeypatch.setattr(engine, "pending_solve", gated)
     building: list[bool] = []
-    real_fill = slices_engine.plan_fill
+    real_fill = fill_jobs.plan_fill
 
     def watching(*args, **kwargs):
         building.append(dock.refiner.busy)
         return real_fill(*args, **kwargs)
 
-    monkeypatch.setattr(slices_engine, "plan_fill", watching)
+    monkeypatch.setattr(fill_jobs, "plan_fill", watching)
     try:
         dock.slice_slider.setValue(20)
         _pump_until(lambda: dock.refiner.busy)  # rested; the solve is held
@@ -3576,19 +3748,19 @@ def test_a_rest_during_a_finish_edits_pause_builds_nothing(docked, monkeypatch):
     inside that pause built the new plan and its preview itself, in the rest's
     slot, with no wait cursor (about 6 s at 0.05 m). Such a rest does nothing:
     the edit's redraw rebuilds under the cursor and arms the rest again."""
-    from nsgeo_qgis import slices_engine
+    from nsgeo_qgis import fill_jobs
 
     dock, _ = docked
     _minimum_curvature(dock, 500.0)
     starts = _starts(dock, monkeypatch)
     building: list[int] = []
-    real_fill = slices_engine.plan_fill
+    real_fill = fill_jobs.plan_fill
 
     def watching(*args, **kwargs):
         building.append(1)
         return real_fill(*args, **kwargs)
 
-    monkeypatch.setattr(slices_engine, "plan_fill", watching)
+    monkeypatch.setattr(fill_jobs, "plan_fill", watching)
     dock.slice_slider.setValue(20)
     assert dock.provisional and dock._grid_refine.rest.isActive()
     spin = dock.grid_finish.max_distance_spin
@@ -4005,6 +4177,7 @@ def _assert_a_clean_old_restore(dock, errors):
     assert note not in errors, errors
     low, high = dock.engine.prepared_z_bounds()
     assert low - 1e-9 <= dock.engine.z.t0_ns < dock.engine.z.t_end_ns <= high + 1e-9
+    _drawn(dock)
     assert dock.current_values() is not None
 
 

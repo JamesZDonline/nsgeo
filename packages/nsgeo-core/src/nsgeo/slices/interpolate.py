@@ -35,12 +35,13 @@ same machine one pass had taken 0.67 / 0.65 s at 0.1 m and 6.5 / 6.4 s at
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
-from nsgeo.slices.stopping import SolveStopped
+from nsgeo.slices.stopping import check, report
 
 if TYPE_CHECKING:
     from nsgeo.slices.curvature import CurvaturePlan
@@ -195,10 +196,9 @@ def _reach(
     # zip without strict=: that is Python 3.10+, and the core supports 3.9.
     # The offsets come in equal-length arrays by construction.
     for i, (oy, ox) in enumerate(zip(dy.tolist(), dx.tolist())):
-        if should_stop is not None and should_stop():
-            raise SolveStopped
-        if progress is not None and i % _PRUNE_EVERY == 0:
-            progress(i / total)
+        check(should_stop)
+        if i % _PRUNE_EVERY == 0:
+            report(progress, i / total)
         # reach[y, x] |= pop[y + oy, x + ox], reading False outside the frame
         ys, ye = max(0, -oy), min(ny, ny - oy)
         xs, xe = max(0, -ox), min(nx, nx - ox)
@@ -250,10 +250,9 @@ def _neighbourhoods(
     active = np.arange(targets.size, dtype=np.int32)
     total = max(1, dy.size)
     for i, (oy, ox, q) in enumerate(zip(dy.tolist(), dx.tolist(), quad.tolist())):  # 3.9: no strict
-        if should_stop is not None and should_stop():
-            raise SolveStopped
-        if i % _PRUNE_EVERY == 0 and progress is not None:
-            progress(i / total)
+        check(should_stop)
+        if i % _PRUNE_EVERY == 0:
+            report(progress, i / total)
         if i % _PRUNE_EVERY == 0 and i:
             active = active[(count[active] < k).any(axis=1)]
             if not active.size:
@@ -306,8 +305,7 @@ def _kriging_weights(
     rel_u, valid_u = rel[first], valid[first]
     out = np.zeros((first.size, _SLOTS))
     for lo in range(0, first.size, _SOLVE_CHUNK):
-        if should_stop is not None and should_stop():
-            raise SolveStopped
+        check(should_stop)
         p = rel_u[lo : lo + _SOLVE_CHUNK] * cell  # (c, 12, 2) metres from the target
         ok = valid_u[lo : lo + _SOLVE_CHUNK]
         c = p.shape[0]
@@ -372,10 +370,6 @@ def plan_fill(
     shape = (int(pop2.shape[0]), int(pop2.shape[1]))
     nx = shape[1]
 
-    def report(fraction: float) -> None:
-        if progress is not None:
-            progress(fraction)
-
     flat_pop = pop2.ravel().copy()
     empty = FillWeights(
         shape,
@@ -384,9 +378,9 @@ def plan_fill(
         np.empty((0, _SLOTS), dtype=np.int32),
         np.empty((0, _SLOTS), dtype=np.float32),
     )
-    report(0.0)
+    report(progress, 0.0)
     if method == "none":
-        report(1.0)
+        report(progress, 1.0)
         return empty
     targets = np.flatnonzero(
         (
@@ -395,14 +389,14 @@ def plan_fill(
                 cell,
                 max_distance_m,
                 should_stop=should_stop,
-                progress=lambda f: report(f * _REACH_DONE),
+                progress=lambda f: report(progress, f * _REACH_DONE),
             )
             & ~pop2
         ).ravel()
     )
-    report(_REACH_DONE)
+    report(progress, _REACH_DONE)
     if not targets.size:
-        report(1.0)
+        report(progress, 1.0)
         return empty
     sy, sx, _ = _disc_offsets(search_radius_m, cell)
     sources = _neighbourhoods(
@@ -411,13 +405,12 @@ def plan_fill(
         sy,
         sx,
         should_stop,
-        lambda f: report(_REACH_DONE + f * (_SEARCH_DONE - _REACH_DONE)),
+        lambda f: report(progress, _REACH_DONE + f * (_SEARCH_DONE - _REACH_DONE)),
     )
-    report(_SEARCH_DONE)
+    report(progress, _SEARCH_DONE)
     weights = np.empty(sources.shape, dtype=np.float32)
     for lo in range(0, targets.size, _PLAN_CHUNK):
-        if should_stop is not None and should_stop():
-            raise SolveStopped
+        check(should_stop)
         rows = slice(lo, lo + _PLAN_CHUNK)
         rel, valid = _offsets(sources[rows], targets[rows], nx)
         if method == "idw":
@@ -425,8 +418,9 @@ def plan_fill(
         else:
             weights[rows] = _kriging_weights(rel, valid, cell, should_stop)
         report(
+            progress,
             _SEARCH_DONE
-            + (min(lo + _PLAN_CHUNK, targets.size) / targets.size) * (1.0 - _SEARCH_DONE)
+            + (min(lo + _PLAN_CHUNK, targets.size) / targets.size) * (1.0 - _SEARCH_DONE),
         )
-    report(1.0)
+    report(progress, 1.0)
     return FillWeights(shape, flat_pop, targets, sources, weights)
