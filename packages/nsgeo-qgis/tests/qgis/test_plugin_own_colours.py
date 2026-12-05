@@ -17,6 +17,7 @@ from qgis.core import (
     QgsSingleBandGrayRenderer,
     QgsSingleBandPseudoColorRenderer,
 )
+from qgis.PyQt import sip
 
 #: 20 columns by 10 rows, 1 m cells, top-left at (500000, 4000010).
 GT = (500000.0, 1.0, 0.0, 4000010.0, 0.0, -1.0)
@@ -42,7 +43,11 @@ def layer(qgis_app, tmp_path):
     _tif(path, _ramp_values())
     made = QgsRasterLayer(str(path), "slice", "gdal")
     assert made.isValid()
-    return made
+    yield made
+    # Gone before QGIS exits: pytest keeps the last test's fixture values
+    # until after the session's teardown, and a layer that outlives
+    # `exitQgis()` crashes the process at exit.
+    sip.delete(made)
 
 
 def _shade(renderer, value):

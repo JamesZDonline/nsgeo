@@ -84,7 +84,6 @@ class LiveRamp(QObject):
         #: The range and its rule as the dialog opened with them (#240).
         self._original_range: tuple[float, float] | None = None
         self._original_rule: QgsRasterMinMaxOrigin | None = None
-        self._counted: np.ndarray | None = None
         self.dialog: QgsGradientColorRampDialog | None = None
         #: Log counts, kept from one opening to the next (#239).
         self.log_counts = True
@@ -135,13 +134,8 @@ class LiveRamp(QObject):
         self.dialog.setWindowTitle(own_colours.ramp_title(layer))
         shown = own_colours.style_range(layer) if layer is not None else None
         self._show_range(shown)
-        if self.histogram is not None:
-            values = self._values()
-            if values is not self._counted:
-                self._counted = values
-                self.histogram.set_values(values)
-            if shown is not None:
-                self.histogram.set_range(*shown)
+        if self.histogram is not None and shown is not None:
+            self.histogram.show_slice(self._values(), *shown)
         if self.rule_label is not None:
             self.rule_label.setText(own_colours.range_rule_text(layer))
         if self.follow_button is not None:
@@ -341,7 +335,7 @@ class LiveRamp(QObject):
 
     def _on_finished(self, _result: int) -> None:
         dialog, self.dialog, self._original = self.dialog, None, None
-        self._original_range = self._original_rule = self._counted = None
+        self._original_range = self._original_rule = None
         self.stops_spin = self.fewer_button = None
         self.histogram = self.min_box = self.max_box = self.log_check = None
         self.rule_label = self.follow_button = None

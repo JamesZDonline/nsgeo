@@ -51,6 +51,9 @@ class RampHistogram(QWidget):
         super().__init__(parent)
         self.setFixedHeight(HEIGHT_PX)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        #: The slice last given, and its finite values, kept so that the
+        #: same slice is not filtered again.
+        self._source: np.ndarray | None = None
         self._finite: np.ndarray | None = None
         self._range: tuple[float, float] | None = None
         self._log = True
@@ -59,19 +62,42 @@ class RampHistogram(QWidget):
     # ---- what it shows ---------------------------------------------------------
 
     def set_values(self, values: np.ndarray | None) -> None:
-        """The slice to count; None for none. Its finite values are kept, so a
-        change of range counts again without filtering the slice again."""
-        if values is None:
-            self._finite = None
-        else:
-            flat = np.asarray(values, dtype=float).ravel()
-            self._finite = flat[np.isfinite(flat)]
-        self._recount()
+        """The slice to count; None for none."""
+        if self._take_values(values):
+            self._recount()
 
     def set_range(self, lo: float, hi: float) -> None:
         """The colour range: the strip's 0 and 1."""
-        self._range = (float(lo), float(hi))
-        self._recount()
+        if self._take_range(lo, hi):
+            self._recount()
+
+    def show_slice(self, values: np.ndarray | None, lo: float, hi: float) -> None:
+        """A slice and its colour range at once: counted once if either
+        changed, not at all if neither did. The live ramp calls this on
+        every style change, and a stop moved changes neither (#239)."""
+        changed = self._take_values(values)
+        if self._take_range(lo, hi) or changed:
+            self._recount()
+
+    def _take_values(self, values: np.ndarray | None) -> bool:
+        """Keep a new slice's finite values; False for the slice already kept
+        (the same array object: the slice layer hands out the one it drew)."""
+        if values is self._source:
+            return False
+        self._source = values
+        if values is None:
+            self._finite = None
+        else:
+            flat = np.asarray(values).ravel()
+            self._finite = flat[np.isfinite(flat)]
+        return True
+
+    def _take_range(self, lo: float, hi: float) -> bool:
+        wanted = (float(lo), float(hi))
+        if wanted == self._range:
+            return False
+        self._range = wanted
+        return True
 
     def set_log(self, on: bool) -> None:
         """Draw log(1 + count) rather than the count."""
@@ -119,7 +145,7 @@ class RampHistogram(QWidget):
         if self._finite is None or self._range is None:
             self._shown = None
         else:
-            self._shown = range_histogram(self._finite, *self._range, self._bins())
+            self._shown = range_histogram(self._finite, *self._range, self._bins(), finite=True)
         self.update()
 
     # ---- Qt overrides ------------------------------------------------------------

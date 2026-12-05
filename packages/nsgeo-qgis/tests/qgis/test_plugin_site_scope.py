@@ -4535,6 +4535,32 @@ def test_cancel_puts_back_a_typed_range(plugin):
     assert plugin.session.slice_colours("grid")["style"] == style_text(plugin.slice_layer.layer)
 
 
+def test_the_slice_is_counted_only_when_the_histogram_changes(plugin, monkeypatch):
+    """Dragging a stop leaves the range and the slice as they are: no count.
+    A new depth under a computed rule moves both: one count, not two."""
+    from nsgeo_qgis.ui import ramp_histogram
+
+    counted = []
+    real = ramp_histogram.range_histogram
+
+    def counting(*args, **kwargs):
+        counted.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ramp_histogram, "range_histogram", counting)
+    dock = plugin.slices_dock
+    _own(dock)
+    _rule(plugin, "MinimumMaximum")
+    dialog = _open_ramp(plugin)
+    counted.clear()
+    for position in (0.3, 0.4, 0.5):
+        _with_white_at(dialog, position)
+    assert counted == [], "moving a stop changes neither the slice nor the range"
+    dock.slice_slider.setValue(5)
+    _events()
+    assert counted == [1]
+
+
 def test_log_counts_is_kept_for_the_session(plugin):
     dialog = _open_ramp(plugin)
     live = plugin._live_ramp

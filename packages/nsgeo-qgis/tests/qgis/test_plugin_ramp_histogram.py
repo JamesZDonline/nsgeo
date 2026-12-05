@@ -101,3 +101,22 @@ def test_its_ends_and_middle_line_up_with_qgis_stop_strip(qgis_app):
         assert panel.x_of(2.0) == pytest.approx(sum(green) / len(green), abs=1)
         panel.deleteLater()
         editor.deleteLater()
+
+
+def test_showing_counts_once_and_not_again_for_the_same_slice_and_range(panel, monkeypatch):
+    from nsgeo_qgis.ui import ramp_histogram
+
+    counted = []
+    real = ramp_histogram.range_histogram
+    monkeypatch.setattr(
+        ramp_histogram, "range_histogram", lambda *a, **k: counted.append(1) or real(*a, **k)
+    )
+    values = np.linspace(-1.0, 1.0, 50)
+    panel.show_slice(values, -1.0, 1.0)
+    assert counted == [1]
+    panel.show_slice(values, -1.0, 1.0)
+    panel.set_range(-1.0, 1.0)
+    assert counted == [1], "nothing changed"
+    panel.show_slice(values * 2, -0.5, 0.5)
+    assert counted == [1, 1]
+    assert panel.histogram().counts.sum() == np.count_nonzero(np.abs(values * 2) <= 0.5)

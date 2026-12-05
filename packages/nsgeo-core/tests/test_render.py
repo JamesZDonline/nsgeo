@@ -524,3 +524,11 @@ def test_range_histogram_with_no_width_is_empty():
     shown = render.range_histogram(np.arange(9.0).reshape(3, 3), 2.0, 2.0, 5)
     assert shown.counts.tolist() == [0] * 5
     assert (shown.below, shown.above) == (0.0, 0.0)
+
+
+def test_range_histogram_of_values_known_finite_counts_the_same():
+    values = np.array([-2.0, -0.5, 0.0, 0.5, 0.9, 3.0, 1.0])
+    known = render.range_histogram(values, -1.0, 1.0, 4, finite=True)
+    checked = render.range_histogram(values, -1.0, 1.0, 4)
+    assert known.counts.tolist() == checked.counts.tolist()
+    assert (known.below, known.above) == (checked.below, checked.above)
