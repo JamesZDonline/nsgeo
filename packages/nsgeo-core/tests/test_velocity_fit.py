@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from nsgeo.velocity_display import VELOCITY_DECIMALS
 from nsgeo.velocity_fit import (
     StoredFit,
     applied_fit_note,
@@ -362,8 +363,15 @@ def test_radar_clock_note_is_quiet_within_half_a_sample(fb, quiet):
 def test_radar_clock_note_names_the_first_break_and_the_corrected_velocity():
     text = radar_clock_note(-0.48, 0.2165, 0.0703, 0.0712)
     assert "first break is at -0.5 ns" in text
-    assert "0.0712 m/ns (+1.3%)" in text
+    assert f"{0.0712:.{VELOCITY_DECIMALS}f} m/ns (+1.3%)" in text  # as every strip readout
     assert text.endswith("Add a Time zero step to measure from it.")
+
+
+def test_radar_clock_note_names_the_corrected_rdp():
+    # RDP 18.19 at 0.0703 m/ns, 17.73 at 0.0712: the percent is the RDP's own change.
+    text = radar_clock_note(-0.48, 0.2165, 0.0703, 0.0712, quantity="rdp")
+    assert "this fit would be an RDP of 17.7 (-2.5%)." in text
+    assert "m/ns" not in text
 
 
 def test_radar_clock_note_without_velocities_has_no_middle_sentence():

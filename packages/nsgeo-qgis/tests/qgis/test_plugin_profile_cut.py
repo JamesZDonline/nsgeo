@@ -206,6 +206,15 @@ def test_the_depth_axis_uses_the_grid_depth_velocity(profile):
     assert pd.view._velocity == session.grid_depth_velocity("A")
 
 
+def test_a_cut_shows_its_velocity_as_rdp_too(profile):
+    pd, dock, session, sections = profile
+    key = session.add_cut("A", H)
+    session.open_line(key)
+    pd._set_velocity_quantity("rdp")
+    text = pd.velocity_label.text()
+    assert text.startswith("RDP = ") and text.endswith(" (cut velocity)")
+
+
 def test_a_section_change_redraws_the_shown_cut(profile, monkeypatch):
     pd, dock, session, sections = profile
     key = session.add_cut("A", H)

@@ -328,6 +328,20 @@ Wave velocity and time-to-depth conversion.
 | `VelocityModel` | A layered velocity model; converts time to depth. |
 | `resolve_velocity` | The model for a line: line override, then grid, then header dielectric. |
 
+### `nsgeo.velocity_display`
+
+How a velocity is written for the user: in m/ns, or as relative dielectric permittivity, RDP = (c/v)². Display only; velocities are stored and applied in m/ns.
+
+| Name | Purpose |
+|---|---|
+| `QUANTITY_VELOCITY`, `QUANTITY_RDP`, `QUANTITIES` | The two ways to show a velocity: `"velocity"` and `"rdp"`. |
+| `VELOCITY_DECIMALS` | Decimals of m/ns in every velocity readout of the Profile panel (3). |
+| `RDP_DECIMALS` | Decimals of RDP (1). |
+| `check_quantity` | Raises `ValueError` unless its argument is one of `QUANTITIES`. |
+| `rdp_from_velocity` | (c / v)²; raises `ValueError` for a velocity that is not positive and finite. |
+| `velocity_text` | `v = 0.100 m/ns` or `RDP = 9.0`. |
+| `velocity_fit_text` | A fit's value and standard error at a fixed width: `v = 0.101 ± 0.003 m/ns` or `RDP =  8.8 ±  0.6` (σ of RDP is 2 · RDP · σv / v). |
+
 ### `nsgeo.destagger`
 
 The destagger a grid's lines need, measured from the lines themselves: each line is compared with its neighbours walked the other way.
@@ -376,7 +390,7 @@ Radar velocity from a diffraction hyperbola, with its standard error.
 | `CROSSES_CARRY_FIT` | Why a saved fit across a carry gives no velocity: "crosses a carry, so it cannot be measured". |
 | `fit_crosses_carry` | Whether a stored fit's points (less any left out) lie either side of a carry, given the line's carry flags; needs no time zero. The rule `refit` refuses by. |
 | `fit_at_zero` | A stored fit measured from a given zero with a given ruler: always its points refitted, so a fit made on one ruler reads true on another. Raises `ValueError` when the refit fails or the points cross a carry. |
-| `radar_clock_note` | The note for a fit made on the radar's own clock when the first break is more than half a sample from zero; says what the velocity would be from the first break. |
+| `radar_clock_note` | The note for a fit made on the radar's own clock when the first break is more than half a sample from zero; says what the velocity would be from the first break, in m/ns or as RDP (keyword `quantity`). |
 | `applied_fit_note` | Says so when a velocity applied from a fit is no longer what that fit measures. |
 | `unusable_fit_note` | The text for a stored fit that cannot be measured again, with the reason. |
 

@@ -14,6 +14,7 @@ from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo.processing import build_step
 from nsgeo.velocity import VelocityModel
+from nsgeo.velocity_display import VELOCITY_DECIMALS, velocity_fit_text
 from nsgeo.velocity_fit import CROSSES_CARRY_FIT, StoredFit, fit_at_zero, fit_hyperbola
 from nsgeo_qgis.line_edit import TrackEdit
 from nsgeo_qgis.session import SiteSession
@@ -288,7 +289,8 @@ def test_five_points_produce_a_velocity_and_a_sigma_in_the_strip(plugin):
     assert fit.n_points == 5
     text = dock.velocity_readout.text()
     assert "±" in text
-    assert "0.1000" in text  # a fixed four decimals, so the read-out does not jitter
+    # a fixed VELOCITY_DECIMALS (3), so the read-out does not jitter
+    assert f"v = {0.1:.{VELOCITY_DECIMALS}f} ± " in text
     assert "5 pts" in text
 
 
@@ -380,8 +382,17 @@ def test_the_note_gives_the_velocity_measured_from_the_first_break(plugin):
     t = np.array([t for _, t in dock.velocity_points()])
     v_break = fit_hyperbola(x, t - first_break, x[0]).v_m_ns
     v_now = dock.velocity_fit_result().v_m_ns
-    assert f"{v_break:.4f} m/ns ({(v_break / v_now - 1) * 100:+.1f}%)" in text
+    assert f"{v_break:.{VELOCITY_DECIMALS}f} m/ns ({(v_break / v_now - 1) * 100:+.1f}%)" in text
     assert text.endswith("Add a Time zero step to measure from it.")
+
+
+def test_the_radar_clock_note_reads_in_rdp(plugin):
+    dock = _velocity_on(plugin)
+    _click_hyperbola(plugin)
+    dock._set_velocity_quantity("rdp")
+    text = dock.velocity_note.text()
+    assert "Measured from the first break, this fit would be an RDP of " in text
+    assert "m/ns" not in text
 
 
 def test_apply_to_line_sets_the_line_velocity(plugin):
@@ -447,7 +458,7 @@ def test_save_fit_says_where_the_fit_went_and_keeps_the_readout(plugin):
     # The points are cleared (#128), so the read-out carries the saved fit's
     # own numbers rather than the live fit's line.
     text = dock.velocity_readout.text()
-    assert text.startswith(f"Fit saved: v = {v:6.4f} ± {sigma:6.4f} m/ns")
+    assert text.startswith(f"Fit saved: {velocity_fit_text(v, sigma, 'velocity')}.")
     assert "Set velocity override" in text
     assert "Survey panel" in text
     assert "next hyperbola" in text
@@ -792,7 +803,7 @@ def test_a_time_zero_added_after_save_measures_the_saved_fit_from_it(plugin, mes
     assert expected != pytest.approx(stored.v_m_ns, rel=1e-3)  # and the number with it
 
     assert dock.apply_line_button.isEnabled() and dock.apply_grid_button.isEnabled()
-    assert f"v = {expected:6.4f}" in dock.velocity_readout.text()
+    assert f"v = {expected:.{VELOCITY_DECIMALS}f}" in dock.velocity_readout.text()
     dock.apply_line_button.click()
     dock.apply_grid_button.click()
 
@@ -813,7 +824,7 @@ def test_a_scale_change_after_save_measures_the_saved_fit_at_the_new_spacing(plu
     s.edit_lines([LineEdit(key, s.line_for_key(key).placement, scale=1.05)])
     expected = stored.v_m_ns * 1.05
 
-    assert f"v = {expected:6.4f}" in dock.velocity_readout.text()
+    assert f"v = {expected:.{VELOCITY_DECIMALS}f}" in dock.velocity_readout.text()
     dock.apply_line_button.click()
     dock.apply_grid_button.click()
 
@@ -1211,6 +1222,51 @@ def test_a_sigma_under_a_fifth_of_v_adds_no_note(plugin, monkeypatch):
     assert "±" in dock.velocity_readout.text()
 
 
+def test_the_live_fit_reads_in_rdp(plugin):
+    dock = _velocity_on(plugin)
+    dock._set_velocity_quantity("rdp")
+    _click_hyperbola(plugin)
+    fit = dock.velocity_fit_result()
+    text = dock.velocity_readout.text()
+    assert text.startswith(velocity_fit_text(fit.v_m_ns, fit.v_stderr_m_ns, "rdp"))
+    assert text.startswith("RDP = ")  # 0.1 m/ns: about 9.0
+    assert f"rms {fit.rms_ns:5.2f} ns" in text and "5 pts" in text
+    assert "m/ns" not in text
+
+
+def test_switching_quantity_rewrites_the_strip_at_once(plugin):
+    dock = _velocity_on(plugin)
+    _click_hyperbola(plugin)
+    assert dock.velocity_readout.text().startswith("v = ")
+    dock._set_velocity_quantity("rdp")  # no new point
+    assert dock.velocity_readout.text().startswith("RDP = ")
+    dock._set_velocity_quantity("velocity")
+    assert dock.velocity_readout.text().startswith("v = ")
+
+
+def test_the_saved_fit_reads_in_rdp(plugin):
+    dock = _velocity_on(plugin)
+    dock._set_velocity_quantity("rdp")
+    _click_hyperbola(plugin)
+    v = dock.velocity_fit_result().v_m_ns
+    sigma = dock.velocity_fit_result().v_stderr_m_ns
+    dock.save_fit_button.click()
+    text = dock.velocity_readout.text()
+    assert text.startswith(f"Fit saved: {velocity_fit_text(v, sigma, 'rdp')}.")
+    assert "Set velocity override" in text
+
+
+def test_poorly_constrained_follows_the_velocity_ratio_in_rdp(plugin, monkeypatch):
+    # sigma/v is 15 %, under the fifth; the RDP's own ratio is twice that, 30 %.
+    _stub_fit(monkeypatch, 0.1, 0.015)
+    dock = _velocity_on(plugin)
+    dock._set_velocity_quantity("rdp")
+    _click_hyperbola(plugin)
+    text = dock.velocity_readout.text()
+    assert text.startswith("RDP = ")
+    assert "poorly constrained" not in text
+
+
 def test_turning_velocity_mode_off_clears_the_working_marks_but_keeps_saved_fits(plugin):
     dock = _velocity_on(plugin)
     _click_hyperbola(plugin)
@@ -1383,7 +1439,8 @@ def test_dots_on_a_squeezed_gps_line_read_the_wheel_velocity(gps_dock, even):
     fit = dock.velocity_fit_result()
     assert fit is not None
     assert fit.v_m_ns == pytest.approx(TRUE_V, rel=0.02)
-    assert re.search(r"v = (\S+)", dock.velocity_readout.text()).group(1) == f"{fit.v_m_ns:6.4f}"
+    shown = re.search(r"v = (\S+)", dock.velocity_readout.text()).group(1)
+    assert shown == f"{fit.v_m_ns:.{VELOCITY_DECIMALS}f}"
 
 
 def _planted_walked_line(folder, name, metres):
