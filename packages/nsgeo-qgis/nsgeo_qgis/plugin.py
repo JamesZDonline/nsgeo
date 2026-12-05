@@ -176,6 +176,7 @@ from nsgeo_qgis.ui.add_data_dialog import AddDataDialog, opening_mode
 from nsgeo_qgis.ui.busy import busy_cursor
 from nsgeo_qgis.ui.edit_lines_dialog import EditLinesDialog
 from nsgeo_qgis.ui.export_dialog import ExportDialog
+from nsgeo_qgis.ui.fit_review import FitReview
 from nsgeo_qgis.ui.grid_dialog import DEFAULT_SPACING, GridDialog
 from nsgeo_qgis.ui.line_choice_dialog import LineChoiceDialog
 from nsgeo_qgis.ui.live_ramp import LiveRamp
@@ -4065,29 +4066,23 @@ class NsgeoPlugin:
 
     def _run_velocity_dialog(self, dialog: VelocityDialog, apply: Callable[[], None]) -> None:
         """Show a velocity dialog, `apply` its answer if accepted, and dispose
-        of it. The selected fit is lit on the profile while the dialog is open,
-        so its row can be matched to its curve; the profile lights it only when
-        its line is the one shown."""
-        dock = self.profile_dock
-
-        def light(ref: tuple[str, str] | None) -> None:
-            # Also a slot on the dialog's fit_highlighted: it reports, never raises.
-            try:
-                if dock is not None:
-                    dock.highlight_saved_fit(*(ref if ref is not None else ("", None)))
-            except Exception as exc:  # noqa: BLE001 -- see the module docstring
-                self.message(f"could not light the fit: {exc}", Qgis.MessageLevel.Warning)
-
+        of it. While it is open the selected fit is shown on the profile
+        (`FitReview`, #185): its line, as a preview when it is not the working
+        line, with the fit's curve lit and the view framed on it. Closing the
+        dialog, however it closes, puts the working line back as it was."""
+        review = FitReview(self.session, self.profile_dock)
         try:
-            dialog.fit_highlighted.connect(light)
-            light(dialog.highlighted_ref())
+            dialog.fit_highlighted.connect(review.show)
+            review.show(dialog.highlighted_ref(), at_once=True)
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
+            review.close()  # before the velocity changes what the working line shows
             apply()
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not set the velocity: {exc}", Qgis.MessageLevel.Critical)
         finally:
-            light(None)
+            review.close()
+            review.deleteLater()
             dialog.deleteLater()
 
     def open_line_choice_dialog(self) -> None:
