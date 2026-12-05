@@ -140,6 +140,7 @@ from nsgeo_qgis.site_export import (
     band_window_ns,
     site_export_job,
 )
+from nsgeo_qgis.site_zoom import zoom_to_site
 from nsgeo_qgis.slice_export import (
     GeoTiffSliceWriter,
     apply_temporal_properties,
@@ -350,6 +351,10 @@ class NsgeoPlugin:
         #: The scope the live ramp was opened in: it edits that scope's style.
         self._live_ramp_scope: str | None = None
         self.depth_scroll: CanvasDepthScroll | None = None
+        #: #205: True from an explicit New site or Open site... that had
+        #: nothing to show, until the first grid or GPS line arrives; the map
+        #: is moved onto the site then. A project read never sets it.
+        self._zoom_pending = False
         self.act_new: QAction | None = None
         self.act_open: QAction | None = None
         self.act_save: QAction | None = None
@@ -668,6 +673,12 @@ class NsgeoPlugin:
         self.session.site_opened.connect(self._sync_cut_mode)
         self.session.site_closed.connect(self._sync_cut_mode)
         self.iface.mapCanvas().mapToolSet.connect(self._on_map_tool_set)
+
+        # #205: a New site or Open site... with nothing to show yet moves the
+        # map once its first grid or GPS line is added.
+        self.session.grids_changed.connect(self._zoom_if_pending)
+        self.session.lines_changed.connect(self._zoom_if_pending)
+        self.session.site_closed.connect(self._drop_pending_zoom)
 
     def _tabify_slices_dock(self) -> None:
         """Tab Slices onto Processing, once, after QGIS has restored its
@@ -3031,6 +3042,8 @@ class NsgeoPlugin:
             # either way; this is the only chance to tell the user why
             # nothing happened.
             self.message(f"could not create the new site: {exc}", Qgis.MessageLevel.Critical)
+            return
+        self._zoom_pending = True  # nothing to show until a grid is added
 
     def open_site(self) -> None:
         assert self.session is not None
@@ -3053,6 +3066,7 @@ class NsgeoPlugin:
             # load_site() fully succeeds).
             self.message(f"could not open {path}: {exc}", Qgis.MessageLevel.Critical)
             return
+        self._zoom_pending = not self._zoom_to_site()
         notes = self.session.site.load_notes
         if notes:
             # The repair reaches the file at the next save; nothing is dirty.
@@ -3067,6 +3081,31 @@ class NsgeoPlugin:
                 "They were turned off, reset or removed; the nsgeo log says what changed."
             )
             self.message(summary, Qgis.MessageLevel.Warning)
+
+    def _zoom_to_site(self) -> bool:
+        """Move the map onto the open site (#205). True when it moved, False
+        when the site has no grid or GPS line to show. Only an explicit New
+        site or Open site... calls this: a QGIS project that restores a site
+        keeps the view it was saved with (#78). A failure is reported, not
+        raised, and counts as moved, so it is not tried again on every edit."""
+        assert self.session is not None and self.session.site is not None
+        try:
+            return zoom_to_site(
+                self.iface.mapCanvas(),
+                self.session.site,
+                QgsProject.instance().transformContext(),
+            )
+        except Exception as exc:  # noqa: BLE001 -- reached from QAction.triggered slots
+            self.message(f"could not move the map to the site: {exc}", Qgis.MessageLevel.Warning)
+            return True
+
+    def _zoom_if_pending(self) -> None:
+        if not self._zoom_pending or self.session is None or self.session.site is None:
+            return
+        self._zoom_pending = not self._zoom_to_site()
+
+    def _drop_pending_zoom(self) -> None:
+        self._zoom_pending = False
 
     def save_with_prompt(self, *, ask_first: bool = False, allow_cancel: bool = True) -> bool:
         """Save the site. Returns True when the caller may proceed (saved,
