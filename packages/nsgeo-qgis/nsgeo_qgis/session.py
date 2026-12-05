@@ -138,7 +138,9 @@ COLOUR_SCOPES = ("grid", "site", "mag")
 #: and read again in the background if shown again. A line on screen, the
 #: previous working line and a cut are never dropped, so the total can stay
 #: over it while those alone are larger. Measured on Sunnyside: 2-26 MB a line,
-#: about 1.16 GB for all 70 shown. A candidate for a settings page.
+#: about 1.16 GB for all 70 shown. A candidate for a settings page. Not counted:
+#: core's read cache (`nsgeo.model.survey`, the last 16 files read) keeps a
+#: dropped line's raw samples a while longer, which is what makes a re-show cheap.
 LOADED_LINES_BUDGET_BYTES = 512 * 1024 * 1024
 
 
@@ -2082,8 +2084,15 @@ class SiteSession(QObject):
         the stack's steps stay, so nothing authored is lost, and the loader
         reads the line again if it is shown."""
         budget = LOADED_LINES_BUDGET_BYTES
-        if self.loaded_bytes() <= budget:
+        seen: set[int] = set()
+        # Each line's bytes, newest first so a buffer two lines share is charged
+        # to the newer one: dropping the older then frees nothing it cannot.
+        costs = {key: self._line_bytes(key, seen) for key in reversed(self._profiles)}
+        total = sum(costs.values())
+        if total <= budget:
             return
+        # A cut does not load through `set_profiles` today (the loader skips it);
+        # it is kept anyway, since nothing could read its section back.
         keep = {self._current_key, self._preview_key, self._previous_key}
         stacks = self._require_site().stacks
         for key in list(self._profiles):  # oldest first
@@ -2093,7 +2102,8 @@ class SiteSession(QObject):
             stack = stacks.get(key)
             if stack is not None:
                 self._attach_source(key, stack)  # no profiles: detaches, and forgets its results
-            if self.loaded_bytes() <= budget:
+            total -= costs[key]
+            if total <= budget:
                 return
 
     def channel(self, key: str) -> int:

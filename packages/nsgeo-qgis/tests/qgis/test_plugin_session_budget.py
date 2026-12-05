@@ -74,8 +74,7 @@ def test_the_least_recently_shown_lines_go_first(site, monkeypatch):
     for key in keys[1:]:
         _load(site, key)
     # Lines 0..5 loaded in order; the check at each load evicts the oldest.
-    assert _loaded(site) == keys[-3:] or _loaded(site) == keys[-4:]
-    assert keys[0] not in _loaded(site) and keys[1] not in _loaded(site)
+    assert _loaded(site) == keys[-3:]
 
 
 def test_showing_a_loaded_line_makes_it_the_most_recent(site, monkeypatch):
@@ -168,6 +167,44 @@ def test_toggling_between_two_lines_never_reloads(site, monkeypatch):
 def test_a_closed_site_holds_nothing(site):
     keys = site.keys()
     site.open_line(keys[0])
-    site.open_line(keys[1])
+    _load(site, keys[0])
+    assert site.loaded_bytes() > 0
     site.close_site()
     assert site.loaded_bytes() == 0
+
+
+def test_listeners_see_the_line_already_dropped(site, monkeypatch):
+    """Eviction runs before `line_opened`, `preview_changed` and `line_loaded`,
+    so a slot never reads samples the same call is about to drop."""
+    keys = site.keys()
+    _load(site, keys[0])
+    _load(site, keys[1])
+    monkeypatch.setattr(session_module, "LOADED_LINES_BUDGET_BYTES", 1)
+    seen: list[tuple[str, bool]] = []
+
+    def record(name):
+        return lambda *_: seen.append((name, site.profiles_for(keys[0]) is None))
+
+    site.preview_changed.connect(record("preview_changed"))
+    site.set_preview(keys[2], 0)
+    assert seen == [("preview_changed", True)]
+    site.line_opened.connect(record("line_opened"))
+    site.open_line(keys[3])  # drops keys[1]; keys[0] is already gone
+    assert site.profiles_for(keys[1]) is None
+    assert seen[-1] == ("line_opened", True)
+
+
+def test_a_removed_previous_line_no_longer_holds_its_place(site, monkeypatch):
+    """Removing the previous working line forgets it: the same file added back
+    is an ordinary line, not one still protected under its old key."""
+    keys = site.keys()
+    line = site.line_for_key(keys[0])
+    site.open_line(keys[0])
+    site.open_line(keys[1])  # keys[0] is the previous working line
+    site.remove_line(keys[0])
+    site.add_lines([line])
+    assert keys[0] in site.keys()  # noqa: SIM118 -- not a dict
+    monkeypatch.setattr(session_module, "LOADED_LINES_BUDGET_BYTES", 1)
+    _load(site, keys[1])
+    site.set_profiles(keys[0], line.load())  # a load that lands for a line not shown
+    assert _loaded(site) == [keys[1]]
