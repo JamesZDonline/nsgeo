@@ -47,6 +47,7 @@ class FitReview(QObject):
         # The key this review put up as the preview, so `close` takes down
         # only its own.
         self._previewed: str | None = None
+        self._closed = False
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(REVIEW_SETTLE_MS)
@@ -58,7 +59,7 @@ class FitReview(QObject):
         """Review `ref` (line key, fit id), or stop lighting any fit for None.
         A slot on the dialog's `fit_highlighted`: it reports, never raises."""
         try:
-            if self.dock is None:
+            if self.dock is None or self._closed:
                 return
             self._timer.stop()
             self._pending = None
@@ -82,8 +83,9 @@ class FitReview(QObject):
         try:
             self._timer.stop()
             self._pending = None
-            if self.dock is None:
+            if self.dock is None or self._closed:
                 return
+            self._closed = True
             if self._previewed is not None and self.session.preview_key == self._previewed:
                 self.session.clear_preview()
             self._previewed = None

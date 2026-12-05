@@ -963,7 +963,8 @@ class ProfileView(QWidget):
         if v_m_ns is not None and v_m_ns > 0:
             ns_per_metre: float | None = 2.0 / v_m_ns
         else:
-            ns_per_metre = self._ns_per_metre_at((t.t0_ns + deepest_ns) / 2)
+            # At the framed window's middle time: its depth plus a quarter, halved.
+            ns_per_metre = self._ns_per_metre_at(t.t0_ns + 0.625 * (deepest_ns - t.t0_ns))
         self.transform = fit_frame_window(
             t, apex_unit, keep_units, deepest_ns, ns_per_metre, metres_at, units_at
         )

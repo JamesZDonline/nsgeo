@@ -535,10 +535,11 @@ class ProfileDock(QgsDockWidget):
         # The fit a velocity dialog is reviewing (#185): its line's saved fits are
         # drawn even on a preview, and the view is framed on it once its picture
         # is drawn (`_frame_pending`). The working line and its view as the review
-        # began, put back when it ends.
+        # began, and the windows held per ruler then, put back when it ends.
         self._review: tuple[str, str] | None = None
         self._frame_pending = False
         self._review_snapshot: tuple[str | None, ViewTransform | None] | None = None
+        self._review_held: dict[Any, Any] | None = None
         self._working_key: str | None = None
         self._shown_placement: Any = None  # the placement `_show_line` last drew
         self._axes_key: str | None = None  # the line the view's axes were last set for
@@ -2408,10 +2409,15 @@ class ProfileDock(QgsDockWidget):
         return self._key
 
     def begin_review(self) -> None:
-        """Remember the working line and its view, for `end_review` to put
-        back. Called once, as a velocity dialog opens, before any preview."""
+        """Remember the working line and its view, and the windows held per
+        ruler, for `end_review` to put back. Called once, as a velocity dialog
+        opens, before any preview. With a (hover) preview already up, what is
+        on screen is not the working line's view: no view is remembered then."""
         try:
-            self._review_snapshot = (self._working_key, self.view.transform)
+            self._review_held = dict(self._held)
+            self._review_snapshot = None
+            if self._preview_key is None:
+                self._review_snapshot = (self._working_key, self.view.transform)
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             _log(f"could not start the fit review: {exc}", Qgis.MessageLevel.Critical)
 
@@ -2431,12 +2437,16 @@ class ProfileDock(QgsDockWidget):
     def end_review(self) -> None:
         """Unlight the fit, stop drawing saved fits on a preview, and put the
         working line's view back as `begin_review` found it, when the working
-        line and its axes are still the ones it found."""
+        line and its axes are still the ones it found. The windows held for
+        other rulers go back too: a framed fit is not a zoom anyone chose."""
         try:
             self._review = None
             self._frame_pending = False
             self._highlighted_fit = None
             snapshot, self._review_snapshot = self._review_snapshot, None
+            held, self._review_held = self._review_held, None
+            if held is not None and self._preview_key is None:
+                self._held = held
             self._update_velocity_fit()
             if snapshot is None or self._preview_key is not None:
                 return
@@ -2471,7 +2481,14 @@ class ProfileDock(QgsDockWidget):
     def _frame_review(self) -> None:
         """Frame the reviewed fit (`ProfileView.frame_fit`) once its line's
         picture is drawn; a no-op otherwise. A fit that can no longer be
-        measured is framed by its stored apex and points, with no velocity."""
+        measured is framed by its stored apex and points, with no velocity.
+        Never raises: it runs at the end of every render."""
+        try:
+            self._frame_review_now()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not frame the fit on the profile: {exc}", Qgis.MessageLevel.Critical)
+
+    def _frame_review_now(self) -> None:
         if not self._frame_pending or self._review is None:
             return
         key, fit_id = self._review

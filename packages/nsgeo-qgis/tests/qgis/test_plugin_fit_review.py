@@ -398,3 +398,93 @@ def test_a_review_ends_when_the_dialog_is_applied(plugin, drive_dialog, message_
     assert fit.v_m_ns > 0
     assert plugin.profile_dock.view._saved_velocity_highlight is None
     assert message_log == []
+
+
+# ---- what a review leaves behind ---------------------------------------------
+
+
+def test_end_review_puts_the_working_view_back_after_a_fit_on_it(plugin, message_log):
+    k1 = plugin.session.keys()[0]
+    dock, view = plugin.profile_dock, plugin.profile_dock.view
+    view.zoom_at(3.0, 100.0, 50.0)
+    before = _window(view)
+    dock.begin_review()
+    dock.review_fit(k1, "fit-1")
+    assert _window(view) != pytest.approx(before)
+
+    dock.end_review()
+
+    assert _window(view) == pytest.approx(before)
+    assert message_log == []
+
+
+def test_a_review_leaves_the_windows_held_for_other_lines_alone(plugin, message_log):
+    # Framing a fit is not a zoom the user chose: the next line shown on that
+    # ruler starts from the window it would have had without the review.
+    s = plugin.session
+    k2 = s.keys()[1]
+    dock = plugin.profile_dock
+    held = dict(dock._held)
+    dock.begin_review()
+    _preview(plugin, k2)
+    dock.review_fit(k2, "fit-2")
+
+    s.clear_preview()
+    dock.end_review()
+
+    assert dock._held == held
+    assert message_log == []
+
+
+def test_a_review_begun_over_a_hover_preview_does_not_put_that_view_on_the_working_line(
+    plugin, message_log
+):
+    s = plugin.session
+    k1, k2 = s.keys()[:2]
+    dock, view = plugin.profile_dock, plugin.profile_dock.view
+    _preview(plugin, k2)
+    view.zoom_at(4.0, 300.0, 50.0)
+    hovered = _window(view)
+    dock.begin_review()  # the dialog opened with the pointer's preview still up
+    s.clear_preview()
+    dock.review_fit(k1, "fit-1")
+    framed = _window(view)
+
+    dock.end_review()
+
+    assert _window(view) == pytest.approx(framed)  # left as it is
+    assert _window(view) != pytest.approx(hovered)
+    assert message_log == []
+
+
+def test_an_unmeasurable_fit_is_framed_one_to_one_at_the_lines_velocity(plugin, message_log):
+    s = plugin.session
+    k2 = s.keys()[1]
+    s.trim(k2, Trim(190, 215))
+    _preview(plugin, k2)
+    view = plugin.profile_dock.view
+
+    plugin.profile_dock.review_fit(k2, "fit-2")
+
+    t = view.transform
+    v = s.resolved_velocity(k2).surface_velocity
+    metres = view.metres_at_trace_units
+    across_m = float(metres(t.trace_hi) - metres(t.trace_lo))
+    down_m = (t.time_hi - t.time_lo) * v / 2
+    assert across_m / t.width == pytest.approx(down_m / t.height, rel=1e-3)
+    assert message_log == []
+
+
+def test_a_closed_review_ignores_a_late_selection(plugin, message_log):
+    from nsgeo_qgis.ui.fit_review import FitReview
+
+    s = plugin.session
+    k2 = s.keys()[1]
+    review = FitReview(s, plugin.profile_dock)
+    review.close()
+
+    review.show((k2, "fit-2"), at_once=True)
+
+    assert s.preview_key is None
+    assert plugin.profile_dock.view._saved_velocity_highlight is None
+    assert message_log == []
