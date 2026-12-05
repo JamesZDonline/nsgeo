@@ -11,7 +11,7 @@ from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo.model.trim import Trim
 from plugin_testing import hyperbola_stored_fit, synthetic_dzt, synthetic_metres
-from qgis.PyQt.QtWidgets import QMessageBox
+from qgis.PyQt.QtWidgets import QDialog, QMessageBox
 
 GRID_A = Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, "EPSG:32616", 0.5)
 N_TRACES = 400  # 6.65 m at 60 traces a metre: room for a 1:1 window either side of the apex
@@ -187,4 +187,214 @@ def test_end_review_puts_the_working_view_back(plugin, message_log):
         before.time_hi,
     )
     assert view._saved_velocity_highlight is None
+    assert message_log == []
+
+
+# ---- the dialogs drive the review: wait for the selection to settle ---------
+# Grid A's dialog lists, by line then t0: line 1's fit-1, line 2's fit-1 (10 ns)
+# and fit-2 (20 ns), and line 4's fit-1. Line 3 has none.
+
+
+def _wait():
+    from nsgeo_qgis.ui.fit_review import REVIEW_SETTLE_MS
+    from qgis.PyQt.QtTest import QTest
+
+    QTest.qWait(REVIEW_SETTLE_MS + 100)
+
+
+def _window(view):
+    t = view.transform
+    return (t.trace_lo, t.trace_hi, t.time_lo, t.time_hi)
+
+
+def test_grid_dialog_shows_a_picked_fit_on_another_line_after_the_wait(
+    plugin, drive_dialog, message_log
+):
+    s = plugin.session
+    k1, k2 = s.keys()[:2]
+    dock, view = plugin.profile_dock, plugin.profile_dock.view
+    view.zoom_at(2.0, 100.0, 50.0)
+    before = _window(view)
+    seen = {}
+
+    def _drive(d):
+        d.select_row(2)  # line 2's fit-2
+        seen["at once"] = s.preview_key
+        _wait()
+        seen["after"] = (s.preview_key, s.current_key, view._saved_velocity_highlight)
+        seen["title"] = dock.windowTitle()
+        d.reject()
+
+    drive_dialog(QDialog, "exec", _drive)
+    plugin.open_grid_velocity_dialog("A")
+
+    assert seen["at once"] is None
+    assert seen["after"] == (k2, k1, 1)
+    assert seen["title"].startswith("nsgeo Profile · PREVIEW:")
+    assert s.preview_key is None
+    assert s.current_key == k1
+    assert view._saved_velocity_highlight is None
+    assert _window(view) == pytest.approx(before)
+    assert message_log == []
+
+
+def test_a_fit_on_the_shown_line_lights_at_once(plugin, drive_dialog, message_log):
+    s = plugin.session
+    view = plugin.profile_dock.view
+    seen = []
+
+    def _drive(d):
+        d.select_row(0)  # line 1's fit-1: the working line
+        seen.append((s.preview_key, view._saved_velocity_highlight))
+        d.select_row(2)
+        _wait()
+        d.select_row(1)  # line 2's fit-1: line 2 is shown now
+        seen.append((s.preview_key, view._saved_velocity_highlight))
+        d.reject()
+
+    drive_dialog(QDialog, "exec", _drive)
+    plugin.open_grid_velocity_dialog("A")
+
+    k2 = s.keys()[1]
+    assert seen == [(None, 0), (k2, 0)]
+    assert message_log == []
+
+
+def test_stepping_rows_shows_only_the_row_it_settles_on(plugin, drive_dialog, message_log):
+    s = plugin.session
+    k4 = s.keys()[3]
+    emitted = []
+    s.preview_changed.connect(lambda key, trace: emitted.append(key))
+    seen = []
+
+    def _drive(d):
+        for row in (1, 3, 1, 3):  # line 2, line 4, line 2, line 4
+            d.select_row(row)
+        seen.append(list(emitted))
+        _wait()
+        seen.append(list(emitted))
+        assert plugin.loader.wait_for(k4)
+        seen.append(plugin.profile_dock.view._saved_velocity_highlight)
+        d.reject()
+
+    drive_dialog(QDialog, "exec", _drive)
+    plugin.open_grid_velocity_dialog("A")
+
+    assert seen == [[], [k4], 0]
+    assert emitted == [k4, ""]  # and cleared as the dialog closed
+    assert message_log == []
+
+
+def test_the_dialog_opens_on_the_applied_fits_line(plugin, drive_dialog, message_log):
+    from nsgeo.velocity import VelocityModel
+    from nsgeo_qgis.velocity_records import fit_record
+
+    s = plugin.session
+    k2 = s.keys()[1]
+    fit = s.line_for_key(k2).velocity_fits["fit-2"]
+    record = fit_record(s, [(k2, "fit-2", fit)], applied_at="2026-12-01T00:00:00Z")
+    s.apply_grid_velocity("A", VelocityModel.constant(fit.v_m_ns), record)
+    seen = []
+
+    def _drive(d):
+        seen.append((s.preview_key, plugin.profile_dock.view._saved_velocity_highlight))
+        d.reject()
+
+    drive_dialog(QDialog, "exec", _drive)
+    plugin.open_grid_velocity_dialog("A")
+
+    assert seen == [(k2, 1)]  # no wait on open
+    assert s.preview_key is None
+    assert message_log == []
+
+
+def test_a_lines_dialog_for_a_line_not_open_previews_it(plugin, drive_dialog, message_log):
+    s = plugin.session
+    k1, k2 = s.keys()[:2]
+    seen = []
+
+    def _drive(d):
+        d.select_fit("fit-2")
+        _wait()
+        seen.append((s.preview_key, s.current_key))
+        d.reject()
+
+    drive_dialog(QDialog, "exec", _drive)
+    plugin.open_velocity_dialog(k2)
+
+    assert seen == [(k2, k1)]
+    assert s.preview_key is None
+    assert message_log == []
+
+
+def test_working_velocity_points_survive_a_review(plugin, drive_dialog, message_log):
+    dock = plugin.profile_dock
+    dock.set_velocity_fit_mode(True)
+    dock._on_velocity_point_requested(150, 20.0)
+    dock._on_velocity_point_requested(160, 22.0)
+    points = dock.velocity_points()
+    seen = []
+
+    def _drive(d):
+        d.select_row(2)
+        _wait()
+        seen.append(list(dock.view._velocity_points))
+        d.reject()
+
+    drive_dialog(QDialog, "exec", _drive)
+    plugin.open_grid_velocity_dialog("A")
+
+    assert seen == [[]]  # hidden on the preview
+    assert dock.velocity_points() == points
+    assert len(dock.view._velocity_points) == 2  # drawn again
+    assert message_log == []
+
+
+def test_deleting_the_reviewed_fit_moves_the_review_on(
+    plugin, drive_dialog, answer_modal, message_log
+):
+    s = plugin.session
+    k2 = s.keys()[1]
+    answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Yes)
+    view = plugin.profile_dock.view
+    seen = []
+
+    def _drive(d):
+        d.select_row(2)  # line 2's fit-2
+        _wait()
+        d.delete_button.click()
+        _wait()
+        seen.append((d.highlighted_ref(), view._saved_velocity_highlight))
+        seen.append(len([c for c in view._saved_velocity_curves if c]))
+        d.reject()
+
+    drive_dialog(QDialog, "exec", _drive)
+    plugin.open_grid_velocity_dialog("A")
+
+    assert "fit-2" not in s.line_for_key(k2).velocity_fits
+    assert seen[0] == (None, None)  # no applied fit to go back to: nothing lit
+    assert seen[1] == 1  # line 2's one fit left
+    assert s.preview_key is None
+    assert message_log == []
+
+
+def test_a_review_ends_when_the_dialog_is_applied(plugin, drive_dialog, message_log):
+    s = plugin.session
+    k2 = s.keys()[1]
+    fit = s.line_for_key(k2).velocity_fits["fit-2"]
+
+    def _drive(d):
+        d.select_row(2)
+        _wait()
+        d.accept()
+
+    drive_dialog(QDialog, "exec", _drive)
+    plugin.open_grid_velocity_dialog("A")
+
+    assert s.preview_key is None
+    assert s.grid("A").velocity.surface_velocity == pytest.approx(
+        s.line_for_key(k2).velocity_fits["fit-2"].v_m_ns, abs=1e-3
+    )
+    assert fit.v_m_ns > 0
+    assert plugin.profile_dock.view._saved_velocity_highlight is None
     assert message_log == []
