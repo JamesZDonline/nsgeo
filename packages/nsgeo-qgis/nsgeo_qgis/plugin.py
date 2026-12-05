@@ -3644,9 +3644,8 @@ class NsgeoPlugin:
                 f"{self.session.mag_for_key(key).path.name}: {summary}"
                 for key, _grid_id, summary in done
             ]
-            if lines:
-                self.message(" ".join(lines), duration=0)
             if done:
+                self.message(" ".join(lines), duration=0)
                 self.show_mag_panel(done[0][1])
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             self.message(f"could not report the import: {exc}", Qgis.MessageLevel.Warning)
