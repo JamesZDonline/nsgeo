@@ -28,6 +28,7 @@ anything -- see its own docstring below.
 
 from __future__ import annotations
 
+import dataclasses
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -61,6 +62,7 @@ from nsgeo_qgis.lookup import (
     ImportOptions,
     ImportRow,
     plan_import,
+    preview_lines,
     recompute_offsets,
     rows_to_lines,
 )
@@ -331,6 +333,23 @@ class GridImportPage(QWidget):
 
     def paths(self) -> list[Path]:
         return [r.path for r in self.rows]
+
+    def preview(self) -> tuple[Grid, list[tuple[Any, bool]]] | None:
+        """The target grid, and each line Import would add there: its world
+        ends (first trace, last trace) and whether its row is selected
+        (#230). None without a target grid.
+
+        Re-derived on copies of the rows, as `import_lines` re-derives the
+        rows themselves before it writes: the grid can be edited under the
+        dialog without a replan here (see `_on_grids_changed`)."""
+        grid = self._grid()
+        if grid is None:
+            return None
+        opts = self.options()
+        rows = [dataclasses.replace(r) for r in self.rows]
+        recompute_offsets(rows, opts)
+        selected = set(self._selected_rows())
+        return grid, [(ends, i in selected) for i, ends in preview_lines(rows, opts, grid)]
 
     def set_files(self, paths: list[Path]) -> None:
         """Make the rows hold exactly `paths`: the rows already here keep their

@@ -99,8 +99,9 @@ class AddDataDialog(QDialog):
         super().__init__(parent)
         self.session = session
         self.canvas = canvas
-        #: The new grid the GPS page would make, dashed on the map while this
-        #: dialog is open (disposed whenever it finishes).
+        #: On the map while this dialog is open (disposed whenever it finishes):
+        #: in GPS mode the new grid the GPS page would make, dashed; in Grid
+        #: mode the lines Import would add, the selected rows' highlighted (#230).
         self.overlay: GridOverlay | None = None if canvas is None else GridOverlay(canvas)
         self._gps_key: tuple[Path, ...] | None = None
         self._gps_count = 0
@@ -151,6 +152,7 @@ class AddDataDialog(QDialog):
             self.gps_page.retarget(grid_id)
         self.grid_page.changed.connect(self._page_changed)
         self.gps_page.changed.connect(self._page_changed)
+        self.grid_page.table.itemSelectionChanged.connect(self._update_preview)
         if canvas is not None:
             canvas.destinationCrsChanged.connect(self._update_preview)
         self.finished.connect(self.dispose_overlay)
@@ -208,23 +210,29 @@ class AddDataDialog(QDialog):
 
     # ---- the preview -----------------------------------------------------------
     def _update_preview(self, *_: Any) -> None:
-        """Draw the grid the GPS page would make, or nothing. A slot
-        (`destinationCrsChanged`, the pages' `changed`): never raises."""
+        """Draw the grid the GPS page would make, or the lines the Grid page
+        would add, or nothing. A slot (`destinationCrsChanged`, the pages'
+        `changed`, the Grid table's selection): never raises."""
         overlay = self.overlay
         if overlay is None or overlay.disposed:
             return
         try:
             outline = None
+            lines: list[tuple[list[QgsPointXY], bool]] = []
             if self._mode == GPS and self.gps_page.target() is None:
                 outline = self._outline(self.gps_page.proposal())
+            elif self._mode == GRID:
+                lines = self._lines()
             overlay.set_grid(outline)
+            overlay.set_lines(lines)
         except Exception as exc:  # noqa: BLE001 -- a slot: see plugin.py's module docstring
             overlay.set_grid(None)
-            self.gps_page.status.setText(f"could not draw the preview: {exc}")
+            overlay.set_lines([])
+            self._page().status.setText(f"could not draw the preview: {exc}")
 
     def _outline(self, grid: Any) -> list[QgsPointXY] | None:
         """`grid`'s four corners in the canvas CRS, None when it cannot be placed there."""
-        if grid is None or self.canvas is None:
+        if grid is None:
             return None
         world = grid.to_world(
             np.array(
@@ -232,9 +240,28 @@ class AddDataDialog(QDialog):
                 dtype=float,
             )
         )
+        return self._on_canvas(world, grid.crs)
+
+    def _lines(self) -> list[tuple[list[QgsPointXY], bool]]:
+        """The Grid page's lines in the canvas CRS, leaving out any that cannot be placed there."""
+        preview = self.grid_page.preview()
+        if preview is None:
+            return []
+        grid, lines = preview
+        out = []
+        for ends, selected in lines:
+            points = self._on_canvas(ends, grid.crs)
+            if points is not None:
+                out.append((points, selected))
+        return out
+
+    def _on_canvas(self, world: Any, crs: str) -> list[QgsPointXY] | None:
+        """(n, 2) points in `crs` as canvas-CRS points, None when they cannot be placed there."""
+        if self.canvas is None:
+            return None
         points = [QgsPointXY(float(x), float(y)) for x, y in world]
         target = self.canvas.mapSettings().destinationCrs()
-        source = QgsCoordinateReferenceSystem(grid.crs)
+        source = QgsCoordinateReferenceSystem(crs)
         if source != target:
             try:
                 xform = QgsCoordinateTransform(source, target, QgsProject.instance())
