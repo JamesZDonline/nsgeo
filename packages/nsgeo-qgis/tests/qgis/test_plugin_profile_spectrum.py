@@ -19,6 +19,7 @@ from nsgeo.processing import Radargram, build_step, nyquist_mhz
 from nsgeo.render import colormap, colormap_names
 from nsgeo.spectrum import open_extent_mhz, spectrum_size, to_db, trace_spectra
 from nsgeo_qgis.layers import SiteLayers
+from nsgeo_qgis.plugin import PICK_TIP, SPECTRUM_PICK_TIP, VELOCITY_TIP
 from nsgeo_qgis.render.qimage import RadargramImage, SpectrumImage
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.profile_dock import (
@@ -38,6 +39,7 @@ from plugin_testing import send_hover, synthetic_dzt
 from qgis.core import QgsProject
 from qgis.PyQt.QtCore import QPoint, Qt
 from qgis.PyQt.QtTest import QTest
+from qgis.PyQt.QtWidgets import QMessageBox
 
 
 def _rgba(image, x: int, y: int) -> tuple[int, int, int, int]:
@@ -523,3 +525,74 @@ def test_gain_strip_stays_hidden_in_spectrum_and_returns(bare) -> None:
     assert not dock.gain_strip.isVisible()
     dock.set_spectrum_mode(False)
     assert dock.gain_strip.isVisible()
+
+
+# ---- the plugin: Pick and Velocity give way -----------------------------------------
+def _plugin(fake_iface, tmp_path):
+    import nsgeo_qgis
+
+    plugin = nsgeo_qgis.classFactory(fake_iface)
+    plugin.initGui()
+    s = plugin.session
+    s.new_site(tmp_path)
+    s.add_grid(Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, "EPSG:32616", 0.5))
+    keys = []
+    for i, name in enumerate(("FILE__001.DZT", "FILE__002.DZT")):
+        p = synthetic_dzt(tmp_path / "raw", name, n_traces=60)
+        line = Line.open(p, GridPlacement("A", "y", 0.5 + i, 0.0, 1, p.stem))
+        s.add_lines([line])
+        keys.append(s.keys()[-1])
+        s.set_profiles(keys[-1], line.load())
+    s.open_line(keys[0])
+    return plugin, keys
+
+
+def test_spectrum_turns_pick_and_velocity_off_and_greys_them(fake_iface, tmp_path, answer_modal):
+    plugin, _keys = _plugin(fake_iface, tmp_path)
+    try:
+        plugin.act_pick.trigger()
+        assert plugin.act_pick.isChecked() and plugin.profile_dock.view._pick_mode
+        plugin.profile_dock.set_spectrum_mode(True)
+        for act in (plugin.act_pick, plugin.act_velocity):
+            assert not act.isChecked() and not act.isEnabled()
+            assert act.toolTip() == SPECTRUM_PICK_TIP
+        assert SPECTRUM_PICK_TIP == (
+            "Picks and velocity fits are made in the time view: turn Spectrum off."
+        )
+        assert not plugin.profile_dock.view._pick_mode
+        plugin.profile_dock.set_spectrum_mode(False)
+        assert plugin.act_pick.isEnabled() and plugin.act_velocity.isEnabled()
+        assert plugin.act_pick.toolTip() == PICK_TIP
+        assert plugin.act_velocity.toolTip() == VELOCITY_TIP
+    finally:
+        answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
+        plugin.unload()
+
+
+def test_line_switch_keeps_pick_greyed_in_spectrum(fake_iface, tmp_path, answer_modal):
+    plugin, keys = _plugin(fake_iface, tmp_path)
+    try:
+        plugin.profile_dock.set_spectrum_mode(True)
+        plugin.session.open_line(keys[1])
+        assert plugin.profile_dock.spectrum_active
+        assert not plugin.act_pick.isEnabled() and not plugin.act_velocity.isEnabled()
+    finally:
+        answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
+        plugin.unload()
+
+
+def test_gain_strip_returns_when_spectrum_goes_off(fake_iface, tmp_path, answer_modal):
+    plugin, _keys = _plugin(fake_iface, tmp_path)
+    try:
+        plugin.processing_dock.add_step("dewow")
+        plugin.processing_dock.add_step_with_dialog("gain_curve")
+        plugin.processing_dock.list.setCurrentRow(1)
+        strip = plugin.profile_dock.gain_strip
+        assert not strip.isHidden()
+        plugin.profile_dock.set_spectrum_mode(True)
+        assert strip.isHidden()
+        plugin.profile_dock.set_spectrum_mode(False)
+        assert not strip.isHidden()
+    finally:
+        answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
+        plugin.unload()

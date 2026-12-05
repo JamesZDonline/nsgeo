@@ -208,6 +208,10 @@ VELOCITY_TIP = (
     "or drag a box around it to trace it. Right-click a point to remove it. "
     "Ctrl+click (Cmd+click on a Mac) works with this off."
 )
+PICK_TIP = "Pick mode: click the profile to author a pick. Shift+click works with this off."
+#: Pick's and Velocity's tooltip while Spectrum is on (#34): both are times, and the
+#: spectrum's vertical axis is frequency.
+SPECTRUM_PICK_TIP = "Picks and velocity fits are made in the time view: turn Spectrum off."
 VELOCITY_ON_CUT_TIP = (
     "Velocity fitting needs a recorded line: a cut at a slant widens hyperbolas "
     "and would give a wrong velocity."
@@ -454,9 +458,7 @@ class NsgeoPlugin:
         self.toolbar.addSeparator()
         self.act_pick = self._toolbar_action("Pick", self._toggle_pick_mode)
         self.act_pick.setCheckable(True)
-        self.act_pick.setToolTip(
-            "Pick mode: click the profile to author a pick. Shift+click works with this off."
-        )
+        self.act_pick.setToolTip(PICK_TIP)
         self.act_velocity = self._toolbar_action("Velocity", self._toggle_velocity_fit_mode)
         self.act_velocity.setCheckable(True)
         self.act_velocity.setToolTip(VELOCITY_TIP)
@@ -496,6 +498,7 @@ class NsgeoPlugin:
         self.profile_dock.pick_requested.connect(self._on_pick_requested)
         self.profile_dock.velocity_mode_requested.connect(self._on_velocity_mode_requested)
         self.profile_dock.trim_mode_changed.connect(self._on_trim_mode_changed)
+        self.profile_dock.spectrum_mode_changed.connect(self._on_spectrum_mode_changed)
         # Badges on the Survey panel and circles on the map follow Trim traces (#241).
         self.survey_dock.follow_trim(self.profile_dock)
         self.layers.follow_trim(self.profile_dock)
@@ -1123,9 +1126,12 @@ class NsgeoPlugin:
             # a checked-but-disabled action leaves the view in pick mode
             # with no control left to switch it back.
             has_line = is_open and self.session.current_key is not None
+            # Spectrum (#34) draws frequency, not time: no pick or fit point means anything.
+            spectrum = self.profile_dock is not None and self.profile_dock.spectrum_active
             if self.act_pick is not None:
-                self.act_pick.setEnabled(has_line)
-                if not has_line and self.act_pick.isChecked():
+                self.act_pick.setEnabled(has_line and not spectrum)
+                self.act_pick.setToolTip(SPECTRUM_PICK_TIP if spectrum else PICK_TIP)
+                if (not has_line or spectrum) and self.act_pick.isChecked():
                     self.act_pick.setChecked(False)
                     self._toggle_pick_mode(False)
             # Cut needs a site, not a line: it draws a new one (cut spec §4.1).
@@ -1137,11 +1143,15 @@ class NsgeoPlugin:
             # A fit needs a recorded line: a cut at a slant widens hyperbolas (cut spec §4.3).
             can_fit = has_line and not is_cut_key(self.session.current_key or "")
             if self.act_velocity is not None:
-                self.act_velocity.setEnabled(can_fit)
+                self.act_velocity.setEnabled(can_fit and not spectrum)
                 self.act_velocity.setToolTip(
-                    VELOCITY_ON_CUT_TIP if has_line and not can_fit else VELOCITY_TIP
+                    SPECTRUM_PICK_TIP
+                    if spectrum
+                    else VELOCITY_ON_CUT_TIP
+                    if has_line and not can_fit
+                    else VELOCITY_TIP
                 )
-                if not can_fit and self.act_velocity.isChecked():
+                if (not can_fit or spectrum) and self.act_velocity.isChecked():
                     self.act_velocity.setChecked(False)
                     self._toggle_velocity_fit_mode(False)
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
@@ -2763,6 +2773,11 @@ class NsgeoPlugin:
                 self._toggle_velocity_fit_mode(False)
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not change the trim mode: {exc}", Qgis.MessageLevel.Warning)
+
+    def _on_spectrum_mode_changed(self, _on: bool) -> None:
+        """Spectrum on turns Pick and Velocity off and greys them; off gives them back.
+        `_update_enabled` reads the dock's state, so a line switch keeps them greyed."""
+        self._update_enabled()
 
     def _on_velocity_mode_requested(self) -> None:
         """Ctrl/Cmd+click on the profile with velocity mode off: switch it on
