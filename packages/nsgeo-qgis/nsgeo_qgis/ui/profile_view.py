@@ -66,7 +66,7 @@ the one `drawImage`, never a mirrored copy of the image.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -85,7 +85,12 @@ from nsgeo_qgis.ui.ruler import (
     trace_units_at,
 )
 from nsgeo_qgis.ui.trace_axis import TraceAxis
-from nsgeo_qgis.ui.view_transform import ViewTransform, nice_ticks, true_scale_window
+from nsgeo_qgis.ui.view_transform import (
+    ViewTransform,
+    fit_frame_window,
+    nice_ticks,
+    true_scale_window,
+)
 
 # The axis captions ("ns" / "m") get a row of their own above the image,
 # CAPTION_ROW tall; a tick label is a 16-px rect centred on its tick, so the
@@ -891,13 +896,24 @@ class ProfileView(QWidget):
         per_unit = self._window_metres_per_trace_unit()
         if per_unit is None or not (math.isfinite(per_unit) and per_unit > 0):
             return None
+        ns_per_metre = self._ns_per_metre_at((t.time_lo + t.time_hi) / 2)
+        if ns_per_metre is None:
+            return None
+        return per_unit, ns_per_metre
+
+    def _ns_per_metre_at(self, time_ns: float) -> float | None:
+        """Two-way ns per metre of depth at `time_ns`, by the line's velocity;
+        None without a transform or a velocity, or where it does not deepen."""
+        t = self.transform
+        if t is None or self._velocity is None:
+            return None
         h = t.dt_ns
-        tm = max((t.time_lo + t.time_hi) / 2, h)
+        tm = max(time_ns, h)
         z = self._velocity.depth_at
         slope = (float(z(tm + h)) - float(z(tm - h))) / (2 * h)
         if not (math.isfinite(slope) and slope > 0):
             return None
-        return per_unit, 1.0 / slope
+        return 1.0 / slope
 
     def true_scale_window_is_flat(self) -> bool:
         """True where metres and a velocity are there but the window spans no
@@ -922,6 +938,41 @@ class ProfileView(QWidget):
         if inputs is None or self.transform is None:
             return
         self.transform = true_scale_window(self.transform, *inputs)
+        self.view_changed.emit()
+        self.update()
+
+    def frame_fit(
+        self,
+        apex_unit: float,
+        keep_units: tuple[float, float],
+        deepest_ns: float,
+        v_m_ns: float | None,
+    ) -> None:
+        """Frame a reviewed velocity fit (#185, `fit_frame_window`): down to past
+        `deepest_ns`, across at 1:1 for `v_m_ns`, or for the line's velocity
+        when the fit has none, centred on `apex_unit` (a column centre)."""
+        t = self.transform
+        if t is None:
+            return
+        metres_at: Callable[[float], float] | None = None
+        units_at: Callable[[float], float] | None = None
+        if t.axis is not None:
+            metres_at, units_at = t.axis.walk_at, t.axis.units_at_walk
+        elif self._distance is not None and len(self._distance) >= 2:
+            metres_at, units_at = self.metres_at_trace_units, self.trace_units_at_metres
+        if v_m_ns is not None and v_m_ns > 0:
+            ns_per_metre: float | None = 2.0 / v_m_ns
+        else:
+            ns_per_metre = self._ns_per_metre_at((t.t0_ns + deepest_ns) / 2)
+        self.transform = fit_frame_window(
+            t, apex_unit, keep_units, deepest_ns, ns_per_metre, metres_at, units_at
+        )
+        self.view_changed.emit()
+        self.update()
+
+    def put_transform(self, t: ViewTransform) -> None:
+        """Show exactly `t`, a window this view held before (a review's end)."""
+        self.transform = t
         self.view_changed.emit()
         self.update()
 
