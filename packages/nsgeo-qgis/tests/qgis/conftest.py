@@ -397,17 +397,9 @@ def _no_unhandled_modals(monkeypatch):
     is, rather than trusting every future test in this tier to remember
     not to call it.
     """
+    from plugin_testing import forbid
     from qgis.PyQt.QtTest import QTest
     from qgis.PyQt.QtWidgets import QDialog, QFileDialog, QInputDialog, QMenu, QMessageBox
-
-    def _forbid(cls: type, name: str, reason: str = "unexpected modal") -> None:
-        if not hasattr(cls, name):
-            return  # PyQt6 has no `exec_`
-
-        def _raise(*args: object, **kwargs: object) -> None:
-            raise AssertionError(f"{reason}: {cls.__name__}.{name}{args!r}")
-
-        monkeypatch.setattr(cls, name, staticmethod(_raise))
 
     for cls, name in (
         (QMessageBox, "question"),
@@ -423,8 +415,9 @@ def _no_unhandled_modals(monkeypatch):
         (QMenu, "exec_"),
         (QInputDialog, "getText"),
     ):
-        _forbid(cls, name)
-    _forbid(
+        forbid(monkeypatch, cls, name)
+    forbid(
+        monkeypatch,
         QTest,
         "mouseDClick",
         reason="QTest.mouseDClick corrupts mouse state that outlives this test -- "
