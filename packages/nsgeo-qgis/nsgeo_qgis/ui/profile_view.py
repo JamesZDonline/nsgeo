@@ -138,6 +138,10 @@ TRIM_HANDLE_PX = 8.0
 TRIM_HANDLE_H = 36.0
 TRIM_STATES = ("suggested", "trimmed", "kept")
 SUGGESTED_SUFFIX = " \u00b7 suggested: spin filler"
+#: A Bandpass step's Low and High drawn on the spectrum (#34): green, so they read as
+#: none of the orange cursor, blue selection, cyan slice band or magenta cutoff, and
+#: stand off every single-sided table.
+BAND_LINE_COLOUR = QColor(40, 190, 90)
 
 
 class TrimRow(NamedTuple):
@@ -259,6 +263,10 @@ class ProfileView(QWidget):
         self._edge_drag: list[Any] | None = None
         # A widget floating over the bottom of the image (the trim strip), or None.
         self._overlay: QWidget | None = None
+        # Spectrum mode (#34): the drawn dB, rows being frequency bins, or None for the
+        # time view. The bandpass lines are (MHz, label), drawn only in that mode.
+        self._spectrum: np.ndarray | None = None
+        self._band_lines: list[tuple[float, str]] = []
 
     # ---- the bottom overlay -------------------------------------------------
     def set_bottom_overlay(self, widget: QWidget) -> None:
@@ -467,6 +475,27 @@ class ProfileView(QWidget):
         """What the view says where there is no image (a cut with no section,
         cut spec §4.3). None goes back to the "loading…" `set_axes` leaves."""
         self._message = "loading…" if text is None else text
+        self.update()
+
+    def set_spectrum(self, db: np.ndarray | None) -> None:
+        """Enter spectrum mode with the drawn dB (rows are frequency bins, on the axes
+        the dock set: `t0_ns` and `dt_ns` are then in MHz), or leave it with None. In it
+        both vertical axes read MHz, the read-out gives the frequency and dB under the
+        pointer, every overlay that is a time (picks, velocity, slice band, cutoff line)
+        is hidden, and a pick or velocity click records nothing."""
+        self._spectrum = None if db is None else np.asarray(db, dtype=float)
+        if self._spectrum is not None:
+            self._cutoff_grab = None
+            self._cancel_velocity_box()
+        self.update()
+
+    @property
+    def spectrum_mode(self) -> bool:
+        return self._spectrum is not None
+
+    def set_band_lines(self, lines: Sequence[tuple[float, str]]) -> None:
+        """Bandpass edges as (MHz, label), drawn dashed across the spectrum only."""
+        self._band_lines = [(float(f), str(text)) for f, text in lines]
         self.update()
 
     def set_axis_units(self, left: str, right: str) -> None:
@@ -1030,9 +1059,12 @@ class ProfileView(QWidget):
             self._paint_cutoff(painter, r, t)
             self._paint_selection(painter, r, t)
             self._paint_trim_rows(painter, r, t)
-            self._paint_picks(painter, r, t)
-            self._paint_velocity_fit(painter, r, t)
-            self._paint_velocity_box(painter, r)
+            if self._spectrum is None:
+                self._paint_picks(painter, r, t)
+                self._paint_velocity_fit(painter, r, t)
+                self._paint_velocity_box(painter, r)
+            else:
+                self._paint_band_lines(painter, r, t)
             self._paint_cursor(painter, r, t)
             painter.setClipping(False)
             self._paint_axes(painter, r, t)
@@ -1178,6 +1210,8 @@ class ProfileView(QWidget):
             note = f"(trimmed: {what})"
             return note if m is None else f"{float(m):.2f} m along {note}"
         s = t.sample_index_at(y)
+        if self._spectrum is not None:
+            return self._spectrum_readout(m, i, s, t)
         time_ns = t.t0_ns + s * t.dt_ns
         suggested = any(
             row.state == "suggested" and row.first <= i <= row.last for row in self._trim_rows
@@ -1196,6 +1230,22 @@ class ProfileView(QWidget):
                 depth = float(self._velocity.depth_at(np.array(time_ns)))
                 parts.append(f"{depth:.2f} m deep")
         return " \u00b7 ".join(parts) + (SUGGESTED_SUFFIX if suggested else "")
+
+    def _spectrum_readout(self, m: Any, i: int, s: int, t: ViewTransform) -> str:
+        """Trace, frequency (the bin's centre) and dB under the pointer; no dB for a cell
+        with no spectrum."""
+        freq = t.t0_ns + (s + 0.5) * t.dt_ns
+        parts = [f"trace {i}" if m is None else f"{float(m):.2f} m along (trace {i})"]
+        parts.append(f"{freq:.0f} MHz")
+        db = self._spectrum
+        assert db is not None
+        if 0 <= s < db.shape[0] and 0 <= i < db.shape[1]:
+            value = float(db[s, i])
+            if value == -math.inf:
+                parts.append("\u2212\u221e dB")
+            elif math.isfinite(value):
+                parts.append(f"{value:.0f} dB")
+        return " \u00b7 ".join(parts)
 
     def _paint_readout(self, p: QPainter, r: QRect) -> None:
         text = self.readout_text()
@@ -1241,9 +1291,9 @@ class ProfileView(QWidget):
         A one-level window has zero time extent -- it averages a single
         sample, and saying otherwise would overstate what was averaged --
         so the floor is applied HERE, in pixels, rather than by widening
-        the window the readout reports.
+        the window the readout reports. None in spectrum mode too: the band is a time.
         """
-        if self._slice_band is None:
+        if self._slice_band is None or self._spectrum is not None:
             return None
         y0 = t.y_of_time(self._slice_band[0])
         y1 = t.y_of_time(self._slice_band[1])
@@ -1263,11 +1313,11 @@ class ProfileView(QWidget):
         p.drawLine(QPointF(r.left(), y1), QPointF(r.right(), y1))
 
     def _cutoff_y(self, t: ViewTransform) -> float | None:
-        """Local (unoffset) y of the cutoff line, or None when hidden.
-        Clamped into the record, so a cutoff past it (or a line carried
-        over onto a shorter one) sits on the bottom edge rather than off
-        the widget."""
-        if self._cutoff_ns is None:
+        """Local (unoffset) y of the cutoff line, or None when hidden (and always in
+        spectrum mode, where it is a time on a frequency axis). Clamped into the record,
+        so a cutoff past it (or a line carried over onto a shorter one) sits on the
+        bottom edge rather than off the widget."""
+        if self._cutoff_ns is None or self._spectrum is not None:
             return None
         return t.y_of_time(min(max(self._cutoff_ns, t.t0_ns), t.t_end))
 
@@ -1302,6 +1352,26 @@ class ProfileView(QWidget):
         # sits within a tag's height of the top.
         top = yy - h - 2 if yy - h - 2 >= r.top() else yy + 2
         return QRectF(max(r.left(), r.right() + 1 - 3 - w), top, w, h)
+
+    def _paint_band_lines(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
+        """The Bandpass edges, dashed across the image, each labelled at the right edge
+        above its line (below it when that would leave the image)."""
+        if not self._band_lines:
+            return
+        fm = self.fontMetrics()
+        for freq, text in self._band_lines:
+            yy = r.top() + t.y_of_time(freq)
+            if not r.top() - 1 <= yy <= r.bottom() + 1:
+                continue
+            p.setPen(QPen(BAND_LINE_COLOUR, 2, Qt.PenStyle.DashLine))
+            p.drawLine(QPointF(r.left(), yy), QPointF(r.right(), yy))
+            w = fm.horizontalAdvance(text) + 2 * CUTOFF_TAG_PAD_X
+            h = fm.height() + 2 * CUTOFF_TAG_PAD_Y
+            top = yy - h - 2 if yy - h - 2 >= r.top() else yy + 2
+            tag = QRectF(max(r.left(), r.right() + 1 - 3 - w), top, w, h)
+            p.fillRect(tag, BAND_LINE_COLOUR)
+            p.setPen(QColor(255, 255, 255))
+            p.drawText(tag, int(Qt.AlignmentFlag.AlignCenter), text)
 
     def _paint_cutoff(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
         y = self._cutoff_y(t)
@@ -1453,7 +1523,7 @@ class ProfileView(QWidget):
         p.drawText(
             QRectF(0, 0, r.left() - 6, CAPTION_ROW),
             int(Qt.AlignmentFlag.AlignRight),
-            f"{left_unit} \u25be",
+            self._axis_caption("left"),
         )
         p.drawLine(r.topRight(), r.bottomRight())
         for label, y in self._axis_ticks(right_unit, t):
@@ -1467,7 +1537,7 @@ class ProfileView(QWidget):
         p.drawText(
             QRectF(r.right() + 6, 0, MARGIN_RIGHT - 8, CAPTION_ROW),
             int(Qt.AlignmentFlag.AlignLeft),
-            f"{right_unit} \u25be",
+            self._axis_caption("right"),
         )
         # bottom: distance along the line, or trace index
         p.drawLine(r.bottomLeft(), r.bottomRight())
@@ -1483,6 +1553,13 @@ class ProfileView(QWidget):
             self._distance_caption(),
         )
 
+    def _axis_caption(self, side: str) -> str:
+        """The caption above a vertical axis: its unit and the menu mark, or MHz alone in
+        spectrum mode."""
+        if self._spectrum is not None:
+            return "MHz"
+        return f"{self._axis_units[0 if side == 'left' else 1]} \u25be"
+
     def _time_ticks(self, t: ViewTransform) -> list[tuple[str, float]]:
         """Left-axis (two-way time) tick labels and pixel y-positions.
 
@@ -1496,7 +1573,10 @@ class ProfileView(QWidget):
 
     def _axis_ticks(self, unit: str, t: ViewTransform) -> list[tuple[str, float]]:
         """Tick labels and pixel y-positions for a vertical axis in `unit`.
-        Depth is blank without a velocity."""
+        Depth is blank without a velocity. In spectrum mode either side reads MHz,
+        whose rows the transform holds as it holds time."""
+        if self._spectrum is not None:
+            return self._time_ticks(t)
         if unit == "sample":
             return self._sample_ticks(t)
         if unit == "m":
@@ -1644,6 +1724,11 @@ class ProfileView(QWidget):
             ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
             ctrl_velocity = ctrl and not shift
             ctrl_shift = ctrl and shift
+            if self._spectrum is not None and (
+                shift or ctrl or self._pick_mode or self._velocity_mode
+            ):
+                # A pick or a fit point is a time: on the spectrum it records nothing.
+                return
             if ctrl_velocity and not self._velocity_mode:
                 # A press in an axis margin changes no mode.
                 if not (0 <= x < self.transform.width and 0 <= y < self.transform.height):
