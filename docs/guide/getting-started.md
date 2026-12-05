@@ -631,7 +631,7 @@ changed.
   Where a later step refuses that record (migration does), it shows the record
   Time zero receives instead.
   Switching its **Mode** to **sample** starts the row where the mode you left
-  put 0 ns, so nothing moves until you drag.
+  put 0 ns, to the nearest sample, so nothing moves until you drag.
 - Time zero has three modes. **first_break**, the default, puts 0 ns where the
   line's mean amplitude first reaches the threshold. **zero_crossing** puts it
   at the zero crossing into the direct wave's first strong lobe, the same edge

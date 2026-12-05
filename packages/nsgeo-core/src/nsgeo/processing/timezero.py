@@ -1,8 +1,8 @@
 """Time-zero correction: the row it lands on reads 0 ns.
 
 Rows above the pick are cropped and the clock is relabelled: `t0_ns` becomes 0
-and `zero_ns` records the radar-clock time of the pick, so every kept row keeps
-its radar time.
+(but see `zero_crossing` below) and `zero_ns` records the radar-clock time of
+the pick, so every kept row keeps its radar time.
 
 The `zero_crossing` mode (#210) puts 0 ns at the zero crossing into the direct
 wave's first strong lobe, the edge the hyperbola tracer marks on a reflection
@@ -91,6 +91,10 @@ _CLIPPED_TRACES = 0.1
 #: line measured on 2026-12-04 it is 0.99-1.00; traces of random polarity give
 #: about 1/sqrt(n_traces).
 _COHERENT = 0.5
+#: The direct wave's peak is sought this many dominant periods after its first
+#: break. On every real line measured on 2026-12-04 it lies 0.43-1.07 periods
+#: after; a deeper arrival is not the direct wave.
+_DIRECT_WAVE_PERIODS = 2.0
 
 
 def _mean_trace(data: np.ndarray, absolute: bool) -> np.ndarray:
@@ -105,7 +109,7 @@ def _mean_trace(data: np.ndarray, absolute: bool) -> np.ndarray:
 
 def _clipped_fraction(data: np.ndarray) -> float:
     """The fraction of the traces carrying signal that hold ``_CLIP_RUN``
-    neighbouring samples at the line's largest |amplitude|."""
+    neighbouring samples at the largest |amplitude| in `data`."""
     magnitude = np.abs(np.where(np.isfinite(data), data, 0.0))
     at_top = magnitude >= magnitude.max()
     n = data.shape[0] - _CLIP_RUN + 1
@@ -116,25 +120,34 @@ def _clipped_fraction(data: np.ndarray) -> float:
 
 def _zero_crossing_or_reason(rg: Radargram) -> tuple[float | None, str]:
     """(time on `rg`'s own axis of the zero crossing into the direct wave's
-    first strong lobe, ""), or (None, why there is none)."""
+    first strong lobe, ""), or (None, why there is none).
+
+    The direct wave is the arrival `first_break` finds (0.2 of the peak mean
+    |amplitude|), so the two modes agree on which arrival it is. Its peak is
+    sought only within ``_DIRECT_WAVE_PERIODS`` after that: a flat reflector
+    stronger than the direct wave, or gain ahead of Time zero, otherwise put
+    0 ns tens of nanoseconds down the record."""
     data = rg.data
-    signed = _mean_trace(data, absolute=False)
-    envelope = _mean_trace(data, absolute=True)
-    usable = np.isfinite(envelope)
-    if not usable.any() or envelope[usable].max() <= 0:
+    fb = _first_break_or_none(rg, 0.2)
+    if fb is None:
         return None, f"Time zero found no direct wave: {_why_no_first_arrival(data)}."
-    if _clipped_fraction(data) >= _CLIPPED_TRACES:
+    finite = np.isfinite(_mean_trace(data, absolute=True))
+    stack = np.where(finite, _mean_trace(data, absolute=False), 0.0)
+    envelope = np.where(finite, _mean_trace(data, absolute=True), 0.0)
+    period = _dominant_period_ns(stack[:, None], rg.dt_ns)
+    reach = int(np.ceil(_DIRECT_WAVE_PERIODS * period / rg.dt_ns))
+    lo = max(0, fb - int(np.ceil(period / rg.dt_ns)))
+    hi = min(rg.n_samples, fb + reach + 1)
+    if _clipped_fraction(data[lo:hi]) >= _CLIPPED_TRACES:
         return None, (
             "Time zero cannot read the zero crossing: the direct wave is clipped (cut flat "
             "at the recorder's limit), so its strong lobe cannot be told from the faint "
             "one ahead of it. Use first_break, or set the row."
         )
-    stack = np.where(usable, signed, 0.0)
-    if np.abs(stack).max() < _COHERENT * envelope[usable].max():
+    if np.abs(stack[fb:hi]).max() < _COHERENT * envelope[fb:hi].max():
         return None, _NO_CLEAR_DIRECT_WAVE
     times = rg.times_ns()
-    top = int(np.argmax(np.abs(stack)))
-    period = _dominant_period_ns(stack[:, None], rg.dt_ns)
+    top = fb + int(np.argmax(np.abs(stack[fb:hi])))
     lobe = _first_strong_lobe(times - times[top], stack, period)
     if lobe is None:
         return None, _NO_CLEAR_DIRECT_WAVE

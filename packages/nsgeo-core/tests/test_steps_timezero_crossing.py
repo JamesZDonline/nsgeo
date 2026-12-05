@@ -148,3 +148,38 @@ def test_on_a_campus_line_zero_sits_about_four_samples_after_the_first_break():
     out = build_step("time_zero", mode="zero_crossing").apply(rg)
     assert out.zero_ns == pytest.approx(0.418, abs=0.005)
     assert out.zero_ns - first_break_ns(rg) == pytest.approx(0.894, abs=0.005)
+
+
+def _with_reflection(rg: Radargram, at_ns: float, scale: float) -> Radargram:
+    """`rg` plus a flat reflection: the same wavelet, `scale` times as strong,
+    starting at `at_ns`."""
+    times = rg.times_ns()
+    extra = scale * wavelet_at(times - at_ns)
+    return rg.replace(data=rg.data + extra[:, None])
+
+
+def test_a_stronger_later_reflection_does_not_take_the_zero():
+    """The direct wave is the first arrival, not the strongest one: a flat
+    reflector brighter than it lies deeper and must not move 0 ns onto it."""
+    rg = _with_reflection(_direct_wave(n_samples=300), at_ns=40.0, scale=1.5)
+    out = build_step("time_zero", mode="zero_crossing").apply(rg)
+    assert out.zero_ns == pytest.approx(_planted_edge_ns(), abs=0.02)
+
+
+def test_gain_ahead_of_time_zero_does_not_move_the_zero_down_the_record():
+    """Gain that leaves the deeper reflection the stronger, but no more than
+    first_break also tolerates: the two modes agree on the direct wave."""
+    rg = _with_reflection(_direct_wave(n_samples=300), at_ns=40.0, scale=0.5)
+    t = rg.times_ns() - rg.t0_ns
+    gained = rg.replace(data=rg.data * t[:, None])
+    assert first_break_ns(gained) < _ONSET_NS + 5.0
+    out = build_step("time_zero", mode="zero_crossing").apply(gained)
+    assert out.zero_ns == pytest.approx(_planted_edge_ns(), abs=0.05)
+
+
+def test_a_clipped_deep_reflection_does_not_refuse_the_line():
+    """Only the direct wave's own clipping matters to its edge."""
+    rg = _with_reflection(_direct_wave(n_samples=300), at_ns=40.0, scale=3.0)
+    clipped = rg.replace(data=np.clip(rg.data, -2.0, 2.0))
+    out = build_step("time_zero", mode="zero_crossing").apply(clipped)
+    assert out.zero_ns == pytest.approx(_planted_edge_ns(), abs=0.02)
