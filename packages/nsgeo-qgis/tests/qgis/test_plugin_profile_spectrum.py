@@ -8,18 +8,34 @@ toggle, and the toolbar modes that give way.
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pytest
-from nsgeo.processing import Radargram
-from nsgeo.render import colormap
-from nsgeo_qgis.render.qimage import SpectrumImage
+from nsgeo.geometry.grid import Grid
+from nsgeo.geometry.placement import GridPlacement
+from nsgeo.model import Line, Trim
+from nsgeo.processing import Radargram, build_step, nyquist_mhz
+from nsgeo.render import colormap, colormap_names
+from nsgeo.spectrum import open_extent_mhz, spectrum_size, to_db, trace_spectra
+from nsgeo_qgis.layers import SiteLayers
+from nsgeo_qgis.render.qimage import RadargramImage, SpectrumImage
+from nsgeo_qgis.session import SiteSession
+from nsgeo_qgis.ui.profile_dock import (
+    SPECTRUM_AXIS_TIP,
+    SPECTRUM_ON_CUT_TIP,
+    SPECTRUM_TIP,
+    ProfileDock,
+    spectrum_rows,
+)
 from nsgeo_qgis.ui.profile_view import (
     BAND_LINE_COLOUR,
     CUTOFF_COLOUR,
     PICK_COLOUR,
     ProfileView,
 )
-from plugin_testing import send_hover
+from plugin_testing import send_hover, synthetic_dzt
+from qgis.core import QgsProject
 from qgis.PyQt.QtCore import QPoint, Qt
 from qgis.PyQt.QtTest import QTest
 
@@ -198,3 +214,312 @@ def test_band_lines_draw_only_in_spectrum(spectrum_view) -> None:
     assert _has_colour(row, BAND_LINE_COLOUR)
     v.set_band_lines([])
     assert not _has_colour(v.grab_image(), BAND_LINE_COLOUR)
+
+
+# ---- the dock's Spectrum button ---------------------------------------------------
+N = 60
+
+
+@pytest.fixture
+def bare(qgis_app, tmp_path):
+    session = SiteSession()
+    dock = ProfileDock(session)
+    dock.resize(900, 360)
+    dock.show()
+    session.new_site(tmp_path)
+    session.set_site_crs("EPSG:32632")
+    session.add_grid(Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, "EPSG:32632", 0.5))
+    layers = SiteLayers(session, project=QgsProject.instance())
+    yield session, dock, tmp_path
+    layers.detach()
+    QgsProject.instance().clear()
+    dock.hide()
+    dock.deleteLater()
+
+
+def _line(tmp_path, name="FILE__001.DZT", offset=1.0):
+    path = synthetic_dzt(tmp_path / "raw", name, n_traces=N, traces_per_metre=10.0)
+    return Line.open(path, GridPlacement("A", "y", offset, 0.0, 1, name[:-4]))
+
+
+def _open(session, line):
+    session.add_lines([line])
+    key = session.keys()[-1]
+    session.open_line(key)
+    session.set_profiles(key, line.load())
+    return key
+
+
+def _spectrum_of(dock):
+    """What the dock's spectrum should be: that of the record the time view shows."""
+    rg = dock.current_radargram()
+    return spectrum_rows(rg)
+
+
+def _whole_height(t) -> bool:
+    return t.time_lo <= t.t0_ns + t.dt_ns / 2 and t.time_hi >= t.t_end - t.dt_ns / 2
+
+
+def test_spectrum_button_sits_after_trim_traces(bare) -> None:
+    _session, dock, _ = bare
+    bar = dock.trim_button.parentWidget().layout()
+    found = None
+    for row in range(dock.widget().layout().count()):
+        item = dock.widget().layout().itemAt(row)
+        lay = item.layout()
+        if lay is not None and lay.indexOf(dock.trim_button) >= 0:
+            found = lay
+    assert found is not None, bar
+    assert found.indexOf(dock.spectrum_button) == found.indexOf(dock.trim_button) + 1
+    assert dock.spectrum_button.isCheckable() and not dock.spectrum_button.isChecked()
+    assert dock.spectrum_button.text() == "Spectrum"
+    assert dock.spectrum_button.toolTip() == SPECTRUM_TIP
+    assert SPECTRUM_TIP == (
+        "Spectrum: each trace's frequency content in dB, against the strongest on the "
+        "line. Bandpass Low and High show as dashed lines."
+    )
+
+
+def test_spectrum_renders_db_rows(bare) -> None:
+    session, dock, tmp_path = bare
+    _open(session, _line(tmp_path))
+    rg = dock.current_radargram()
+    dock.set_spectrum_mode(True)
+    assert dock.spectrum_active and dock.view.spectrum_mode
+    n_freq, df = spectrum_size(rg.n_samples, rg.dt_ns)
+    t = dock.view.transform
+    assert t.n_samples == n_freq
+    assert t.dt_ns == pytest.approx(df)
+    assert t.t0_ns == pytest.approx(-df / 2)
+    assert isinstance(dock.image, SpectrumImage)
+    np.testing.assert_allclose(
+        dock.image.rg.data, to_db(trace_spectra(rg.data, rg.dt_ns)), equal_nan=True
+    )
+    assert dock.view._axis_caption("left") == "MHz"
+    dock.set_spectrum_mode(False)
+    assert not dock.view.spectrum_mode
+    assert isinstance(dock.image, RadargramImage)
+
+
+def _lowpass(session, key, rg) -> None:
+    session.append_step(
+        key, build_step("bandpass", low_mhz=0.0, high_mhz=nyquist_mhz(rg.dt_ns) / 6)
+    )
+
+
+def test_spectrum_opens_on_the_60db_extent_and_fit_height_shows_nyquist(bare) -> None:
+    session, dock, tmp_path = bare
+    key = _open(session, _line(tmp_path))
+    _lowpass(session, key, dock.current_radargram())
+    dock.set_spectrum_mode(True)
+    rows = _spectrum_of(dock)
+    top = open_extent_mhz(rows.data, rows.dt_ns)
+    t = dock.view.transform
+    assert top < 0.6 * (t.t_end - t.dt_ns / 2)
+    assert t.time_lo == pytest.approx(t.t0_ns)
+    assert t.time_hi == pytest.approx(top + rows.dt_ns / 2)
+    dock.view.fit_height()
+    assert _whole_height(dock.view.transform)
+    session.append_step(key, build_step("dewow", window_ns=4.0))  # a stack edit
+    assert _whole_height(dock.view.transform)
+
+
+def test_toggle_keeps_the_trace_window(bare) -> None:
+    session, dock, tmp_path = bare
+    _open(session, _line(tmp_path))
+    view = dock.view
+    t = view.transform
+    view.transform = t.with_window(10.0, 30.0, t.time_lo, t.time_hi)
+    dock.set_spectrum_mode(True)
+    s = view.transform
+    assert (s.trace_lo, s.trace_hi) == pytest.approx((10.0, 30.0))
+    dock.set_spectrum_mode(False)
+    back = view.transform
+    assert (back.trace_lo, back.trace_hi) == pytest.approx((10.0, 30.0))
+    assert _whole_height(back)
+
+
+def test_held_windows_are_kept_per_mode(bare) -> None:
+    session, dock, tmp_path = bare
+    first = _open(session, _line(tmp_path))
+    second_line = _line(tmp_path, "FILE__002.DZT", offset=2.0)
+    view = dock.view
+    t = view.transform
+    view.transform = t.with_window(t.trace_lo, t.trace_hi, 20.0, 40.0)  # a time zoom
+    _open(session, second_line)
+    assert (view.transform.time_lo, view.transform.time_hi) == pytest.approx((20.0, 40.0))
+    dock.set_spectrum_mode(True)
+    s = view.transform
+    view.transform = s.with_window(s.trace_lo, s.trace_hi, 300.0, 700.0)  # a frequency zoom
+    session.open_line(first)
+    f = view.transform
+    assert (f.time_lo, f.time_hi) == pytest.approx((300.0, 700.0))
+    # Back in time: a toggle opens on the whole record (never the 300-700 MHz window),
+    # and that is what the next line on the ruler is held to.
+    dock.set_spectrum_mode(False)
+    assert _whole_height(view.transform)
+    session.open_line(session.keys()[-1])
+    assert _whole_height(view.transform)
+    # And the frequency hold is still there for Spectrum.
+    dock.set_spectrum_mode(True)
+    s = view.transform
+    view.transform = s.with_window(s.trace_lo, s.trace_hi, 400.0, 600.0)
+    session.open_line(first)
+    f = view.transform
+    assert (f.time_lo, f.time_hi) == pytest.approx((400.0, 600.0))
+
+
+def test_stack_edit_keeps_the_frequency_window(bare) -> None:
+    session, dock, tmp_path = bare
+    key = _open(session, _line(tmp_path))
+    session.append_step(key, build_step("time_cutoff", end_ns=90.0))
+    dock.set_spectrum_mode(True)
+    s = dock.view.transform
+    dock.view.transform = s.with_window(s.trace_lo, s.trace_hi, 200.0, 500.0)
+    session.replace_step(key, 0, build_step("time_cutoff", end_ns=85.0))
+    f = dock.view.transform
+    assert (f.time_lo, f.time_hi) == pytest.approx((200.0, 500.0))
+
+
+def test_trimmed_columns_are_blank_in_spectrum(bare) -> None:
+    session, dock, tmp_path = bare
+    key = _open(session, _line(tmp_path))
+    line = dataclasses.replace(session.line_for_key(key), trims=(Trim(5, 9),))
+    session._replace_line(key, line)
+    session.set_profiles(key, line.load())
+    dock.set_spectrum_mode(True)
+    image = dock.image.image
+    assert image.width() == N
+    for x in range(5, 10):
+        assert image.pixelColor(x, 3).alpha() == 0
+    assert image.pixelColor(2, 3).alpha() == 255
+    # The dB reference comes from the kept traces only: their strongest is 0 dB.
+    assert np.nanmax(dock.image.rg.data) == pytest.approx(0.0)
+
+
+def test_preview_shows_its_spectrum_and_returns(bare) -> None:
+    session, dock, tmp_path = bare
+    working = _open(session, _line(tmp_path))
+    other_line = _line(tmp_path, "FILE__002.DZT", offset=2.0)
+    session.add_lines([other_line])
+    other = session.keys()[-1]
+    session.set_profiles(other, other_line.load())
+    session.open_line(working)
+    dock.set_spectrum_mode(True)
+    s = dock.view.transform
+    dock.view.transform = s.with_window(s.trace_lo, s.trace_hi, 250.0, 650.0)
+    session.set_preview(other, 3)
+    assert "PREVIEW" in dock.windowTitle()
+    assert dock.view.spectrum_mode and dock.spectrum_active
+    session.set_preview(None)
+    assert "PREVIEW" not in dock.windowTitle()
+    assert dock.view.spectrum_mode
+    back = dock.view.transform
+    assert (back.time_lo, back.time_hi) == pytest.approx((250.0, 650.0))
+
+
+def test_display_controls_swap(bare) -> None:
+    session, dock, tmp_path = bare
+    _open(session, _line(tmp_path))
+    assert dock.percentile_slider.isVisible() and not dock.spectrum_range_slider.isVisible()
+    assert dock.colormap_combo.isVisible() and not dock.spectrum_colormap_combo.isVisible()
+    dock.set_spectrum_mode(True)
+    assert not dock.percentile_slider.isVisible() and dock.spectrum_range_slider.isVisible()
+    assert not dock.colormap_combo.isVisible() and dock.spectrum_colormap_combo.isVisible()
+    assert dock.spectrum_range_slider.value() == 60
+    assert dock.spectrum_range_label.text() == "60 dB"
+    assert [
+        dock.spectrum_colormap_combo.itemText(i)
+        for i in range(dock.spectrum_colormap_combo.count())
+    ] == colormap_names(unipolar=True)
+    assert dock.spectrum_colormap_combo.currentText() == "amp_heat"
+    before = dock.percentile_slider.value()
+    dock.spectrum_range_slider.setValue(30)
+    assert dock.spectrum_range_label.text() == "30 dB"
+    assert dock.image.range_db == 30.0
+    assert dock.percentile_slider.value() == before
+    dock.set_spectrum_mode(False)
+    assert dock.percentile_slider.isVisible() and not dock.spectrum_range_slider.isVisible()
+    dock.set_spectrum_mode(True)
+    assert dock.spectrum_range_slider.value() == 30  # kept for the session
+
+
+def test_axis_menu_greyed_in_spectrum(bare) -> None:
+    session, dock, tmp_path = bare
+    _open(session, _line(tmp_path))
+    dock.set_spectrum_mode(True)
+    dock._on_axis_menu_requested("left", QPoint(0, 0))
+    actions = dock.axis_menu.actions()
+    assert len(actions) == 3
+    assert all(not a.isEnabled() for a in actions)
+    assert all(a.toolTip() == SPECTRUM_AXIS_TIP for a in actions)
+    assert SPECTRUM_AXIS_TIP == "The unit menu comes back when Spectrum is off."
+    dock.set_spectrum_mode(False)
+    dock._on_axis_menu_requested("left", QPoint(0, 0))
+    assert dock.axis_menu.actions()[0].isEnabled()
+
+
+def test_spectrum_button_greyed_on_a_cut(bare) -> None:
+    session, dock, tmp_path = bare
+    key = _open(session, _line(tmp_path))
+    dock.set_spectrum_mode(True)
+    cut = session.add_cut("A", [(501.0, 701.0), (510.0, 704.0)])
+    session.open_line(cut)
+    assert not dock.spectrum_button.isEnabled()
+    assert (
+        dock.spectrum_button.toolTip() == SPECTRUM_ON_CUT_TIP == "Spectrum is for lines, not cuts."
+    )
+    assert dock.spectrum_button.isChecked() and not dock.spectrum_active
+    session.open_line(key)
+    assert dock.spectrum_button.isEnabled() and dock.spectrum_active
+    assert dock.view.spectrum_mode
+
+
+def test_band_lines_follow_the_stack(bare) -> None:
+    session, dock, tmp_path = bare
+    key = _open(session, _line(tmp_path))
+    dock.set_spectrum_mode(True)
+    session.append_step(key, build_step("bandpass", low_mhz=100.0, high_mhz=800.0))
+    assert dock.view._band_lines == [(100.0, "Low 100 MHz"), (800.0, "High 800 MHz")]
+    session.set_step_enabled(key, 0, False)
+    assert dock.view._band_lines == []
+    dock.set_spectrum_mode(False)
+    session.set_step_enabled(key, 0, True)
+    assert dock.view._band_lines == []
+
+
+def test_difference_view_spectrum(bare) -> None:
+    session, dock, tmp_path = bare
+    key = _open(session, _line(tmp_path))
+    session.append_step(key, build_step("bandpass", low_mhz=100.0, high_mhz=800.0))
+    dock.set_spectrum_mode(True)
+    dock.set_difference_index(0)
+    removed = session.stack_for(key).difference(0)
+    np.testing.assert_allclose(
+        dock.image.rg.data, to_db(trace_spectra(removed.data, removed.dt_ns)), equal_nan=True
+    )
+
+
+def test_spectrum_mode_changed_emits_active_state(bare) -> None:
+    session, dock, tmp_path = bare
+    _open(session, _line(tmp_path))
+    seen = []
+    dock.spectrum_mode_changed.connect(seen.append)
+    dock.set_spectrum_mode(True)
+    dock.set_spectrum_mode(False)
+    dock.set_spectrum_mode(True)
+    session.open_line(session.add_cut("A", [(501.0, 701.0), (510.0, 704.0)]))
+    assert seen == [True, False, True, False]
+
+
+def test_gain_strip_stays_hidden_in_spectrum_and_returns(bare) -> None:
+    session, dock, tmp_path = bare
+    _open(session, _line(tmp_path))
+    dock.show_gain_strip([[0.0, 1.0], [50.0, 2.0]], owner="curve")
+    assert dock.gain_strip.isVisible()
+    dock.set_spectrum_mode(True)
+    assert not dock.gain_strip.isVisible()
+    dock.show_gain_strip([[0.0, 1.0], [60.0, 3.0]], owner="curve")
+    assert not dock.gain_strip.isVisible()
+    dock.set_spectrum_mode(False)
+    assert dock.gain_strip.isVisible()
