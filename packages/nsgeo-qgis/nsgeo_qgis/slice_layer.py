@@ -286,6 +286,9 @@ class SliceLayer(QObject):
         #: slice is never hidden under an opaque mag raster, whichever of the
         #: two is drawn or re-created first). `None`: join at the bottom.
         self.above: SliceLayer | None = None
+        #: The north-up array the layer reads now and its geotransform, or
+        #: None: for the live ramp's histogram (#239) and `refit_own`.
+        self._shown: tuple[np.ndarray, tuple[float, ...]] | None = None
 
     # ---- the one thing this class does -------------------------------
     def update(
@@ -381,6 +384,7 @@ class SliceLayer(QObject):
                 self._sweep()
             if self.layer is None:
                 return
+            self._shown = (array, tuple(geotransform))
             if self._name != name:
                 self.layer.setName(name)
                 self._name = name
@@ -491,6 +495,27 @@ class SliceLayer(QObject):
             self.own_style_changed.emit(text)
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             _log(f"could not read the slice layer's new colours: {exc}")
+
+    def shown_array(self) -> np.ndarray | None:
+        """The north-up array the layer reads now, which the live ramp's
+        histogram counts (#239); None before the first slice and after
+        `clear`."""
+        return self._shown[0] if self._shown is not None else None
+
+    def refit_own(self) -> bool:
+        """Work the user's computed min/max out again for the slice on screen
+        (#240: Follow each depth again); True when the range moved. Not one of
+        this class's own changes: the new style is reported through
+        `own_style_changed`, so it is remembered as the user's edit. False
+        with no slice, or with the plugin's colours on. Never raises."""
+        try:
+            if self._shown is None or not self.shows_own_colours():
+                return False
+            array, geotransform = self._shown
+            return own_colours.refit(self.layer, array, geotransform, self._view())
+        except Exception as exc:  # noqa: BLE001 -- reached from a button's slot
+            _log(f"could not work the slice's colour range out again: {exc}")
+            return False
 
     def shows_own_colours(self) -> bool:
         """Whether the layer is alive and wears the user's own style."""
@@ -722,6 +747,7 @@ class SliceLayer(QObject):
             # `update()` used to for the same underlying reason.
             self.layer = None
             self._renderer_key = None
+            self._shown = None
 
     def dispose(self) -> None:
         try:

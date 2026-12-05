@@ -1094,3 +1094,43 @@ def test_without_a_cache_folder_the_temp_folder_is_used(monkeypatch):
 def test_the_real_pid_check_tells_this_process_from_a_dead_one():
     assert slice_layer._pid_alive(os.getpid()) is True
     assert slice_layer._pid_alive(2**22 + 12345) is False
+
+
+def test_the_layer_keeps_the_array_it_draws_and_forgets_it_on_clear(mapped):
+    """#239: the live ramp's histogram counts the slice the layer shows."""
+    sl, _, _, _ = mapped
+    assert sl.shown_array() is None
+    site = np.tile(np.linspace(-1.0, 3.0, 9, dtype=np.float32), (6, 1))
+    kwargs = {"limit": 4.0, "colormap_name": "seismic", "unipolar": False, "subtitle": ""}
+    sl.update_north_up(site, SITE_GT, "EPSG:32616", name=SITE_LAYER_NAME, own=True, **kwargs)
+    np.testing.assert_array_equal(sl.shown_array(), site)
+    sl.clear()
+    assert sl.shown_array() is None
+
+
+def test_refit_own_works_a_computed_rule_out_again_and_reports_it(mapped):
+    """#240: Follow each depth again puts a computed rule back over typed
+    numbers; the range is then worked out for the slice on screen, and the
+    change is remembered like the user's own edit."""
+    from nsgeo_qgis.own_colours import range_rule, set_range_rule, set_typed_range
+    from qgis.core import QgsRasterMinMaxOrigin
+
+    sl, _, _, _ = mapped
+    assert not sl.refit_own(), "nothing drawn yet"
+    seen = []
+    sl.own_style_changed.connect(seen.append)
+    _own_tick(sl, _ramp(-1.0, 7.0))
+    _computed(sl, QgsRasterMinMaxOrigin.Limits.MinimumMaximum)
+    rule = range_rule(sl.layer)
+    set_typed_range(sl.layer, -3.0, 3.0)
+    set_range_rule(sl.layer, rule)
+    before = len(seen)
+    assert sl.refit_own()
+    assert _range(sl) == pytest.approx((-1.0, 7.0))
+    assert len(seen) == before + 1
+
+
+def test_refit_own_leaves_the_plugin_colours_alone(mapped):
+    sl, _, _, _ = mapped
+    _update(sl, 1.0)
+    assert not sl.refit_own()
