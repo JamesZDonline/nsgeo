@@ -23,6 +23,14 @@ import numpy as np
 
 from nsgeo.processing.base import retime_ns
 from nsgeo.velocity import C_M_PER_NS
+from nsgeo.velocity_display import (
+    QUANTITIES,
+    QUANTITY_RDP,
+    QUANTITY_VELOCITY,
+    RDP_DECIMALS,
+    VELOCITY_DECIMALS,
+    rdp_from_velocity,
+)
 
 __all__ = [
     "CROSSES_CARRY_FIT",
@@ -290,19 +298,30 @@ def fit_at_zero(
 
 
 def radar_clock_note(
-    first_break_ns: float, dt_ns: float, v_now: float | None, v_from_break: float | None
+    first_break_ns: float,
+    dt_ns: float,
+    v_now: float | None,
+    v_from_break: float | None,
+    quantity: str = QUANTITY_VELOCITY,
 ) -> str:
     """The strip's note when times run from the radar's own zero and the first
-    break is more than half a sample away from it; "" otherwise."""
+    break is more than half a sample away from it; "" otherwise. The corrected
+    fit is named in `quantity` (`nsgeo.velocity_display`), and its percent is
+    the change in that quantity."""
+    if quantity not in QUANTITIES:
+        raise ValueError(f"unknown quantity {quantity!r}; expected one of {QUANTITIES}")
     if abs(first_break_ns) <= dt_ns / 2.0:
         return ""
     text = f"Times are from the radar's own zero; the first break is at {first_break_ns:.1f} ns."
     if v_now is not None and v_from_break is not None:
-        percent = (v_from_break / v_now - 1.0) * 100.0
-        text += (
-            f" Measured from the first break, this fit would be {v_from_break:.4f} m/ns"
-            f" ({percent:+.1f}%)."
-        )
+        if quantity == QUANTITY_RDP:
+            now, then = rdp_from_velocity(v_now), rdp_from_velocity(v_from_break)
+            value = f"an RDP of {then:.{RDP_DECIMALS}f}"
+        else:
+            now, then = v_now, v_from_break
+            value = f"{then:.{VELOCITY_DECIMALS}f} m/ns"
+        percent = (then / now - 1.0) * 100.0
+        text += f" Measured from the first break, this fit would be {value} ({percent:+.1f}%)."
     return text + " Add a Time zero step to measure from it."
 
 

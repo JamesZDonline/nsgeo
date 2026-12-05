@@ -27,6 +27,7 @@ EXPECTED_PUBLIC = {
     "project",
     "render",
     "velocity",
+    "velocity_display",
     "velocity_fit",
     "velocity_source",
     "vtkxml",
