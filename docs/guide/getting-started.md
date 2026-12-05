@@ -630,8 +630,17 @@ changed.
   out too), with the rows it crops dimmed above the line, which reads 0 ns.
   Where a later step refuses that record (migration does), it shows the record
   Time zero receives instead.
-  Switching its **Mode** to **sample** starts the row at the automatic first
-  break, so nothing moves until you drag.
+  Switching its **Mode** to **sample** starts the row where the mode you left
+  put 0 ns, to the nearest sample, so nothing moves until you drag.
+- Time zero has three modes. **first_break**, the default, puts 0 ns where the
+  line's mean amplitude first reaches the threshold. **zero_crossing** puts it
+  at the zero crossing into the direct wave's first strong lobe, the same edge
+  the hyperbola tracer marks on a reflection and the one you click; choose it
+  so fitted velocities are read on a clock that starts where your fits do. It
+  lands about 1 ns (four or five samples) later than first_break, and refuses
+  a line whose direct wave is too weak or clipped, saying so. **sample** is
+  the row you give. Changing a line's mode moves its 0 ns, as any change to its
+  Time zero does.
 
 Nothing runs unless you add it. Your DZT files are only ever read and never
 changed, so any step can be undone.
