@@ -318,6 +318,19 @@ Amplitude to pixels, with no Qt.
 | `to_rgb8` | Amplitudes, a limit and a (256, 3) lookup table to an (H, W, 3) uint8 RGB array, mapped as `to_index8` does. |
 | `to_rgba8` | Amplitudes, a limit and a lookup table to an (H, W, 4) uint8 RGBA array. Keyword-only `unipolar`: when true, maps as `to_index8_unipolar` does and alpha is 0 wherever the data is not finite; when false, maps as `to_rgb8` does, fully opaque. |
 
+### `nsgeo.spectrum`
+
+Each trace's amplitude spectrum in dB, for the Profile panel's Spectrum view.
+
+| Name | Purpose |
+|---|---|
+| `trace_spectra` | `(n_freq, n_traces)` linear amplitude of each trace: mean removed, the first and last `TAPER_FRAC` faded with a cosine, zero-padded as the Bandpass step pads. A trace with any non-finite sample gives a NaN column. |
+| `spectrum_size` | The number of frequency rows and the MHz between them for traces of a given length and sample interval. Raises `ValueError` for no samples or a sample interval that is not positive. |
+| `to_db` | Amplitude in dB against the strongest finite value: 0 dB at the strongest, −∞ at zero, NaN kept; all NaN when nothing is positive. |
+| `open_extent_mhz` | The frequency a spectrum view first opens down to: the highest row where the average over traces is no more than `OPEN_FLOOR_DB` below its peak, never under four rows, Nyquist when no trace has a spectrum. |
+| `TAPER_FRAC` | The fraction of each trace faded at each end (0.1). |
+| `OPEN_FLOOR_DB` | How far below its peak the average spectrum may fall and stay in the opening view (60 dB). |
+
 ### `nsgeo.velocity`
 
 Wave velocity and time-to-depth conversion.
