@@ -610,7 +610,12 @@ class NsgeoPlugin:
         self.mag_dock.export_requested.connect(self._export_mag)
         self.mag_dock.map_changed.connect(self._on_mag_map_changed)
         self.session.site_closed.connect(self._clear_mag_layer)
-        self._live_ramp = LiveRamp(self._own_slice_layer, self.iface.mainWindow())
+        self._live_ramp = LiveRamp(
+            self._own_slice_layer,
+            self.iface.mainWindow(),
+            values=self._shown_slice,
+            refit=self._refit_own_slice,
+        )
         self.slices_dock.ramp_requested.connect(self._open_live_ramp)
         self.cut_sections = CutSections(self.session, self.slices_dock)
         self.profile_dock.set_cut_sections(self.cut_sections)
@@ -1535,6 +1540,16 @@ class NsgeoPlugin:
         if layer is None or not layer.shows_own_colours():
             return None
         return layer.layer
+
+    def _shown_slice(self) -> np.ndarray | None:
+        """The slice the slice layer shows, for the live ramp's histogram (#239)."""
+        layer = self.slice_layer
+        return layer.shown_array() if layer is not None else None
+
+    def _refit_own_slice(self) -> bool:
+        """Work the slice style's computed range out again (#240)."""
+        layer = self.slice_layer
+        return layer.refit_own() if layer is not None else False
 
     def _open_live_ramp(self) -> None:
         """`SlicesDock.ramp_requested`: QGIS's Select Color Ramp, kept open

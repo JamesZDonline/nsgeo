@@ -4375,6 +4375,204 @@ def test_a_style_with_no_gradient_ramp_says_where_to_choose_one(plugin, monkeypa
     assert len(said) == 1 and "Singleband pseudocolor" in said[0]
 
 
+# ---- #239, #240: the slice's histogram and live Min and Max in Ramp… ----------------------
+
+
+def _rule(plugin, limits, **cut):
+    """As if the user picked a computed min/max on the Symbology page, Exact."""
+    from qgis.core import QgsRasterMinMaxOrigin
+
+    layer = plugin.slice_layer.layer
+    shown = layer.renderer()
+    renderer = shown.clone()
+    renderer.setClassificationMin(shown.classificationMin())
+    renderer.setClassificationMax(shown.classificationMax())
+    origin = renderer.minMaxOrigin()
+    origin.setLimits(getattr(QgsRasterMinMaxOrigin.Limits, limits))
+    origin.setStatAccuracy(QgsRasterMinMaxOrigin.StatAccuracy.Exact)
+    if cut:
+        origin.setCumulativeCutLower(cut["lower"])
+        origin.setCumulativeCutUpper(cut["upper"])
+    renderer.setMinMaxOrigin(origin)
+    layer.setRenderer(renderer)
+    plugin.slice_layer.refit_own()
+    _events()
+
+
+def _limits(plugin):
+    return plugin.slice_layer.layer.renderer().minMaxOrigin().limits()
+
+
+def _cut_of_what_is_shown(plugin):
+    from nsgeo.render import display_range
+
+    return display_range(plugin.slice_layer.shown_array(), "cumulative_cut", lower=0.02, upper=0.98)
+
+
+def test_the_ramp_shows_the_slices_histogram_over_its_range(plugin):
+    from qgis.PyQt.QtWidgets import QWidget
+
+    dialog = _open_ramp(plugin)
+    _events()
+    live = plugin._live_ramp
+    lo, hi = _range(plugin)
+    span = hi - lo
+    assert live.min_box.value() == pytest.approx(lo, abs=span * 1e-3)
+    assert live.max_box.value() == pytest.approx(hi, abs=span * 1e-3)
+    assert live.max_box.singleStep() == pytest.approx(span / 100, rel=1e-3)
+    shown = live.histogram.histogram()
+    assert shown is not None and shown.counts.sum() > 0
+    assert live.log_check.isChecked(), "log counts to start"
+    assert live.rule_label.text() == "Range: typed, the same at every depth"
+    assert not live.follow_button.isVisible(), "nothing computed to go back to"
+    editor = dialog.findChild(QWidget, "mStopEditor")
+    assert live.histogram.width() == editor.width()
+    assert live.histogram.geometry().left() == editor.geometry().left()
+    assert live.histogram.geometry().bottom() < editor.geometry().top(), "directly above it"
+
+
+def test_changing_max_recolours_at_once_and_switches_to_typed_numbers(plugin):
+    from nsgeo_qgis.own_colours import LIMIT_TYPED, style_text
+
+    dock = plugin.slices_dock
+    _own(dock)
+    _rule(plugin, "CumulativeCut", lower=0.02, upper=0.98)
+    _open_ramp(plugin)
+    live = plugin._live_ramp
+    assert live.rule_label.text() == "Range: cumulative cut 2–98 %, worked out again for each depth"
+    assert not live.follow_button.isVisible()
+    lo, hi = _range(plugin)
+    live.max_box.setValue(hi / 2)
+    typed = live.max_box.value()  # as the box shows it, to its decimals
+    assert typed == pytest.approx(hi / 2, abs=(hi - lo) * 1e-3)
+    assert _range(plugin) == pytest.approx((lo, typed), rel=1e-6), "on the slice before OK"
+    assert _limits(plugin) == LIMIT_TYPED
+    assert live.rule_label.text() == "Range: typed, the same at every depth"
+    assert live.follow_button.isVisible()
+    assert live.histogram.histogram() is not None
+    assert plugin.session.slice_colours("grid")["style"] == style_text(plugin.slice_layer.layer)
+
+
+def test_a_reversed_range_is_refused(plugin):
+    _open_ramp(plugin)
+    live = plugin._live_ramp
+    before = _range(plugin)
+    live.min_box.setValue(before[1] + 1.0)
+    assert _range(plugin) == before
+    assert live.min_box.value() == pytest.approx(before[0], abs=(before[1] - before[0]) * 1e-3)
+    live.max_box.setValue(before[0])
+    assert _range(plugin) == before
+
+
+def test_follow_each_depth_again_puts_the_rule_back(plugin):
+    from nsgeo_qgis.own_colours import LIMIT_CUT
+
+    dock = plugin.slices_dock
+    _own(dock)
+    _rule(plugin, "CumulativeCut", lower=0.02, upper=0.98)
+    _open_ramp(plugin)
+    live = plugin._live_ramp
+    live.max_box.setValue(_range(plugin)[1] / 2)
+    live.follow_button.click()
+    _events()
+    assert _limits(plugin) == LIMIT_CUT
+    assert _range(plugin) == pytest.approx(_cut_of_what_is_shown(plugin), rel=1e-6)
+    assert not live.follow_button.isVisible()
+    assert live.rule_label.text() == "Range: cumulative cut 2–98 %, worked out again for each depth"
+
+
+def test_the_histogram_and_boxes_follow_the_depth_under_a_computed_rule(plugin):
+    from nsgeo_qgis.own_colours import LIMIT_MIN_MAX
+
+    dock = plugin.slices_dock
+    _own(dock)
+    _rule(plugin, "MinimumMaximum")
+    _open_ramp(plugin)
+    live = plugin._live_ramp
+    counts = []
+    for step in (3, 9):
+        dock.slice_slider.setValue(step)
+        _events()
+        lo, hi = _range(plugin)
+        assert live.min_box.value() == pytest.approx(lo, abs=(hi - lo) * 1e-3)
+        assert live.max_box.value() == pytest.approx(hi, abs=(hi - lo) * 1e-3)
+        counts.append(live.histogram.histogram().counts.tolist())
+    assert counts[0] != counts[1]
+    assert _limits(plugin) == LIMIT_MIN_MAX, "setting the boxes did not type the range"
+
+
+def test_cancel_puts_back_the_ramp_the_range_and_its_rule(plugin):
+    from nsgeo_qgis.own_colours import LIMIT_CUT
+
+    dock = plugin.slices_dock
+    _own(dock)
+    _rule(plugin, "CumulativeCut", lower=0.02, upper=0.98)
+    dialog = _open_ramp(plugin)
+    stops = _stops(plugin)
+    _with_white_at(dialog, 0.2)
+    plugin._live_ramp.max_box.setValue(_range(plugin)[1] / 2)
+    dock.slice_slider.setValue(9)
+    _events()
+    dialog.reject()
+    _events()
+    assert plugin._live_ramp.dialog is None
+    assert _stops(plugin) == stops
+    assert _limits(plugin) == LIMIT_CUT
+    assert _range(plugin) == pytest.approx(_cut_of_what_is_shown(plugin), rel=1e-6), "this depth's"
+
+
+def test_cancel_puts_back_a_typed_range(plugin):
+    from nsgeo_qgis.own_colours import LIMIT_TYPED, style_text
+
+    dialog = _open_ramp(plugin)
+    before = _range(plugin)
+    plugin._live_ramp.min_box.setValue(before[0] + (before[1] - before[0]) / 4)
+    assert _range(plugin) != before
+    dialog.reject()
+    _events()
+    assert _range(plugin) == pytest.approx(before)
+    assert _limits(plugin) == LIMIT_TYPED
+    assert plugin.session.slice_colours("grid")["style"] == style_text(plugin.slice_layer.layer)
+
+
+def test_the_slice_is_counted_only_when_the_histogram_changes(plugin, monkeypatch):
+    """Dragging a stop leaves the range and the slice as they are: no count.
+    A new depth under a computed rule moves both: one count, not two."""
+    from nsgeo_qgis.ui import ramp_histogram
+
+    counted = []
+    real = ramp_histogram.range_histogram
+
+    def counting(*args, **kwargs):
+        counted.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ramp_histogram, "range_histogram", counting)
+    dock = plugin.slices_dock
+    _own(dock)
+    _rule(plugin, "MinimumMaximum")
+    dialog = _open_ramp(plugin)
+    counted.clear()
+    for position in (0.3, 0.4, 0.5):
+        _with_white_at(dialog, position)
+    assert counted == [], "moving a stop changes neither the slice nor the range"
+    dock.slice_slider.setValue(5)
+    _events()
+    assert counted == [1]
+
+
+def test_log_counts_is_kept_for_the_session(plugin):
+    dialog = _open_ramp(plugin)
+    live = plugin._live_ramp
+    live.log_check.setChecked(False)
+    dialog.accept()
+    _events()
+    plugin.slices_dock.ramp_button.click()
+    assert not plugin._live_ramp.log_check.isChecked()
+    plugin._live_ramp.dialog.accept()
+    _events()
+
+
 def test_each_scope_keeps_its_own_colours(plugin):
     from nsgeo_qgis.own_colours import set_range
 
