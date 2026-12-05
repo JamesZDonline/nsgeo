@@ -837,6 +837,44 @@ def test_a_resized_target_grid_moves_a_reversed_line_as_import_would(session, ca
     d.reject()
 
 
+def test_a_removed_target_grid_draws_nothing_while_import_refuses(session, canvas, tmp_path):
+    session.add_grid(GRID_B)
+    d = tape_dialog(session, canvas, tmp_path)
+    assert d.overlay.lines
+    session.remove_grid("A")  # the combo falls back to B, which Import will not use
+    assert d.grid_page.grid_combo.currentData() == "B"
+    assert d.overlay.lines == []
+    d.grid_page.grid_combo.activated.emit(d.grid_page.grid_combo.currentIndex())  # a pick
+    assert len(d.overlay.lines) == 3
+    d.reject()
+
+
+def test_the_imported_lines_land_on_the_drawn_ends(session, canvas, tmp_path):
+    from nsgeo.io import read_header, trace_count
+    from qgis.core import QgsCoordinateTransform, QgsPointXY
+
+    d = tape_dialog(session, canvas, tmp_path)
+    d.grid_page.set_offset(1, 3.25)
+    d.grid_page.set_direction(2, 1)
+    shown = drawn(d)
+    d.accept()
+    assert d.result() == 1
+    frames = {g.id: g for g in session.site.grids}
+    xform = QgsCoordinateTransform(
+        QgsCoordinateReferenceSystem(GRID_A.crs),
+        canvas.mapSettings().destinationCrs(),
+        QgsProject.instance(),
+    )
+    lines = sorted(session.site.lines, key=lambda ln: ln.path.name)
+    assert len(lines) == len(shown) == 3
+    for line, ends in zip(lines, shown):
+        header = read_header(line.path)
+        n = trace_count(line.path, header)
+        xy = line.placement.trace_coords(n, header, frames)[[0, -1]]
+        want = [xform.transform(QgsPointXY(float(x), float(y))) for x, y in xy]
+        assert_lines([ends], [want])
+
+
 def test_a_crs_change_on_the_canvas_redraws_the_lines(session, canvas, tmp_path):
     d = tape_dialog(session, canvas, tmp_path)
     canvas.setDestinationCrs(QgsCoordinateReferenceSystem("EPSG:4326"))

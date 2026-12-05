@@ -337,13 +337,14 @@ class GridImportPage(QWidget):
     def preview(self) -> tuple[Grid, list[tuple[Any, bool]]] | None:
         """The target grid, and each line Import would add there: its world
         ends (first trace, last trace) and whether its row is selected
-        (#230). None without a target grid.
+        (#230). None without a target grid, or while the chosen one is lost
+        (`_lost`): Import refuses then, so nothing is drawn in the fallback.
 
         Re-derived on copies of the rows, as `import_lines` re-derives the
         rows themselves before it writes: the grid can be edited under the
         dialog without a replan here (see `_on_grids_changed`)."""
         grid = self._grid()
-        if grid is None:
+        if grid is None or self._lost is not None:
             return None
         opts = self.options()
         rows = [dataclasses.replace(r) for r in self.rows]
@@ -466,6 +467,7 @@ class GridImportPage(QWidget):
     def _picked(self, *_: Any) -> None:
         self._lost = None
         self._chosen = True
+        self.changed.emit()  # a lost grid's preview comes back with the pick
 
     def _on_grids_changed(self) -> None:
         # A slot (session.grids_changed): guarded, see the module docstring.
