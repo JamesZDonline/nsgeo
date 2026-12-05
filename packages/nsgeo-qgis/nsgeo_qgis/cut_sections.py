@@ -164,7 +164,7 @@ TOO_BIG_TEXT = (
 
 NO_LINES_TEXT = "Select {name} to read {grid}'s lines for it."
 NO_CROSSING_TEXT = (
-    "{name} crosses no lines of {grid}: it runs along them. "
+    "{name} crosses none of {grid}'s lines. "
     "Choose Slice in Section from to see what the slice shows."
 )
 LINES_FAILED_TEXT = "{grid}'s lines could not be read for this cut: {reason}"
@@ -255,7 +255,8 @@ class CutSections(_CubeHolding, _CutSolve, QObject):
         """Make every section from the lines or from the cube, and tell every cut.
 
         Every cached section and waiting message is dropped and a solve stops.
-        Lines mode reads no cube, so the streamed cubes cuts held are let go.
+        Lines mode reads no cube, so the streamed cubes cuts held are let go;
+        slice mode reads no lines, so the lines held are let go.
         """
         if mode not in MODES:
             raise ValueError(f"a cut's mode is one of {MODES}, got {mode!r}")
@@ -271,6 +272,8 @@ class CutSections(_CubeHolding, _CutSolve, QObject):
         self._lines_failed.clear()
         if mode == MODE_LINES:
             self._release_cubes(only="")
+        else:
+            self._lines.drop()
         if self.session.is_open:
             keys |= {cut.key for cut in self.session.site.cuts}
         for key in sorted(keys):
@@ -579,7 +582,8 @@ class CutSections(_CubeHolding, _CutSolve, QObject):
             cut.grid_id,
             (grid.origin, grid.azimuth, grid.size_x, grid.size_y, grid.crs, grid.default_spacing),
         )
-        return rows, (source.palette, source.unipolar, cut.name, self._velocity(cut.grid_id))
+        # The Slices panel's palette is not a lines cut's: a recolour there leaves it alone.
+        return rows, (source.unipolar, cut.name, self._velocity(cut.grid_id))
 
     def _fingerprint(self, cut: Cut, source: CutSource) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
         """(what the rows are made from, what only labels them). Cheap: it builds nothing.

@@ -985,8 +985,8 @@ applies to every cut, and nsgeo remembers it:
   columns are blended only for drawing, and the outermost lines reach half a
   line spacing past their crossings. The section is drawn like a line, with the
   profile's own colour table and **Display gain**. The title reads *lines,
-  n crossed*. A cut that runs along the lines without crossing any says so:
-  choose **Slice** to see it.
+  n crossed*. A cut that crosses none of the lines (one along them, or one past
+  their ends) says so: choose **Slice** to see it.
 - **Slice** reads the section from the same volume as the slices, with the
   panel's **Interpolation** settings and **Palette**, so it looks like the
   slice, cut another way.
@@ -1007,8 +1007,8 @@ applies to every cut, and nsgeo remembers it:
    band shows the slice you are looking at in **nsgeo Slices**, so you can see
    which reflection a slice is made from. Blank stretches are places the cut
    passes outside the grid, or, with **Slice**, farther than the **Max distance
-   to data** from any line. With **Lines**, nothing is drawn before the first line
-   crossed or after the last.
+   to data** from any line. With **Lines**, nothing is drawn farther than half a
+   line spacing before the first line crossed or after the last.
 
 If the grid is being prepared again, the profile says so and redraws the cut
 when it is ready. With **Slice**, a grid whose volume is too large to hold in

@@ -162,8 +162,8 @@ release's notes list everything in it.
 - **A smooth velocity fit curve** ([#278], [#279]): the drawn fit no longer
   has corners or a cut-off peak on a long line; its points crowd where the
   hyperbola bends. Built; awaits a try in QGIS.
-- **Lines cuts** ([#215]): a cut shows the wiggle by default, read from the
-  lines it crosses: a column at each crossing, signed, with the slice preset's
+- **Lines cuts** ([#215]): a cut shows a signed section by default, read from
+  the lines it crosses: a column at each crossing, signed, with the slice preset's
   steps but not AGC or an amplitude transform, and one smooth gain shared by
   the grid's lines, drawn like a line. A **Section from** choice on the profile
   goes back to what the slice shows. Built; awaits a try in QGIS.

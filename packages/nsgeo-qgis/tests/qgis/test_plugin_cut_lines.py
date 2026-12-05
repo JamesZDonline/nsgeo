@@ -278,3 +278,56 @@ def test_a_line_that_cannot_be_processed_says_why_and_logs_it(shown, message_log
     # Not tried again within this open, however often it is asked.
     monkeypatch.setattr(cut_lines_module.LinesHolding, "_read", lambda self, engine: 1 / 0)
     assert sections.section(key, build_cube=True) == text
+
+
+def test_a_cut_past_the_ends_of_the_lines_is_not_said_to_run_along_them(shown):
+    _, session, sections = shown
+    key = session.add_cut("A", [(0.5, 3.0), (4.5, 3.0)])  # across, beyond the lines' ends
+    text = sections.section(key, build_cube=True)
+    assert isinstance(text, str) and "crosses none of A's lines" in text
+    assert "runs along" not in text and "Slice" in text
+
+
+def test_lines_are_let_go_when_cuts_go_back_to_the_slice(shown):
+    _, session, sections = shown
+    key = session.add_cut("A", ACROSS)
+    sections.section(key, build_cube=True)
+    assert sections._lines.held is not None
+    sections.set_mode(MODE_SLICE)
+    assert sections._lines.held is None
+
+
+def test_with_nothing_left_out_the_prepared_lines_are_used_as_they_are(shown, monkeypatch):
+    dock, session, sections = shown
+    dock.transform_combo.set_value("none")
+    dock.flush_debounce()
+    assert dock.engine.wait_for_preparation(20_000)
+    assert not dock.engine.output_unipolar
+    monkeypatch.setattr(
+        cut_lines_module, "line_record", lambda line: (_ for _ in ()).throw(AssertionError("read"))
+    )
+    key = session.add_cut("A", ACROSS)
+    got = sections.section(key, build_cube=True)
+    assert isinstance(got, CutSection) and got.crossed == 3
+    monkeypatch.undo()
+    want = _expected(session, dock.engine, session.cut_for_key(key), dock.engine.prepared_steps)
+    np.testing.assert_allclose(got.values, want.values, rtol=1e-5, atol=1e-6, equal_nan=True)
+
+
+def test_a_line_that_cannot_be_read_is_left_out_and_the_rest_drawn(shown, message_log, monkeypatch):
+    dock, session, sections = shown
+    lines = session.keys()  # noqa: SIM118 -- SiteSession.keys(), not a dict
+    bad = next(k for k in lines if session.line_for_key(k).placement.offset == 2.0)
+    real = cut_lines_module.line_record
+
+    def record(line):
+        if line.placement.grid_id == "A" and line.placement.offset == 2.0:
+            raise RuntimeError("unreadable")
+        return real(line)
+
+    monkeypatch.setattr(cut_lines_module, "line_record", record)
+    key = session.add_cut("A", ACROSS)
+    got = sections.section(key, build_cube=True)
+    assert isinstance(got, CutSection) and got.crossed == 2
+    assert bad not in json.loads(got.provenance_json)["lines"]["crossed"]
+    assert any("unreadable" in m and bad in m for m in message_log)

@@ -59,6 +59,18 @@ def test_without_display_steps_keeps_order_and_names_what_it_left_out():
     assert left_out == ["gain_agc", "amp_square"]
 
 
+def test_a_display_step_turned_off_is_not_said_to_be_left_out():
+    """It never ran, so the section is not missing it: it is dropped, and not named."""
+    steps = [
+        {"step": "dewow", "params": {}, "enabled": True},
+        {"step": "gain_agc", "params": {"window_ns": 5.0}, "enabled": False},
+        {"step": "amp_abs", "params": {}, "enabled": True},
+    ]
+    kept, left_out = without_display_steps(steps)
+    assert [s["step"] for s in kept] == ["dewow"]
+    assert left_out == ["amp_abs"]
+
+
 def test_without_display_steps_keeps_the_time_gains_and_does_not_touch_its_input():
     steps = [_step("gain_parametric"), _step("gain_curve", points=[[0.0, 1.0]]), _step("amp_abs")]
     before = [dict(s) for s in steps]
@@ -225,6 +237,16 @@ def test_the_gain_is_a_running_mean_of_the_rms_over_four_ns():
     assert gain[0] == pytest.approx(1.0)
     assert gain[-1] == pytest.approx(1.0)
     assert gain.sum() == pytest.approx(rms.sum(), rel=0.05)
+
+
+def test_the_gain_is_centred_on_each_level():
+    """An even number of levels in 4 ns takes one more, so the mean sits on its level."""
+    rms = np.ones(21)
+    rms[10] = 9.0
+    data = np.tile(rms[:, None], (1, 4)).astype(np.float32)
+    gain = shared_gain([data], dz_ns=1.0, smooth_ns=4.0)
+    np.testing.assert_allclose(gain, gain[::-1])
+    assert gain[8] == gain[12] == gain.max() > gain[7]  # five levels, 8 to 12, around 10
 
 
 def test_the_gain_leaves_out_samples_a_line_does_not_reach():

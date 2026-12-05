@@ -59,12 +59,16 @@ _SLACK = 1e-9
 def without_display_steps(
     steps: Sequence[Mapping[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """(the steps kept, in order, as copies; the names of the steps left out, in order)."""
+    """(the steps kept, in order, as copies; the names of the steps left out, in order).
+
+    A display step turned off never ran, so it is dropped and not named as left out.
+    """
     kept: list[dict[str, Any]] = []
     left_out: list[str] = []
     for step in steps:
         if step["step"] in DISPLAY_STEPS:
-            left_out.append(str(step["step"]))
+            if step.get("enabled", True):
+                left_out.append(str(step["step"]))
         else:
             kept.append(dict(step))
     return kept, left_out
@@ -228,6 +232,7 @@ def shared_gain(
         count += finite.sum(axis=1)
     rms = np.sqrt(np.divide(total, count, out=np.zeros(nz), where=count > 0))
     width = max(1, int(round(smooth_ns / dz_ns)))
+    width += 1 - width % 2  # odd, so the mean is centred on its level
     if width == 1 or nz == 1:
         return rms
     kernel = np.ones(width)

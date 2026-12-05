@@ -24,6 +24,11 @@ redrawn.
   engine's prepared lines already are these lines, and nothing is processed again.
 * **Cost.** Reading is paid on the GUI thread under a wait cursor, when a lines
   cut is opened, as the cube build is; a hover preview never reads (`read=False`).
+  The key holds the z axis and the engine's preparation, so a depth-range edit or
+  a Transform change in the Slices panel reads every line through its steps again,
+  though only the resampling depends on z and nothing on the Transform. That is
+  the plan's simple rule; holding the processed records apart from z would make
+  those edits cheap at the cost of holding each line's full record.
 
 **Measured** (2026-12-05, Sunnyside G1: 40 lines, preset `t1` without its AGC, 197 depths at
 0.2165 ns; core calls as `_read` makes them, on a machine running other test suites):
@@ -38,7 +43,9 @@ Qt only through `qgis.PyQt`.
 
 from __future__ import annotations
 
+import itertools
 import json
+import weakref
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -70,11 +77,27 @@ class HeldLines:
     left_out: tuple[str, ...]  # the step names left out, in order
 
 
+_SERIALS: weakref.WeakKeyDictionary[SliceEngine, int] = weakref.WeakKeyDictionary()
+_NEXT_SERIAL = itertools.count(1)
+
+
+def engine_serial(engine: SliceEngine) -> int:
+    """A number for `engine` no other engine is given, even once it is gone.
+
+    Not `id()`: an engine's `preparation_generation` starts again at 0, so a new
+    engine at a freed address could match lines held for the old one.
+    """
+    serial = _SERIALS.get(engine)
+    if serial is None:
+        serial = _SERIALS[engine] = next(_NEXT_SERIAL)
+    return serial
+
+
 def lines_key(engine: SliceEngine) -> tuple[Any, ...]:
     """What a grid's held lines are made from. Cheap: it reads nothing."""
     kept, _ = without_display_steps(engine.prepared_steps)
     return (
-        id(engine),
+        engine_serial(engine),
         engine.preparation_generation,
         engine.choice,
         engine.z,

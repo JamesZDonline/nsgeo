@@ -1371,9 +1371,9 @@ class ProfileDock(QgsDockWidget):
 
     # ---- cuts (cut spec §4.3, §4.4) ---------------------------------------
     def _set_cut_chrome(self, on: bool) -> None:
-        """What a cut takes away and a line gives back: the palette (a cut uses
-        the Slices panel's, plan call 5), the channels, the cutoff handle and
-        the gain strip."""
+        """What a cut takes away and a line gives back: the palette (a slice cut
+        uses the Slices panel's, plan call 5; a lines cut the profile's own, #215),
+        the channels, the cutoff handle and the gain strip."""
         if not on:
             self._cut_shown = None
             self._cut_title = None

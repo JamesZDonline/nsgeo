@@ -127,4 +127,4 @@ def test_a_cut_across_no_line_shows_the_message(profile):
     pd, dock, session, sections = profile
     key = session.add_cut("A", [(1.5, 0.2), (1.5, 0.8)])
     session.open_line(key)
-    assert "crosses no lines of A" in pd.view._message
+    assert "crosses none of A's lines" in pd.view._message
