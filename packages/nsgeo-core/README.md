@@ -167,18 +167,22 @@ several grids' slices into one site view.
 | `CoverageError` | A line cannot contribute to the requested cube. |
 | `CubeBlock` | The covered cells of one travel direction, packed: cell ids, means and counts. |
 | `CubeFrame` | An affine raster frame in world coordinates. |
+| `Crossing` | Where a cut crosses a line: the line, the distance along the cut and along the line, and the sine of the angle there. |
 | `CubeStoreError` | A cube file is missing, unreadable or not a cube. |
 | `CurvaturePlan` | Where minimum curvature solves and its operator; solves any slice's values. |
 | `FillWeights` | Where to fill and from which neighbours, with weights; applied to any slice's values. |
 | `FinishSettings` | How a slice is finished: interpolation method and distances, then smoothing. |
+| `DISPLAY_STEPS` | The steps a lines section leaves out of the slice preset: AGC and the three amplitude transforms. |
 | `FIT_CLOSE_M` | How near a pick must sit to the surface to count as fitting: 2 cm. |
 | `FIT_NEAR_M` | The looser fit distance, 5 cm. |
 | `Footprint` | Where one grid lands on a site lattice: a window, and the bilinear taps of its pixels. |
+| `GAIN_SMOOTH_NS` | The running mean that smooths a lines section's shared gain: 4 ns. |
 | `HULL_MARGIN_M` | How far past the picks' convex hull a surface may reach: 0.3 m. |
 | `IDW_MIN_DISTANCE_M` | The nearest distance inverse-distance joining uses, 5 cm, so a pick does not spike. |
 | `JOIN_REACH_M` | How far from a pick the minimum-curvature join reaches: 2 m. |
 | `JOINS` | The ways picks can be joined into a guide: `min_curvature`, `idw`. |
 | `JUMP_M` | The depth step between neighbouring cells above which a surface mesh does not join them: 6 cm. |
+| `LinesSection` | A section read from the lines a cut crosses: signed values on the drawn columns, the crossings and the lines crossed. |
 | `LinePlan` | Everything about one line that does not change when the window moves. |
 | `METHODS` | The interpolation methods: none, IDW, kriging, minimum curvature. |
 | `MIN_SEAM_CELLS` | Populated cells a seam needs on each side. |
@@ -207,8 +211,10 @@ several grids' slices into one site view.
 | `Taps` | Where world points sit among a frame's cells: nearest cell and bilinear weights. |
 | `VolumeSettings` | How a volume is prepared: the RMS wave period, the sideways blur and the depth-trend window. |
 | `VolumeStopped` | Preparing a volume gave up because its progress callback asked it to stop. |
+| `WINDOW_M` | How far from a cut a line's traces are averaged into its column: 5 cm. |
 | `ZAxis` | The cube's vertical axis, in two-way travel time. |
 | `background_level` | The mean of the weakest `|values|` over populated cells. |
+| `blend_columns` | A lines section's columns blended linearly onto the drawn columns, held half a spacing past the ends. |
 | `bilinear_taps` | The taps of world points on a frame, for blending the four cells around each. |
 | `build_cube` | Bin every line into a resident cube. |
 | `build_surface` | Follow the reflection a set of picks names, leave holes where it fades, and report the fit. |
@@ -216,6 +222,8 @@ several grids' slices into one site view.
 | `compose_footprints` | Sample each grid over its own footprint and average the overlaps. |
 | `covered_cells` | How many distinct in-frame cells the lines fall in; the size of a packed cube. |
 | `covered_pixels` | About how many lattice pixels the grids' windows hold together at a pixel size. |
+| `crossing_column` | One line's column at a crossing: the mean of its traces within the window, else the nearest trace. |
+| `crossings` | Every crossing of a cut with lines' placed trace positions, sorted along the cut; never inside a trimmed run. |
 | `curvature_margin_cells` | The crop margin, in cells, that a minimum-curvature section needs. |
 | `depth_axis` | A uniform depth axis from time zero, and each depth's fractional source level, through a velocity model. |
 | `edge_match_solve` | Per-grid gains from a weighted least squares over the seams. |
@@ -228,6 +236,7 @@ several grids' slices into one site view.
 | `footprint` | The tight window around the inside points of a block of taps. |
 | `frame_lattice` | The north-up lattice over a frame's own extent at any pixel; at the cell it reproduces an axis-aligned grid exactly. |
 | `grid_axis` | The levels of the site axis inside one grid's time bounds. |
+| `lines_section` | A cut's section from the lines it crosses: a column per crossing, divided by the shared gain, blended for drawing. |
 | `limit_over_slices` | A display limit measured over every finite value in some slices. |
 | `load_cube` | Read a cube written by `save_cube`. |
 | `max_pool_counts` | Each count becomes the largest within a reach, so a preview pixel cannot skip a one-cell line. |
@@ -241,6 +250,7 @@ several grids' slices into one site view.
 | `plan_section_curvature` | One minimum-curvature plan per crop of a cut, built once for every level. |
 | `plan_windows` | Every window of a thickness, at a step. |
 | `prepare_volume` | Take the RMS over a wave period, blur and balance a filled cube against its depth trend. |
+| `resample_onto` | A line's samples, linear in time onto a section's axis as a cube bins them; blank outside the record. |
 | `sample` | The bilinear blend of a slice at each tap, blank where the nearest cell is blank. |
 | `sample_counts` | The largest corner count at each tap (the nearest cell's, for exact taps), so a line one cell wide stays visible. |
 | `save_cube` | Write a cube to disk. |
@@ -248,6 +258,7 @@ several grids' slices into one site view.
 | `column_distances` | Distances of a section's columns along a path: 0, step, ... and the length. |
 | `section_columns` | Columns half a cell apart along a path, with the pixel rule's taps. |
 | `section_crops` | Boxes round a cut, each serving at most a piece of it. |
+| `shared_gain` | The RMS over every sample of some lines at each level, smoothed by a running mean: a lines section's gain. |
 | `shared_limit` | One display limit for the whole cube. |
 | `site_axis` | The union of the grids' time bounds, clipped to a time range. |
 | `slice_extent` | The world bounding box of a frame. |
@@ -260,12 +271,15 @@ several grids' slices into one site view.
 | `surface_mesh` | Points, triangles and flat cell ids of a surface's kept cells, never joining cells that jump in depth. |
 | `surface_volume` | `prepare_volume` without the sideways blur, the volume a surface is built on. |
 | `to_north_up` | Resample a grid-local slice into a north-up raster, bilinear at the cell size. |
+| `track_along` | The running distance along a line's trace positions. |
 | `uses_crops` | Whether a section's max distance is small enough for its minimum curvature to be solved on crops. |
 | `warm_north_up_plan` | Build and keep a frame's north-up plan, so its first `to_north_up` is one sample (safe off the GUI thread). |
 | `window_depths_m` | A window in metres, through a velocity model. |
 | `window_label` | A window's text label. |
+| `window_m` | How far along a line a crossing's traces are averaged: 5 cm from the cut, at most half the line spacing. |
 | `window_on` | A site window as a window on one grid's z axis. |
 | `window_times_ns` | A window's first and last two-way time. |
+| `without_display_steps` | A preset's steps without AGC and the amplitude transforms, and the names of those left out. |
 
 ### `nsgeo.project`
 

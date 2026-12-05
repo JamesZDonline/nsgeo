@@ -44,6 +44,10 @@ class CutSection:
     provenance_json: str
     #: The solve failed and waits for the cut to be reopened or its inputs to change (#171 §5).
     stopped: bool = False
+    #: "slice" (read from the cube) or "lines" (read from the lines it crosses, #215).
+    mode: str = "slice"
+    #: How many lines a lines section crosses; 0 for a slice section.
+    crossed: int = 0
 
 
 def _solved_provenance(provenance_json: str) -> str:

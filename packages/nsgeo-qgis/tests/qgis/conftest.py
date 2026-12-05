@@ -860,6 +860,15 @@ def _profile_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(profile_dock, "profile_settings", lambda: store)
 
 
+@pytest.fixture
+def slice_cuts(_profile_settings):
+    """Cuts read the slice cube, not the default lines (#215): for tests about cube cuts.
+    Remembered as the Profile panel's *Section from*, which the plugin applies on open."""
+    from nsgeo_qgis.ui import profile_dock
+
+    profile_dock.profile_settings().setValue(profile_dock.CUT_MODE_KEY, "slice")
+
+
 @pytest.fixture(autouse=True)
 def _add_data_mode_memory(qgis_app):
     """The Add data dialog remembers its mode in QgsSettings and every import a

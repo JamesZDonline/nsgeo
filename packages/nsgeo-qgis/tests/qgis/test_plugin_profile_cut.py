@@ -23,6 +23,9 @@ from test_plugin_cut_sections import (  # noqa: F401 -- fixtures
 )
 from test_plugin_slices_dock import _ready
 
+# Cube cuts: these read the slice cube, not the default lines (#215).
+pytestmark = pytest.mark.usefixtures("slice_cuts")
+
 
 def _profile_on(shown_parts):
     dock, session, sections = shown_parts

@@ -736,7 +736,7 @@ line:
 |---|---|
 | The profile | Drawn as the no-data hatch. Processing never sees the trimmed traces, so a step that averages across traces (background removal, the first break for Time zero, destagger, migration) does not mix them in. |
 | Slices | Built without them. Trimming a stretch rebuilds that line's grid. |
-| Cuts | A section is read from the slices, so it leaves them out too. |
+| Cuts | A section is read from the slices' lines or volume, so it leaves them out too. |
 | The 3D view, Export for ParaView and surfaces | Leave them out, with the picks on them. |
 | Picks | Kept, but drawn grey. A click on a trimmed column makes no pick. **Undo** brings the pick back as it was. |
 | Velocity fits | A saved fit point on a trimmed trace is drawn grey and left out of the fit. **Undo** brings it back. |
@@ -965,14 +965,37 @@ Open the **nsgeo Slices** tab, next to **nsgeo Processing**.
 
 A line you recorded shows what the radar saw along that one path. A **cut** is
 a line you draw yourself, anywhere on a grid. The profile then shows the
-vertical section beneath it, read from the same volume as the slices. Use it to
-follow a feature across the lines you recorded, or to see a slice's reflection
-from the side.
+vertical section beneath it. Use it to follow a feature across the lines you
+recorded, or to see a slice's reflection from the side.
 
-1. Show the grid in the **nsgeo Slices** panel first (Step 7). A cut reads the
-   panel's volume, and uses the panel's **Interpolation** settings and
-   **Palette**, so it looks like the slice, cut another way. Until the grid is
-   shown the profile tells you which grid to show.
+The profile's toolbar has a **Section from** choice while a cut is open. It
+applies to every cut, and nsgeo remembers it:
+
+- **Lines**, the first choice, reads the section from the lines the cut
+  crosses. Where the cut crosses a line, that line gives one column: the average
+  of its traces within 5 cm of the cut. A cut that crosses a line at a shallow
+  angle averages a longer stretch of it, up to half the line spacing. Each line
+  runs the slice preset's steps except **Automatic gain control** and the
+  amplitude transforms (absolute value, square, envelope), and the panel's
+  **Transform** is ignored, so the section keeps its sign: you can follow a
+  reflector from line to line and read its polarity. One gain is shared by every
+  line in the grid's slice source: at each time, the section is divided by the
+  RMS amplitude over all of their traces, smoothed over 4 ns. A strong reflector
+  therefore stays stronger than a weak one, between lines and along them. The
+  columns are blended only for drawing, and the outermost lines reach half a
+  line spacing past their crossings. The section is drawn like a line, with the
+  profile's own colour table and **Display gain**. The title reads *lines,
+  n crossed*. A cut that crosses none of the lines (one along them, or one past
+  their ends) says so: choose **Slice** to see it.
+- **Slice** reads the section from the same volume as the slices, with the
+  panel's **Interpolation** settings and **Palette**, so it looks like the
+  slice, cut another way.
+
+1. Show the grid in the **nsgeo Slices** panel first (Step 7). Both choices read
+   the panel's source for the grid: its preset, its lines and its depth range.
+   Until the grid is shown the profile tells you which grid to show. The first
+   time a **Lines** cut is opened on a grid, its lines are read, about a second
+   for two dozen lines. Until then, hovering a cut asks you to select it.
 2. Turn on **Cut** in the toolbar. Click inside a grid to start, click to add
    points, and right-click or press Enter to finish. Backspace removes the last
    point, and Esc cancels. The cut goes on the grid you first clicked in. It
@@ -983,14 +1006,16 @@ from the side.
    right from where you started. The depth axis is the grid's. The pale blue
    band shows the slice you are looking at in **nsgeo Slices**, so you can see
    which reflection a slice is made from. Blank stretches are places the cut
-   passes outside the grid, or farther than the **Max distance to data** from
-   any line.
+   passes outside the grid, or, with **Slice**, farther than the **Max distance
+   to data** from any line. With **Lines**, nothing is drawn farther than half a
+   line spacing before the first line crossed or after the last.
 
 If the grid is being prepared again, the profile says so and redraws the cut
-when it is ready. A grid whose volume is too large to hold in memory cannot be
-cut: use a coarser cell or a shorter depth range in **nsgeo Slices**.
+when it is ready. With **Slice**, a grid whose volume is too large to hold in
+memory cannot be cut: use a coarser cell or a shorter depth range in **nsgeo
+Slices**.
 
-With **Minimum curvature** chosen, a cut shows the **Kriging** fill at first,
+With **Slice** and **Minimum curvature** chosen, a cut shows the **Kriging** fill at first,
 and the title says so: *Kriging preview · minimum curvature n of N depths*,
 where N is how many depths the section has and n how many are finished so far.
 The finished section replaces it a depth at a time, starting at the slice you
@@ -1011,8 +1036,11 @@ another layer, and the map goes back to following your recorded lines.
 
 **Pick** works on a cut as it does on a line: click the profile, and the pick
 lands on the cut's path on the map. A pick on a cut records its distance along
-the cut and its time, with a note of how the section was made. If you pick while
-the section is still the kriging preview, the pick says so. Picks on a cut use
+the cut and its time, with a note of how the section was made: **Lines** or
+**Slice**, and for **Lines** the steps that ran and the steps left out. A pick
+keeps its time when you switch between them, because both are on the same
+clock. If you pick while the section is still the kriging preview, the pick says
+so. Picks on a cut use
 the grid's velocity, or its first line's if the grid has none, and a cut is not
 processed: the steps in **nsgeo Processing** belong to recorded lines.
 

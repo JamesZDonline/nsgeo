@@ -27,6 +27,7 @@ from nsgeo_qgis.cut_sections import (
     CUT_REDRAW_MS,
     CUT_SOLVE_REST_MS,
     CUT_THREAD_NAME_PREFIX,
+    MODE_LINES,
     CutLevelJob,
 )
 from nsgeo_qgis.refine import Refiner
@@ -35,6 +36,9 @@ from plugin_testing import spin_until
 from qgis.PyQt.QtCore import QCoreApplication
 from test_plugin_cut_sections import H, shown, site  # noqa: F401 -- fixtures
 from test_plugin_profile_cut import profile  # noqa: F401 -- fixture
+
+# Cube cuts: these read the slice cube, not the default lines (#215).
+pytestmark = pytest.mark.usefixtures("slice_cuts")
 
 KRIGING_TITLE = "nsgeo Profile · cut: Cut 1 · A · 4.0 m · Kriging preview · minimum curvature"
 
@@ -764,3 +768,20 @@ def test_a_window_change_that_keeps_the_centre_does_not_restart_the_solve(workin
     assert spin_until(lambda: bool(starts))
     ran.pause = 0.0
     assert spin_until(lambda: _done(sections, key))
+
+
+def test_choosing_lines_mid_solve_stops_the_solve(working):
+    """Lines mode needs no solve: switching to it stops the one under way (#215)."""
+    pd, dock, session, sections, key, ran = working
+    ran.pause = 0.03
+    assert spin_until(lambda: len(ran.levels) >= 3)
+    pd.cut_mode_combo.setCurrentIndex(pd.cut_mode_combo.findData(MODE_LINES))
+    assert sections.mode == MODE_LINES
+    assert spin_until(lambda: ran.running == 0)
+    count = len(ran.levels)
+    QCoreApplication.processEvents()
+    time.sleep(0.1)
+    QCoreApplication.processEvents()
+    assert len(ran.levels) == count and sections._working is None
+    sections.section(key, build_cube=True)  # H runs past the lines' ends: a message
+    assert sections._working is None and not sections._refiner.busy
