@@ -132,6 +132,7 @@ from nsgeo.velocity_display import (
     QUANTITIES,
     QUANTITY_RDP,
     QUANTITY_VELOCITY,
+    velocity_fit_text,
     velocity_text,
 )
 from nsgeo.velocity_fit import (
@@ -2443,7 +2444,9 @@ class ProfileDock(QgsDockWidget):
                 v_from_break = fit_hyperbola(x_m, shifted, float(x_m[0])).v_m_ns
             except ValueError:
                 v_from_break = None  # no corrected velocity
-        return radar_clock_note(first_break, rg.dt_ns, v_now, v_from_break)
+        return radar_clock_note(
+            first_break, rg.dt_ns, v_now, v_from_break, quantity=self._velocity_quantity
+        )
 
     def _update_velocity_fit(self) -> None:
         """Refit the working points and repaint the curve, read-out and
@@ -2461,8 +2464,11 @@ class ProfileDock(QgsDockWidget):
             saved, saved_reason = (None, "") if self._velocity_points else self._saved_fit_state()
             if not self._velocity_points:
                 if saved is not None:
+                    numbers = velocity_fit_text(
+                        saved.v_m_ns, saved.v_stderr_m_ns, self._velocity_quantity
+                    )
                     self.velocity_readout.setText(
-                        f"Fit saved: v = {saved.v_m_ns:6.4f} ± {saved.v_stderr_m_ns:6.4f} m/ns."
+                        f"Fit saved: {numbers}."
                         " Find it in the line's Set velocity override\u2026 dialog"
                         " (right-click the line in the Survey panel)."
                         " Click the profile to start the next hyperbola."
@@ -2491,8 +2497,8 @@ class ProfileDock(QgsDockWidget):
                     curve = self.velocity_curve_points(fit, axis.metres, zero)
                     self._velocity_fit = fit
                     readout = (
-                        f"v = {fit.v_m_ns:6.4f} ± {fit.v_stderr_m_ns:6.4f} m/ns"
-                        f" · rms {fit.rms_ns:5.2f} ns · {fit.n_points:2d} pts"
+                        velocity_fit_text(fit.v_m_ns, fit.v_stderr_m_ns, self._velocity_quantity)
+                        + f" · rms {fit.rms_ns:5.2f} ns · {fit.n_points:2d} pts"
                     )
                     if fit.v_stderr_m_ns / fit.v_m_ns > 0.2:
                         # Advice, not a gate (spec §5.4): sigma is what makes
@@ -2885,9 +2891,7 @@ class ProfileDock(QgsDockWidget):
                 action.setData(quantity)
                 action.setCheckable(True)
                 action.setChecked(quantity == self._velocity_quantity)
-                action.triggered.connect(
-                    lambda _=False, q=quantity: self._set_velocity_quantity(q)
-                )
+                action.triggered.connect(lambda _=False, q=quantity: self._set_velocity_quantity(q))
             self.velocity_menu = menu
             menu.popup(pos)
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
