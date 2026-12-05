@@ -144,6 +144,8 @@ User-ordered processing steps. Nothing runs automatically.
 | `default_params` | Constructor parameters that have a real default. |
 | `first_break_ns` | The radar-clock time of a radargram's first break, by the Time zero step's own rule. |
 | `first_break_row_or_none` | The row of a radargram's first break by the Time zero step's own rule, or None when it has no signal. |
+| `zero_crossing_ns` | The time of the zero crossing into a radargram's direct wave's first strong lobe, where Time zero's `zero_crossing` mode puts 0 ns; raises with the reason when the direct wave is missing, weak or clipped. |
+| `zero_crossing_row` | The row nearest that zero crossing. |
 | `get_step` | Look a step class up by name. |
 | `grouped_steps` | The registered steps by group, in menu order. |
 | `is_unipolar` | Whether a step's output has no negative side. |

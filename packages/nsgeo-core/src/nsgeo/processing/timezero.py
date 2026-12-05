@@ -3,6 +3,14 @@
 Rows above the pick are cropped and the clock is relabelled: `t0_ns` becomes 0
 and `zero_ns` records the radar-clock time of the pick, so every kept row keeps
 its radar time.
+
+The `zero_crossing` mode (#210) puts 0 ns at the zero crossing into the direct
+wave's first strong lobe, the edge the hyperbola tracer marks on a reflection
+(`nsgeo.hyperbola_trace`; the rule both share is in `nsgeo._lobes`), so traced
+fits and the clock share one rule. That crossing falls between samples:
+`zero_ns` is the crossing itself, and the row just before it is kept, so the
+first row reads a little before 0 ns (`-dt_ns < t0_ns <= 0`) and a second such
+step finds the same crossing.
 """
 
 from __future__ import annotations
@@ -12,6 +20,7 @@ from typing import Any
 
 import numpy as np
 
+from nsgeo._lobes import _dominant_period_ns, _first_strong_lobe
 from nsgeo.processing.base import ParamSpec, Radargram, register
 
 TIME_BASE_TIME_ZERO = "time_zero"
@@ -70,6 +79,93 @@ def first_break_ns(rg: Radargram, threshold: float = 0.2) -> float:
     return float(rg.t0_ns + first_break_row(rg, threshold) * rg.dt_ns)
 
 
+#: A trace counts as clipped when this many neighbouring samples in a row sit
+#: at the line's largest |amplitude|: the recorder's limit, cut flat.
+_CLIP_RUN = 2
+#: The direct wave is clipped when at least this fraction of the traces that
+#: carry it are. No real line measured on 2026-12-04 (the campus, GPS, Grid 2
+#: and Sunnyside lines) had a single such trace.
+_CLIPPED_TRACES = 0.1
+#: The traces must agree on the direct wave: its peak on their mean (signed)
+#: must reach this fraction of the peak of their mean |amplitude|. On every real
+#: line measured on 2026-12-04 it is 0.99-1.00; traces of random polarity give
+#: about 1/sqrt(n_traces).
+_COHERENT = 0.5
+
+
+def _mean_trace(data: np.ndarray, absolute: bool) -> np.ndarray:
+    """The mean across traces of each row's finite samples (NaN on a row with
+    none), signed or of |amplitude|."""
+    finite = np.isfinite(data)
+    values = np.abs(data) if absolute else data
+    total = np.where(finite, values, 0.0).sum(axis=1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return total / finite.sum(axis=1)
+
+
+def _clipped_fraction(data: np.ndarray) -> float:
+    """The fraction of the traces carrying signal that hold ``_CLIP_RUN``
+    neighbouring samples at the line's largest |amplitude|."""
+    magnitude = np.abs(np.where(np.isfinite(data), data, 0.0))
+    at_top = magnitude >= magnitude.max()
+    n = data.shape[0] - _CLIP_RUN + 1
+    run = np.logical_and.reduce([at_top[k : k + n] for k in range(_CLIP_RUN)])
+    carrying = magnitude.max(axis=0) > 0
+    return float(run.any(axis=0)[carrying].mean()) if carrying.any() else 0.0
+
+
+def _zero_crossing_or_reason(rg: Radargram) -> tuple[float | None, str]:
+    """(time on `rg`'s own axis of the zero crossing into the direct wave's
+    first strong lobe, ""), or (None, why there is none)."""
+    data = rg.data
+    signed = _mean_trace(data, absolute=False)
+    envelope = _mean_trace(data, absolute=True)
+    usable = np.isfinite(envelope)
+    if not usable.any() or envelope[usable].max() <= 0:
+        return None, f"Time zero found no direct wave: {_why_no_first_arrival(data)}."
+    if _clipped_fraction(data) >= _CLIPPED_TRACES:
+        return None, (
+            "Time zero cannot read the zero crossing: the direct wave is clipped (cut flat "
+            "at the recorder's limit), so its strong lobe cannot be told from the faint "
+            "one ahead of it. Use first_break, or set the row."
+        )
+    stack = np.where(usable, signed, 0.0)
+    if np.abs(stack).max() < _COHERENT * envelope[usable].max():
+        return None, _NO_CLEAR_DIRECT_WAVE
+    times = rg.times_ns()
+    top = int(np.argmax(np.abs(stack)))
+    period = _dominant_period_ns(stack[:, None], rg.dt_ns)
+    lobe = _first_strong_lobe(times - times[top], stack, period)
+    if lobe is None:
+        return None, _NO_CLEAR_DIRECT_WAVE
+    return float(times[top] + lobe[0]), ""
+
+
+_NO_CLEAR_DIRECT_WAVE = (
+    "Time zero found no clear direct wave: the traces do not agree on a strong lobe "
+    "to read the zero crossing into. Use first_break, or set the row."
+)
+
+
+def zero_crossing_ns(rg: Radargram) -> float:
+    """Time, on `rg`'s own axis, of the zero crossing into the direct wave's
+    first strong lobe: where the `zero_crossing` mode puts 0 ns. Read on the
+    mean of the traces, between samples, with the hyperbola tracer's rule
+    (``nsgeo._lobes._STRONG_LOBE`` of the peak). Raises ``ValueError`` saying why when the
+    line has no direct wave to read, or a weak or clipped one."""
+    edge, why = _zero_crossing_or_reason(rg)
+    if edge is None:
+        raise ValueError(why)
+    return edge
+
+
+def zero_crossing_row(rg: Radargram) -> int:
+    """The row nearest the zero crossing (`zero_crossing_ns`), for a front end
+    that seeds a row from it. Raises as `zero_crossing_ns` does."""
+    row = int(round((zero_crossing_ns(rg) - rg.t0_ns) / rg.dt_ns))
+    return int(np.clip(row, 0, rg.n_samples - 1))
+
+
 def sets_time_zero(steps: Iterable[Mapping[str, Any]]) -> bool:
     """Whether any entry is an enabled `time_zero` (a missing `enabled` counts
     as enabled)."""
@@ -104,9 +200,13 @@ class TimeZero:
                 kind="choice",
                 label="Mode",
                 default="first_break",
-                choices=("first_break", "sample"),
+                choices=("first_break", "zero_crossing", "sample"),
                 help=(
-                    "Find the first arrival automatically, or give the row. That row becomes 0 ns."
+                    "Where 0 ns goes. first_break: where the mean amplitude first reaches "
+                    "the threshold. zero_crossing: the zero crossing into the direct wave's "
+                    "first strong lobe; choose it so the clock starts at the edge the "
+                    "hyperbola tracer and your clicks mark, and fitted velocities read "
+                    "true. sample: the row you give."
                 ),
             ),
             ParamSpec(
@@ -141,9 +241,13 @@ class TimeZero:
                     f"Time zero found no first arrival: {_why_no_first_arrival(rg.data)}."
                 )
             return row
-        raise ValueError(f"unknown time_zero mode {self.mode!r}; use 'sample' or 'first_break'")
+        raise ValueError(
+            f"unknown time_zero mode {self.mode!r}; use 'first_break', 'zero_crossing' or 'sample'"
+        )
 
     def apply(self, rg: Radargram) -> Radargram:
+        if self.mode == "zero_crossing":
+            return self._at_crossing(rg)
         k = self._pick(rg)
         if k >= rg.n_samples:
             raise ValueError(
@@ -153,5 +257,17 @@ class TimeZero:
             data=rg.data[k:, :].copy(),
             t0_ns=0.0,
             zero_ns=rg.zero_ns + rg.t0_ns + k * rg.dt_ns,
+            zero_set=True,
+        )
+
+    def _at_crossing(self, rg: Radargram) -> Radargram:
+        """0 ns at the crossing itself; the row just before it is kept, so a
+        second such step finds the same crossing."""
+        edge = zero_crossing_ns(rg)
+        k = int(np.clip(np.floor((edge - rg.t0_ns) / rg.dt_ns), 0, rg.n_samples - 1))
+        return rg.replace(
+            data=rg.data[k:, :].copy(),
+            t0_ns=rg.t0_ns + k * rg.dt_ns - edge,
+            zero_ns=rg.zero_ns + edge,
             zero_set=True,
         )
