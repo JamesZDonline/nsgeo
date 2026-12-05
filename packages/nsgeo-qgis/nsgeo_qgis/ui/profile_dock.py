@@ -128,6 +128,12 @@ from nsgeo.render import (
     section_rgba8,
 )
 from nsgeo.velocity import VelocityModel, resolve_velocity
+from nsgeo.velocity_display import (
+    QUANTITIES,
+    QUANTITY_RDP,
+    QUANTITY_VELOCITY,
+    velocity_text,
+)
 from nsgeo.velocity_fit import (
     CROSSES_CARRY_FIT,
     HyperbolaFit,
@@ -141,7 +147,7 @@ from nsgeo.velocity_fit import (
 from nsgeo.velocity_source import METHOD_WEIGHTED_MEAN, VelocitySource
 from qgis.core import Qgis, QgsSettings
 from qgis.gui import QgsDockWidget
-from qgis.PyQt.QtCore import QEvent, QPoint, QSize, Qt, pyqtSignal
+from qgis.PyQt.QtCore import QEvent, QObject, QPoint, QSize, Qt, pyqtSignal
 from qgis.PyQt.QtWidgets import (
     QAction,
     QApplication,
@@ -192,6 +198,14 @@ CUT_MODE_TIP = (
 LINES_METHOD_TEXT = "lines, {n} crossed"
 LEFT_AXIS_KEY = "nsgeo/profile/leftAxis"
 RIGHT_AXIS_KEY = "nsgeo/profile/rightAxis"
+# Velocity or RDP in every velocity readout of the panel (#289), remembered as
+# the axis units are: in QGIS settings, for every site.
+VELOCITY_QUANTITY_KEY = "nsgeo/profile/velocityQuantity"
+VELOCITY_CHOICE_TIP = "Click to show velocity or relative permittivity (RDP)"
+VELOCITY_QUANTITY_TEXTS = (
+    ("Velocity (m/ns)", QUANTITY_VELOCITY),
+    ("Relative permittivity (RDP)", QUANTITY_RDP),
+)
 AXIS_DEPTH_GREYED_TIP = "Depth needs a velocity for this line"
 TRUE_SCALE_TIP = (
     "True scale: a metre down is as long as a metre along the line, at the line's velocity"
@@ -398,6 +412,25 @@ def _grid_label(grid: Grid) -> str:
 #: Letters of a palette's name the colormap combo keeps when the bar is squeezed:
 #: `grey_bla…` and `grey_whi…` still tell the two greys apart.
 COMBO_KEEPS = 8
+
+
+class _ClickFilter(QObject):
+    """Says where a label was pressed, with either button: the velocity label
+    opens its menu the way a press on a y axis opens the unit menu. The press
+    is passed on, not eaten."""
+
+    clicked = pyqtSignal(QPoint)
+
+    def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 -- Qt override
+        try:
+            if event.type() == QEvent.Type.MouseButtonPress and event.button() in (
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.RightButton,
+            ):
+                self.clicked.emit(watched.mapToGlobal(event.pos()))
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not read the click on the velocity: {exc}", Qgis.MessageLevel.Critical)
+        return False
 
 
 class _PaletteCombo(QComboBox):
@@ -705,6 +738,11 @@ class ProfileDock(QgsDockWidget):
         self.velocity_label.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
+        self.velocity_label.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._velocity_click = _ClickFilter(self)
+        self.velocity_label.installEventFilter(self._velocity_click)
+        self.velocity_menu: QMenu | None = None
+        self._velocity_quantity = self._remembered_velocity_quantity()
         bar.addWidget(self.velocity_label, 1)
         layout.addLayout(bar)
         # Parented to `body`, which this dock owns via setWidget() below --
@@ -785,6 +823,7 @@ class ProfileDock(QgsDockWidget):
         self.clear_velocity_button.clicked.connect(self._clear_velocity_points)
         self.view.view_changed.connect(self._sync_strip_mapping)
         self.view.axis_menu_requested.connect(self._on_axis_menu_requested)
+        self._velocity_click.clicked.connect(self._on_velocity_menu_requested)
         # True scale depends on the window (a flat stretch has no metres).
         self.view.view_changed.connect(self._sync_true_scale_button)
         self.view.cutoff_dragged.connect(self._on_cutoff_dragged)
@@ -1685,7 +1724,7 @@ class ProfileDock(QgsDockWidget):
         self.view.clear()
         self.setWindowTitle("nsgeo Profile")
         self.setToolTip("")
-        self.velocity_label.setText("")
+        self._show_velocity_text("")
         self._velocity_points = []
         self._just_saved = None
         self._reset_box_state()
@@ -2816,6 +2855,54 @@ class ProfileDock(QgsDockWidget):
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             _log(f"could not change the axis unit: {exc}", Qgis.MessageLevel.Critical)
 
+    def _show_velocity_text(self, text: str) -> None:
+        """The toolbar's velocity, and a tooltip that names it whole (it may be
+        elided) and says it can be clicked; no tooltip when there is none."""
+        self.velocity_label.setText(text)
+        self.velocity_label.set_hint(f"{text}\n{VELOCITY_CHOICE_TIP}" if text else "", whole=True)
+
+    @property
+    def velocity_quantity(self) -> str:
+        """`"velocity"` or `"rdp"`: how every velocity in the panel is written."""
+        return self._velocity_quantity
+
+    def _remembered_velocity_quantity(self) -> str:
+        value = profile_settings().value(VELOCITY_QUANTITY_KEY, QUANTITY_VELOCITY)
+        return value if value in QUANTITIES else QUANTITY_VELOCITY
+
+    def _on_velocity_menu_requested(self, pos: QPoint) -> None:
+        """Open the velocity-or-RDP menu. Nothing to choose while no velocity
+        is shown. `popup`, not `exec`, as the axis menu; kept for tests."""
+        try:
+            if not self.velocity_label.text():
+                return
+            if self.velocity_menu is not None:
+                self.velocity_menu.hide()
+                self.velocity_menu.deleteLater()
+            menu = QMenu(self.velocity_label)
+            for text, quantity in VELOCITY_QUANTITY_TEXTS:
+                action = menu.addAction(text)
+                action.setData(quantity)
+                action.setCheckable(True)
+                action.setChecked(quantity == self._velocity_quantity)
+                action.triggered.connect(
+                    lambda _=False, q=quantity: self._set_velocity_quantity(q)
+                )
+            self.velocity_menu = menu
+            menu.popup(pos)
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not open the velocity menu: {exc}", Qgis.MessageLevel.Critical)
+
+    def _set_velocity_quantity(self, quantity: str) -> None:
+        try:
+            if quantity not in QUANTITIES:
+                raise ValueError(f"unknown quantity {quantity!r}")
+            self._velocity_quantity = quantity
+            profile_settings().setValue(VELOCITY_QUANTITY_KEY, quantity)
+            self._refresh_velocity()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not change how the velocity is shown: {exc}", Qgis.MessageLevel.Critical)
+
     def _on_fit_picked(self, action: QAction) -> None:
         """The Fit button repeats whichever fit was picked last."""
         try:
@@ -3357,15 +3444,17 @@ class ProfileDock(QgsDockWidget):
                     else velocity_source(self.session, self._key)
                 )
                 self.view.set_velocity(model)
-                self.velocity_label.setText(f"v = {model.surface_velocity:.3f} m/ns ({label})")
+                self._show_velocity_text(
+                    f"{velocity_text(model.surface_velocity, self._velocity_quantity)} ({label})"
+                )
             except KeyError:
                 # No velocity on the grid and no line to take one from: the
                 # old depth axis must not stay on screen (#14).
                 self.view.set_velocity(None)
-                self.velocity_label.setText("")
+                self._show_velocity_text("")
             except Exception as exc:  # noqa: BLE001 -- see the module docstring
                 self.view.set_velocity(None)
-                self.velocity_label.setText("")
+                self._show_velocity_text("")
                 _log(f"could not resolve the line's velocity: {exc}", Qgis.MessageLevel.Critical)
         # Every path, the early ones included, resets the strip: a line that
         # just went away must not leave the old read-out and buttons behind.

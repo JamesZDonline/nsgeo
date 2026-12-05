@@ -10,6 +10,7 @@ from nsgeo.model.survey import Line
 from nsgeo.processing import build_step
 from nsgeo.render import PercentileClip, colormap_names, to_index8
 from nsgeo.velocity import VelocityModel
+from nsgeo.velocity_display import velocity_text
 from nsgeo_qgis.line_edit import LineEdit
 from nsgeo_qgis.session import SURVEY_FILE, SiteSession
 from nsgeo_qgis.ui import profile_dock
@@ -19,6 +20,8 @@ from nsgeo_qgis.ui.profile_dock import (
     PREVIEW_STEPS_REFUSED_TEXT,
     SLICE_BAND_KEY,
     STEPS_REFUSED_TEXT,
+    VELOCITY_CHOICE_TIP,
+    VELOCITY_QUANTITY_KEY,
     ProfileDock,
     relabel_onto,
     velocity_source,
@@ -2647,7 +2650,7 @@ def test_the_toolbar_fits_the_users_panel_in_the_worst_case(opened):
     dock.resize(1361, 448)
     full = "v = 0.100 m/ns (Grid A, average of 6 fits)"
     dock.difference_label.setText("Difference: Background removal (sliding)")
-    dock.velocity_label.setText(full)
+    dock._show_velocity_text(full)
     QTest.qWait(50)
     assert dock.widget().minimumSizeHint().width() <= 1361
     for b in (dock.fit_button, dock.one_to_one_button, dock.slice_band_button):
@@ -2655,7 +2658,8 @@ def test_the_toolbar_fits_the_users_panel_in_the_worst_case(opened):
     # `ElidedLabel.text()` is always the full text, so ask the plain QLabel for
     # what it paints: the whole text when there is room, else the tooltip.
     painted = QLabel.text(dock.velocity_label)
-    assert painted == full or dock.velocity_label.toolTip() == full
+    # The tooltip names the whole text, then says it can be clicked (#289).
+    assert painted == full or dock.velocity_label.toolTip().startswith(f"{full}\n")
 
 
 def test_picking_a_fit_does_not_move_the_buttons_after_it(opened):
@@ -2715,6 +2719,86 @@ def test_depth_is_greyed_in_the_menu_without_a_velocity(opened, monkeypatch):
         assert depth.toolTip() == "Depth needs a velocity for this line"
     finally:
         dock.axis_menu.hide()
+
+
+def test_the_velocity_menu_names_its_two_quantities(opened):
+    session, dock, key, line = opened
+    dock._on_velocity_menu_requested(QPoint(0, 0))
+    try:
+        assert [(a.text(), a.data()) for a in dock.velocity_menu.actions()] == [
+            ("Velocity (m/ns)", "velocity"),
+            ("Relative permittivity (RDP)", "rdp"),
+        ]
+        assert [a.isChecked() for a in dock.velocity_menu.actions()] == [True, False]
+    finally:
+        dock.velocity_menu.hide()
+
+
+def test_choosing_rdp_rewrites_the_toolbar_and_is_remembered(opened):
+    """GRID's 0.08 m/ns is an RDP of (0.2998 / 0.08)^2 = 14.04."""
+    session, dock, key, line = opened
+    dock._on_velocity_menu_requested(QPoint(0, 0))
+    next(a for a in dock.velocity_menu.actions() if a.data() == "rdp").trigger()
+    assert dock.velocity_quantity == "rdp"
+    assert dock.velocity_label.text() == "RDP = 14.0 (Grid A)"
+    other = ProfileDock(session)
+    try:
+        assert other.velocity_quantity == "rdp"
+    finally:
+        other.deleteLater()
+    dock._on_velocity_menu_requested(QPoint(0, 0))
+    assert [a.isChecked() for a in dock.velocity_menu.actions()] == [False, True]
+    next(a for a in dock.velocity_menu.actions() if a.data() == "velocity").trigger()
+    assert dock.velocity_label.text() == f"{velocity_text(0.08, 'velocity')} (Grid A)"
+    dock.velocity_menu.hide()
+
+
+def test_rdp_follows_a_new_velocity(opened):
+    session, dock, key, line = opened
+    dock._set_velocity_quantity("rdp")
+    session.apply_line_velocity(key, VelocityModel.constant(0.1), None)
+    assert dock.velocity_label.text() == "RDP = 9.0 (line override)"
+
+
+def test_a_bad_remembered_quantity_falls_back_to_velocity(opened):
+    session, dock, key, line = opened
+    profile_dock.profile_settings().setValue(VELOCITY_QUANTITY_KEY, "depth")
+    other = ProfileDock(session)
+    try:
+        assert other.velocity_quantity == "velocity"
+        other._set_velocity_quantity("rdp")
+        assert profile_dock.profile_settings().value(VELOCITY_QUANTITY_KEY) == "rdp"
+    finally:
+        other.deleteLater()
+
+
+def test_no_velocity_opens_no_velocity_menu(opened, monkeypatch, message_log):
+    session, dock, key, line = opened
+    _break_velocity(session, monkeypatch, KeyError("no velocity"))
+    dock._refresh_velocity()
+    assert dock.velocity_label.text() == ""
+    assert dock.velocity_label.toolTip() == ""  # nothing to click
+    dock._on_velocity_menu_requested(QPoint(0, 0))
+    assert dock.velocity_menu is None
+    assert not message_log
+
+
+@pytest.mark.parametrize("button", [Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton])
+def test_a_click_on_the_velocity_opens_the_menu(opened, button):
+    session, dock, key, line = opened
+    assert dock.velocity_menu is None
+    QTest.mouseClick(dock.velocity_label, button)
+    try:
+        assert dock.velocity_menu is not None
+    finally:
+        dock.velocity_menu.hide()
+
+
+def test_the_velocity_says_it_can_be_clicked(opened):
+    session, dock, key, line = opened
+    assert dock.velocity_label.cursor().shape() == Qt.CursorShape.PointingHandCursor
+    # Whole, even when the toolbar elides the text.
+    assert dock.velocity_label.toolTip() == f"v = 0.080 m/ns (Grid A)\n{VELOCITY_CHOICE_TIP}"
 
 
 def test_a_bad_remembered_unit_falls_back_and_is_overwritten(opened):
