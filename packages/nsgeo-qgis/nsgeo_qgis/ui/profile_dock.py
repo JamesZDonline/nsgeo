@@ -158,7 +158,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from nsgeo_qgis.cut_sections import CutSection, CutSections
+from nsgeo_qgis.cut_sections import MODE_LINES, MODE_SLICE, MODES, CutSection, CutSections
 from nsgeo_qgis.log import log as _log
 from nsgeo_qgis.render.qimage import RadargramImage, rgba_to_qimage
 from nsgeo_qgis.session import SiteSession
@@ -181,6 +181,15 @@ from nsgeo_qgis.ui.view_transform import ViewTransform, carry_time_window
 from nsgeo_qgis.velocity_records import applied_now, fit_record, line_label
 
 SLICE_BAND_KEY = "nsgeo/profile/sliceBand"
+#: Where every cut's section comes from, "lines" or "slice" (#215); remembered like the band.
+CUT_MODE_KEY = "nsgeo/profile/cutMode"
+CUT_MODE_LABELS = {MODE_LINES: "Lines", MODE_SLICE: "Slice"}
+CUT_MODE_TIP = (
+    "Section from. Lines: each line the cut crosses gives a column, signed, with the slice "
+    "preset's steps but not AGC or an amplitude transform, and one gain shared by the "
+    "grid's lines. Slice: what the slice shows, read from the Slices panel's cube."
+)
+LINES_METHOD_TEXT = "lines, {n} crossed"
 LEFT_AXIS_KEY = "nsgeo/profile/leftAxis"
 RIGHT_AXIS_KEY = "nsgeo/profile/rightAxis"
 AXIS_DEPTH_GREYED_TIP = "Depth needs a velocity for this line"
@@ -219,6 +228,12 @@ class _TrimEntry:
 def profile_settings() -> Any:
     """The one door to the Profile panel's remembered choices (tests swap it)."""
     return QgsSettings()
+
+
+def remembered_cut_mode() -> str:
+    """The remembered *Section from* choice; anything not one of `MODES` means Lines."""
+    value = str(profile_settings().value(CUT_MODE_KEY, MODE_LINES))
+    return value if value in MODES else MODE_LINES
 
 
 ALL_TRIMMED_TEXT = "Every trace on this line is trimmed"
@@ -619,6 +634,19 @@ class ProfileDock(QgsDockWidget):
         # A value that is not a bool (or "true"/"false") means shown.
         self.slice_band_button.setChecked(str(remembered).lower() != "false")
         bar.addWidget(self.slice_band_button)
+        # Shown only while a cut is on screen (`_set_cut_chrome`); one choice for every cut.
+        self.cut_mode_box = QWidget()
+        mode_row = QHBoxLayout(self.cut_mode_box)
+        mode_row.setContentsMargins(0, 0, 0, 0)
+        mode_row.addWidget(QLabel("Section from"))
+        self.cut_mode_combo = QComboBox()
+        for mode in MODES:
+            self.cut_mode_combo.addItem(CUT_MODE_LABELS[mode], mode)
+        self.cut_mode_combo.setToolTip(CUT_MODE_TIP)
+        self.cut_mode_combo.setCurrentIndex(MODES.index(remembered_cut_mode()))
+        mode_row.addWidget(self.cut_mode_combo)
+        self.cut_mode_box.hide()
+        bar.addWidget(self.cut_mode_box)
         # Finding 7 (M7 walkthrough re-review, third round): the preview
         # marker moved out of this row entirely -- see `_show_line`'s
         # `is_preview` parameter, which marks it in the window title
@@ -740,6 +768,7 @@ class ProfileDock(QgsDockWidget):
         self.fit_height_action.triggered.connect(self.view.fit_height)
         self.fit_menu.triggered.connect(self._on_fit_picked)
         self.slice_band_button.toggled.connect(self._on_slice_band_toggled)
+        self.cut_mode_combo.currentIndexChanged.connect(self._on_cut_mode_changed)
         self.channel_combo.currentIndexChanged.connect(self._channel_changed)
         self.view.trace_hovered.connect(self._hovered)
         self.view.range_selected.connect(self._range_selected)
@@ -786,9 +815,27 @@ class ProfileDock(QgsDockWidget):
         self._sync_true_scale_button()
 
     def set_cut_sections(self, sections: CutSections) -> None:
-        """Where a cut's section comes from. Its `section_changed` redraws the cut on show."""
+        """Where a cut's section comes from. Its `section_changed` redraws the cut on show.
+        The remembered *Section from* choice is applied to it first."""
         self._cut_sections = sections
+        sections.set_mode(self.cut_mode)
         sections.section_changed.connect(self._on_section_changed)
+
+    @property
+    def cut_mode(self) -> str:
+        """Where every cut's section comes from: "lines" or "slice" (#215)."""
+        mode = self.cut_mode_combo.currentData()
+        return mode if mode in MODES else MODE_LINES
+
+    def _on_cut_mode_changed(self, _index: int) -> None:
+        """Remember the choice and hand it to the sections, which redraw every cut."""
+        try:
+            mode = self.cut_mode
+            profile_settings().setValue(CUT_MODE_KEY, mode)
+            if self._cut_sections is not None:
+                self._cut_sections.set_mode(mode)
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not change where cuts come from: {exc}", Qgis.MessageLevel.Critical)
 
     def _on_section_changed(self, key: str) -> None:
         """A shown cut's section moved (a setting, the source, the cut): show it again."""
@@ -1335,8 +1382,11 @@ class ProfileDock(QgsDockWidget):
             # may leave its zero behind (cut spec call 18).
             self._shown_radargram = None
             self.view.set_trimmed([])  # a section has no trimmed traces
-        self.colormap_combo.setEnabled(not on)
-        self.colormap_combo.setToolTip(PALETTE_ON_CUT_TIP if on else "")
+        # A lines cut is drawn like a line, with the profile's own colour table (#215).
+        slice_cut = on and self.cut_mode == MODE_SLICE
+        self.colormap_combo.setEnabled(not slice_cut)
+        self.colormap_combo.setToolTip(PALETTE_ON_CUT_TIP if slice_cut else "")
+        self.cut_mode_box.setVisible(on)
         if on:
             self.channel_combo.hide()
             self._cutoff_step = None
@@ -1345,6 +1395,8 @@ class ProfileDock(QgsDockWidget):
             self.gain_strip.hide()
 
     def _cut_method_text(self, section: CutSection, *, is_preview: bool) -> str:
+        if section.mode == MODE_LINES:
+            return LINES_METHOD_TEXT.format(n=section.crossed)
         if not section.standing_in:
             return METHOD_LABELS[section.method]
         if is_preview:
@@ -1454,11 +1506,13 @@ class ProfileDock(QgsDockWidget):
         if section is None:
             self._sync_true_scale_button()
             return
+        lines = section.mode == MODE_LINES
+        # A lines cut is drawn like a line: the profile's colour table, signed (#215).
         rgba = section_rgba8(
             section.values,
             self.percentile,
-            colormap(section.source.palette),
-            unipolar=section.source.unipolar,
+            colormap(self.colormap_name if lines else section.source.palette),
+            unipolar=False if lines else section.source.unipolar,
         )
         self.view.set_image(rgba_to_qimage(rgba))
         self._sync_true_scale_button()

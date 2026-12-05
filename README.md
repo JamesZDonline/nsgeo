@@ -76,7 +76,7 @@ issues and smaller gaps are tracked in the
 
 ## Roadmap
 
-*Last updated 2026-12-04.* Large pieces of work are numbered milestones (M0,
+*Last updated 2026-12-05.* Large pieces of work are numbered milestones (M0,
 M1, …), each designed in [`docs/superpowers/specs/`](docs/superpowers/specs/)
 before it is built. Smaller requests are issues. This list is updated whenever
 a milestone merges or the plan changes.
@@ -162,6 +162,11 @@ release's notes list everything in it.
 - **A smooth velocity fit curve** ([#278], [#279]): the drawn fit no longer
   has corners or a cut-off peak on a long line; its points crowd where the
   hyperbola bends. Built; awaits a try in QGIS.
+- **Lines cuts** ([#215]): a cut shows the wiggle by default, read from the
+  lines it crosses: a column at each crossing, signed, with the slice preset's
+  steps but not AGC or an amplitude transform, and one smooth gain shared by
+  the grid's lines, drawn like a line. A **Section from** choice on the profile
+  goes back to what the slice shows. Built; awaits a try in QGIS.
 
 ### Next, in order
 
@@ -238,8 +243,8 @@ Grouped by area. The order within a group is not a priority.
   ([#236]).
 - **Cuts:** a faster minimum-curvature solve and first preview ([#169]); clear
   the picks a deleted cut leaves behind ([#170]); the review follow-ups
-  ([#171]); cuts that show the wiggle, read from the lines they cross with
-  one smooth gain, instead of the slice's squared amplitudes ([#215]).
+  ([#171]); a lines cut with its own processing steps, edited in the
+  Processing panel as for a line ([#281]).
 - **3-D:** hand-check the 3-D view in a real QGIS 4.2 and 3.40 window
   ([#220]); on a multi-channel line, build the volume, surfaces and 3-D view
   from the channel you chose, with that choice saved per line ([#237]).
@@ -381,6 +386,7 @@ Grouped by area. The order within a group is not a priority.
 [#276]: https://github.com/JamesZDonline/nsgeo/pull/276
 [#278]: https://github.com/JamesZDonline/nsgeo/issues/278
 [#279]: https://github.com/JamesZDonline/nsgeo/pull/279
+[#281]: https://github.com/JamesZDonline/nsgeo/issues/281
 
 ## Why
 

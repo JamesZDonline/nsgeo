@@ -36,6 +36,9 @@ from qgis.PyQt.QtCore import QCoreApplication
 from test_plugin_cut_sections import H, shown, site  # noqa: F401 -- fixtures
 from test_plugin_profile_cut import profile  # noqa: F401 -- fixture
 
+# Cube cuts: these read the slice cube, not the default lines (#215).
+pytestmark = pytest.mark.usefixtures("slice_cuts")
+
 KRIGING_TITLE = "nsgeo Profile · cut: Cut 1 · A · 4.0 m · Kriging preview · minimum curvature"
 
 

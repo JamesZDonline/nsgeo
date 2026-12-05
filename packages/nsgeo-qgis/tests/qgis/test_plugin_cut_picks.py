@@ -28,6 +28,9 @@ from qgis.core import (
 from qgis.PyQt.QtWidgets import QMessageBox
 from test_plugin_cut_sections import H, site  # noqa: F401 -- fixtures
 
+# Cube cuts: these read the slice cube, not the default lines (#215).
+pytestmark = pytest.mark.usefixtures("slice_cuts")
+
 T = 12.5
 
 

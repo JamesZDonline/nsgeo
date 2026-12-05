@@ -1,9 +1,26 @@
-"""A cut's vertical section, read from the cube the Slices panel holds (cut spec §4.3, §4.4).
+"""A cut's vertical section, from the lines it crosses or from the Slices panel's cube.
 
-A cut is drawn on a grid, and the section beneath it is the cube read along
-the path (`nsgeo.slices.section`). The plugin never builds a cube for it: the
-cube, its finish settings, its fill weights and its palette are the Slices
-panel's, so a cut shows what the slice shows, cut another way (plan call 5).
+A cut is drawn on a grid, and its section comes one of two ways, one `mode` for
+every cut (#215; the Profile panel's *Section from* toggle):
+
+* **"lines", the default.** The section is read from the lines the cut
+  crosses (`nsgeo.slices.lines_section`): one column per crossing, the slice
+  preset without its display steps (AGC, the amplitude transforms) and without
+  the panel's Transform, so it keeps its sign, and a smooth gain shared by
+  every line of the grid's slice source. The lines are read and held by
+  `cut_lines.LinesHolding`, on the GUI thread when a cut is opened; a hover
+  preview never reads them (`NO_LINES_TEXT`). Nothing is solved and no cube is
+  built or held. A cut crossing no line says so (`NO_CROSSING_TEXT`) rather
+  than fall back to the cube.
+* **"slice".** The section is the cube read along the path
+  (`nsgeo.slices.section`), as the rest of this docstring describes (cut spec
+  §4.3, §4.4). The plugin never builds a cube for it: the cube, its finish
+  settings, its fill weights and its palette are the Slices panel's, so a cut
+  shows what the slice shows, cut another way (plan call 5).
+
+Both modes read the same source (`source_for`): the Slices panel's engine for
+the cut's grid, its preset and its time axis, so a pick keeps its time when the
+mode changes.
 
 * **Which source.** In This grid, a cut on the grid the panel shows reads
   `SlicesDock.engine`; a cut on another grid has no source and says so
@@ -83,12 +100,20 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from nsgeo.model import Cut
 from nsgeo.processing import time_base_of
-from nsgeo.slices import column_distances, finish_section, section_columns
+from nsgeo.slices import (
+    GAIN_SMOOTH_NS,
+    WINDOW_M,
+    column_distances,
+    finish_section,
+    lines_section,
+    section_columns,
+)
 from qgis.core import Qgis
 from qgis.PyQt.QtCore import QObject, Qt, QTimer, pyqtSignal
 from qgis.PyQt.QtWidgets import QApplication
 
 from nsgeo_qgis.cut_cubes import _CubeHolding, _Failure
+from nsgeo_qgis.cut_lines import HeldLines, LinesHolding, left_out_titles, lines_key
 from nsgeo_qgis.cut_section_data import CutSection, CutSource, _Entry, _solved_provenance
 from nsgeo_qgis.cut_solve import (
     CUT_REDRAW_MS,
@@ -111,7 +136,13 @@ __all__ = [
     "CUT_REDRAW_MS",
     "CUT_SOLVE_REST_MS",
     "CUT_THREAD_NAME_PREFIX",
+    "LINES_FAILED_TEXT",
+    "MODES",
+    "MODE_LINES",
+    "MODE_SLICE",
+    "NO_CROSSING_TEXT",
     "NO_CUBE_TEXT",
+    "NO_LINES_TEXT",
     "NO_SOURCE_TEXT",
     "PREPARING_TEXT",
     "SCOPE_LABELS",
@@ -131,7 +162,19 @@ TOO_BIG_TEXT = (
     "Use a coarser cell or a shorter depth range in the Slices panel."
 )
 
+NO_LINES_TEXT = "Select {name} to read {grid}'s lines for it."
+NO_CROSSING_TEXT = (
+    "{name} crosses no lines of {grid}: it runs along them. "
+    "Choose Slice in Section from to see what the slice shows."
+)
+LINES_FAILED_TEXT = "{grid}'s lines could not be read for this cut: {reason}"
+
 SCOPE_LABELS = {"grid": "This grid", "site": "Whole site (not normalised)"}
+
+MODE_LINES = "lines"
+MODE_SLICE = "slice"
+#: The ways a section is made: from the lines a cut crosses, or from the slice cube (#215).
+MODES = (MODE_LINES, MODE_SLICE)
 
 
 class CutSections(_CubeHolding, _CutSolve, QObject):
@@ -140,16 +183,32 @@ class CutSections(_CubeHolding, _CutSolve, QObject):
     section_changed = pyqtSignal(str)  # a cached section's inputs moved: ask again
 
     def __init__(
-        self, session: SiteSession, slices_dock: SlicesDock, parent: QObject | None = None
+        self,
+        session: SiteSession,
+        slices_dock: SlicesDock,
+        parent: QObject | None = None,
+        *,
+        mode: str = MODE_LINES,
     ) -> None:
         super().__init__(parent)
+        if mode not in MODES:
+            raise ValueError(f"a cut's mode is one of {MODES}, got {mode!r}")
         self.session = session
         self.slices_dock = slices_dock
+        #: How every section is made: "lines" or "slice" (`MODES`; `set_mode`).
+        self.mode = mode
+        #: The one grid's lines a lines cut last read (#215).
+        self._lines = LinesHolding(session)
+        #: Lines cuts whose lines could not be read, as (`lines_key`, `open_serial`, reason):
+        #: not read again while the source holds, until the cut is opened again.
+        self._lines_failed: dict[str, tuple[tuple[Any, ...], int, str]] = {}
         self._cache: dict[str, _Entry] = {}
         #: Cuts last answered with a message, and what they wait for: "source"
         #: (no engine shows their grid), "cube" (a preview with none built),
-        #: "too_big" (a streaming engine over the residency budget) or "failed"
-        #: (a build that failed, waiting for its inputs to change).
+        #: "too_big" (a streaming engine over the residency budget), "failed"
+        #: (a build that failed, waiting for its inputs to change), "lines" (a
+        #: lines preview with none held) or "lines_failed" (lines that could not
+        #: be read).
         #: A cut with nothing cached would never be announced otherwise.
         self._waiting: dict[str, str] = {}
         #: Cuts opened on a streaming engine, and the engine whose cube each one built (or
@@ -190,6 +249,32 @@ class CutSections(_CubeHolding, _CutSolve, QObject):
         ]
         for signal, slot in self._connections:
             signal.connect(slot)
+
+    # ---- the mode -----------------------------------------------------------
+    def set_mode(self, mode: str) -> None:
+        """Make every section from the lines or from the cube, and tell every cut.
+
+        Every cached section and waiting message is dropped and a solve stops.
+        Lines mode reads no cube, so the streamed cubes cuts held are let go.
+        """
+        if mode not in MODES:
+            raise ValueError(f"a cut's mode is one of {MODES}, got {mode!r}")
+        if mode == self.mode:
+            return
+        self.mode = mode
+        self._cancel()
+        self._solve_failed = None
+        keys = set(self._cache) | set(self._waiting)
+        self._cache.clear()
+        self._waiting.clear()
+        self._failed.clear()
+        self._lines_failed.clear()
+        if mode == MODE_LINES:
+            self._release_cubes(only="")
+        if self.session.is_open:
+            keys |= {cut.key for cut in self.session.site.cuts}
+        for key in sorted(keys):
+            self.section_changed.emit(key)
 
     # ---- the source ---------------------------------------------------------
     def source_for(self, grid_id: str) -> CutSource | None:
@@ -251,6 +336,8 @@ class CutSections(_CubeHolding, _CutSolve, QObject):
             self._waiting[key] = "source"
             text = PREPARING_TEXT if self._preparing(cut.grid_id) else NO_SOURCE_TEXT
             return text.format(name=cut.name, grid=cut.grid_id)
+        if self.mode == MODE_LINES:
+            return self._lines_section(key, cut, source, read=build_cube)
         engine = source.engine
         if not engine.has_cube:
             if not build_cube:
@@ -312,6 +399,71 @@ class CutSections(_CubeHolding, _CutSolve, QObject):
             self._arm(key, stamp)  # may clear `stopped`, so the section is read after it
         return entry.section
 
+    def _lines_section(
+        self, key: str, cut: Cut, source: CutSource, *, read: bool
+    ) -> CutSection | str:
+        """A lines cut's section, or its message. `read` is False for a hover preview,
+        which never reads lines; an open reads them under a wait cursor (#215)."""
+        source = self._lines_source(source)
+        engine = source.engine
+        held = self._lines.held_for(engine)
+        if held is None:
+            if not read:
+                # Only the cut on screen waits, as for a cube (#171 §5).
+                for other in [k for k, why in self._waiting.items() if why == "lines"]:
+                    del self._waiting[other]
+                self._waiting[key] = "lines"
+                return NO_LINES_TEXT.format(name=cut.name, grid=cut.grid_id)
+            failed = self._lines_failure_for(key, engine)
+            if failed is not None:
+                self._drop(key)
+                self._waiting[key] = "lines_failed"
+                return LINES_FAILED_TEXT.format(name=cut.name, grid=cut.grid_id, reason=failed)
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                held = self._lines.read(engine)
+            except Exception as exc:  # noqa: BLE001 -- no line could be read
+                reason = str(exc) or type(exc).__name__
+                _log(
+                    f"could not read {cut.grid_id}'s lines for a cut: {reason}",
+                    Qgis.MessageLevel.Warning,
+                )
+                self._lines_failed[key] = (lines_key(engine), self.session.open_serial, reason)
+                self._drop(key)
+                self._waiting[key] = "lines_failed"
+                return LINES_FAILED_TEXT.format(name=cut.name, grid=cut.grid_id, reason=reason)
+            finally:
+                QApplication.restoreOverrideCursor()
+        self._lines_failed.pop(key, None)
+        self._waiting.pop(key, None)
+        stamp, shown = self._fingerprint_for(cut, source)
+        entry = self._cache.get(key)
+        if entry is not None and entry.stamp != stamp:
+            entry = None
+        if entry is None:
+            entry = _Entry(stamp, shown, self._build_lines(key, cut, source, held), set())
+            self._cache[key] = entry
+        else:
+            self._relabel(entry, cut, source, shown)
+        if entry.section.crossed == 0:
+            return NO_CROSSING_TEXT.format(name=cut.name, grid=cut.grid_id)
+        return entry.section
+
+    @staticmethod
+    def _lines_source(source: CutSource) -> CutSource:
+        """A lines section is always signed, whatever the panel's Transform."""
+        return dataclasses.replace(source, unipolar=False)
+
+    def _lines_failure_for(self, key: str, engine: SliceEngine) -> str | None:
+        """Why the cut's lines could not be read, while the source and the open still hold."""
+        failed = self._lines_failed.get(key)
+        if failed is None:
+            return None
+        if failed[0] == lines_key(engine) and failed[1] == self.session.open_serial:
+            return failed[2]
+        del self._lines_failed[key]
+        return None
+
     def _preparing(self, grid_id: str) -> bool:
         """Whether the grid's engine is being prepared, or waits its turn, in either scope.
 
@@ -349,7 +501,7 @@ class CutSections(_CubeHolding, _CutSolve, QObject):
             return False
         doc = json.loads(entry.section.provenance_json)
         doc["cut_name"] = cut.name
-        doc["cube"]["velocity"] = shown[-1]
+        doc["lines" if doc.get("mode") == MODE_LINES else "cube"]["velocity"] = shown[-1]
         entry.section = dataclasses.replace(
             entry.section, source=source, provenance_json=json.dumps(doc)
         )
@@ -410,6 +562,25 @@ class CutSections(_CubeHolding, _CutSolve, QObject):
             return None
 
     # ---- building -----------------------------------------------------------
+    def _fingerprint_for(
+        self, cut: Cut, source: CutSource
+    ) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
+        """The fingerprint of the mode in use: a lines section is made from other things."""
+        if self.mode != MODE_LINES:
+            return self._fingerprint(cut, source)
+        engine = source.engine
+        grid = self.session.grid(cut.grid_id)
+        rows = (
+            MODE_LINES,
+            lines_key(engine),
+            engine.frame,  # the drawn columns' step
+            source.scope,
+            tuple(tuple(v) for v in cut.vertices),
+            cut.grid_id,
+            (grid.origin, grid.azimuth, grid.size_x, grid.size_y, grid.crs, grid.default_spacing),
+        )
+        return rows, (source.palette, source.unipolar, cut.name, self._velocity(cut.grid_id))
+
     def _fingerprint(self, cut: Cut, source: CutSource) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
         """(what the rows are made from, what only labels them). Cheap: it builds nothing.
 
@@ -443,6 +614,62 @@ class CutSections(_CubeHolding, _CutSolve, QObject):
         with contextlib.suppress(KeyError, RuntimeError):
             return self.session.grid_depth_velocity(grid_id).to_dict()
         return None
+
+    def _build_lines(self, key: str, cut: Cut, source: CutSource, held: HeldLines) -> CutSection:
+        engine = source.engine
+        frame, z = engine.frame, engine.z
+        assert frame is not None and z is not None  # source_for checked
+        path = np.asarray(cut.vertices, dtype=float)
+        columns = section_columns(frame, path)
+        spacing = self.session.grid(cut.grid_id).default_spacing
+        built = lines_section(
+            path,
+            columns.distance_m,
+            held.tracks,
+            held.trace_indices,
+            held.resampled,
+            held.gain,
+            spacing,
+        )
+        doc: dict[str, Any] = {
+            "kind": "cut",
+            "mode": MODE_LINES,
+            "cut_id": cut.id,
+            "cut_name": cut.name,
+            "grid_id": cut.grid_id,
+            "scope": SCOPE_LABELS[source.scope],
+            "lines": {
+                "preset": held.preset,
+                "steps": [dict(s) for s in held.kept],
+                "left_out": left_out_titles(held.left_out),
+                "crossed": [held.keys[i] for i in built.crossed],
+                "window_m": WINDOW_M,
+                "gain": {
+                    "kind": "shared_rms",
+                    "over": "slice source",
+                    "lines": len(held.keys),
+                    "smooth_ns": GAIN_SMOOTH_NS,
+                },
+                "velocity": self._velocity(cut.grid_id),
+            },
+            # The clock every time on this cut is on (cut spec call 18): time zero is never
+            # left out, so it is the cube's clock and a pick keeps its time across modes.
+            "time_base": time_base_of(held.kept),
+            "resolution": {"cell": frame.cell, "dz_ns": z.dz_ns},
+        }
+        return CutSection(
+            key=key,
+            values=built.values,
+            z=z,
+            columns=columns,
+            method=MODE_LINES,
+            standing_in=False,
+            solved=(z.nz, z.nz),
+            source=source,
+            provenance_json=json.dumps(doc, default=str),
+            mode=MODE_LINES,
+            crossed=len(built.crossed),
+        )
 
     def _build(self, key: str, cut: Cut, source: CutSource) -> CutSection:
         engine = source.engine
@@ -489,6 +716,7 @@ class CutSections(_CubeHolding, _CutSolve, QObject):
         cube_doc["velocity"] = velocity
         doc: dict[str, Any] = {
             "kind": "cut",
+            "mode": MODE_SLICE,
             "cut_id": cut.id,
             "cut_name": cut.name,
             "grid_id": cut.grid_id,
@@ -528,6 +756,8 @@ class CutSections(_CubeHolding, _CutSolve, QObject):
                 self._cache.clear()
                 self._waiting.clear()
                 self._failed.clear()
+                self._lines.drop()
+                self._lines_failed.clear()
                 return
             for key in list(self._cache):
                 if self._cut(key) is None:
@@ -560,9 +790,14 @@ class CutSections(_CubeHolding, _CutSolve, QObject):
                         or source.engine.has_cube  # built by the engine itself
                         or self._failure_for(key, source.engine) is None
                     )
+                if reason == "lines":
+                    ready = source is None or self._lines.held_for(source.engine) is not None
+                if reason == "lines_failed":
+                    ready = source is None or self._lines_failure_for(key, source.engine) is None
                 if ready:
                     del self._waiting[key]
                     self.section_changed.emit(key)
+            self._release_held_lines()
             self._release_cubes()
             # What moved may have been what the solve was for; one that was
             # re-armed above for the rebuilt section is left alone.
@@ -573,6 +808,15 @@ class CutSections(_CubeHolding, _CutSolve, QObject):
         except Exception as exc:  # noqa: BLE001 -- a slot on a pyqtSignal
             _log(f"could not refresh a cut's section: {exc}", Qgis.MessageLevel.Warning)
 
+    def _release_held_lines(self) -> None:
+        """Let go of the held lines once their grid's source no longer matches them."""
+        held = self._lines.held
+        if held is None:
+            return
+        source = self.source_for(held.grid_id)
+        if source is None or self._lines.held_for(source.engine) is None:
+            self._lines.drop()
+
     def _current(self, key: str) -> bool | None:
         """None when the cached section's rows no longer hold; else whether only
         its labels moved (and are now refreshed)."""
@@ -580,7 +824,9 @@ class CutSections(_CubeHolding, _CutSolve, QObject):
         source = self.source_for(cut.grid_id)
         if source is None:
             return None
-        stamp, shown = self._fingerprint(cut, source)
+        if self.mode == MODE_LINES:
+            source = self._lines_source(source)
+        stamp, shown = self._fingerprint_for(cut, source)
         entry = self._cache[key]
         if stamp != entry.stamp:
             return None
@@ -599,3 +845,5 @@ class CutSections(_CubeHolding, _CutSolve, QObject):
         self._cache.clear()
         self._waiting.clear()
         self._failed.clear()
+        self._lines.drop()
+        self._lines_failed.clear()

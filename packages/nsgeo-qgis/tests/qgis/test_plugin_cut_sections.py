@@ -28,10 +28,13 @@ from test_plugin_session import Spy
 from test_plugin_site_scope import _close, _open, settle, whole_site
 from test_plugin_slices_dock import GRID, GRID_B, PRESET, TIME_ZERO_PRESET, _line, _ready
 
+# Cube cuts: these read the slice cube, not the default lines (#215).
+pytestmark = pytest.mark.usefixtures("slice_cuts")
+
 H = [(1.0, 1.0), (5.0, 1.0)]  # along x, 4 m
 
 
-def _shown_with(tmp_path, preset):
+def _shown_with(tmp_path, preset, mode="slice"):
     session = SiteSession()
     session.new_site(tmp_path)
     session.add_grid(GRID)
@@ -42,7 +45,8 @@ def _shown_with(tmp_path, preset):
     session.presets_changed.emit()
     dock = SlicesDock(session)
     _ready(dock)
-    sections = CutSections(session, dock)
+    # These tests are about the cube: they read Slice mode, not the default Lines (#215).
+    sections = CutSections(session, dock, mode=mode)
     yield dock, session, sections
     sections.dispose()
     dock.refiner.shutdown()
