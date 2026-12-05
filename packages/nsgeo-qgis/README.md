@@ -42,6 +42,14 @@ its depth and velocity follow the line's current velocity. A pick dragged on
 the map goes back onto its line when the layer's edits are saved. To move a
 pick along its line, delete it and pick again.
 
+A pick can be deleted on the profile: right-click it with **Pick** on, or
+Shift+right-click it with **Pick** off. The pick that would be deleted is
+outlined first. Ctrl+Z on the profile undoes the picks made and deleted there
+since the site was opened, newest first. A deleted pick comes back with all its
+attributes, including its note and its surfaces. A pick with unsaved edits in the
+picks layer has to be saved or discarded on the map before it can be deleted
+from the profile.
+
 Picks go on the **working line** — the one the processing dock is bound to —
 never on a line you are only previewing by hovering the map. Shift+clicking a
 preview says so rather than doing nothing. Select the line on the map first if
