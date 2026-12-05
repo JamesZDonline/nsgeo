@@ -3635,12 +3635,17 @@ class NsgeoPlugin:
             self.message(f"could not open the grid dialog: {exc}", Qgis.MessageLevel.Warning)
 
     def _on_mag_imported(self, done: list) -> None:
-        """After an import: one message per file, then the Mag panel on the first grid. A slot."""
+        """After an import: one message naming every file, kept until the user
+        closes it (they are easy to miss otherwise), then the Mag panel on the
+        first grid. A slot."""
         try:
             assert self.session is not None
-            for key, _grid_id, summary in done:
-                name = self.session.mag_for_key(key).path.name
-                self.message(f"{name}: {summary}")
+            lines = [
+                f"{self.session.mag_for_key(key).path.name}: {summary}"
+                for key, _grid_id, summary in done
+            ]
+            if lines:
+                self.message(" ".join(lines), duration=0)
             if done:
                 self.show_mag_panel(done[0][1])
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
