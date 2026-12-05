@@ -73,7 +73,7 @@ import numpy as np
 from nsgeo.velocity import VelocityModel
 from qgis.core import Qgis
 from qgis.PyQt.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, pyqtSignal
-from qgis.PyQt.QtGui import QBrush, QColor, QImage, QPainter, QPen
+from qgis.PyQt.QtGui import QBrush, QColor, QImage, QKeySequence, QPainter, QPen
 from qgis.PyQt.QtWidgets import QApplication, QWidget
 
 from nsgeo_qgis.log import log as _log
@@ -108,6 +108,8 @@ SELECTION_EDGE = QColor(48, 140, 198)
 PICK_COLOUR = QColor(224, 66, 27)
 # How close (pixels) a right-click must land to a fit point to discard it.
 VELOCITY_DISCARD_PX = 12.0
+# How close (pixels) a right-click must land to a pick's point to delete it (#36).
+PICK_GRAB_PX = 10.0
 DRAG_THRESHOLD_PX = 3
 
 # Spec 9.3's one overlay. Distinct from SELECTION_COLOUR, which is a
@@ -179,6 +181,12 @@ class ProfileView(QWidget):
     pick_requested = pyqtSignal(int, float)  # trace index, two-way time (ns)
     velocity_point_requested = pyqtSignal(int, float)  # trace index, two-way time (ns)
     velocity_point_discarded = pyqtSignal(int)  # index into the last points list
+    # A right-click (Pick mode) or Shift+right-click on a pick (#36): its index in the
+    # list last given to `set_picks`. The view only says which marker; the dock knows
+    # the row.
+    pick_delete_requested = pyqtSignal(int)
+    # The platform's Undo key while the view has focus (#36).
+    undo_requested = pyqtSignal()
     # A box dragged in velocity mode: first trace, last trace, top ns, bottom ns,
     # on the drawn axis, ordered and clipped to the radargram.
     velocity_box_drawn = pyqtSignal(int, int, float, float)
@@ -201,6 +209,8 @@ class ProfileView(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setMouseTracking(True)
+        # A click gives the view the keyboard, for Ctrl+Z (#36).
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self._hover: tuple[float, float] | None = None  # pointer on the image, for the read-out
         self.setMinimumSize(240, 120)
         self.transform: ViewTransform | None = None
@@ -230,6 +240,9 @@ class ProfileView(QWidget):
         self._cutoff_press_y = 0.0
         self._cutoff_offset = 0.0
         self._pick_mode = False
+        # The marker a right-click would delete now, outlined (#36): an index into
+        # `_picks`, or None.
+        self._hover_pick: int | None = None
         self._velocity_mode = False
         # The velocity gesture: where a left press began (local x, y), and the
         # box dragged from it once the pointer has travelled far enough.
@@ -315,9 +328,26 @@ class ProfileView(QWidget):
         try:
             if event.type() == QEvent.Type.LayoutRequest:
                 self.place_overlay()
+            elif event.type() == QEvent.Type.ShortcutOverride and event.matches(
+                QKeySequence.StandardKey.Undo
+            ):
+                # Claim Undo before QGIS's own Undo action sees it, so Ctrl+Z here
+                # reaches `keyPressEvent` (#36). Only while the view has focus.
+                event.accept()
+                return True
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            _log(f"could not place the trim strip: {exc}", Qgis.MessageLevel.Warning)
+            _log(f"could not handle a view event: {exc}", Qgis.MessageLevel.Warning)
         return super().event(event)
+
+    def keyPressEvent(self, event: Any) -> None:  # noqa: N802
+        try:
+            if event.matches(QKeySequence.StandardKey.Undo):
+                self.undo_requested.emit()
+                event.accept()
+                return
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not handle the key: {exc}", Qgis.MessageLevel.Warning)
+        super().keyPressEvent(event)
 
     # ---- state ------------------------------------------------------------
     def image_rect(self) -> QRect:
@@ -772,14 +802,18 @@ class ProfileView(QWidget):
 
     def set_picks(self, picks: list[tuple[int, float]]) -> None:
         self._picks = list(picks)
+        # The indices name the old list; the next move outlines afresh.
+        self._hover_pick = None
         self.update()
 
     def set_pick_mode(self, flag: bool) -> None:
         self._pick_mode = flag
+        self._set_hover_pick(None)
         self.setCursor(Qt.CursorShape.CrossCursor if flag else Qt.CursorShape.ArrowCursor)
 
     def set_velocity_fit_mode(self, flag: bool) -> None:
         self._velocity_mode = bool(flag)
+        self._set_hover_pick(None)
         self._cancel_velocity_box()
         self.setCursor(Qt.CursorShape.CrossCursor if flag else Qt.CursorShape.ArrowCursor)
 
@@ -809,6 +843,7 @@ class ProfileView(QWidget):
         self._cursor = -1
         self._selection = (-1, -1)
         self._picks = []
+        self._hover_pick = None
         self._trimmed = []
         self._saved_velocity_points = []
         self._velocity_points = []
@@ -1214,6 +1249,7 @@ class ProfileView(QWidget):
     def leaveEvent(self, event: Any) -> None:  # noqa: N802
         try:
             self._hover = None
+            self._hover_pick = None
             self.update()
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             _log(f"could not clear the read-out: {exc}", Qgis.MessageLevel.Warning)
@@ -1366,11 +1402,39 @@ class ProfileView(QWidget):
         return _centres(t, self._picks)
 
     def _paint_picks(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
-        p.setPen(QPen(QColor(255, 255, 255), 1))
-        for (trace, _), (x, y) in zip(self._picks, self._pick_positions(t), strict=True):
+        plain, lit = QPen(QColor(255, 255, 255), 1), QPen(CURSOR_COLOUR, 2)
+        positions = self._pick_positions(t)
+        for i, ((trace, _), (x, y)) in enumerate(zip(self._picks, positions, strict=True)):
+            p.setPen(lit if i == self._hover_pick else plain)
             p.setBrush(TRIMMED_COLOUR if self.trimmed_run(trace) else PICK_COLOUR)
             xx, yy = r.left() + x, r.top() + y
             p.drawPolygon(QPointF(xx, yy), QPointF(xx - 5, yy - 9), QPointF(xx + 5, yy - 9))
+
+    def pick_at(self, x: float, y: float) -> int | None:
+        """The pick nearest the local point (`x`, `y`) within `PICK_GRAB_PX` of its point
+        (the marker's tip), as an index into the list last given to `set_picks`, or None.
+        Nearest in SCREEN space, as for the velocity discard: trace and ns scale apart."""
+        if self.transform is None:
+            return None
+        nearest: tuple[float, int] | None = None
+        for i, (px, py) in enumerate(self._pick_positions(self.transform)):
+            d = math.hypot(px - x, py - y)
+            if d <= PICK_GRAB_PX and (nearest is None or d < nearest[0]):
+                nearest = (d, i)
+        return None if nearest is None else nearest[1]
+
+    def hovered_pick(self) -> int | None:
+        """The pick a right-click would delete now, outlined on the profile (#36)."""
+        return self._hover_pick
+
+    def _deletes_picks(self, modifiers: Any) -> bool:
+        """Whether a right-click deletes a pick: in Pick mode, or with Shift held."""
+        return self._pick_mode or bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+
+    def _set_hover_pick(self, index: int | None) -> None:
+        if index != self._hover_pick:
+            self._hover_pick = index
+            self.update()
 
     def velocity_box_rect(self) -> QRectF | None:
         """The box being dragged, in the view's local pixels (the same frame as
@@ -1615,6 +1679,18 @@ class ProfileView(QWidget):
                 # selection, pick, velocity gesture or cutoff grab starts.
                 self.axis_menu_requested.emit(side, self.mapToGlobal(event_pos(event).toPoint()))
                 return
+        if event.button() == Qt.MouseButton.RightButton and self._deletes_picks(
+            event.modifiers()
+        ):
+            # Delete a pick (#36). Ahead of the velocity discard, which a held Shift
+            # turns away from: Shift+right-click is about picks, hit or miss. Nothing
+            # here touches a left gesture's state, so a right-click landing mid-drag
+            # leaves that drag to finish (Plan 2's I4).
+            inside = 0 <= x < self.transform.width and 0 <= y < self.transform.height
+            index = self.pick_at(x, y) if inside else None
+            if index is not None:
+                self.pick_delete_requested.emit(index)
+            return
         if event.button() == Qt.MouseButton.RightButton and self._velocity_mode:
             self._abandon_stale_cutoff_grab()
             # Nearest in SCREEN space: the points live in trace/ns, whose
@@ -1823,6 +1899,8 @@ class ProfileView(QWidget):
                 else:
                     self.set_selection(*span)
             return
+        armed = inside and self._deletes_picks(event.modifiers())
+        self._set_hover_pick(self.pick_at(x, y) if armed else None)
         # Pick wins the press over the grab, so in pick mode the line must
         # not advertise a drag.
         if self._near_cutoff(x, y) and not (self._pick_mode or self._velocity_mode):

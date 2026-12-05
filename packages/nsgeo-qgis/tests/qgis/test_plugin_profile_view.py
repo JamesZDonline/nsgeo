@@ -2993,3 +2993,193 @@ def test_profile_has_no_squeezed_band(make_view):
     t = v.transform
     send_hover(v, QPoint(r.left() + int(t.x_of_trace(90.5)), r.top() + 2))
     assert "squeezed" not in v.readout_text() and v.readout_text()
+
+
+# ---- deleting a pick from the profile (#36) ---------------------------------
+
+SHIFT = Qt.KeyboardModifier.ShiftModifier
+
+
+def _right_click(v, x, y, mods=Qt.KeyboardModifier.NoModifier):
+    r = v.image_rect()
+    QTest.mouseClick(
+        v, Qt.MouseButton.RightButton, mods, QPoint(round(r.left() + x), round(r.top() + y))
+    )
+
+
+def _hover_with(v, x, y, mods=Qt.KeyboardModifier.NoModifier):
+    from qgis.PyQt.QtGui import QMouseEvent
+
+    r = v.image_rect()
+    local = QPointF(r.left() + x, r.top() + y)
+    ev = QMouseEvent(
+        QEvent.Type.MouseMove,
+        local,
+        QPointF(v.mapToGlobal(local.toPoint())),
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.NoButton,
+        mods,
+    )
+    QApplication.sendEvent(v, ev)
+
+
+def _deletes(v):
+    got = []
+    v.pick_delete_requested.connect(got.append)
+    return got
+
+
+def test_a_right_click_in_pick_mode_deletes_the_nearest_pick(view):
+    v, _ = view
+    v.set_picks([(100, 10.0), (101, 10.0)])
+    (x1, _), (x2, y2) = v._pick_positions(v.transform)
+    assert 0 < x2 - x1 < 10  # both within reach of one click
+    got = _deletes(v)
+    v.set_pick_mode(True)
+    _right_click(v, x2 - 1, y2)  # nearer the second, yet the first is in reach too
+    assert got == [1]
+
+
+def test_a_right_click_deletes_only_within_ten_pixels(view):
+    v, _ = view
+    v.set_picks([(100, 10.0)])
+    ((x, y),) = v._pick_positions(v.transform)
+    got = _deletes(v)
+    v.set_pick_mode(True)
+    # Literal distances, as for the velocity discard: a 100 px reach must fail here.
+    _right_click(v, x + 12, y)
+    assert got == []
+    _right_click(v, x + 8, y)
+    assert got == [0]
+
+
+def test_a_right_click_off_any_pick_deletes_nothing(view):
+    v, _ = view
+    v.set_picks([(100, 10.0)])
+    got = _deletes(v)
+    v.set_pick_mode(True)
+    _right_click(v, 600, 200)
+    assert got == []
+
+
+def test_a_plain_right_click_with_pick_off_deletes_nothing_and_shift_does(view):
+    v, _ = view
+    v.set_picks([(100, 10.0)])
+    ((x, y),) = v._pick_positions(v.transform)
+    got = _deletes(v)
+    _right_click(v, x, y)
+    assert got == []
+    _right_click(v, x, y, SHIFT)
+    assert got == [0]
+
+
+def test_shift_right_click_in_velocity_mode_deletes_a_pick_not_a_fit_point(view):
+    v, _ = view
+    v.set_picks([(100, 10.0)])
+    v.set_velocity_fit_mode(True)
+    v.set_velocity_fit([(100, 10.0)], [])
+    ((x, y),) = v._pick_positions(v.transform)
+    got = _deletes(v)
+    discarded = []
+    v.velocity_point_discarded.connect(discarded.append)
+    _right_click(v, x, y, SHIFT)
+    assert got == [0] and discarded == []
+    _right_click(v, x, y)
+    assert got == [0] and discarded == [0]
+
+
+def test_shift_right_click_off_a_pick_in_velocity_mode_discards_no_fit_point(view):
+    v, _ = view
+    v.set_velocity_fit_mode(True)
+    v.set_velocity_fit([(100, 10.0)], [])
+    ((x, y),) = v._velocity_positions(v.transform)
+    discarded = []
+    v.velocity_point_discarded.connect(discarded.append)
+    _right_click(v, x, y, SHIFT)
+    assert discarded == []
+
+
+def test_a_right_click_during_a_drag_select_leaves_the_drag_alone(view):
+    v, _ = view
+    v.set_picks([(150, 10.0)])
+    ((px, py),) = v._pick_positions(v.transform)
+    sel, cleared = [], []
+    v.range_selected.connect(lambda a, b: sel.append((a, b)))
+    v.selection_cleared.connect(lambda: cleared.append(1))
+    got = _deletes(v)
+    r = v.image_rect()
+    _press_left(v, r.left() + 100, r.top() + 50)
+    _send_move_while_pressed(v, QPoint(r.left() + 300, r.top() + 50))
+    span = v._selection
+    _right_click(v, px, py, SHIFT)
+    assert got == [0]
+    assert sel == [] and cleared == []  # the right click neither commits nor clears
+    _release_left(v, r.left() + 300, r.top() + 50)
+    assert sel == [span] and cleared == []
+
+
+def test_the_marker_under_the_pointer_is_outlined_only_while_delete_is_armed(view):
+    v, _ = view
+    v.set_picks([(100, 10.0)])
+    ((x, y),) = v._pick_positions(v.transform)
+    _hover_with(v, x, y)
+    assert v.hovered_pick() is None  # Pick off, no Shift: a right click would not delete
+    _hover_with(v, x, y, SHIFT)
+    assert v.hovered_pick() == 0
+    v.set_pick_mode(True)
+    _hover_with(v, x + 1, y)
+    assert v.hovered_pick() == 0
+    _hover_with(v, x + 30, y)
+    assert v.hovered_pick() is None
+    _hover_with(v, x, y)
+    v.set_picks([(100, 10.0)])
+    assert v.hovered_pick() is None
+
+
+def test_the_outlined_marker_is_drawn_in_the_cursor_colour(view):
+    v, _ = view
+    v.set_picks([(100, 10.0)])
+    v.set_pick_mode(True)
+    ((x, y),) = v._pick_positions(v.transform)
+    r = v.image_rect()
+
+    def cursor_coloured_near_marker():
+        img = v.grab().toImage()
+        return any(
+            QColor(img.pixel(round(r.left() + x) + dx, round(r.top() + y) - 9 + dy)).name()
+            == CURSOR_COLOUR.name()
+            for dx in range(-7, 8)
+            for dy in range(-2, 3)
+        )
+
+    assert not cursor_coloured_near_marker()
+    _hover_with(v, x, y)
+    assert cursor_coloured_near_marker()
+
+
+def test_ctrl_z_on_the_view_asks_for_undo(view):
+    v, _ = view
+    got = []
+    v.undo_requested.connect(lambda: got.append(1))
+    QTest.keyClick(v, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert got == [1]
+    QTest.keyClick(v, Qt.Key.Key_Y, Qt.KeyboardModifier.ControlModifier)
+    assert got == [1]
+
+
+def test_ctrl_z_wins_over_an_application_undo_shortcut(view):
+    from qgis.PyQt.QtGui import QKeySequence
+    from qgis.PyQt.QtWidgets import QAction
+
+    v, _ = view
+    app_undo = []
+    action = QAction(v.window())
+    action.setShortcut(QKeySequence(QKeySequence.StandardKey.Undo))
+    action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+    action.triggered.connect(lambda: app_undo.append(1))
+    v.window().addAction(action)
+    got = []
+    v.undo_requested.connect(lambda: got.append(1))
+    v.setFocus()
+    QTest.keyClick(v, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert got == [1] and app_undo == []
