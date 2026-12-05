@@ -335,8 +335,9 @@ How a velocity is written for the user: in m/ns, or as relative dielectric permi
 | Name | Purpose |
 |---|---|
 | `QUANTITY_VELOCITY`, `QUANTITY_RDP`, `QUANTITIES` | The two ways to show a velocity: `"velocity"` and `"rdp"`. |
-| `VELOCITY_DECIMALS` | Decimals of m/ns in every velocity readout (3). |
+| `VELOCITY_DECIMALS` | Decimals of m/ns in every velocity readout of the Profile panel (3). |
 | `RDP_DECIMALS` | Decimals of RDP (1). |
+| `check_quantity` | Raises `ValueError` unless its argument is one of `QUANTITIES`. |
 | `rdp_from_velocity` | (c / v)²; raises `ValueError` for a velocity that is not positive and finite. |
 | `velocity_text` | `v = 0.100 m/ns` or `RDP = 9.0`. |
 | `velocity_fit_text` | A fit's value and standard error at a fixed width: `v = 0.101 ± 0.003 m/ns` or `RDP =  8.8 ±  0.6` (σ of RDP is 2 · RDP · σv / v). |

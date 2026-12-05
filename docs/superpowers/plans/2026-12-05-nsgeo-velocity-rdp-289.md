@@ -36,8 +36,8 @@ the change is small).
   panel velocity readout.** Today the toolbar shows 3 decimals and the fit strip 4.
   The owner would like 2; that is being confirmed (2 decimals is 0.01 m/ns, about
   1.8 RDP at 0.1 m/ns, much coarser than RDP's one decimal, and a typical fit's ±
-  of 0.003 m/ns would read `± 0.00`). The plan uses whatever value the owner
-  confirms; until then it is **3**. Every test derives its expected text from the
+  of 0.003 m/ns would read `± 0.00`). **The owner confirmed 3** (the fit strip
+  drops from 4 to 3). Every test derives its expected text from the
   constant, so the value is a one-line change.
 
 ## Global Constraints

@@ -196,9 +196,9 @@ you can apply one of them as the override. Without an override, the line uses it
 grid's velocity (right-click the grid, then **Set velocity…**). If the grid has
 none either, it uses the dielectric in its file header. The profile names the
 source next to the velocity, for example `v = 0.080 m/ns (header ε 14)`. Click the
-velocity to show it as relative permittivity instead, `RDP = 14.0 (header ε 14)`,
-and click again to go back. Velocity mode's read-outs follow the same choice, and
-it is kept for your next session.
+velocity and choose **Relative permittivity (RDP)** to show it as `RDP = 14.0 (header
+ε 14)` instead, or **Velocity (m/ns)** to go back. Velocity mode's read-outs follow
+the same choice, and it is kept for your next session.
 
 **Set velocity…** on a grid's right-click menu opens the grid's velocity dialog.
 It lists every velocity fit saved on the grid's lines, with the line each one is

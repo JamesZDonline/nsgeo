@@ -24,11 +24,11 @@ import numpy as np
 from nsgeo.processing.base import retime_ns
 from nsgeo.velocity import C_M_PER_NS
 from nsgeo.velocity_display import (
-    QUANTITIES,
     QUANTITY_RDP,
     QUANTITY_VELOCITY,
     RDP_DECIMALS,
     VELOCITY_DECIMALS,
+    check_quantity,
     rdp_from_velocity,
 )
 
@@ -308,8 +308,7 @@ def radar_clock_note(
     break is more than half a sample away from it; "" otherwise. The corrected
     fit is named in `quantity` (`nsgeo.velocity_display`), and its percent is
     the change in that quantity."""
-    if quantity not in QUANTITIES:
-        raise ValueError(f"unknown quantity {quantity!r}; expected one of {QUANTITIES}")
+    check_quantity(quantity)
     if abs(first_break_ns) <= dt_ns / 2.0:
         return ""
     text = f"Times are from the radar's own zero; the first break is at {first_break_ns:.1f} ns."

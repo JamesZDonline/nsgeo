@@ -2,9 +2,10 @@
 permittivity, RDP = (c/v)^2 (#289).
 
 Display only. Velocities are stored, fitted and applied in m/ns; this module
-turns one into text. One precision constant per quantity, so every readout
-that shows a velocity shows it the same way: three decimals of m/ns, one of
-RDP (more would be an illusion of precision).
+turns one into text. One precision constant per quantity, so every velocity
+readout in the Profile panel shows it the same way: three decimals of m/ns,
+one of RDP (more would be an illusion of precision). The Survey panel's
+dialogs and the Slices panel write their own.
 
 A fit's standard error converts to first order: RDP = c^2 / v^2, so
 sigma_RDP = 2 * RDP * sigma_v / v.
@@ -22,6 +23,7 @@ __all__ = [
     "QUANTITY_VELOCITY",
     "RDP_DECIMALS",
     "VELOCITY_DECIMALS",
+    "check_quantity",
     "rdp_from_velocity",
     "velocity_fit_text",
     "velocity_text",
@@ -42,14 +44,15 @@ def rdp_from_velocity(v_m_ns: float) -> float:
     return (C_M_PER_NS / v_m_ns) ** 2
 
 
-def _check(quantity: str) -> None:
+def check_quantity(quantity: str) -> None:
+    """`ValueError` unless `quantity` is one of `QUANTITIES`."""
     if quantity not in QUANTITIES:
         raise ValueError(f"unknown quantity {quantity!r}; expected one of {QUANTITIES}")
 
 
 def velocity_text(v_m_ns: float, quantity: str) -> str:
     """`v = 0.100 m/ns` or `RDP = 9.0`."""
-    _check(quantity)
+    check_quantity(quantity)
     if quantity == QUANTITY_RDP:
         return f"RDP = {rdp_from_velocity(v_m_ns):.{RDP_DECIMALS}f}"
     return f"v = {v_m_ns:.{VELOCITY_DECIMALS}f} m/ns"
@@ -58,7 +61,7 @@ def velocity_text(v_m_ns: float, quantity: str) -> str:
 def velocity_fit_text(v_m_ns: float, sigma_m_ns: float, quantity: str) -> str:
     """A fit's value and standard error, padded to a fixed width for a
     monospaced read-out: `v = 0.101 ± 0.003 m/ns` or `RDP =  8.8 ±  0.6`."""
-    _check(quantity)
+    check_quantity(quantity)
     if quantity == QUANTITY_RDP:
         rdp = rdp_from_velocity(v_m_ns)
         sigma = 2.0 * rdp * sigma_m_ns / v_m_ns

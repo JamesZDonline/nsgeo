@@ -167,6 +167,7 @@ from qgis.PyQt.QtWidgets import (
 
 from nsgeo_qgis.cut_sections import MODE_LINES, MODE_SLICE, MODES, CutSection, CutSections
 from nsgeo_qgis.log import log as _log
+from nsgeo_qgis.qtcompat import event_pos
 from nsgeo_qgis.render.qimage import RadargramImage, rgba_to_qimage
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.slices_plan import METHOD_LABELS
@@ -428,7 +429,7 @@ class _ClickFilter(QObject):
                 Qt.MouseButton.LeftButton,
                 Qt.MouseButton.RightButton,
             ):
-                self.clicked.emit(watched.mapToGlobal(event.pos()))
+                self.clicked.emit(watched.mapToGlobal(event_pos(event).toPoint()))
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             _log(f"could not read the click on the velocity: {exc}", Qgis.MessageLevel.Critical)
         return False
