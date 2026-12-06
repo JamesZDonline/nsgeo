@@ -633,9 +633,7 @@ class NsgeoPlugin:
         # Spectrum (#34) is turned on and off from the View menu; the Profile panel's axis
         # menu can turn it off too, which clears the item.
         self.processing_dock.spectrum_toggled.connect(self.profile_dock.set_spectrum_mode)
-        self.profile_dock.spectrum_off_requested.connect(
-            lambda: self.processing_dock.spectrum_action.setChecked(False)
-        )
+        self.profile_dock.spectrum_off_requested.connect(self._on_spectrum_off_requested)
         self.profile_dock.gain_points_changed.connect(self._on_gain_points)
         self.profile_dock.gain_reset_requested.connect(self._on_gain_reset)
         # ProfileDock re-renders on line_loaded, but ProcessingDock does not
@@ -2783,7 +2781,17 @@ class NsgeoPlugin:
     def _on_spectrum_mode_changed(self, _on: bool) -> None:
         """Spectrum on turns Pick and Velocity off and greys them; off gives them back.
         `_update_enabled` reads the dock's state, so a line switch keeps them greyed."""
-        self._update_enabled()
+        try:
+            self._update_enabled()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not follow the Spectrum view: {exc}")
+
+    def _on_spectrum_off_requested(self) -> None:
+        """The Profile panel's Back to time view: clear the View menu's Spectrum item."""
+        try:
+            self.processing_dock.spectrum_action.setChecked(False)
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not clear the View menu's Spectrum item: {exc}")
 
     def _on_velocity_mode_requested(self) -> None:
         """Ctrl/Cmd+click on the profile with velocity mode off: switch it on

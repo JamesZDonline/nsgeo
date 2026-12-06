@@ -1554,10 +1554,10 @@ class ProfileView(QWidget):
         )
 
     def _axis_caption(self, side: str) -> str:
-        """The caption above a vertical axis: its unit and the menu mark, or MHz alone in
-        spectrum mode."""
+        """The caption above a vertical axis: its unit and the menu mark. In spectrum mode
+        the unit is MHz, and the menu holds Back to time view."""
         if self._spectrum is not None:
-            return "MHz"
+            return "MHz \u25be"
         return f"{self._axis_units[0 if side == 'left' else 1]} \u25be"
 
     def _time_ticks(self, t: ViewTransform) -> list[tuple[str, float]]:

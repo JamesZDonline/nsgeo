@@ -556,16 +556,19 @@ class ProcessingDock(QgsDockWidget):
         """The View button looks pressed while either item is on, says which in its
         tooltip, and is greyed only when both items are. Clicking it only opens the menu,
         so a check it takes on its own is put back."""
-        diff, spectrum = self.diff_action.isChecked(), self.spectrum_action.isChecked()
-        button = self.view_button
-        if button.isChecked() != (diff or spectrum):
-            blocked = button.blockSignals(True)
-            try:
-                button.setChecked(diff or spectrum)
-            finally:
-                button.blockSignals(blocked)
-        button.setToolTip(view_tip(diff, spectrum))
-        button.setEnabled(self.diff_action.isEnabled() or self.spectrum_action.isEnabled())
+        try:
+            diff, spectrum = self.diff_action.isChecked(), self.spectrum_action.isChecked()
+            button = self.view_button
+            if button.isChecked() != (diff or spectrum):
+                blocked = button.blockSignals(True)
+                try:
+                    button.setChecked(diff or spectrum)
+                finally:
+                    button.blockSignals(blocked)
+            button.setToolTip(view_tip(diff, spectrum))
+            button.setEnabled(self.diff_action.isEnabled() or self.spectrum_action.isEnabled())
+        except Exception as exc:  # noqa: BLE001 -- a slot must not raise into Qt
+            _log(f"could not update the View button: {exc}")
 
     # ---- difference ----------------------------------------------------
     def _emit_difference(self, checked: bool) -> None:

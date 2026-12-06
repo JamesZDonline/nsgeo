@@ -651,6 +651,9 @@ class ProfileDock(QgsDockWidget):
         self._axes_spectrum = False
         self._spectrum_was_active = False
         self._spectrum_on = False  # asked for by the View menu; waits out a cut
+        # The frequency window a spectrum opened on by itself (its 60 dB extent): not a
+        # zoom, so it is filed as the whole record, and the next line opens on its own.
+        self._open_window: tuple[float, float] | None = None
         #: Where the shown spectrum first opens down to (MHz), from its average.
         self._open_top: float | None = None
         #: The latest `show_gain_strip` request, replayed when Spectrum goes off.
@@ -1199,6 +1202,7 @@ class ProfileDock(QgsDockWidget):
             view.transform = t.with_window(
                 t.trace_lo, t.trace_hi, t.t0_ns, min(t.t_end, open_top + t.dt_ns / 2)
             )
+            self._note_open_window()
             view.view_changed.emit()
             view.update()
         self._axes_key = key
@@ -1219,6 +1223,9 @@ class ProfileDock(QgsDockWidget):
             return
         whole_x = _shows_whole_line(t)
         whole_t = t.time_lo <= t.t0_ns + t.dt_ns / 2 and t.time_hi >= t.t_end - t.dt_ns / 2
+        opened = self._open_window
+        if self._axes_spectrum and opened is not None:
+            whole_t = whole_t or bool(np.allclose((t.time_lo, t.time_hi), opened))
         store = self._held_spectrum if self._axes_spectrum else self._held
         store[ruler.key] = (
             None if whole_x else m[0],
@@ -1226,6 +1233,10 @@ class ProfileDock(QgsDockWidget):
             None if whole_t else t.time_lo,
             None if whole_t else t.time_hi,
         )
+
+    def _note_open_window(self) -> None:
+        t = self.view.transform
+        self._open_window = None if t is None else (t.time_lo, t.time_hi)
 
     def _window_true_m(self) -> tuple[float, float] | None:
         """The view's window in true metres along the grid, ascending: through the shown
@@ -1451,6 +1462,7 @@ class ProfileDock(QgsDockWidget):
         self._cutoff_step = None
         self._shown_radargram = None
         self.view.set_cutoff(None)
+        self.view.set_band_lines([])  # the last line's Bandpass, drawn until its render
         # Header axes are the radar clock, unless this same line's processed
         # picture was up (rule 1 puts the same transform back, or the clock
         # rule carries its window onto them): then the window is still the one the
@@ -1962,9 +1974,12 @@ class ProfileDock(QgsDockWidget):
                 if old is not None and old.n_traces == new.n_traces:
                     lo, hi = old.trace_lo, old.trace_hi
                 top = new.t_end
-                if self.spectrum_active and self._open_top is not None:
+                opened = self.spectrum_active and self._open_top is not None
+                if opened:
                     top = min(new.t_end, self._open_top + new.dt_ns / 2)
                 view.transform = new.with_window(lo, hi, new.t0_ns, top)
+                if opened:
+                    self._note_open_window()
                 view.view_changed.emit()
                 view.update()
             if not self.spectrum_active and self._preview_key is None:

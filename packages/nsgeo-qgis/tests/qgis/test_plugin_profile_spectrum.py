@@ -105,7 +105,7 @@ def test_spectrum_axis_ticks_read_mhz(spectrum_view) -> None:
     assert v.spectrum_mode
     assert v._axis_ticks("sample", t) == v._time_ticks(t)
     assert v._axis_ticks("m", t) == v._time_ticks(t)
-    assert v._axis_caption("left") == "MHz" and v._axis_caption("right") == "MHz"
+    assert v._axis_caption("left") == "MHz ▾" and v._axis_caption("right") == "MHz ▾"
     v.set_spectrum(None)
     assert not v.spectrum_mode
     assert v._axis_caption("left") == "sample ▾"
@@ -285,15 +285,15 @@ def test_spectrum_renders_db_rows(bare) -> None:
     np.testing.assert_allclose(
         dock.image.rg.data, to_db(trace_spectra(rg.data, rg.dt_ns)), equal_nan=True
     )
-    assert dock.view._axis_caption("left") == "MHz"
+    assert dock.view._axis_caption("left") == "MHz ▾"
     dock.set_spectrum_mode(False)
     assert not dock.view.spectrum_mode
     assert isinstance(dock.image, RadargramImage)
 
 
-def _lowpass(session, key, rg) -> None:
+def _lowpass(session, key, rg, fraction: float = 1 / 6) -> None:
     session.append_step(
-        key, build_step("bandpass", low_mhz=0.0, high_mhz=nyquist_mhz(rg.dt_ns) / 6)
+        key, build_step("bandpass", low_mhz=0.0, high_mhz=nyquist_mhz(rg.dt_ns) * fraction)
     )
 
 
@@ -469,6 +469,95 @@ def test_spectrum_waits_out_a_cut(bare) -> None:
     session.open_line(key)
     assert dock.spectrum_on and dock.spectrum_active
     assert dock.view.spectrum_mode
+
+
+def test_a_cut_keeps_the_spectrum_window_held(bare) -> None:
+    """A cut is drawn in time, but showing one is not a toggle: the line opened after it
+    gets its held frequency window back."""
+    session, dock, tmp_path = bare
+    first = _open(session, _line(tmp_path))
+    dock.set_spectrum_mode(True)
+    s = dock.view.transform
+    dock.view.transform = s.with_window(s.trace_lo, s.trace_hi, 300.0, 700.0)
+    session.open_line(session.add_cut("A", [(501.0, 701.0), (510.0, 704.0)]))
+    session.open_line(first)
+    f = dock.view.transform
+    assert (f.time_lo, f.time_hi) == pytest.approx((300.0, 700.0))
+
+
+def test_a_cut_preview_keeps_the_spectrum_window(bare) -> None:
+    session, dock, tmp_path = bare
+    _open(session, _line(tmp_path))
+    cut = session.add_cut("A", [(501.0, 701.0), (510.0, 704.0)])
+    dock.set_spectrum_mode(True)
+    s = dock.view.transform
+    dock.view.transform = s.with_window(s.trace_lo, s.trace_hi, 250.0, 650.0)
+    session.set_preview(cut, 3)
+    assert not dock.view.spectrum_mode
+    session.set_preview(None)
+    back = dock.view.transform
+    assert dock.view.spectrum_mode
+    assert (back.time_lo, back.time_hi) == pytest.approx((250.0, 650.0))
+
+
+def test_a_line_after_a_cut_opens_on_its_60db_extent(bare) -> None:
+    session, dock, tmp_path = bare
+    first = _line(tmp_path)
+    first_key = _open(session, first)
+    _lowpass(session, first_key, first.header, fraction=1 / 2)
+    dock.set_spectrum_mode(True)
+    session.open_line(session.add_cut("A", [(501.0, 701.0), (510.0, 704.0)]))
+    other_line = _line(tmp_path, "FILE__002.DZT", offset=2.0)
+    session.add_lines([other_line])
+    other = session.keys()[-1]
+    session.set_profiles(other, other_line.load())
+    _lowpass(session, other, other_line.header)
+    session.open_line(other)
+    rows = _spectrum_of(dock)
+    top = open_extent_mhz(rows.data, rows.dt_ns)
+    t = dock.view.transform
+    assert top < 0.6 * (t.t_end - t.dt_ns / 2)
+    assert t.time_hi == pytest.approx(top + rows.dt_ns / 2)
+
+
+def test_the_next_line_on_a_grid_opens_on_its_own_60db_extent(bare) -> None:
+    """The opening on the 60 dB extent is not a zoom: it is not held for the next line."""
+    session, dock, tmp_path = bare
+    first = _line(tmp_path)
+    first_key = _open(session, first)
+    _lowpass(session, first_key, first.header, fraction=1 / 2)
+    dock.set_spectrum_mode(True)
+    other_line = _line(tmp_path, "FILE__002.DZT", offset=2.0)
+    session.add_lines([other_line])
+    other = session.keys()[-1]
+    session.set_profiles(other, other_line.load())
+    _lowpass(session, other, other_line.header)
+    session.open_line(other)
+    rows = _spectrum_of(dock)
+    top = open_extent_mhz(rows.data, rows.dt_ns)
+    t = dock.view.transform
+    assert t.time_hi == pytest.approx(top + rows.dt_ns / 2)
+
+
+def test_a_line_not_yet_shown_drops_the_last_lines_band_lines(bare) -> None:
+    session, dock, tmp_path = bare
+    key = _open(session, _line(tmp_path))
+    session.append_step(key, build_step("bandpass", low_mhz=100.0, high_mhz=800.0))
+    dock.set_spectrum_mode(True)
+    assert dock.view._band_lines
+    loading = _line(tmp_path, "FILE__002.DZT", offset=2.0)
+    session.add_lines([loading])
+    session.open_line(session.keys()[-1])  # its samples are not loaded yet
+    assert dock.view._band_lines == []
+
+
+def test_spectrum_axis_caption_marks_its_menu(bare) -> None:
+    """The axis menu holds Back to time view, so its caption keeps the menu mark."""
+    session, dock, tmp_path = bare
+    _open(session, _line(tmp_path))
+    dock.set_spectrum_mode(True)
+    assert dock.view._axis_caption("left") == "MHz ▾"
+    assert dock.view._axis_caption("right") == "MHz ▾"
 
 
 def test_band_lines_follow_the_stack(bare) -> None:
@@ -806,6 +895,49 @@ def test_view_difference_and_spectrum_show_the_spectrum_of_what_was_removed(
         )
         pd.diff_action.trigger()
         assert prof._difference_index == -1 and prof.spectrum_active
+    finally:
+        answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
+        plugin.unload()
+
+
+def test_view_button_sync_logs_rather_than_raises(proc, monkeypatch) -> None:
+    from nsgeo_qgis.ui import processing_dock as mod
+
+    _session, dock, _ = proc
+    logged = []
+    monkeypatch.setattr(mod, "_log", lambda msg, *a, **k: logged.append(msg))
+
+    def broken(*_a):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(mod, "view_tip", broken)
+    dock._sync_view_button()
+    assert any("View" in m and "boom" in m for m in logged)
+
+
+def test_plugin_spectrum_slots_log_rather_than_raise(
+    fake_iface, tmp_path, answer_modal, monkeypatch
+):
+    from nsgeo_qgis import plugin as mod
+
+    plugin, _keys = _plugin(fake_iface, tmp_path)
+    logged = []
+    monkeypatch.setattr(mod, "_log", lambda msg, *a, **k: logged.append(msg))
+    try:
+        dock = plugin.processing_dock
+        plugin.processing_dock = None
+        try:
+            plugin._on_spectrum_off_requested()
+        finally:
+            plugin.processing_dock = dock
+
+        def broken():
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(plugin, "_update_enabled", broken)
+        plugin._on_spectrum_mode_changed(True)
+        monkeypatch.undo()
+        assert len([m for m in logged if "pectrum" in m]) == 2, logged
     finally:
         answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
         plugin.unload()
