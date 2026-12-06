@@ -77,17 +77,18 @@ source, and so its processing, keeps its Spacing. Trim traces, Pick and Velocity
 are exclusive; `trim_mode_changed` tells the plugin. The suggestion service is
 made when first asked for and closed with the site.
 
-Spectrum (#34): a checkable button after Trim traces. While it is active (checked, and a line
-rather than a cut on show) the picture is the spectrum of whatever the time view would show
-(`current_radargram`), drawn by `spectrum_rows` as a radargram whose rows are frequency bins,
-in dB against the strongest on the line, so the transform, zoom, ruler, trims and cursor work
-unchanged. The display gain and colour table give way to a dB range and the single-sided
-tables; the view hides every overlay that is a time and draws each enabled Bandpass step's Low
-and High; the gain strip hides and its latest request comes back afterwards. Windows held
-across lines are filed per mode (`_held_spectrum`), a toggle keeps the traces in view, and a
-spectrum first shown opens down to its 60 dB extent (`open_extent_mhz`). The button is greyed
-on a cut, keeping its state. `spectrum_mode_changed` tells the plugin, which greys Pick and
-Velocity.
+Spectrum (#34): turned on from the Processing panel's View menu, beside Difference, through
+`set_spectrum_mode`. While it is active (on, and a line rather than a cut on show) the picture
+is the spectrum of whatever the time view would show (`current_radargram`), drawn by
+`spectrum_rows` as a radargram whose rows are frequency bins, in dB against the strongest on
+the line, so the transform, zoom, ruler, trims and cursor work unchanged. The display gain and
+colour table give way to a dB range and the single-sided tables; the view hides every overlay
+that is a time and draws each enabled Bandpass step's Low and High; the gain strip hides and
+its latest request comes back afterwards. Windows held across lines are filed per mode
+(`_held_spectrum`), a toggle keeps the traces in view, and a spectrum first shown opens down to
+its 60 dB extent (`open_extent_mhz`). On a cut it waits, still on. `spectrum_mode_changed`
+tells the plugin, which greys Pick and Velocity. The axis menu's "Back to time view" turns it
+off here and asks the plugin, by `spectrum_off_requested`, to clear the View menu's item.
 
 Signal/slot hazard: an exception raised inside a slot connected via
 `connect()` never reaches whatever emitted the signal -- PyQt prints the
@@ -226,12 +227,8 @@ TRIM_TIP = (
     "Trim traces: suggestions of spin filler on this line, outlined to trim or keep. "
     "Drag across the profile to trim traces of your own."
 )
-SPECTRUM_TIP = (
-    "Spectrum: each trace's frequency content in dB, against the strongest on the line. "
-    "Bandpass Low and High show as dashed lines."
-)
-SPECTRUM_ON_CUT_TIP = "Spectrum is for lines, not cuts."
-SPECTRUM_AXIS_TIP = "The unit menu comes back when Spectrum is off."
+SPECTRUM_AXIS_TIP = "The unit menu comes back in the time view."
+BACK_TO_TIME_TEXT = "Back to time view"
 SPECTRUM_RANGE_TIP = (
     "How far below the strongest frequency on the line the colours reach. Weaker "
     "frequencies are drawn at the bottom colour."
@@ -555,6 +552,7 @@ class ProfileDock(QgsDockWidget):
     trim_mode_changed = pyqtSignal(bool)  # Trim traces on or off
     #: Spectrum is active (its button checked and a line, not a cut, on show) or not.
     spectrum_mode_changed = pyqtSignal(bool)
+    spectrum_off_requested = pyqtSignal()  # the axis menu's "Back to time view"
     #: A line's suggestions are computed (the Survey badges and the map circles follow it).
     suggestions_ready = pyqtSignal(str)
 
@@ -652,6 +650,7 @@ class ProfileDock(QgsDockWidget):
         ] = {}
         self._axes_spectrum = False
         self._spectrum_was_active = False
+        self._spectrum_on = False  # asked for by the View menu; waits out a cut
         #: Where the shown spectrum first opens down to (MHz), from its average.
         self._open_top: float | None = None
         #: The latest `show_gain_strip` request, replayed when Spectrum goes off.
@@ -780,11 +779,6 @@ class ProfileDock(QgsDockWidget):
         self.trim_button.setEnabled(False)  # a line, not a cut, must be open
         self.trim_button.setToolTip(TRIM_TIP)
         bar.addWidget(self.trim_button)
-        self.spectrum_button = QToolButton()
-        self.spectrum_button.setText("Spectrum")
-        self.spectrum_button.setCheckable(True)
-        self.spectrum_button.setToolTip(SPECTRUM_TIP)
-        bar.addWidget(self.spectrum_button)
         self.channel_combo = QComboBox()
         self.channel_combo.hide()
         bar.addWidget(self.channel_combo)
@@ -882,7 +876,6 @@ class ProfileDock(QgsDockWidget):
         self.gain_strip.points_changed.connect(self.gain_points_changed.emit)
         self.gain_strip.reset_requested.connect(self.gain_reset_requested.emit)
         self.trim_button.toggled.connect(self._on_trim_toggled)
-        self.spectrum_button.toggled.connect(self._on_spectrum_toggled)
         self.spectrum_range_slider.valueChanged.connect(self._display_changed)
         self.spectrum_colormap_combo.currentTextChanged.connect(self._display_changed)
         self.trim_strip.trim_row_selected.connect(self._on_strip_row_selected)
@@ -1522,8 +1515,6 @@ class ProfileDock(QgsDockWidget):
         self.colormap_combo.setEnabled(not slice_cut)
         self.colormap_combo.setToolTip(PALETTE_ON_CUT_TIP if slice_cut else "")
         self.cut_mode_box.setVisible(on)
-        self.spectrum_button.setEnabled(not on)
-        self.spectrum_button.setToolTip(SPECTRUM_ON_CUT_TIP if on else SPECTRUM_TIP)
         self._sync_spectrum_state()
         if on:
             self.channel_combo.hide()
@@ -1914,13 +1905,25 @@ class ProfileDock(QgsDockWidget):
 
     # ---- Spectrum (#34) ----------------------------------------------------
     @property
+    def spectrum_on(self) -> bool:
+        """Spectrum is asked for, whether or not a line is on show to take it."""
+        return self._spectrum_on
+
+    @property
     def spectrum_active(self) -> bool:
-        """The Spectrum button is checked and a line (not a cut) is on show."""
+        """Spectrum is on and a line (not a cut) is on show."""
         key = self._key
-        return self.spectrum_button.isChecked() and key is not None and not is_cut_key(key)
+        return self._spectrum_on and key is not None and not is_cut_key(key)
 
     def set_spectrum_mode(self, flag: bool) -> None:
-        self.spectrum_button.setChecked(bool(flag))
+        if bool(flag) == self._spectrum_on:
+            return
+        self._spectrum_on = bool(flag)
+        self._on_spectrum_toggled()
+
+    def _back_to_time_view(self) -> None:
+        self.set_spectrum_mode(False)
+        self.spectrum_off_requested.emit()
 
     def _sync_spectrum_state(self) -> None:
         """Swap the display controls to the active mode's, take spectrum mode off the
@@ -1939,7 +1942,7 @@ class ProfileDock(QgsDockWidget):
             self._spectrum_was_active = active
             self.spectrum_mode_changed.emit(active)
 
-    def _on_spectrum_toggled(self, _on: bool) -> None:
+    def _on_spectrum_toggled(self) -> None:
         """Show the line again in the other mode: the same traces across, the vertical
         axis opening on the spectrum's 60 dB extent or on the whole record. The gain strip
         hides in Spectrum and its latest request comes back after it."""
@@ -2987,6 +2990,11 @@ class ProfileDock(QgsDockWidget):
             menu = QMenu(self.view)
             menu.setToolTipsVisible(True)
             current = self.view.axis_units[0 if side == "left" else 1]
+            if self.spectrum_active:
+                menu.addAction(BACK_TO_TIME_TEXT).triggered.connect(
+                    lambda _=False: self._back_to_time_view()
+                )
+                menu.addSeparator()
             for text, unit in (("Time (ns)", "ns"), ("Samples", "sample"), ("Depth (m)", "m")):
                 action = menu.addAction(text)
                 action.setData(unit)

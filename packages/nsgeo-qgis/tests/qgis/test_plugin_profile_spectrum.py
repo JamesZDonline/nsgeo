@@ -22,13 +22,8 @@ from nsgeo_qgis.layers import SiteLayers
 from nsgeo_qgis.plugin import PICK_TIP, SPECTRUM_PICK_TIP, VELOCITY_TIP
 from nsgeo_qgis.render.qimage import RadargramImage, SpectrumImage
 from nsgeo_qgis.session import SiteSession
-from nsgeo_qgis.ui.profile_dock import (
-    SPECTRUM_AXIS_TIP,
-    SPECTRUM_ON_CUT_TIP,
-    SPECTRUM_TIP,
-    ProfileDock,
-    spectrum_rows,
-)
+from nsgeo_qgis.ui.processing_dock import SPECTRUM_ON_CUT_TIP, SPECTRUM_TIP, VIEW_OFF_TIP
+from nsgeo_qgis.ui.profile_dock import SPECTRUM_AXIS_TIP, ProfileDock, spectrum_rows
 from nsgeo_qgis.ui.profile_view import (
     BAND_LINE_COLOUR,
     CUTOFF_COLOUR,
@@ -262,24 +257,17 @@ def _whole_height(t) -> bool:
     return t.time_lo <= t.t0_ns + t.dt_ns / 2 and t.time_hi >= t.t_end - t.dt_ns / 2
 
 
-def test_spectrum_button_sits_after_trim_traces(bare) -> None:
+def test_the_profile_bar_has_no_spectrum_button(bare) -> None:
+    """Spectrum is turned on from the Processing panel's View menu, beside Difference: the
+    Profile bar keeps its labels as they were before it."""
+    from qgis.PyQt.QtWidgets import QAbstractButton, QLabel
+
     _session, dock, _ = bare
-    bar = dock.trim_button.parentWidget().layout()
-    found = None
-    for row in range(dock.widget().layout().count()):
-        item = dock.widget().layout().itemAt(row)
-        lay = item.layout()
-        if lay is not None and lay.indexOf(dock.trim_button) >= 0:
-            found = lay
-    assert found is not None, bar
-    assert found.indexOf(dock.spectrum_button) == found.indexOf(dock.trim_button) + 1
-    assert dock.spectrum_button.isCheckable() and not dock.spectrum_button.isChecked()
-    assert dock.spectrum_button.text() == "Spectrum"
-    assert dock.spectrum_button.toolTip() == SPECTRUM_TIP
-    assert SPECTRUM_TIP == (
-        "Spectrum: each trace's frequency content in dB, against the strongest on the "
-        "line. Bandpass Low and High show as dashed lines."
-    )
+    assert not hasattr(dock, "spectrum_button")
+    assert not [b for b in dock.findChildren(QAbstractButton) if b.text() == "Spectrum"]
+    assert dock.slice_band_button.text() == "Show slice band"
+    assert [lab for lab in dock.findChildren(QLabel) if lab.text() == "Display gain"]
+    assert not dock.spectrum_active
 
 
 def test_spectrum_renders_db_rows(bare) -> None:
@@ -446,34 +434,40 @@ def test_display_controls_swap(bare) -> None:
     assert dock.spectrum_range_slider.value() == 30  # kept for the session
 
 
-def test_axis_menu_greyed_in_spectrum(bare) -> None:
+def test_axis_menu_offers_back_to_time_view_in_spectrum(bare) -> None:
     session, dock, tmp_path = bare
     _open(session, _line(tmp_path))
     dock.set_spectrum_mode(True)
+    asked = []
+    dock.spectrum_off_requested.connect(lambda: asked.append(True))
+    dock._on_axis_menu_requested("left", QPoint(0, 0))
+    actions = [a for a in dock.axis_menu.actions() if not a.isSeparator()]
+    back, units = actions[0], actions[1:]
+    assert back.text() == "Back to time view" and back.isEnabled()
+    assert [a.text() for a in units] == ["Time (ns)", "Samples", "Depth (m)"]
+    assert all(not a.isEnabled() for a in units)
+    assert all(a.toolTip() == SPECTRUM_AXIS_TIP for a in units)
+    assert SPECTRUM_AXIS_TIP == "The unit menu comes back in the time view."
+    back.trigger()
+    assert not dock.spectrum_active and not dock.view.spectrum_mode
+    assert asked == [True]
     dock._on_axis_menu_requested("left", QPoint(0, 0))
     actions = dock.axis_menu.actions()
-    assert len(actions) == 3
-    assert all(not a.isEnabled() for a in actions)
-    assert all(a.toolTip() == SPECTRUM_AXIS_TIP for a in actions)
-    assert SPECTRUM_AXIS_TIP == "The unit menu comes back when Spectrum is off."
-    dock.set_spectrum_mode(False)
-    dock._on_axis_menu_requested("left", QPoint(0, 0))
-    assert dock.axis_menu.actions()[0].isEnabled()
+    assert [a.text() for a in actions] == ["Time (ns)", "Samples", "Depth (m)"]
+    assert actions[0].isEnabled()
 
 
-def test_spectrum_button_greyed_on_a_cut(bare) -> None:
+def test_spectrum_waits_out_a_cut(bare) -> None:
+    """On a cut the spectrum is off but still asked for; the next line shows it again."""
     session, dock, tmp_path = bare
     key = _open(session, _line(tmp_path))
     dock.set_spectrum_mode(True)
     cut = session.add_cut("A", [(501.0, 701.0), (510.0, 704.0)])
     session.open_line(cut)
-    assert not dock.spectrum_button.isEnabled()
-    assert (
-        dock.spectrum_button.toolTip() == SPECTRUM_ON_CUT_TIP == "Spectrum is for lines, not cuts."
-    )
-    assert dock.spectrum_button.isChecked() and not dock.spectrum_active
+    assert dock.spectrum_on and not dock.spectrum_active
+    assert not dock.view.spectrum_mode
     session.open_line(key)
-    assert dock.spectrum_button.isEnabled() and dock.spectrum_active
+    assert dock.spectrum_on and dock.spectrum_active
     assert dock.view.spectrum_mode
 
 
@@ -593,6 +587,225 @@ def test_gain_strip_returns_when_spectrum_goes_off(fake_iface, tmp_path, answer_
         assert strip.isHidden()
         plugin.profile_dock.set_spectrum_mode(False)
         assert not strip.isHidden()
+    finally:
+        answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
+        plugin.unload()
+
+
+# ---- the Processing panel's View menu ---------------------------------------------
+@pytest.fixture
+def proc(qgis_app, tmp_path):
+    from nsgeo_qgis.ui.processing_dock import ProcessingDock
+
+    session = SiteSession()
+    dock = ProcessingDock(session)
+    dock.resize(500, 700)
+    dock.show()
+    session.new_site(tmp_path)
+    session.set_site_crs("EPSG:32632")
+    session.add_grid(Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, "EPSG:32632", 0.5))
+    layers = SiteLayers(session, project=QgsProject.instance())
+    yield session, dock, tmp_path
+    layers.detach()
+    QgsProject.instance().clear()
+    dock.hide()
+    dock.deleteLater()
+
+
+def _step_row(dock):
+    for i in range(dock.widget().layout().count()):
+        lay = dock.widget().layout().itemAt(i).layout()
+        if lay is not None and lay.indexOf(dock.down_button) >= 0:
+            return lay
+    raise AssertionError("no step row")
+
+
+def test_view_button_holds_difference_and_spectrum(proc) -> None:
+    from qgis.PyQt.QtWidgets import QAbstractButton, QToolButton
+
+    _session, dock, _ = proc
+    row = _step_row(dock)
+    assert row.indexOf(dock.view_button) == row.indexOf(dock.down_button) + 1
+    assert dock.view_button.text() == "View"
+    assert dock.view_button.popupMode() == QToolButton.ToolButtonPopupMode.InstantPopup
+    assert dock.view_button.menu() is dock.view_menu
+    assert dock.view_menu.actions() == [dock.diff_action, dock.spectrum_action]
+    assert dock.diff_action.text() == "Difference"
+    assert dock.spectrum_action.text() == "Spectrum"
+    for action in (dock.diff_action, dock.spectrum_action):
+        assert action.isCheckable() and not action.isChecked()
+    assert dock.diff_action.toolTip() == (
+        "Show what the selected step removed instead of the result"
+    )
+    assert (
+        dock.spectrum_action.toolTip()
+        == SPECTRUM_TIP
+        == (
+            "Spectrum: each trace's frequency content in dB, against the strongest on the "
+            "line. Bandpass Low and High show as dashed lines."
+        )
+    )
+    assert dock.view_menu.toolTipsVisible()
+    assert not [b for b in dock.findChildren(QAbstractButton) if b.text() == "Difference"]
+
+
+def test_view_button_is_checked_while_either_is_on_and_names_it(proc) -> None:
+    session, dock, tmp_path = proc
+    key = _open(session, _line(tmp_path))
+    session.append_step(key, build_step("dewow"))
+    dock.list.setCurrentRow(0)
+    width = dock.view_button.sizeHint().width()
+    seen = []
+    BOTH_TIP = "View: Difference and Spectrum are on: the spectrum of what the step removed."  # noqa: N806
+    for diff, spec, tip in (
+        (False, False, VIEW_OFF_TIP),
+        (True, False, "View: Difference is on."),
+        (True, True, BOTH_TIP),
+        (False, True, "View: Spectrum is on."),
+        (False, False, VIEW_OFF_TIP),
+    ):
+        dock.diff_action.setChecked(diff)
+        dock.spectrum_action.setChecked(spec)
+        assert dock.view_button.isChecked() == (diff or spec)
+        assert dock.view_button.toolTip() == tip
+        assert dock.view_button.text() == "View"
+        seen.append(dock.view_button.sizeHint().width())
+    assert set(seen) == {width}
+    assert VIEW_OFF_TIP == "Other views of the profile: Difference and Spectrum."
+
+
+def test_clicking_view_does_not_change_its_check(proc) -> None:
+    """The button only opens the menu: its pressed look follows the items."""
+    session, dock, tmp_path = proc
+    _open(session, _line(tmp_path))
+    dock.view_button.setChecked(True)
+    assert not dock.view_button.isChecked()
+    dock.spectrum_action.setChecked(True)
+    dock.view_button.setChecked(False)
+    assert dock.view_button.isChecked()
+
+
+def test_spectrum_item_needs_a_line_but_no_step(proc) -> None:
+    session, dock, tmp_path = proc
+    assert not dock.spectrum_action.isEnabled()
+    assert not dock.view_button.isEnabled()
+    _open(session, _line(tmp_path))
+    assert dock.list.currentRow() < 0
+    assert dock.spectrum_action.isEnabled() and not dock.diff_action.isEnabled()
+    assert dock.view_button.isEnabled()
+    seen = []
+    dock.spectrum_toggled.connect(seen.append)
+    dock.spectrum_action.trigger()
+    dock.spectrum_action.trigger()
+    assert seen == [True, False]
+
+
+def test_spectrum_item_greyed_on_a_cut_keeps_its_check(proc) -> None:
+    session, dock, tmp_path = proc
+    key = _open(session, _line(tmp_path))
+    dock.spectrum_action.setChecked(True)
+    session.open_line(session.add_cut("A", [(501.0, 701.0), (510.0, 704.0)]))
+    assert not dock.spectrum_action.isEnabled()
+    assert dock.spectrum_action.toolTip() == SPECTRUM_ON_CUT_TIP
+    assert SPECTRUM_ON_CUT_TIP == "Spectrum is for lines, not cuts."
+    assert dock.spectrum_action.isChecked() and dock.view_button.isChecked()
+    session.open_line(key)
+    assert dock.spectrum_action.isEnabled() and dock.spectrum_action.isChecked()
+    assert dock.spectrum_action.toolTip() == SPECTRUM_TIP
+
+
+def test_spectrum_item_stays_on_across_lines(proc) -> None:
+    session, dock, tmp_path = proc
+    _open(session, _line(tmp_path))
+    dock.spectrum_action.setChecked(True)
+    _open(session, _line(tmp_path, "FILE__002.DZT", offset=2.0))
+    assert dock.spectrum_action.isChecked()
+
+
+def test_the_view_menu_does_not_widen_the_processing_panel(proc) -> None:
+    """Against the panel with the old Difference button in the View button's place, in
+    this font and one 6% wider: the panel's minimum width is no larger."""
+    from qgis.PyQt.QtWidgets import QToolButton
+
+    session, dock, tmp_path = proc
+    key = _open(session, _line(tmp_path))
+    session.append_step(key, build_step("dewow"))
+    dock.list.setCurrentRow(0)
+    for scale in (1.0, 1.06):
+        font = dock.font()
+        font.setPointSizeF(font.pointSizeF() * scale)
+        dock.setFont(font)
+        dock.spectrum_action.setChecked(True)
+        dock.diff_action.setChecked(True)
+        QTest.qWait(20)
+        now = dock.minimumSizeHint().width()
+        row = _step_row(dock)
+        old = QToolButton()
+        old.setText("Difference")
+        old.setCheckable(True)
+        row.insertWidget(row.indexOf(dock.view_button), old)
+        dock.view_button.hide()
+        QTest.qWait(20)
+        before = dock.minimumSizeHint().width()
+        old.hide()
+        row.removeWidget(old)
+        old.deleteLater()
+        dock.view_button.show()
+        dock.diff_action.setChecked(False)
+        dock.spectrum_action.setChecked(False)
+        assert now <= before, scale
+
+
+# ---- the plugin: the View menu drives the Profile panel ---------------------------
+def test_view_spectrum_drives_the_profile(fake_iface, tmp_path, answer_modal):
+    plugin, keys = _plugin(fake_iface, tmp_path)
+    try:
+        assert not plugin.processing_dock.spectrum_action.isChecked()  # off at start
+        plugin.processing_dock.spectrum_action.trigger()
+        assert plugin.profile_dock.spectrum_active and plugin.profile_dock.view.spectrum_mode
+        assert not plugin.act_pick.isEnabled()
+        plugin.session.open_line(keys[1])
+        assert plugin.profile_dock.spectrum_active
+        plugin.processing_dock.spectrum_action.trigger()
+        assert not plugin.profile_dock.spectrum_active
+        assert plugin.act_pick.isEnabled()
+    finally:
+        answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
+        plugin.unload()
+
+
+def test_back_to_time_view_turns_the_view_item_off(fake_iface, tmp_path, answer_modal):
+    plugin, _keys = _plugin(fake_iface, tmp_path)
+    try:
+        pd, prof = plugin.processing_dock, plugin.profile_dock
+        pd.spectrum_action.trigger()
+        prof._on_axis_menu_requested("left", QPoint(0, 0))
+        prof.axis_menu.actions()[0].trigger()
+        assert not prof.spectrum_active
+        assert not pd.spectrum_action.isChecked() and not pd.view_button.isChecked()
+        assert plugin.act_pick.isEnabled()
+    finally:
+        answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
+        plugin.unload()
+
+
+def test_view_difference_and_spectrum_show_the_spectrum_of_what_was_removed(
+    fake_iface, tmp_path, answer_modal
+):
+    plugin, keys = _plugin(fake_iface, tmp_path)
+    try:
+        pd, prof = plugin.processing_dock, plugin.profile_dock
+        plugin.session.append_step(keys[0], build_step("bandpass", low_mhz=100.0, high_mhz=800.0))
+        pd.list.setCurrentRow(0)
+        pd.diff_action.trigger()
+        pd.spectrum_action.trigger()
+        assert prof._difference_index == 0 and prof.spectrum_active
+        removed = plugin.session.stack_for(keys[0]).difference(0)
+        np.testing.assert_allclose(
+            prof.image.rg.data, to_db(trace_spectra(removed.data, removed.dt_ns)), equal_nan=True
+        )
+        pd.diff_action.trigger()
+        assert prof._difference_index == -1 and prof.spectrum_active
     finally:
         answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
         plugin.unload()

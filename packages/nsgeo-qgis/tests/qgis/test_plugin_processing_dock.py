@@ -637,7 +637,7 @@ def test_a_cut_shows_that_processing_does_not_apply(opened):
     assert not dock.list.isEnabled()
     assert dock.status.text() == PROCESSING_ON_CUT_TEXT
     assert PROCESSING_ON_CUT_TEXT == "Processing does not apply to a cut."
-    for w in (dock.add_button, dock.apply_button, dock.presets_button, dock.diff_button):
+    for w in (dock.add_button, dock.apply_button, dock.presets_button, dock.diff_action):
         assert not w.isEnabled()
     session.open_line(key)
     assert dock.list.isEnabled()
@@ -947,10 +947,10 @@ def test_difference_on_an_early_step_checks_only_the_chain_it_shows(opened):
     session.append_step(key, build_step("dewow"))
     session.append_step(key, _refusing_bandpass())
     dock.list.setCurrentRow(0)
-    dock.diff_button.setChecked(True)
+    dock.diff_action.setChecked(True)
     assert dock.refusal() is None
     assert dock.warnings.entries() == ()
-    dock.diff_button.setChecked(False)
+    dock.diff_action.setChecked(False)
     assert dock.refusal().index == 1
     assert dock.refusal().title == "Bandpass"
     assert "(step 2)" in dock.warnings.entries()[0].text
@@ -962,7 +962,7 @@ def test_difference_checks_the_chain_up_to_the_row_it_is_aimed_at(opened):
     session.append_step(key, _refusing_bandpass())
     session.append_step(key, build_step("dewow"))
     dock.list.setCurrentRow(2)
-    dock.diff_button.setChecked(True)
+    dock.diff_action.setChecked(True)
     assert dock.refusal().index == 1  # the chain shown runs through step 2
     dock.list.setCurrentRow(0)
     assert dock.refusal() is None  # aimed at row 0: nothing refuses above it
@@ -973,7 +973,7 @@ def test_difference_on_a_row_below_a_refusal_names_that_step(opened):
     session.append_step(key, _refusing_bandpass())
     session.append_step(key, build_step("dewow"))
     dock.list.setCurrentRow(1)
-    dock.diff_button.setChecked(True)
+    dock.diff_action.setChecked(True)
     assert dock.refusal().index == 0
     assert "(step 1)" in dock.warnings.entries()[0].text
 

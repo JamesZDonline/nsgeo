@@ -14,7 +14,7 @@
 
 The questions and options are in the firstmate task folder (`questions.md`). The answers:
 
-1. **The toggle.** A checkable **Spectrum** button on the Profile panel's bar, after **Trim traces**. While it is on, both vertical axes read MHz. Their unit menus still open, but with Time, Samples and Depth greyed out, and each item's tooltip says the unit menu comes back when Spectrum is off. The Time/Samples/Depth choices are kept and come back when Spectrum is turned off. Spectrum stays on when another line is opened or hovered on the map (the preview shows that line's spectrum). It starts off each time QGIS starts, and it is not saved in settings.
+1. **The toggle.** *Revised 2026-12-06 (Task 7): the toggle is the **Spectrum** item of a **View** menu button on the Processing panel's step row, in the old Difference button's place, beside **Difference**. The two items are independent; both on is the spectrum of what the selected step removed. **View** has a fixed label, looks pressed while either item is on, and its tooltip names what is on. The Profile bar keeps no Spectrum button. It did not fit the bar's 900 px rule, and the spectrum, like Difference, is a way of judging a step.* While it is on, both vertical axes read MHz. Their unit menus still open, with Time, Samples and Depth greyed out. Each item's tooltip says the unit menu comes back in the time view, and the menu offers **Back to time view**, which turns Spectrum off even with the Processing panel hidden. The Time/Samples/Depth choices are kept and come back when Spectrum is turned off. Spectrum stays on when another line is opened or hovered on the map (the preview shows that line's spectrum). It starts off each time QGIS starts, and it is not saved in settings.
 2. **Which record.** The spectrum of whatever the time view would show (`ProfileDock.current_radargram()`), under the same rules: the stack's result, the bypass while Time zero or Time cutoff is selected, and the Difference view.
 3. **Which part of each trace.** The whole trace as shown. Each trace has its mean removed, then a cosine taper (Tukey) over its first and last 10% of samples, and is zero-padded to `n_fft = 1 << (2*n - 1).bit_length()`, the Bandpass step's padding. The amplitude is `|rfft|`. There is no time window (follow-up).
 4. **The frequency axis.** It runs from 0 MHz to Nyquist, with 0 MHz at the top, rising downwards. MHz is shown on both vertical axes. When a line is first shown, or when Spectrum is switched on, the view opens from 0 MHz down to the highest frequency at which the line's average spectrum is no more than 60 dB below its own peak. Fit and Fit height show the full 0–Nyquist range.
@@ -24,7 +24,7 @@ The questions and options are in the firstmate task folder (`questions.md`). The
    - Picks, velocity points and fits, the slice band, the Time zero / Time cutoff line, and the gain strip are hidden. They come back when Spectrum is off.
    - **Pick** and **Velocity** are greyed out, with a tooltip saying they work in the time view. If either is on, switching Spectrum on turns it off.
    - Shift+click and Ctrl+click on the spectrum record nothing.
-   - The Spectrum button is greyed out while a cut is shown, with a tooltip saying so. Its checked state is kept, and a line opened afterwards shows its spectrum again.
+   - The Spectrum item is greyed out while a cut is shown, with a tooltip saying so. Its checked state is kept, and a line opened afterwards shows its spectrum again. It needs a line, not a selected step.
 7. **The bandpass.** Each enabled Bandpass step in the shown line's stack draws its Low and High as dashed horizontal lines across the spectrum, labelled `Low 100 MHz` / `High 800 MHz`. They are not draggable (follow-up).
 
 Calls made while planning (the builder's):
@@ -138,6 +138,8 @@ Expected: FAIL, `ModuleNotFoundError: No module named 'nsgeo.spectrum'`.
 
 ### Task 4: `ProfileDock` Spectrum button: render, windows, display controls
 
+*The button and its cut greying moved to the Processing panel in Task 7; the rest stands.*
+
 **Files:**
 - Modify: `packages/nsgeo-qgis/nsgeo_qgis/ui/profile_dock.py`
 - Test: `packages/nsgeo-qgis/tests/qgis/test_plugin_profile_spectrum.py`
@@ -209,3 +211,41 @@ Expected: FAIL, `ModuleNotFoundError: No module named 'nsgeo.spectrum'`.
 - [ ] **Step 1: Write the docs.** Plain sentences, in the guide's voice: what the button shows, the dB range slider, what hides, Pick/Velocity greyed, the cut rule, and the bandpass lines.
 - [ ] **Step 2: Run every tier.** `ruff check . && ruff format --check .`; `.venv` core `packages/nsgeo-core/tests` and `packages/nsgeo-qgis/tests/pure`; `qgis_tests.sh packages/nsgeo-qgis/tests/qgis -k "profile or plugin"`, then `qgis_tests.sh full`. Check `test_release_docs.py` passes with the doc edits. The expected result is all green.
 - [ ] **Step 3: Commit** `docs: the Spectrum view (#34)`.
+
+### Task 7: The View menu on the Processing panel (revised 2026-12-06)
+
+The owner moved the toggle off the Profile bar after the bar's 900 px tests showed no room for it.
+
+**Files:** `nsgeo_qgis/ui/processing_dock.py`, `nsgeo_qgis/ui/profile_dock.py`, `nsgeo_qgis/plugin.py`; tests in `tests/qgis/test_plugin_profile_spectrum.py`, with `diff_button` renamed to `diff_action` in the tests that use it.
+
+**Interfaces:**
+- `ProcessingDock`:
+  - `view_button: QToolButton`, labelled "View", `InstantPopup`, checkable and kept checked while either item is on. It sits where the Difference button was.
+  - `view_menu: QMenu` holds `diff_action` and `spectrum_action`, both checkable, with tooltips shown.
+  - `spectrum_toggled = pyqtSignal(bool)`.
+  - `SPECTRUM_TIP`, `SPECTRUM_ON_CUT_TIP`, `VIEW_OFF_TIP` and `view_tip(difference, spectrum)` move here from the Profile panel.
+  - `diff_action` keeps every rule the Difference button had.
+  - `spectrum_action` is enabled while a line (not a cut) is open, needs no selected step, and keeps its check on a cut.
+- `ProfileDock`:
+  - `spectrum_button` is gone.
+  - `spectrum_on` (asked for) and `spectrum_active` (asked for, with a line on show).
+  - `set_spectrum_mode(flag)` is idempotent.
+  - `spectrum_off_requested = pyqtSignal()`, emitted by the axis menu's **Back to time view** item, which is the first item while Spectrum is active. `SPECTRUM_AXIS_TIP` reads "The unit menu comes back in the time view."
+- Plugin: `processing_dock.spectrum_toggled → profile_dock.set_spectrum_mode`; `profile_dock.spectrum_off_requested →` uncheck `spectrum_action`.
+
+**Tests:**
+- `test_the_profile_bar_has_no_spectrum_button`
+- `test_axis_menu_offers_back_to_time_view_in_spectrum`
+- `test_spectrum_waits_out_a_cut`
+- `test_view_button_holds_difference_and_spectrum`
+- `test_view_button_is_checked_while_either_is_on_and_names_it`
+- `test_clicking_view_does_not_change_its_check`
+- `test_spectrum_item_needs_a_line_but_no_step`
+- `test_spectrum_item_greyed_on_a_cut_keeps_its_check`
+- `test_spectrum_item_stays_on_across_lines`
+- `test_the_view_menu_does_not_widen_the_processing_panel`: against the panel with the old Difference button in the View button's place, in the normal and 6%-wider font.
+- `test_view_spectrum_drives_the_profile`
+- `test_back_to_time_view_turns_the_view_item_off`
+- `test_view_difference_and_spectrum_show_the_spectrum_of_what_was_removed`
+
+The Profile bar's 900 px tests pass again with the bar's labels as they were ("Show slice band", "Display gain").

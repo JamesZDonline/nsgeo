@@ -723,7 +723,6 @@ def test_the_toolbar_minimum_width_holds_in_any_font(qgis_app):
     QTest.qWait(50)
     grown = dock.difference_label.sizeHint().width() - label_before
     after = dock.minimumSizeHint().width()
-    print(f"\nPROFILE-BAR-WIDTH base={base} spectrum={dock.spectrum_button.minimumSizeHint().width()}")
     assert after >= base + grown  # live: a stale cached reading fails here
     assert after <= base + grown
     assert base <= 900

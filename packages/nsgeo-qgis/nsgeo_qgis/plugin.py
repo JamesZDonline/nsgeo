@@ -628,7 +628,13 @@ class NsgeoPlugin:
         self.processing_dock.step_selected.connect(self.profile_dock.set_selected_step)
         self.processing_dock.difference_toggled.connect(self.profile_dock.set_difference_index)
         self.profile_dock.difference_cleared.connect(
-            lambda: self.processing_dock.diff_button.setChecked(False)
+            lambda: self.processing_dock.diff_action.setChecked(False)
+        )
+        # Spectrum (#34) is turned on and off from the View menu; the Profile panel's axis
+        # menu can turn it off too, which clears the item.
+        self.processing_dock.spectrum_toggled.connect(self.profile_dock.set_spectrum_mode)
+        self.profile_dock.spectrum_off_requested.connect(
+            lambda: self.processing_dock.spectrum_action.setChecked(False)
         )
         self.profile_dock.gain_points_changed.connect(self._on_gain_points)
         self.profile_dock.gain_reset_requested.connect(self._on_gain_reset)
