@@ -811,9 +811,10 @@ def test_spectrum_item_stays_on_across_lines(proc) -> None:
     assert dock.spectrum_action.isChecked()
 
 
-def test_the_view_menu_does_not_widen_the_processing_panel(proc) -> None:
+def test_the_view_menu_keeps_the_processing_panels_minimum_width(proc) -> None:
     """Against the panel with the old Difference button in the View button's place, in
-    this font and one 6% wider: the panel's minimum width is no larger."""
+    this font and one 6% wider: the panel's minimum width is no larger, and no smaller
+    either, since the Slices panel tabbed behind it is held to it (spec 8.2, #121)."""
     from qgis.PyQt.QtWidgets import QToolButton
 
     session, dock, tmp_path = proc
@@ -842,7 +843,7 @@ def test_the_view_menu_does_not_widen_the_processing_panel(proc) -> None:
         dock.view_button.show()
         dock.diff_action.setChecked(False)
         dock.spectrum_action.setChecked(False)
-        assert now <= before, scale
+        assert now == before, scale
 
 
 # ---- the plugin: the View menu drives the Profile panel ---------------------------
