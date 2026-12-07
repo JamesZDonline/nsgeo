@@ -8,12 +8,25 @@ Signal/slot hazard: an exception raised inside a slot connected via
 `connect()` never reaches whatever emitted the signal -- PyQt prints the
 traceback to stderr and `emit()` returns as if the slot had succeeded. A
 `QAction.triggered` slot (every toolbar action here) and a dock's request
-signal are no exception. Every slot below that does real work -- the file
-actions above all -- guards its own body and reports failure through
-`message()` (which itself never raises: see its docstring) rather than let
-a real-world failure (a full disk, a permissions error, a corrupt survey
-file) disappear into stderr while the user is left thinking nothing
-happened, or worse, that it succeeded.
+signal are no exception. Every slot below that does real work guards its
+own body with a broad `except Exception`, rather than let a real-world
+failure (a full disk, a permissions error, a corrupt survey file) disappear
+into stderr while the user is left thinking nothing happened, or worse,
+that it succeeded. Where the failure goes depends on who started the slot:
+
+- A slot the user triggers -- a toolbar or menu action, a dock's request,
+  a dialog's OK or close, the file actions above all -- reports through
+  `message()` (which itself never raises: see its docstring), on the
+  message bar where the user is looking.
+- A background slot the user did not trigger -- `site_closed`,
+  `QgsProject.layersAdded`, a timer, an export's `on_done` and the like --
+  logs to the QGIS log only (`QgsMessageLog`, or `_log`): a message bar
+  popping up for work nobody asked for, or for a layer that is not even
+  nsgeo's, would be noise.
+
+A slot that does no real work (it only clears a tracker, calls
+`deleteLater()`, or hands straight on to a guarded method) needs no guard
+of its own.
 
 Modal-dialog hazard: QDialog.exec()'s event loop is application-modal --
 it terminates the instant the dialog is hidden, from *any* cause, not only
@@ -127,6 +140,7 @@ from nsgeo_qgis.site_export import (
     band_window_ns,
     site_export_job,
 )
+from nsgeo_qgis.site_zoom import zoom_to_site
 from nsgeo_qgis.slice_export import (
     GeoTiffSliceWriter,
     apply_temporal_properties,
@@ -160,9 +174,9 @@ from nsgeo_qgis.surface_plan import (
 )
 from nsgeo_qgis.surfaces import Surfaces
 from nsgeo_qgis.ui.add_data_dialog import AddDataDialog, opening_mode
+from nsgeo_qgis.ui.busy import busy_cursor
 from nsgeo_qgis.ui.edit_lines_dialog import EditLinesDialog
 from nsgeo_qgis.ui.export_dialog import ExportDialog
-from nsgeo_qgis.ui.finish_panel import busy_cursor
 from nsgeo_qgis.ui.grid_dialog import DEFAULT_SPACING, GridDialog
 from nsgeo_qgis.ui.line_choice_dialog import LineChoiceDialog
 from nsgeo_qgis.ui.live_ramp import LiveRamp
@@ -195,6 +209,10 @@ VELOCITY_TIP = (
     "or drag a box around it to trace it. Right-click a point to remove it. "
     "Ctrl+click (Cmd+click on a Mac) works with this off."
 )
+PICK_TIP = "Pick mode: click the profile to author a pick. Shift+click works with this off."
+#: Pick's and Velocity's tooltip while Spectrum is on (#34): both are times, and the
+#: spectrum's vertical axis is frequency.
+SPECTRUM_PICK_TIP = "Picks and velocity fits are made in the time view: turn Spectrum off."
 VELOCITY_ON_CUT_TIP = (
     "Velocity fitting needs a recorded line: a cut at a slant widens hyperbolas "
     "and would give a wrong velocity."
@@ -337,6 +355,10 @@ class NsgeoPlugin:
         #: The scope the live ramp was opened in: it edits that scope's style.
         self._live_ramp_scope: str | None = None
         self.depth_scroll: CanvasDepthScroll | None = None
+        #: #205: True from an explicit New site or Open site... that had
+        #: nothing to show, until the first grid or GPS line arrives; the map
+        #: is moved onto the site then. A project read never sets it.
+        self._zoom_pending = False
         self.act_new: QAction | None = None
         self.act_open: QAction | None = None
         self.act_save: QAction | None = None
@@ -441,9 +463,7 @@ class NsgeoPlugin:
         self.toolbar.addSeparator()
         self.act_pick = self._toolbar_action("Pick", self._toggle_pick_mode)
         self.act_pick.setCheckable(True)
-        self.act_pick.setToolTip(
-            "Pick mode: click the profile to author a pick. Shift+click works with this off."
-        )
+        self.act_pick.setToolTip(PICK_TIP)
         self.act_velocity = self._toolbar_action("Velocity", self._toggle_velocity_fit_mode)
         self.act_velocity.setCheckable(True)
         self.act_velocity.setToolTip(VELOCITY_TIP)
@@ -483,6 +503,7 @@ class NsgeoPlugin:
         self.profile_dock.pick_requested.connect(self._on_pick_requested)
         self.profile_dock.velocity_mode_requested.connect(self._on_velocity_mode_requested)
         self.profile_dock.trim_mode_changed.connect(self._on_trim_mode_changed)
+        self.profile_dock.spectrum_mode_changed.connect(self._on_spectrum_mode_changed)
         # Badges on the Survey panel and circles on the map follow Trim traces (#241).
         self.survey_dock.follow_trim(self.profile_dock)
         self.layers.follow_trim(self.profile_dock)
@@ -597,7 +618,12 @@ class NsgeoPlugin:
         self.mag_dock.export_requested.connect(self._export_mag)
         self.mag_dock.map_changed.connect(self._on_mag_map_changed)
         self.session.site_closed.connect(self._clear_mag_layer)
-        self._live_ramp = LiveRamp(self._own_slice_layer, self.iface.mainWindow())
+        self._live_ramp = LiveRamp(
+            self._own_slice_layer,
+            self.iface.mainWindow(),
+            values=self._shown_slice,
+            refit=self._refit_own_slice,
+        )
         self.slices_dock.ramp_requested.connect(self._open_live_ramp)
         self.cut_sections = CutSections(self.session, self.slices_dock)
         self.profile_dock.set_cut_sections(self.cut_sections)
@@ -612,8 +638,12 @@ class NsgeoPlugin:
         self.processing_dock.step_selected.connect(self.profile_dock.set_selected_step)
         self.processing_dock.difference_toggled.connect(self.profile_dock.set_difference_index)
         self.profile_dock.difference_cleared.connect(
-            lambda: self.processing_dock.diff_button.setChecked(False)
+            lambda: self.processing_dock.diff_action.setChecked(False)
         )
+        # Spectrum (#34) is turned on and off from the View menu; the Profile panel's axis
+        # menu can turn it off too, which clears the item.
+        self.processing_dock.spectrum_toggled.connect(self.profile_dock.set_spectrum_mode)
+        self.profile_dock.spectrum_off_requested.connect(self._on_spectrum_off_requested)
         self.profile_dock.gain_points_changed.connect(self._on_gain_points)
         self.profile_dock.gain_reset_requested.connect(self._on_gain_reset)
         # ProfileDock re-renders on line_loaded, but ProcessingDock does not
@@ -655,6 +685,12 @@ class NsgeoPlugin:
         self.session.site_opened.connect(self._sync_cut_mode)
         self.session.site_closed.connect(self._sync_cut_mode)
         self.iface.mapCanvas().mapToolSet.connect(self._on_map_tool_set)
+
+        # #205: a New site or Open site... with nothing to show yet moves the
+        # map once its first grid or GPS line is added.
+        self.session.grids_changed.connect(self._zoom_if_pending)
+        self.session.lines_changed.connect(self._zoom_if_pending)
+        self.session.site_closed.connect(self._drop_pending_zoom)
 
     def _tabify_slices_dock(self) -> None:
         """Tab Slices onto Processing, once, after QGIS has restored its
@@ -1110,9 +1146,12 @@ class NsgeoPlugin:
             # a checked-but-disabled action leaves the view in pick mode
             # with no control left to switch it back.
             has_line = is_open and self.session.current_key is not None
+            # Spectrum (#34) draws frequency, not time: no pick or fit point means anything.
+            spectrum = self.profile_dock is not None and self.profile_dock.spectrum_active
             if self.act_pick is not None:
-                self.act_pick.setEnabled(has_line)
-                if not has_line and self.act_pick.isChecked():
+                self.act_pick.setEnabled(has_line and not spectrum)
+                self.act_pick.setToolTip(SPECTRUM_PICK_TIP if spectrum else PICK_TIP)
+                if (not has_line or spectrum) and self.act_pick.isChecked():
                     self.act_pick.setChecked(False)
                     self._toggle_pick_mode(False)
             # Cut needs a site, not a line: it draws a new one (cut spec §4.1).
@@ -1124,11 +1163,15 @@ class NsgeoPlugin:
             # A fit needs a recorded line: a cut at a slant widens hyperbolas (cut spec §4.3).
             can_fit = has_line and not is_cut_key(self.session.current_key or "")
             if self.act_velocity is not None:
-                self.act_velocity.setEnabled(can_fit)
+                self.act_velocity.setEnabled(can_fit and not spectrum)
                 self.act_velocity.setToolTip(
-                    VELOCITY_ON_CUT_TIP if has_line and not can_fit else VELOCITY_TIP
+                    SPECTRUM_PICK_TIP
+                    if spectrum
+                    else VELOCITY_ON_CUT_TIP
+                    if has_line and not can_fit
+                    else VELOCITY_TIP
                 )
-                if not can_fit and self.act_velocity.isChecked():
+                if (not can_fit or spectrum) and self.act_velocity.isChecked():
                     self.act_velocity.setChecked(False)
                     self._toggle_velocity_fit_mode(False)
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
@@ -1522,6 +1565,16 @@ class NsgeoPlugin:
         if layer is None or not layer.shows_own_colours():
             return None
         return layer.layer
+
+    def _shown_slice(self) -> np.ndarray | None:
+        """The slice the slice layer shows, for the live ramp's histogram (#239)."""
+        layer = self.slice_layer
+        return layer.shown_array() if layer is not None else None
+
+    def _refit_own_slice(self) -> bool:
+        """Work the slice style's computed range out again (#240)."""
+        layer = self.slice_layer
+        return layer.refit_own() if layer is not None else False
 
     def _open_live_ramp(self) -> None:
         """`SlicesDock.ramp_requested`: QGIS's Select Color Ramp, kept open
@@ -2751,6 +2804,21 @@ class NsgeoPlugin:
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not change the trim mode: {exc}", Qgis.MessageLevel.Warning)
 
+    def _on_spectrum_mode_changed(self, _on: bool) -> None:
+        """Spectrum on turns Pick and Velocity off and greys them; off gives them back.
+        `_update_enabled` reads the dock's state, so a line switch keeps them greyed."""
+        try:
+            self._update_enabled()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not follow the Spectrum view: {exc}")
+
+    def _on_spectrum_off_requested(self) -> None:
+        """The Profile panel's Back to time view: clear the View menu's Spectrum item."""
+        try:
+            self.processing_dock.spectrum_action.setChecked(False)
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not clear the View menu's Spectrum item: {exc}")
+
     def _on_velocity_mode_requested(self) -> None:
         """Ctrl/Cmd+click on the profile with velocity mode off: switch it on
         when it can be, so the same click goes on to place the dot or box."""
@@ -2992,7 +3060,12 @@ class NsgeoPlugin:
             pass
 
     def show_about(self) -> None:
-        self.message(f"plugin {plugin_version()} · core {nsgeo.__version__} · {build_label()}")
+        try:
+            text = f"plugin {plugin_version()} · core {nsgeo.__version__} · {build_label()}"
+        except Exception as exc:  # noqa: BLE001 -- a QAction.triggered slot
+            self.message(f"could not read the version: {exc}", Qgis.MessageLevel.Warning)
+            return
+        self.message(text)
 
     # ---- site files -------------------------------------------------------
     def new_site(self) -> None:
@@ -3013,6 +3086,8 @@ class NsgeoPlugin:
             # either way; this is the only chance to tell the user why
             # nothing happened.
             self.message(f"could not create the new site: {exc}", Qgis.MessageLevel.Critical)
+            return
+        self._zoom_pending = True  # nothing to show until a grid is added
 
     def open_site(self) -> None:
         assert self.session is not None
@@ -3035,6 +3110,7 @@ class NsgeoPlugin:
             # load_site() fully succeeds).
             self.message(f"could not open {path}: {exc}", Qgis.MessageLevel.Critical)
             return
+        self._zoom_pending = not self._zoom_to_site()
         notes = self.session.site.load_notes
         if notes:
             # The repair reaches the file at the next save; nothing is dirty.
@@ -3049,6 +3125,33 @@ class NsgeoPlugin:
                 "They were turned off, reset or removed; the nsgeo log says what changed."
             )
             self.message(summary, Qgis.MessageLevel.Warning)
+
+    def _zoom_to_site(self) -> bool:
+        """Move the map onto the open site (#205). True when it moved, False
+        when the site has no grid or GPS line to show. Only an explicit New
+        site or Open site... calls this: a QGIS project that restores a site
+        keeps the view it was saved with (#78). A failure is reported, not
+        raised, and counts as moved, so it is not tried again on every edit."""
+        assert self.session is not None and self.session.site is not None
+        try:
+            return zoom_to_site(
+                self.iface.mapCanvas(),
+                self.session.site,
+                QgsProject.instance().transformContext(),
+            )
+        except Exception as exc:  # noqa: BLE001 -- reached from slots: Open site...,
+            # New site's first grid, and grids_changed/lines_changed, which here
+            # always follow an edit the user just made, so the bar is the place.
+            self.message(f"could not move the map to the site: {exc}", Qgis.MessageLevel.Warning)
+            return True
+
+    def _zoom_if_pending(self) -> None:
+        if not self._zoom_pending or self.session is None or self.session.site is None:
+            return
+        self._zoom_pending = not self._zoom_to_site()
+
+    def _drop_pending_zoom(self) -> None:
+        self._zoom_pending = False
 
     def save_with_prompt(self, *, ask_first: bool = False, allow_cancel: bool = True) -> bool:
         """Save the site. Returns True when the caller may proceed (saved,
@@ -3132,6 +3235,24 @@ class NsgeoPlugin:
         instrument: str = "gpr",
         proposed: Grid | None = None,
         move_keys: Sequence[str] = (),
+    ) -> None:
+        # A slot of the toolbar's Add grid and the Survey panel's add and edit
+        # grid requests: guarded, so a failure reaches the message bar and
+        # never the swallowing signal (#15).
+        try:
+            self._open_grid_dialog(
+                grid_id, instrument=instrument, proposed=proposed, move_keys=move_keys
+            )
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            self.message(f"could not open the grid dialog: {exc}", Qgis.MessageLevel.Critical)
+
+    def _open_grid_dialog(
+        self,
+        grid_id: str | None,
+        *,
+        instrument: str,
+        proposed: Grid | None,
+        move_keys: Sequence[str],
     ) -> None:
         # Fix round 4, Finding 1 (critical): GridDialog must be
         # modeless. QDialog.exec()'s application-modal event loop
@@ -3252,43 +3373,52 @@ class NsgeoPlugin:
                                     )
                         except (ValueError, KeyError) as exc:
                             self.message(str(exc), Qgis.MessageLevel.Critical)
+            except Exception as exc:  # noqa: BLE001 -- see the module docstring
+                self.message(f"could not save the grid: {exc}", Qgis.MessageLevel.Critical)
             finally:
-                # Fix round 2, Finding 4 (still applies to a modeless
-                # dialog): finished() can fire while a map pick is still
-                # in progress -- the map tool active, with neither a
-                # click nor the tool's cancelled signal ever having fired
-                # to release it. Left alone, that tool would later call
-                # back into the pick's ending (a click, a switch to
-                # another tool) against a `dialog` about to be deleted,
-                # raising RuntimeError out of a signal-connected slot.
-                canvas = self.iface.mapCanvas()
-                tool = canvas.mapTool()
-                if isinstance(tool, PickPointTool):
-                    # unsetMapTool() -> deactivate() -> cancelled -> the
-                    # pick's end() would otherwise re-show `dialog` --
-                    # already finished here, and about to be
-                    # deleteLater()'d below regardless -- for one
-                    # event-loop turn before its own deletion actually
-                    # runs (round 3, Finding 3). blockSignals() lets
-                    # deactivate()'s own cleanup (clearing the snap
-                    # marker) run without re-triggering that.
-                    tool.blockSignals(True)
-                    canvas.unsetMapTool(tool)
-                    # blockSignals() above is exactly why this cannot
-                    # lean on the pick's own ending for the disposal or
-                    # the message: those are suppressed here on purpose.
-                    _finish_with_pick_tool(tool)
-                self._pop_pick_message()
-                # Fix round 1, Finding 3: `dialog` is parented to the
-                # main window and nothing else ever deleted it, so
-                # every grid dialog opened stayed alive (with its full
-                # widget tree) for the life of the QGIS session --
-                # harmless for one dialog, but a segfault at
-                # interpreter shutdown once enough of them pile up
-                # alongside a QgsMapCanvas and the canvas items a map
-                # tool left in its scene (verified with gdb).
-                dialog.deleteLater()
-                self._grid_dialog = None
+                try:
+                    # Fix round 2, Finding 4 (still applies to a modeless
+                    # dialog): finished() can fire while a map pick is still
+                    # in progress -- the map tool active, with neither a
+                    # click nor the tool's cancelled signal ever having fired
+                    # to release it. Left alone, that tool would later call
+                    # back into the pick's ending (a click, a switch to
+                    # another tool) against a `dialog` about to be deleted,
+                    # raising RuntimeError out of a signal-connected slot.
+                    canvas = self.iface.mapCanvas()
+                    tool = canvas.mapTool()
+                    if isinstance(tool, PickPointTool):
+                        # unsetMapTool() -> deactivate() -> cancelled -> the
+                        # pick's end() would otherwise re-show `dialog` --
+                        # already finished here, and about to be
+                        # deleteLater()'d below regardless -- for one
+                        # event-loop turn before its own deletion actually
+                        # runs (round 3, Finding 3). blockSignals() lets
+                        # deactivate()'s own cleanup (clearing the snap
+                        # marker) run without re-triggering that.
+                        tool.blockSignals(True)
+                        canvas.unsetMapTool(tool)
+                        # blockSignals() above is exactly why this cannot
+                        # lean on the pick's own ending for the disposal or
+                        # the message: those are suppressed here on purpose.
+                        _finish_with_pick_tool(tool)
+                    self._pop_pick_message()
+                except Exception as exc:  # noqa: BLE001 -- see the module docstring
+                    self.message(
+                        f"could not close the grid dialog cleanly: {exc}",
+                        Qgis.MessageLevel.Warning,
+                    )
+                finally:
+                    # Fix round 1, Finding 3: `dialog` is parented to the
+                    # main window and nothing else ever deleted it, so
+                    # every grid dialog opened stayed alive (with its full
+                    # widget tree) for the life of the QGIS session --
+                    # harmless for one dialog, but a segfault at
+                    # interpreter shutdown once enough of them pile up
+                    # alongside a QgsMapCanvas and the canvas items a map
+                    # tool left in its scene (verified with gdb).
+                    dialog.deleteLater()
+                    self._grid_dialog = None
 
         def clear_if_current() -> None:
             # Fix round 5, Finding 6: `finished` above is the only path
@@ -3314,7 +3444,13 @@ class NsgeoPlugin:
             # give it back (dispose() is idempotent). Held by a local
             # reference: `dialog` is already gone here.
             if overlay is not None:
-                overlay.dispose()
+                try:
+                    overlay.dispose()
+                except Exception as exc:  # noqa: BLE001 -- a slot on destroyed
+                    self.message(
+                        f"could not take the grid outline off the map: {exc}",
+                        Qgis.MessageLevel.Warning,
+                    )
 
         overlay = dialog.overlay
         dialog.finished.connect(finished)
@@ -3705,8 +3841,12 @@ class NsgeoPlugin:
             # already did the session write (and its own identity re-checks).
             try:
                 dialog.dispose_overlay()  # the preview leaves the map, however it closed
-                dialog.deleteLater()
+            except Exception as exc:  # noqa: BLE001 -- see the module docstring
+                self.message(
+                    f"could not take the preview off the map: {exc}", Qgis.MessageLevel.Warning
+                )
             finally:
+                dialog.deleteLater()
                 self._add_data_dialog = None
 
         def clear_if_current() -> None:
@@ -3720,7 +3860,13 @@ class NsgeoPlugin:
             # destroyed without finished() still gives it back (idempotent,
             # held by a local reference since `dialog` is gone).
             if overlay is not None:
-                overlay.dispose()
+                try:
+                    overlay.dispose()
+                except Exception as exc:  # noqa: BLE001 -- a slot on destroyed
+                    self.message(
+                        f"could not take the preview off the map: {exc}",
+                        Qgis.MessageLevel.Warning,
+                    )
 
         overlay = dialog.overlay
         dialog.imported.connect(imported)
@@ -3773,6 +3919,11 @@ class NsgeoPlugin:
                         if dialog.outcome.skipped
                         else Qgis.MessageLevel.Info,
                     )
+            except Exception as exc:  # noqa: BLE001 -- see the module docstring
+                self.message(
+                    f"Edit lines · {grid_id}: could not report the edit: {exc}",
+                    Qgis.MessageLevel.Warning,
+                )
             finally:
                 dialog.deleteLater()
                 if self._edit_lines_dialogs.get(grid_id) is dialog:
@@ -4005,8 +4156,12 @@ class NsgeoPlugin:
         dock = self.profile_dock
 
         def light(ref: tuple[str, str] | None) -> None:
-            if dock is not None:
-                dock.highlight_saved_fit(*(ref if ref is not None else ("", None)))
+            # Also a slot on the dialog's fit_highlighted: it reports, never raises.
+            try:
+                if dock is not None:
+                    dock.highlight_saved_fit(*(ref if ref is not None else ("", None)))
+            except Exception as exc:  # noqa: BLE001 -- see the module docstring
+                self.message(f"could not light the fit: {exc}", Qgis.MessageLevel.Warning)
 
         try:
             dialog.fit_highlighted.connect(light)

@@ -5,6 +5,7 @@ from nsgeo.velocity_fit import (
     applied_fit_note,
     fit_at_zero,
     fit_hyperbola,
+    fit_number,
     radar_clock_note,
     refit,
     unusable_fit_note,
@@ -431,3 +432,19 @@ def test_applied_fit_note_is_quiet_when_the_velocities_agree_at_4dp():
 def test_unusable_fit_note_carries_the_reason():
     # Neutral about the cause: fits always refit, so one can fail with no new time zero (#262).
     assert unusable_fit_note("too flat") == "cannot be measured: too flat"
+
+
+@pytest.mark.parametrize(
+    ("fit_id", "n"),
+    [
+        ("fit-1", 1),
+        ("fit-12", 12),
+        ("fit-007", 7),
+        ("f7", 0),
+        ("fit-", 0),
+        ("fit-2b", 0),
+        ("xfit-3", 0),
+    ],
+)
+def test_fit_number_reads_n_of_a_fit_n_id_and_0_otherwise(fit_id, n):
+    assert fit_number(fit_id) == n

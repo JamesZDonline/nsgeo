@@ -22,11 +22,12 @@ from nsgeo.slices import (
 )
 from nsgeo.slices.section import curvature_margin_cells
 from nsgeo.velocity import VelocityModel
-from nsgeo_qgis import cut_sections as cut_sections_module
+from nsgeo_qgis import cut_solve as cut_solve_module
 from nsgeo_qgis.cut_sections import (
     CUT_REDRAW_MS,
     CUT_SOLVE_REST_MS,
     CUT_THREAD_NAME_PREFIX,
+    MODE_LINES,
     CutLevelJob,
 )
 from nsgeo_qgis.refine import Refiner
@@ -35,6 +36,9 @@ from plugin_testing import spin_until
 from qgis.PyQt.QtCore import QCoreApplication
 from test_plugin_cut_sections import H, shown, site  # noqa: F401 -- fixtures
 from test_plugin_profile_cut import profile  # noqa: F401 -- fixture
+
+# Cube cuts: these read the slice cube, not the default lines (#215).
+pytestmark = pytest.mark.usefixtures("slice_cuts")
 
 KRIGING_TITLE = "nsgeo Profile · cut: Cut 1 · A · 4.0 m · Kriging preview · minimum curvature"
 
@@ -49,7 +53,7 @@ def _to_min_curvature(dock):
 @pytest.fixture
 def ran(monkeypatch):
     """Every job the cut worker runs, on a short rest and with a pause per job."""
-    monkeypatch.setattr(cut_sections_module, "CUT_SOLVE_REST_MS", 20)
+    monkeypatch.setattr(cut_solve_module, "CUT_SOLVE_REST_MS", 20)
     log = SimpleNamespace(levels=[], threads=[], running=0, pause=0.0, gate=None)
     real = CutLevelJob.run
 
@@ -212,7 +216,7 @@ def test_a_settings_change_discards_the_solve(working):
 
 
 def test_a_pick_while_kriging_stands_in_records_kriging(site, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(cut_sections_module, "CUT_SOLVE_REST_MS", 60_000)  # never within the test
+    monkeypatch.setattr(cut_solve_module, "CUT_SOLVE_REST_MS", 60_000)  # never within the test
     plugin = site
     _to_min_curvature(plugin.slices_dock)
     key = plugin.session.add_cut("A", H)
@@ -306,7 +310,7 @@ def test_deleting_the_working_cut_mid_solve_stops_the_worker(working, message_lo
     assert spin_until(lambda: len(ran.levels) >= 3)
     session.remove_cut(key)
     # The next cut must not arm a solve of its own while this is checked.
-    monkeypatch.setattr(cut_sections_module, "CUT_SOLVE_REST_MS", 600_000)
+    monkeypatch.setattr(cut_solve_module, "CUT_SOLVE_REST_MS", 600_000)
     assert spin_until(lambda: ran.running == 0)
     count = len(ran.levels)
     other = session.add_cut("A", [(1.0, 2.0), (5.0, 2.0)])
@@ -410,7 +414,7 @@ def test_a_grid_velocity_change_keeps_a_finished_solve(working, resident):
     before = _held(sections, key)
     changed = []
     sections.section_changed.connect(changed.append)
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     QCoreApplication.processEvents()
     time.sleep(0.1)
     QCoreApplication.processEvents()
@@ -431,7 +435,7 @@ def test_a_grid_velocity_change_mid_solve_keeps_solving(working):
     pd, dock, session, sections, key, ran = working
     ran.pause = 0.02
     assert spin_until(lambda: len(ran.levels) >= 3)
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     ran.pause = 0.0
     assert spin_until(lambda: _done(sections, key))
     assert sorted(ran.levels) == list(range(len(ran.levels)))  # no depth solved twice
@@ -582,7 +586,7 @@ def test_a_failed_solve_is_not_retried_by_a_redraw(working, monkeypatch):
     for _ in range(3):
         sections.section(key, build_cube=True)
         QCoreApplication.processEvents()
-        time.sleep(3 * cut_sections_module.CUT_SOLVE_REST_MS / 1000.0)
+        time.sleep(3 * cut_solve_module.CUT_SOLVE_REST_MS / 1000.0)
         QCoreApplication.processEvents()
     assert sections._working is None, "a redraw re-armed the failed solve"
     assert len(ran.levels) == landed
@@ -655,8 +659,8 @@ def _spy_paths(monkeypatch):
     """Which solver each depth went through."""
     calls = SimpleNamespace(crops=0, whole=0)
     crops, whole = (
-        cut_sections_module.solve_section_level,
-        cut_sections_module.solve_section_level_whole,
+        cut_solve_module.solve_section_level,
+        cut_solve_module.solve_section_level_whole,
     )
 
     def on_crops(*a, **k):
@@ -667,8 +671,8 @@ def _spy_paths(monkeypatch):
         calls.whole += 1
         return whole(*a, **k)
 
-    monkeypatch.setattr(cut_sections_module, "solve_section_level", on_crops)
-    monkeypatch.setattr(cut_sections_module, "solve_section_level_whole", on_whole)
+    monkeypatch.setattr(cut_solve_module, "solve_section_level", on_crops)
+    monkeypatch.setattr(cut_solve_module, "solve_section_level_whole", on_whole)
     return calls
 
 
@@ -764,3 +768,20 @@ def test_a_window_change_that_keeps_the_centre_does_not_restart_the_solve(workin
     assert spin_until(lambda: bool(starts))
     ran.pause = 0.0
     assert spin_until(lambda: _done(sections, key))
+
+
+def test_choosing_lines_mid_solve_stops_the_solve(working):
+    """Lines mode needs no solve: switching to it stops the one under way (#215)."""
+    pd, dock, session, sections, key, ran = working
+    ran.pause = 0.03
+    assert spin_until(lambda: len(ran.levels) >= 3)
+    pd.cut_mode_combo.setCurrentIndex(pd.cut_mode_combo.findData(MODE_LINES))
+    assert sections.mode == MODE_LINES
+    assert spin_until(lambda: ran.running == 0)
+    count = len(ran.levels)
+    QCoreApplication.processEvents()
+    time.sleep(0.1)
+    QCoreApplication.processEvents()
+    assert len(ran.levels) == count and sections._working is None
+    sections.section(key, build_cube=True)  # H runs past the lines' ends: a message
+    assert sections._working is None and not sections._refiner.busy

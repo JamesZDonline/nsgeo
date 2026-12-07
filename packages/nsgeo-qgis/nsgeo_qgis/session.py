@@ -24,6 +24,7 @@ from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from nsgeo.geometry import Grid, GridPlacement, TrackPlacement
 from nsgeo.mag import MagFile, MagSetup
 from nsgeo.model import (
@@ -43,7 +44,7 @@ from nsgeo.processing import Radargram, StepStack, retime_ns
 from nsgeo.project import ProjectError, line_key, load_site, save_site
 from nsgeo.slices import NORMALISATION_METHODS
 from nsgeo.velocity import VelocityModel, resolve_velocity
-from nsgeo.velocity_fit import StoredFit
+from nsgeo.velocity_fit import StoredFit, fit_number
 from nsgeo.velocity_source import SourceFit, VelocitySource
 from qgis.core import Qgis, QgsMessageLog
 from qgis.PyQt.QtCore import QObject, pyqtSignal
@@ -131,6 +132,40 @@ def _log(message: str, level: Qgis.MessageLevel = Qgis.MessageLevel.Warning) -> 
 #: The slice scopes that each keep their own colours (#180).
 COLOUR_SCOPES = ("grid", "site", "mag")
 
+#: The memory the session may spend on the lines it has shown (#32): their
+#: samples, and what each line's stack keeps (its float copy of them and the
+#: result of every step). Past it, the least recently shown lines are dropped,
+#: and read again in the background if shown again. A line on screen, the
+#: previous working line and a cut are never dropped, so the total can stay
+#: over it while those alone are larger. Measured on Sunnyside: 2-26 MB a line,
+#: about 1.16 GB for all 70 shown. A candidate for a settings page. Not counted:
+#: core's read cache (`nsgeo.model.survey`, the last 16 files read) keeps a
+#: dropped line's raw samples a while longer, which is what makes a re-show cheap.
+LOADED_LINES_BUDGET_BYTES = 512 * 1024 * 1024
+
+
+def _records_nbytes(arrays: Iterable[np.ndarray], seen: set[int]) -> int:
+    """The bytes behind `arrays`, each buffer counted once across calls that
+    share `seen`: a view counts the array it views, whole, and only the first
+    time any view of it is met."""
+    total = 0
+    for array in arrays:
+        root = array
+        while isinstance(root.base, np.ndarray):
+            root = root.base
+        if id(root) not in seen:
+            seen.add(id(root))
+            total += root.nbytes
+    return total
+
+
+def _radargram_arrays(rg: Radargram) -> list[np.ndarray]:
+    return [
+        value
+        for value in (rg.data, rg.trace_x_m, rg.trace_index, rg.gap_after)
+        if isinstance(value, np.ndarray)
+    ]
+
 
 def source_radargram(line: Line, profile: Profile) -> Radargram:
     """The record a stack runs on: the gate's `line_record`."""
@@ -153,12 +188,6 @@ def _merge_resolution(
         **{k: v if isinstance(v, str) else float(v) for k, v in fields.items() if v is not None},
     }
     return None if new == old else new
-
-
-def _fit_number(fit_id: str) -> int:
-    """N of an id of the form `fit-N`; any other id counts as 0."""
-    match = re.fullmatch(r"fit-(\d+)", fit_id)
-    return int(match.group(1)) if match else 0
 
 
 class SiteSession(QObject):
@@ -202,6 +231,9 @@ class SiteSession(QObject):
         self._profiles: dict[str, list[Profile]] = {}
         self._channel: dict[str, int] = {}
         self._current_key: str | None = None
+        # The working line before the current one, kept loaded so two lines
+        # can be compared by switching between them (#32).
+        self._previous_key: str | None = None
         self._current_trace = -1
         self._selection: tuple[int, int] = (-1, -1)
         self._preview_key: str | None = None
@@ -339,6 +371,7 @@ class SiteSession(QObject):
         self._profiles.clear()
         self._channel.clear()
         self._current_key = None
+        self._previous_key = None
         self._current_trace = -1
         self._selection = (-1, -1)
         self._allow_absolute = False
@@ -512,6 +545,7 @@ class SiteSession(QObject):
             return
         had_current_line = self._current_key is not None
         self._current_key = None
+        self._previous_key = None
         self._current_trace = -1
         self._selection = (-1, -1)
         self._preview_key = None
@@ -860,19 +894,13 @@ class SiteSession(QObject):
         if mags:
             self.mag_changed.emit()
 
-    def set_grid_velocity(self, grid_id: str, model: VelocityModel | None) -> None:
-        # The report is empty: a velocity change moves no line.
-        # A bare number has no source: the record goes (grid velocity spec §7.2).
-        self.replace_grid(
-            dataclasses.replace(self.grid(grid_id), velocity=model, velocity_source=None)
-        )
-
     def apply_grid_velocity(
         self, grid_id: str, model: VelocityModel | None, source: VelocitySource | None
     ) -> None:
         """Set a grid's velocity and the record of where it came from, in one
         `grids_changed`. Nothing changes, signals or marks the survey dirty when
-        the grid already holds both (an untouched Apply, spec 7.2 rule 1)."""
+        the grid already holds both (an untouched Apply, spec 7.2 rule 1).
+        A bare number, typed or cleared, has no record: `source` None."""
         grid = self.grid(grid_id)
         if grid.velocity == model and grid.velocity_source == source:
             return
@@ -1077,6 +1105,8 @@ class SiteSession(QObject):
             self._channel.pop(key, None)
         dropped_current = self._current_key in keys
         dropped_preview = self._preview_key in keys
+        if self._previous_key in keys:
+            self._previous_key = None
         if dropped_current:
             self._current_key = None
             self._current_trace = -1
@@ -1271,16 +1301,6 @@ class SiteSession(QObject):
         outcome = self.edit_lines(edits)
         return dataclasses.replace(outcome, skipped=tuple(skipped) + outcome.skipped)
 
-    def set_line_velocity(self, key: str, model: VelocityModel | None) -> None:
-        site = self._require_site()
-        line = self.line_for_key(key)
-        # A bare number has no source: the record goes (grid velocity spec §7.2).
-        new_line = dataclasses.replace(line, velocity=model, velocity_source=None)
-        site.lines[site.lines.index(line)] = new_line
-        self._lines_by_key[key] = new_line  # same key: only the object changed
-        self._set_dirty(True)
-        self.lines_changed.emit()
-
     def set_lines_velocity(self, keys: Iterable[str], model: VelocityModel | None) -> list[str]:
         """Set (or, with None, clear) the velocity override of every line in
         `keys` and drop each one's velocity source record, as one change: one
@@ -1313,7 +1333,8 @@ class SiteSession(QObject):
     ) -> None:
         """Set a line's velocity and the record of where it came from, in one
         `lines_changed`. Nothing changes, signals or marks the survey dirty when
-        the line already holds both (an untouched Apply, spec 7.2 rule 1)."""
+        the line already holds both (an untouched Apply, spec 7.2 rule 1).
+        A bare number, typed or cleared, has no record: `source` None."""
         site = self._require_site()
         line = self.line_for_key(key)
         if line.velocity == model and line.velocity_source == source:
@@ -1326,10 +1347,10 @@ class SiteSession(QObject):
 
     def add_velocity_fit(self, key: str, fit: StoredFit) -> str:
         """Store a hyperbola fit on the line under a fresh id and return it.
-        Stores only: no velocity changes (`set_line_velocity` does that)."""
+        Stores only: no velocity changes (`apply_line_velocity` does that)."""
         site = self._require_site()
         line = self.line_for_key(key)
-        highest = max((_fit_number(i) for i in line.velocity_fits), default=0)
+        highest = max((fit_number(i) for i in line.velocity_fits), default=0)
         n = max(line.fit_serial, highest) + 1
         fit_id = f"fit-{n}"
         new_line = dataclasses.replace(
@@ -1416,6 +1437,8 @@ class SiteSession(QObject):
         """
         dropped_current = self._current_key in keys
         dropped_preview = self._preview_key in keys
+        if self._previous_key in keys:
+            self._previous_key = None
         if dropped_current:
             self._current_key = None
             self._current_trace = -1
@@ -1476,13 +1499,23 @@ class SiteSession(QObject):
         velocity of the grid's first line in survey order. That line's own
         override is ignored: a line override must never move a cut pick or a
         slice's depths. `KeyError` when the grid has neither."""
-        grid = self.grid(grid_id)
-        if grid.velocity is not None:
-            return grid.velocity
+        key = self.grid_depth_line(grid_id)
+        if key is not None:
+            return VelocityModel.from_dielectric(self.line_for_key(key).header.epsr)
+        velocity = self.grid(grid_id).velocity
+        assert velocity is not None  # grid_depth_line returns None only then
+        return velocity
+
+    def grid_depth_line(self, grid_id: str) -> str | None:
+        """The key of the line whose header `grid_depth_velocity` uses for
+        `grid_id`: its first line in survey order, or None when the grid has
+        a velocity of its own. `KeyError` as `grid_depth_velocity` raises."""
+        if self.grid(grid_id).velocity is not None:
+            return None
         keys = self.keys_on_grid(grid_id)
         if not keys:
             raise KeyError(f"grid {grid_id!r} has no velocity and no line to take one from")
-        return VelocityModel.from_dielectric(self.line_for_key(keys[0]).header.epsr)
+        return keys[0]
 
     # ---- stacks -----------------------------------------------------------
     def stack_for(self, key: str, *, insert: bool = True) -> StepStack:
@@ -1968,6 +2001,8 @@ class SiteSession(QObject):
             # asymmetry is deliberate.
             self.clear_preview()
             return
+        if self._current_key is not None:
+            self._previous_key = self._current_key
         self._current_key = key
         self._current_trace = -1
         self._selection = (-1, -1)
@@ -1979,6 +2014,7 @@ class SiteSession(QObject):
         # drives that render, and ProfileDock clears its own preview on it.
         self._preview_key = None
         self._preview_trace = -1
+        self._shown(key)
         self._open_serial += 1  # before the emit, so every slot of this open reads the same value
         self.line_opened.emit(key)
 
@@ -2008,10 +2044,67 @@ class SiteSession(QObject):
         # line.
         insert = key == self._current_key or key != self._preview_key
         stack = self.stack_for(key, insert=insert)  # validates the key before anything is cached
+        self._profiles.pop(key, None)  # re-inserted last: the most recently shown
         self._profiles[key] = list(profiles)
         self._channel.setdefault(key, 0)
         self._attach_source(key, stack)  # the only build: stack_for saw no profiles yet
+        self._keep_to_budget()
         self.line_loaded.emit(key)
+
+    # ---- the loaded lines' memory (#32) ------------------------------------
+    def loaded_bytes(self) -> int:
+        """The memory the loaded lines hold: their samples and what each
+        line's stack keeps. Arrays shared between them count once. 0 with no
+        site open."""
+        if self._site is None:
+            return 0
+        seen: set[int] = set()
+        return sum(self._line_bytes(key, seen) for key in self._profiles)
+
+    def _line_bytes(self, key: str, seen: set[int]) -> int:
+        arrays = [p.data for p in self._profiles.get(key) or []]
+        stack = self._require_site().stacks.get(key)
+        if stack is not None:
+            for rg in stack.held_records():
+                arrays.extend(_radargram_arrays(rg))
+        return _records_nbytes(arrays, seen)
+
+    def _shown(self, key: str) -> None:
+        """`key` was just put on screen: it becomes the most recently shown
+        loaded line, and the budget is kept."""
+        if key in self._profiles:
+            self._profiles[key] = self._profiles.pop(key)
+        self._keep_to_budget()
+
+    def _keep_to_budget(self) -> None:
+        """Drop the least recently shown lines until the loaded lines fit
+        `LOADED_LINES_BUDGET_BYTES`. Never the working line, the previewed
+        line, the previous working line or a cut, even when those alone are
+        over it. Dropping takes the samples and what the line's stack keeps;
+        the stack's steps stay, so nothing authored is lost, and the loader
+        reads the line again if it is shown."""
+        budget = LOADED_LINES_BUDGET_BYTES
+        seen: set[int] = set()
+        # Each line's bytes, newest first so a buffer two lines share is charged
+        # to the newer one: dropping the older then frees nothing it cannot.
+        costs = {key: self._line_bytes(key, seen) for key in reversed(self._profiles)}
+        total = sum(costs.values())
+        if total <= budget:
+            return
+        # A cut does not load through `set_profiles` today (the loader skips it);
+        # it is kept anyway, since nothing could read its section back.
+        keep = {self._current_key, self._preview_key, self._previous_key}
+        stacks = self._require_site().stacks
+        for key in list(self._profiles):  # oldest first
+            if key in keep or is_cut_key(key):
+                continue
+            del self._profiles[key]
+            stack = stacks.get(key)
+            if stack is not None:
+                self._attach_source(key, stack)  # no profiles: detaches, and forgets its results
+            total -= costs[key]
+            if total <= budget:
+                return
 
     def channel(self, key: str) -> int:
         return self._channel.get(key, 0)
@@ -2323,7 +2416,10 @@ class SiteSession(QObject):
             index = min(index, self.line_for_key(key).n_traces - 1)
         if (key, index) == (self._preview_key, self._preview_trace):
             return  # loop guard: a marker update that round-trips is a no-op
+        moved = key != self._preview_key
         self._preview_key, self._preview_trace = key, index
+        if moved:
+            self._shown(key)
         self.preview_changed.emit(key, index)
 
     def clear_preview(self) -> None:

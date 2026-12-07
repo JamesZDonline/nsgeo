@@ -52,16 +52,23 @@ def test_a_row_param_is_validated_like_an_int():
     assert param_problem(spec, True) == "must be a whole number"
     assert param_problem(spec, -1) is not None
 
+
 def test_param_visible_follows_its_mode():
     s = {spec.name: spec for spec in TimeZero.schema()}
-    assert param_visible(s["sample"], {"mode": "sample"}) and not param_visible(s["sample"], {"mode": "first_break"})
-    assert param_visible(s["threshold"], {"mode": "first_break"}) and not param_visible(s["threshold"], {"mode": "sample"})
+    assert param_visible(s["sample"], {"mode": "sample"}) and not param_visible(
+        s["sample"], {"mode": "first_break"}
+    )
+    assert param_visible(s["threshold"], {"mode": "first_break"}) and not param_visible(
+        s["threshold"], {"mode": "sample"}
+    )
     assert param_visible(s["mode"], {"mode": "sample"})
+
 
 def test_register_refuses_a_when_that_names_no_choice():
     # a throwaway class whose ParamSpec says when=("nope", ("x",)) -> ValueError naming it;
     # and one naming a real choice but an unknown value -> ValueError
     ...
+
 
 def test_a_saved_time_zero_and_gain_load_unchanged():
     tz = build_step("time_zero", mode="sample", sample=44, threshold=0.3)

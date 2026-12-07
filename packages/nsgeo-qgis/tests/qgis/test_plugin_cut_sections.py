@@ -10,7 +10,7 @@ import pytest
 from nsgeo.slices import finish_section, section_columns
 from nsgeo.slices.resample import sample
 from nsgeo.velocity import VelocityModel
-from nsgeo_qgis import cut_sections as cut_sections_module
+from nsgeo_qgis import cut_cubes as cut_cubes_module
 from nsgeo_qgis import stretch_jobs as stretch_jobs_module
 from nsgeo_qgis.cut_sections import (
     BUILD_FAILED_TEXT,
@@ -28,10 +28,13 @@ from test_plugin_session import Spy
 from test_plugin_site_scope import _close, _open, settle, whole_site
 from test_plugin_slices_dock import GRID, GRID_B, PRESET, TIME_ZERO_PRESET, _line, _ready
 
+# Cube cuts: these read the slice cube, not the default lines (#215).
+pytestmark = pytest.mark.usefixtures("slice_cuts")
+
 H = [(1.0, 1.0), (5.0, 1.0)]  # along x, 4 m
 
 
-def _shown_with(tmp_path, preset):
+def _shown_with(tmp_path, preset, mode="slice"):
     session = SiteSession()
     session.new_site(tmp_path)
     session.add_grid(GRID)
@@ -42,7 +45,8 @@ def _shown_with(tmp_path, preset):
     session.presets_changed.emit()
     dock = SlicesDock(session)
     _ready(dock)
-    sections = CutSections(session, dock)
+    # These tests are about the cube: they read Slice mode, not the default Lines (#215).
+    sections = CutSections(session, dock, mode=mode)
     yield dock, session, sections
     sections.dispose()
     dock.refiner.shutdown()
@@ -404,7 +408,7 @@ def test_a_streaming_engine_over_budget_refuses_to_build_a_cube(shown, monkeypat
     engine = dock.engine
     engine.drop_cube()
     assert engine.mode == "streaming" and not engine.has_cube
-    monkeypatch.setattr(cut_sections_module, "DEFAULT_BUDGET_BYTES", 1)
+    monkeypatch.setattr(cut_cubes_module, "DEFAULT_BUDGET_BYTES", 1)
     assert sections.section(key, build_cube=True) == TOO_BIG_TEXT.format(grid="A")
     assert not engine.has_cube
     assert key not in sections._streamed
@@ -418,7 +422,7 @@ def test_too_big_is_announced_once_while_it_stands(shown, monkeypatch):
     key = session.add_cut("A", H)
     engine = dock.engine
     engine.drop_cube()
-    monkeypatch.setattr(cut_sections_module, "DEFAULT_BUDGET_BYTES", 1)
+    monkeypatch.setattr(cut_cubes_module, "DEFAULT_BUDGET_BYTES", 1)
     assert sections.section(key, build_cube=True) == TOO_BIG_TEXT.format(grid="A")
     changed = Spy(sections.section_changed)
     for _ in range(3):

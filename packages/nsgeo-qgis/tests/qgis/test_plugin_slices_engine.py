@@ -25,7 +25,7 @@ from nsgeo.slices import (
     smooth,
 )
 from nsgeo.velocity import VelocityModel
-from nsgeo_qgis import slices_engine
+from nsgeo_qgis import fill_jobs, slices_engine
 from nsgeo_qgis.line_edit import LineEdit, TrackEdit
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.slices_engine import PendingSolve, SliceEngine, solve_key
@@ -51,6 +51,7 @@ from plugin_testing import (
     REAL_DZT,
     needs_real_data,
     open_gps,
+    override_every_line,
     spin_until,
     synthetic_dzt,
     synthetic_gps_dzt,
@@ -135,6 +136,37 @@ def test_the_estimate_follows_a_new_cell_size_and_a_new_line_set(sourced):
     assert errors == []
     assert engine.line_count == 3
     assert engine.estimate.cube_bytes == engine.cube().nbytes
+
+
+def test_a_rotated_grid_far_from_the_origin_bins_each_line_in_one_column(qgis_app, tmp_path):
+    """#269. Lines whose offsets are whole numbers of cells sit exactly on cell
+    boundaries; on a grid turned 17 degrees at UTM coordinates, binning them
+    through world coordinates scattered each line across two columns. They
+    are binned in grid-local metres, as the mag map bins its traverses."""
+    session = SiteSession()
+    session.new_site(tmp_path)
+    session.add_grid(Grid("R", (512345.0, 4512345.0), 17.0, 6.0, 6.0, "EPSG:32617", 0.5))
+    for i in range(4):
+        p = synthetic_dzt(tmp_path / "raw", f"FILE__00{i + 1}.DZT", n_traces=60)
+        session.add_lines([Line.open(p, GridPlacement("R", "y", 1.0 + i, 0.0, 1, p.stem))])
+    session.site.presets["p"] = list(PRESET)
+    errors: list[str] = []
+    engine = SliceEngine(session, on_error=errors.append)
+    try:
+        engine.set_source(
+            SourceChoice(
+                grid_id="R", preset="p", transform="amp_envelope", line_keys=tuple(session.keys())
+            )
+        )
+        assert engine.wait_for_preparation(20_000), "preparation did not finish"
+        engine.set_resolution(Resolution(cell=0.05, dz_ns=0.5, t0_ns=2.0, t1_ns=30.0))
+        _, coverage = engine.slice_at(SliceWindow(4, 14))
+        assert errors == []
+        columns = np.flatnonzero((coverage > 0).any(axis=0))
+        assert columns.size == 4, f"four lines filled columns {columns.tolist()}"
+        assert engine.estimate.cube_bytes == engine.cube().nbytes
+    finally:
+        engine.dispose()
 
 
 def test_no_transform_leaves_the_data_bipolar_and_says_so(sourced):
@@ -384,13 +416,13 @@ def test_weights_are_built_once_and_reused_across_windows(sourced, monkeypatch):
     engine, session, _, _ = sourced
     _prepare(engine, session)
     calls = []
-    real = slices_engine.plan_fill
+    real = fill_jobs.plan_fill
 
     def counting(*args, **kwargs):
         calls.append(args)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(slices_engine, "plan_fill", counting)
+    monkeypatch.setattr(fill_jobs, "plan_fill", counting)
     finish = SliceFinish()
     assert not engine.weights_cached(finish)
     for window in (SliceWindow(0, 6), SliceWindow(6, 12), SliceWindow(12, 18)):
@@ -403,10 +435,8 @@ def test_a_new_cell_or_setting_rebuilds_the_weights(sourced, monkeypatch):
     engine, session, _, _ = sourced
     _prepare(engine, session)
     calls = []
-    real = slices_engine.plan_fill
-    monkeypatch.setattr(
-        slices_engine, "plan_fill", lambda *a, **k: calls.append(a) or real(*a, **k)
-    )
+    real = fill_jobs.plan_fill
+    monkeypatch.setattr(fill_jobs, "plan_fill", lambda *a, **k: calls.append(a) or real(*a, **k))
     window = SliceWindow(4, 14)
     engine.finish(*engine.slice_at(window), SliceFinish())
     assert len(calls) == 1
@@ -439,10 +469,8 @@ def test_a_z_only_resolution_edit_keeps_the_weights(sourced, monkeypatch):
     engine, session, _, _ = sourced
     _prepare(engine, session)
     calls = []
-    real = slices_engine.plan_fill
-    monkeypatch.setattr(
-        slices_engine, "plan_fill", lambda *a, **k: calls.append(a) or real(*a, **k)
-    )
+    real = fill_jobs.plan_fill
+    monkeypatch.setattr(fill_jobs, "plan_fill", lambda *a, **k: calls.append(a) or real(*a, **k))
     finish = SliceFinish()
     engine.finish(*engine.slice_at(SliceWindow(4, 14)), finish)
     assert len(calls) == 1
@@ -794,13 +822,13 @@ def test_a_rebuild_drops_the_old_plan_before_building_the_new(sourced, monkeypat
     engine.finish(values, coverage, MC)
     assert engine.weights_nbytes > 0
     held_while_building: list[int] = []
-    real = slices_engine.plan_fill
+    real = fill_jobs.plan_fill
 
     def watching(*args, **kwargs):
         held_while_building.append(engine.weights_nbytes)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(slices_engine, "plan_fill", watching)
+    monkeypatch.setattr(fill_jobs, "plan_fill", watching)
     engine.finish(values, coverage, dataclasses.replace(MC, max_distance_spacings=1.0))
     assert held_while_building == [0, 0], "the plan, then its preview, built over nothing"
 
@@ -977,7 +1005,7 @@ def test_a_velocity_only_grid_edit_does_not_re_prepare(sourced):
     engine, session, _, prepared = sourced
     _prepare(engine, session)
     count = len(prepared)
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert engine.wait_for_preparation(2_000)
     assert len(prepared) == count, "a velocity change re-prepared"
 
@@ -1099,7 +1127,7 @@ def test_a_velocity_edit_relabels_a_resident_cube_rather_than_serving_stale_prov
     count = len(prepared)
     time.sleep(1.1)  # `built_utc` is to the second: a relabel must not move it
 
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert engine.wait_for_preparation(2_000)
     assert len(prepared) == count, "a velocity edit re-prepared the lines"
     assert engine.line_count == line_count
@@ -1123,7 +1151,7 @@ def test_a_velocity_edit_with_no_cube_held_builds_none(sourced):
     _prepare(engine, session)
     assert not engine.has_cube
     generation = engine.cube_generation
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert not engine.has_cube
     assert engine.cube_generation == generation
     assert engine.provenance().velocity == VelocityModel.constant(0.09).to_dict()
@@ -1497,17 +1525,10 @@ def test_provenance_velocity_is_none_when_all_prepared_lines_removed(sourced):
     assert engine.cube() is not None  # arrays are still there
 
 
-def _override_every_line(session, velocity=0.12):
-    """The hazard input: the grid's first line in survey order, and the first
-    prepared line, each carry an override unlike the grid's velocity."""
-    for key in session.keys():  # noqa: SIM118 -- SiteSession.keys(), not a dict
-        session.set_line_velocity(key, VelocityModel.constant(velocity))
-
-
 def test_slice_provenance_velocity_is_the_grids_not_the_first_lines_override(sourced):
     engine, session, errors, _ = sourced
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
-    _override_every_line(session)
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
+    override_every_line(session)
     _prepare(engine, session)
     assert engine.provenance().velocity == VelocityModel.constant(0.09).to_dict()
     assert errors == []
@@ -1515,7 +1536,7 @@ def test_slice_provenance_velocity_is_the_grids_not_the_first_lines_override(sou
 
 def test_slice_provenance_velocity_falls_back_to_the_grids_first_line_header(sourced):
     engine, session, errors, _ = sourced
-    _override_every_line(session)
+    override_every_line(session)
     _prepare(engine, session)
     assert engine.provenance().velocity == session.grid_depth_velocity("A").to_dict()
     assert engine.provenance().velocity != VelocityModel.constant(0.12).to_dict()
@@ -1548,7 +1569,7 @@ def test_with_a_grid_moved_hook_a_move_clears_and_hands_over_instead_of_re_prepa
 
     # A velocity-only edit is still not a move.
     _prepare(engine, session)
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert moved == [1]
     assert engine.is_prepared
 
@@ -1922,13 +1943,13 @@ def test_section_fills_reuse_the_held_weights(sourced, monkeypatch):
     engine.finish(cube.level(3), cube.coverage(), krig)  # what the dock's draw does
     held = engine._weights[1]
     planned = []
-    real = slices_engine.plan_fill
+    real = fill_jobs.plan_fill
 
     def counting(*args, **kwargs):
         planned.append(args[2])
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(slices_engine, "plan_fill", counting)
+    monkeypatch.setattr(fill_jobs, "plan_fill", counting)
     fill, preview = engine.section_fills(krig)
     assert fill is held and preview is None
     assert planned == []

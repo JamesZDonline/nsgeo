@@ -13,8 +13,10 @@ import numpy as np
 import pytest
 from nsgeo.model import is_cut_key
 from nsgeo.processing import time_base_of
+from nsgeo.slices import without_display_steps
 from nsgeo.velocity import VelocityModel
-from nsgeo_qgis.cut_sections import CutSection
+from nsgeo_qgis.cut_lines import left_out_titles
+from nsgeo_qgis.cut_sections import MODE_LINES, CutSection
 from nsgeo_qgis.map_link import CUT_GONE_TEXT
 from nsgeo_qgis.session import Pick
 from nsgeo_qgis.surface_plan import cut_pick_base
@@ -27,6 +29,9 @@ from qgis.core import (
 )
 from qgis.PyQt.QtWidgets import QMessageBox
 from test_plugin_cut_sections import H, site  # noqa: F401 -- fixtures
+
+# Cube cuts: these read the slice cube, not the default lines (#215).
+pytestmark = pytest.mark.usefixtures("slice_cuts")
 
 T = 12.5
 
@@ -218,10 +223,10 @@ def test_a_grid_velocity_change_rederives_depth_and_a_line_override_does_not(ope
     _pick_at(plugin, key, 12)
     (row,) = _rows(plugin)
     first, first_velocity = row["depth_m"], row["velocity_m_ns"]
-    session.set_line_velocity(session.keys()[0], VelocityModel.constant(0.2))
+    session.apply_line_velocity(session.keys()[0], VelocityModel.constant(0.2), None)
     (row,) = _rows(plugin)
     assert (row["depth_m"], row["velocity_m_ns"]) == (first, first_velocity)
-    session.set_grid_velocity("A", VelocityModel.constant(0.1))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.1), None)
     (row,) = _rows(plugin)
     assert row["depth_m"] == pytest.approx(0.1 * T / 2.0)
     assert row["velocity_m_ns"] == pytest.approx(0.1)
@@ -618,3 +623,32 @@ def test_closing_the_line_or_the_site_drops_the_target(opened):
     plugin.profile_dock._clear()  # what the site closing runs
     session.open_line(key)
     assert session.current_trace == -1
+
+
+def test_a_pick_keeps_its_time_across_modes_and_a_lines_pick_says_lines(opened):
+    """A pick made on the cube is drawn at its time on the lines section, on the same
+    clock, and a pick made on the lines records what they were read with (#215)."""
+
+    plugin, key = opened
+    profile = plugin.profile_dock
+    first = _pick_at(plugin, key, 12)
+    assert json.loads(first["stack_json"])["mode"] == "slice"
+    profile.cut_mode_combo.setCurrentIndex(profile.cut_mode_combo.findData(MODE_LINES))
+    sections = plugin.cut_sections
+    section = sections.section(key, build_cube=True)
+    assert isinstance(section, CutSection) and section.mode == MODE_LINES
+    assert profile.view._picks == [(sections.column_at(key, first["distance_m"]), T)]
+    assert "picks on another clock" not in profile.windowTitle()
+    row = _pick_at(plugin, key, 30, 20.0)
+    doc = json.loads(row["stack_json"])
+    assert doc["mode"] == "lines" and doc["time_base"] == "time_zero"
+    kept, left_out = without_display_steps(section.source.engine.prepared_steps)
+    assert [s["step"] for s in doc["lines"]["steps"]] == [s["step"] for s in kept]
+    assert doc["lines"]["left_out"] == left_out_titles(left_out)
+    assert len(doc["lines"]["crossed"]) == section.crossed > 0
+    assert sorted(profile.view._picks) == sorted(
+        [
+            (sections.column_at(key, first["distance_m"]), T),
+            (sections.column_at(key, row["distance_m"]), 20.0),
+        ]
+    )

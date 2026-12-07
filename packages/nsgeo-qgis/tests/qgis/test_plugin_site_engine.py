@@ -1246,7 +1246,7 @@ def test_a_velocity_edit_does_not_re_prepare_or_change_the_slice(site3, make_sit
     before = site.slice_at(20.0, 5.0, **TICK)
     calls = counter.calls
 
-    site3.session.set_grid_velocity("B", VelocityModel.constant(0.09))
+    site3.session.apply_grid_velocity("B", VelocityModel.constant(0.09), None)
     wait_for_site(site, 5_000)
     assert counter.calls == calls
     assert site.ready_grids == ("A", "B", "C")
@@ -1277,7 +1277,7 @@ def test_a_velocity_edit_keeps_every_other_grids_cube_and_every_cache(
     calls = counter.calls
     cubes = {g: site.engine_for(g).cube() for g in "ABC"}
 
-    site3.session.set_grid_velocity("B", VelocityModel.constant(0.09))
+    site3.session.apply_grid_velocity("B", VelocityModel.constant(0.09), None)
     wait_for_site(site, 5_000)
     assert counter.calls == calls, "a velocity edit re-prepared"
     assert all(site.engine_for(g).has_cube for g in "ABC"), "a cube was dropped"

@@ -53,7 +53,8 @@ from nsgeo_qgis.mag_engine import (
 )
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.slice_layer import MAG_LAYER_NAME, SliceLayer
-from nsgeo_qgis.ui.finish_panel import FinishPanel, busy_cursor
+from nsgeo_qgis.ui.busy import busy_cursor
+from nsgeo_qgis.ui.finish_panel import FinishPanel
 
 DEFAULT_PALETTE = "grey_black_high"
 _IMPORT_FIRST = "Import a magnetometer file to see it here."
