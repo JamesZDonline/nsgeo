@@ -1822,7 +1822,7 @@ def test_selecting_a_curve_behind_a_refusal_with_difference_on_hides_the_strip(
         s.replace_step(key, 2, build_step("bandpass", low_mhz=100.0, high_mhz=90_000.0))
         s.append_step(key, build_step("gain_curve", points=[[0.0, 0.0], [40.0, 12.0]]))
         pd.list.setCurrentRow(1)
-        pd.diff_button.setChecked(True)
+        pd.diff_action.setChecked(True)
         pd.list.setCurrentRow(3)
         assert plugin.profile_dock.gain_strip.isHidden()
     finally:

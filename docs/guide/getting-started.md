@@ -154,7 +154,8 @@ any other QGIS panel.
   line's velocity; it is greyed out where the line has no velocity or no
   distance along it. **Trim traces**, after **1:1**, cuts spin filler out of the
   line (see [Trimming traces](#trimming-traces)); it is greyed out until a line is
-  open. The **Show slice band** checkbox, next to the colormap,
+  open. The
+  **Show slice band** checkbox, next to the colormap,
   hides or shows the depth window of the slice on the profile. Click an axis
   beside the profile to show it in ns, samples or metres of depth. The read-out
   above the profile gives the position under the pointer in those units, and the
@@ -163,8 +164,8 @@ any other QGIS panel.
   **Ctrl** (**Cmd** on a Mac) to zoom along the line only, or **Shift** to zoom
   in time only. Dragging with the middle button pans.
 - **nsgeo Processing** (right) holds the processing steps for the open line:
-  **Add step**, **Remove**, **↑** and **↓**, **Difference**, **Apply to grid…** and
-  **Presets**.
+  **Add step**, **Remove**, **↑** and **↓**, **View** (**Difference** and
+  **Spectrum**), **Apply to grid…** and **Presets**.
 - **nsgeo Slices** (right) builds time and depth slices across a grid. The first
   time nsgeo starts, it sits as a tab behind **nsgeo Processing**.
 - **nsgeo Surfaces** (right) lists the surfaces you have made from picks, and
@@ -611,7 +612,10 @@ changed.
 - Select a step to see and change its settings below the list.
 - Untick a step to switch it off without removing it. Use **↑** and **↓**, or
   drag, to change the order. **Remove** deletes the selected step.
-- **Difference** shows what the selected step removed, rather than the result.
+- **View → Difference** shows what the selected step removed, rather than the result.
+  **View → Spectrum** shows each trace's frequency content instead of its amplitude
+  (see [The spectrum view](#the-spectrum-view)). The two can be on together, and
+  **View** looks pressed while either is on.
 - Select a **Gain curve** step, and a strip beside the profile lets you drag its
   control points. It works on its own, without **Automatic gain control** before it. The
   profile's brightness is measured as if the gain curve were switched off, so
@@ -764,6 +768,39 @@ after you set it down, so the GPS has a fix at each end of the carry with little
 data between them. Press an operator mark when you set the cart down and again when
 the spin ends. Then the spin lies wholly after the landing fix, the carry is
 drawn empty by itself, and the suggestion's edges land on your marks, to the trace.
+
+### The spectrum view
+
+**View → Spectrum**, in the Processing panel beside **Difference**, shows how strong
+each frequency is in each trace. Distance along the line stays across, and frequency
+runs down in MHz, from 0 at the top to the highest frequency the record can hold. Use
+it to choose a bandpass, and to find radio interference: a noise source shows as a
+band at one frequency, often brighter along the stretch of line nearest to it.
+
+- The spectrum is taken from whatever the profile would show: the processed line,
+  the Difference view, or the record with Time zero or Time cutoff left out while one
+  of them is selected. With **Difference** on as well, it is the spectrum of what the
+  selected step removed. To compare before and after a bandpass, tick and untick the
+  Bandpass step. Spectrum does not need a step selected.
+- Each trace is taken whole. Its average is removed first, and its ends are faded,
+  so the cut at each end does not spread energy across every frequency.
+- Strength is in dB against the strongest frequency on the line, so traces can be
+  compared. The slider beside it sets how far below that the colours reach (20 to
+  100 dB, 60 to start with); anything weaker is drawn in the bottom colour. The
+  colour list offers the single-sided tables, the ones slices use.
+- When Spectrum comes on, or a line is first shown with it on, the view opens from
+  0 MHz down to where the line's average falls 60 dB below its peak. **Fit height**
+  shows the whole range.
+- Each Bandpass step that is ticked shows its **Low** and **High** as dashed green
+  lines across the spectrum. Change the numbers in the Processing panel to move them.
+- The read-out gives the frequency and the strength under the pointer.
+- Picks, velocity fits, the slice band, the Time zero and Time cutoff line and the
+  gain curve are hidden while Spectrum is on, and come back when you turn it off.
+  **Pick** and **Velocity** are greyed out. The axis menus offer **Back to time
+  view**, which turns Spectrum off, so you can leave it with the Processing panel
+  closed.
+- Spectrum stays on when you open another line or hover one on the map. It is
+  greyed out while a cut is shown, and starts off each time QGIS starts.
 
 ### Step 7: Build slices
 

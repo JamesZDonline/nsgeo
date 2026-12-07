@@ -57,7 +57,9 @@ the known issues.
   Stacks can be saved as presets and applied to a whole grid. A
   difference view shows what a step removed.
 - **Display.** Display gain and colour tables change only how the profile looks,
-  never the data.
+  never the data. A Spectrum view, beside the difference view in the Processing
+  panel's View menu, shows each trace's frequency content in dB, with the bandpass
+  edges marked.
 - **Picks.** Click the profile to record a pick at a trace and two-way time. Picks
   are stored in the site's GeoPackage as a QGIS point layer, with the distance
   along the line and the depth. A pick stays on its line when the grid or the
