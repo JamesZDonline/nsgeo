@@ -77,6 +77,19 @@ source, and so its processing, keeps its Spacing. Trim traces, Pick and Velocity
 are exclusive; `trim_mode_changed` tells the plugin. The suggestion service is
 made when first asked for and closed with the site.
 
+Spectrum (#34): turned on from the Processing panel's View menu, beside Difference, through
+`set_spectrum_mode`. While it is active (on, and a line rather than a cut on show) the picture
+is the spectrum of whatever the time view would show (`current_radargram`), drawn by
+`spectrum_rows` as a radargram whose rows are frequency bins, in dB against the strongest on
+the line, so the transform, zoom, ruler, trims and cursor work unchanged. The display gain and
+colour table give way to a dB range and the single-sided tables; the view hides every overlay
+that is a time and draws each enabled Bandpass step's Low and High; the gain strip hides and
+its latest request comes back afterwards. Windows held across lines are filed per mode
+(`_held_spectrum`), a toggle keeps the traces in view, and a spectrum first shown opens down to
+its 60 dB extent (`open_extent_mhz`). On a cut it waits, still on. `spectrum_mode_changed`
+tells the plugin, which greys Pick and Velocity. The axis menu's "Back to time view" turns it
+off here and asks the plugin, by `spectrum_off_requested`, to clear the View menu's item.
+
 Signal/slot hazard: an exception raised inside a slot connected via
 `connect()` never reaches whatever emitted the signal -- PyQt prints the
 traceback to stderr and `emit()` returns as if the slot had succeeded (see
@@ -127,6 +140,7 @@ from nsgeo.render import (
     row_envelope,
     section_rgba8,
 )
+from nsgeo.spectrum import open_extent_mhz, spectrum_size, to_db, trace_spectra
 from nsgeo.velocity import VelocityModel, resolve_velocity
 from nsgeo.velocity_fit import (
     CROSSES_CARRY_FIT,
@@ -135,6 +149,7 @@ from nsgeo.velocity_fit import (
     fit_at_zero,
     fit_crosses_carry,
     fit_hyperbola,
+    hyperbola_sample_x,
     hyperbola_time,
     radar_clock_note,
 )
@@ -160,7 +175,7 @@ from qgis.PyQt.QtWidgets import (
 
 from nsgeo_qgis.cut_sections import MODE_LINES, MODE_SLICE, MODES, CutSection, CutSections
 from nsgeo_qgis.log import log as _log
-from nsgeo_qgis.render.qimage import RadargramImage, rgba_to_qimage
+from nsgeo_qgis.render.qimage import RadargramImage, SpectrumImage, rgba_to_qimage
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.slices_plan import METHOD_LABELS
 from nsgeo_qgis.suggestions import SuggestionService
@@ -213,6 +228,44 @@ TRIM_TIP = (
     "Trim traces: suggestions of spin filler on this line, outlined to trim or keep. "
     "Drag across the profile to trim traces of your own."
 )
+SPECTRUM_AXIS_TIP = "The unit menu comes back in the time view."
+BACK_TO_TIME_TEXT = "Back to time view"
+SPECTRUM_RANGE_TIP = (
+    "How far below the strongest frequency on the line the colours reach. Weaker "
+    "frequencies are drawn at the bottom colour."
+)
+#: The Spectrum view's range slider, in dB (#34), and its starting value and table.
+SPECTRUM_RANGE_DB = (20, 100)
+SPECTRUM_DEFAULT_DB = 60
+SPECTRUM_DEFAULT_COLORMAP = "amp_heat"
+
+
+def spectrum_rows(rg: Radargram) -> Radargram:
+    """`rg`'s per-trace spectra in dB as a radargram whose rows are frequency bins: `dt_ns`
+    holds the bin width in MHz and `t0_ns` is minus half of it, so row k is centred on
+    k bins and the view's transform, zoom, ruler and trims work unchanged. The trace
+    fields (`dx_m`, `trace_x_m`, `trace_index`, `gap_after`) are carried over, so a
+    compacted record expands with its trimmed columns blank, as the time view does."""
+    _, df = spectrum_size(rg.n_samples, rg.dt_ns)
+    return Radargram(
+        data=to_db(trace_spectra(rg.data, rg.dt_ns)),
+        dt_ns=df,
+        t0_ns=-df / 2,
+        dx_m=rg.dx_m,
+        trace_x_m=rg.trace_x_m,
+        trace_index=rg.trace_index,
+        gap_after=rg.gap_after,
+    )
+
+
+def band_lines(stack: StepStack) -> list[tuple[float, str]]:
+    """Low and High of each enabled Bandpass step, in stack order, as (MHz, label)."""
+    out: list[tuple[float, str]] = []
+    for step, enabled in stack.entries:
+        if enabled and getattr(step, "name", None) == "bandpass":
+            low, high = float(step.params["low_mhz"]), float(step.params["high_mhz"])
+            out += [(low, f"Low {low:g} MHz"), (high, f"High {high:g} MHz")]
+    return out
 
 
 @dataclass(frozen=True)
@@ -498,6 +551,9 @@ class ProfileDock(QgsDockWidget):
     difference_cleared = pyqtSignal()
     velocity_mode_requested = pyqtSignal()  # relayed from the view; wired in the plugin
     trim_mode_changed = pyqtSignal(bool)  # Trim traces on or off
+    #: Spectrum is active (its button checked and a line, not a cut, on show) or not.
+    spectrum_mode_changed = pyqtSignal(bool)
+    spectrum_off_requested = pyqtSignal()  # the axis menu's "Back to time view"
     #: A line's suggestions are computed (the Survey badges and the map circles follow it).
     suggestions_ready = pyqtSignal(str)
 
@@ -508,7 +564,7 @@ class ProfileDock(QgsDockWidget):
             Qt.DockWidgetArea.BottomDockWidgetArea | Qt.DockWidgetArea.TopDockWidgetArea
         )
         self.session = session
-        self.image: RadargramImage | None = None
+        self.image: RadargramImage | SpectrumImage | None = None
         self._difference_index = -1
         # The step object the Difference view is on (final review, #13): a
         # move re-indexes it, and the view follows the object, not the row.
@@ -594,6 +650,23 @@ class ProfileDock(QgsDockWidget):
         # (line key, first, last) of a suggestion -> the edges dragged onto it. Session only.
         self._suggestion_edges: dict[tuple[str, int, int], tuple[int, int]] = {}
         self._trim_refreshing = False
+        # Spectrum (#34). Windows held across lines are filed per mode: a frequency window
+        # is never put on a time axis. `_axes_spectrum` is the mode the view's axes were
+        # last set in, which files the departing window under the right one.
+        self._held_spectrum: dict[
+            tuple[str, str],
+            tuple[float | None, float | None, float | None, float | None],
+        ] = {}
+        self._axes_spectrum = False
+        self._spectrum_was_active = False
+        self._spectrum_on = False  # asked for by the View menu; waits out a cut
+        # The frequency window a spectrum opened on by itself (its 60 dB extent): not a
+        # zoom, so it is filed as the whole record, and the next line opens on its own.
+        self._open_window: tuple[float, float] | None = None
+        #: Where the shown spectrum first opens down to (MHz), from its average.
+        self._open_top: float | None = None
+        #: The latest `show_gain_strip` request, replayed when Spectrum goes off.
+        self._strip_request: tuple[Any, Any, float | None] | None = None
 
         body = QWidget(self)
         layout = QVBoxLayout(body)
@@ -627,6 +700,17 @@ class ProfileDock(QgsDockWidget):
         self.percentile_label = QLabel("99.0 %")
         bar.addWidget(self.percentile_slider)
         bar.addWidget(self.percentile_label)
+        # Spectrum's own display controls, in the same place, shown only while it is active:
+        # a range in dB (right shows more of the weak end) and the single-sided tables.
+        self.spectrum_range_slider = _GainSlider()
+        self.spectrum_range_slider.setRange(*SPECTRUM_RANGE_DB)
+        self.spectrum_range_slider.setValue(SPECTRUM_DEFAULT_DB)
+        self.spectrum_range_slider.setToolTip(SPECTRUM_RANGE_TIP)
+        self.spectrum_range_label = QLabel(f"{SPECTRUM_DEFAULT_DB} dB")
+        bar.addWidget(self.spectrum_range_slider)
+        bar.addWidget(self.spectrum_range_label)
+        self.spectrum_range_slider.hide()
+        self.spectrum_range_label.hide()
         self.colormap_combo = _PaletteCombo()
         # Radargram amplitude is bipolar; the unipolar tables (M10, for
         # horizontal slices) don't belong here -- amp_heat on bipolar data
@@ -636,6 +720,11 @@ class ProfileDock(QgsDockWidget):
         self.colormap_combo.addItems(colormap_names(unipolar=False))
         self.colormap_combo.setCurrentText(DEFAULT_COLORMAP)
         bar.addWidget(self.colormap_combo)
+        self.spectrum_colormap_combo = _PaletteCombo()
+        self.spectrum_colormap_combo.addItems(colormap_names(unipolar=True))
+        self.spectrum_colormap_combo.setCurrentText(SPECTRUM_DEFAULT_COLORMAP)
+        self.spectrum_colormap_combo.hide()
+        bar.addWidget(self.spectrum_colormap_combo)
         # A display setting, so it sits with the colormap, not with Fit and 1:1.
         # The attribute keeps its old name; it is a checkbox now.
         self.slice_band_button = QCheckBox("Show slice band")
@@ -799,6 +888,8 @@ class ProfileDock(QgsDockWidget):
         self.gain_strip.points_changed.connect(self.gain_points_changed.emit)
         self.gain_strip.reset_requested.connect(self.gain_reset_requested.emit)
         self.trim_button.toggled.connect(self._on_trim_toggled)
+        self.spectrum_range_slider.valueChanged.connect(self._display_changed)
+        self.spectrum_colormap_combo.currentTextChanged.connect(self._display_changed)
         self.trim_strip.trim_row_selected.connect(self._on_strip_row_selected)
         self.trim_strip.trim_requested.connect(self._on_trim_requested)
         self.trim_strip.keep_requested.connect(self._on_keep_requested)
@@ -889,6 +980,7 @@ class ProfileDock(QgsDockWidget):
 
     def _display_changed(self, *_: Any) -> None:
         self.percentile_label.setText(f"{self.percentile:.1f} %")
+        self.spectrum_range_label.setText(f"{self.spectrum_range_slider.value()} dB")
         if self._cut_shown is not None:
             try:
                 self._draw_cut()
@@ -898,7 +990,13 @@ class ProfileDock(QgsDockWidget):
         if self.image is None:
             return
         try:
-            self.image = self.image.with_display(self.percentile, self.colormap_name)
+            if isinstance(self.image, SpectrumImage):
+                self.image = self.image.with_display(
+                    float(self.spectrum_range_slider.value()),
+                    self.spectrum_colormap_combo.currentText(),
+                )
+            else:
+                self.image = self.image.with_display(self.percentile, self.colormap_name)
             self.view.set_image(self.image.image)
             self._push_headroom()
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
@@ -985,6 +1083,7 @@ class ProfileDock(QgsDockWidget):
         dt_ns: float,
         distance: Any,
         zero_ns: float = 0.0,
+        open_top: float | None = None,
     ) -> None:
         """Set the view's axes for `key`, carrying the window over from
         whatever was showing. The only place the dock sets axes.
@@ -1014,6 +1113,11 @@ class ProfileDock(QgsDockWidget):
         old_ruler = view.ruler
         old_key = self._axes_key
         was_header = self._axes_from_header
+        # Spectrum (#34): the axes are in MHz while it is active. None of the carry rules
+        # below may cross between the two modes, and each has its own held windows.
+        spectrum = self.spectrum_active
+        same_mode = spectrum == self._axes_spectrum
+        held = self._held_spectrum if spectrum else self._held
         self._file_window()
         # A cut is not a line, and #67's ruler is a line's grid: a cut is drawn
         # against its own distance along the path (cut spec call 5).
@@ -1036,7 +1140,9 @@ class ProfileDock(QgsDockWidget):
                     _log(f"no wheel axis for {line.path.name}: {exc}", Qgis.MessageLevel.Warning)
         view.set_axes(n_traces, n_samples, t0_ns, dt_ns, drawn, ruler, axis=axis)
         new = view.transform
-        if (
+        if not same_mode:
+            pass  # a toggle: `_on_spectrum_toggled` sets the window itself
+        elif (
             old is not None
             and new is not None
             and key == old_key
@@ -1076,8 +1182,8 @@ class ProfileDock(QgsDockWidget):
             view.transform = carry_time_window(old, new, self._axes_zero, zero_ns)
             view.view_changed.emit()
             view.update()
-        elif ruler is not None and ruler.key in self._held:
-            self._apply_held(self._held[ruler.key], distance)
+        elif ruler is not None and ruler.key in held:
+            self._apply_held(held[ruler.key], distance)
         elif (
             old is not None
             and ruler is None
@@ -1091,11 +1197,29 @@ class ProfileDock(QgsDockWidget):
             and _same_axis(new.axis, old.axis)
         ):
             view.transform = old
+        # A spectrum first shown opens on its 60 dB extent, unless a window was carried or
+        # held onto it (anything short of the whole record).
+        t = view.transform
+        if (
+            open_top is not None
+            and same_mode
+            and (key != old_key or was_header)
+            and t is not None
+            and t.time_lo <= t.t0_ns + t.dt_ns / 2
+            and t.time_hi >= t.t_end - t.dt_ns / 2
+        ):
+            view.transform = t.with_window(
+                t.trace_lo, t.trace_hi, t.t0_ns, min(t.t_end, open_top + t.dt_ns / 2)
+            )
+            self._note_open_window()
+            view.view_changed.emit()
+            view.update()
         self._axes_key = key
         self._axes_zero = zero_ns
         self._axes_distance = None if distance is None else np.asarray(distance, dtype=float)
         self._axes_trim = self._trim_mode
         self._axes_from_header = False
+        self._axes_spectrum = spectrum
 
     def _file_window(self) -> None:
         """File the window the view is showing under its ruler's key, with
@@ -1108,12 +1232,20 @@ class ProfileDock(QgsDockWidget):
             return
         whole_x = _shows_whole_line(t)
         whole_t = t.time_lo <= t.t0_ns + t.dt_ns / 2 and t.time_hi >= t.t_end - t.dt_ns / 2
-        self._held[ruler.key] = (
+        opened = self._open_window
+        if self._axes_spectrum and opened is not None:
+            whole_t = whole_t or bool(np.allclose((t.time_lo, t.time_hi), opened))
+        store = self._held_spectrum if self._axes_spectrum else self._held
+        store[ruler.key] = (
             None if whole_x else m[0],
             None if whole_x else m[1],
             None if whole_t else t.time_lo,
             None if whole_t else t.time_hi,
         )
+
+    def _note_open_window(self) -> None:
+        t = self.view.transform
+        self._open_window = None if t is None else (t.time_lo, t.time_hi)
 
     def _window_true_m(self) -> tuple[float, float] | None:
         """The view's window in true metres along the grid, ascending: through the shown
@@ -1339,20 +1471,28 @@ class ProfileDock(QgsDockWidget):
         self._cutoff_step = None
         self._shown_radargram = None
         self.view.set_cutoff(None)
+        self.view.set_band_lines([])  # the last line's Bandpass, drawn until its render
         # Header axes are the radar clock, unless this same line's processed
         # picture was up (rule 1 puts the same transform back, or the clock
         # rule carries its window onto them): then the window is still the one the
         # user zoomed on, and the render that follows must carry it again.
         # Checked before the call, which resets the flag.
         from_processed = self._axes_key == key and not self._axes_from_header
-        self._set_axes_holding(
-            key,
-            line.n_traces,
-            line.header.n_samples,
-            line.header.position_ns,
-            line.header.dt_ns,
-            self._safe_distance(line),
-        )
+        if self.spectrum_active:
+            # In frequency units, so the window filed while it loads is in MHz too.
+            n_freq, df = spectrum_size(line.header.n_samples, line.header.dt_ns)
+            self._set_axes_holding(
+                key, line.n_traces, n_freq, -df / 2, df, self._safe_distance(line)
+            )
+        else:
+            self._set_axes_holding(
+                key,
+                line.n_traces,
+                line.header.n_samples,
+                line.header.position_ns,
+                line.header.dt_ns,
+                self._safe_distance(line),
+            )
         self._axes_from_header = not from_processed  # also `_show_steps_refused`
         self.view.set_image(None)
         self.view.set_trimmed([(t.first, t.last) for t in line.trims])
@@ -1396,6 +1536,7 @@ class ProfileDock(QgsDockWidget):
         self.colormap_combo.setEnabled(not slice_cut)
         self.colormap_combo.setToolTip(PALETTE_ON_CUT_TIP if slice_cut else "")
         self.cut_mode_box.setVisible(on)
+        self._sync_spectrum_state()
         if on:
             self.channel_combo.hide()
             self._cutoff_step = None
@@ -1673,6 +1814,7 @@ class ProfileDock(QgsDockWidget):
         # After the clear, which files the departing window: a window in
         # metres means nothing on another site.
         self._held = {}
+        self._held_spectrum = {}
         # The service is closed with the site that asked it (and made again for the next).
         self.close_suggestions()
         self._suggestion_edges = {}
@@ -1777,10 +1919,84 @@ class ProfileDock(QgsDockWidget):
         deferred, self._deferred_strip = self._deferred_strip, None
         if deferred is not None:
             self.show_gain_strip(*deferred)  # not previewing now: takes the normal path
-        elif self._strip_was_visible:
+        elif self._strip_was_visible and not self.spectrum_active:
             self.gain_strip.show()
             self._push_headroom()
         self._strip_was_visible = False
+
+    # ---- Spectrum (#34) ----------------------------------------------------
+    @property
+    def spectrum_on(self) -> bool:
+        """Spectrum is asked for, whether or not a line is on show to take it."""
+        return self._spectrum_on
+
+    @property
+    def spectrum_active(self) -> bool:
+        """Spectrum is on and a line (not a cut) is on show."""
+        key = self._key
+        return self._spectrum_on and key is not None and not is_cut_key(key)
+
+    def set_spectrum_mode(self, flag: bool) -> None:
+        if bool(flag) == self._spectrum_on:
+            return
+        self._spectrum_on = bool(flag)
+        self._on_spectrum_toggled()
+
+    def _back_to_time_view(self) -> None:
+        self.set_spectrum_mode(False)
+        self.spectrum_off_requested.emit()
+
+    def _sync_spectrum_state(self) -> None:
+        """Swap the display controls to the active mode's, take spectrum mode off the
+        view when it is not active, and say so when the active state changes."""
+        active = self.spectrum_active
+        self.percentile_slider.setVisible(not active)
+        self.percentile_label.setVisible(not active)
+        self.colormap_combo.setVisible(not active)
+        self.spectrum_range_slider.setVisible(active)
+        self.spectrum_range_label.setVisible(active)
+        self.spectrum_colormap_combo.setVisible(active)
+        if not active:
+            self.view.set_spectrum(None)
+            self.view.set_band_lines([])
+        if active != self._spectrum_was_active:
+            self._spectrum_was_active = active
+            self.spectrum_mode_changed.emit(active)
+
+    def _on_spectrum_toggled(self) -> None:
+        """Show the line again in the other mode: the same traces across, the vertical
+        axis opening on the spectrum's 60 dB extent or on the whole record. The gain strip
+        hides in Spectrum and its latest request comes back after it."""
+        try:
+            old = self.view.transform
+            self._sync_spectrum_state()
+            key = self._key
+            if key is None or is_cut_key(key) or not self.session.is_open:
+                return
+            if self.spectrum_active:
+                self.gain_strip.hide()
+            self._show_line(key, is_preview=self._preview_key is not None)
+            view = self.view
+            new = view.transform
+            if new is not None:
+                lo, hi = new.trace_lo, new.trace_hi
+                if old is not None and old.n_traces == new.n_traces:
+                    lo, hi = old.trace_lo, old.trace_hi
+                top = new.t_end
+                opened = self.spectrum_active and self._open_top is not None
+                if opened:
+                    top = min(new.t_end, self._open_top + new.dt_ns / 2)
+                view.transform = new.with_window(lo, hi, new.t0_ns, top)
+                if opened:
+                    self._note_open_window()
+                view.view_changed.emit()
+                view.update()
+            if not self.spectrum_active and self._preview_key is None:
+                request = self._strip_request
+                if request is not None and request[0] is not None:
+                    self.show_gain_strip(*request)
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not switch the spectrum view: {exc}", Qgis.MessageLevel.Critical)
 
     def set_pick_mode(self, flag: bool) -> None:
         """Turn the profile's pick mode on or off.
@@ -2249,23 +2465,17 @@ class ProfileDock(QgsDockWidget):
         zero = self.session.line_zero(key)
         return 0.0 if zero is None else zero
 
-    def _curve_traces(self, distance: Any, key: str | None = None) -> Any:
-        """The trace positions a fit curve is sampled at, ascending: evenly in
-        trace index, except on a GPS line (a trace axis), where evenly in
-        `distance`, its measuring axis's metres. Those step by the wheel, so
-        the samples are even in traces there too except at a carry: its one
-        step holds as many samples as its metres."""
+    def _curve_traces(self, fit: HyperbolaFit, distance: Any) -> Any:
+        """The trace positions `fit`'s curve is sampled at, ascending, across
+        the whole line: placed in `distance`, the measuring axis's metres, by
+        `hyperbola_sample_x`, so they crowd at the bend and the apex is one of
+        them (#278). On a GPS line those metres step by the wheel, so a carry's
+        one step holds as many samples as its metres."""
         last = len(distance) - 1
-        key = self._working_key if key is None else key
-        placed = (
-            self.session.line_for_key(key).placement
-            if key is not None and not is_cut_key(key)
-            else None
-        )
-        if not isinstance(placed, TrackPlacement) or last < 1:
-            return np.linspace(0.0, last, self._CURVE_SAMPLES)
         d = np.asarray(distance, dtype=float)
-        metres = np.linspace(d[0], d[-1], self._CURVE_SAMPLES)
+        if last < 1 or not abs(d[-1] - d[0]) > 0:  # one trace, a still line or NaN
+            return np.linspace(0.0, max(last, 0), self._CURVE_SAMPLES)
+        metres = hyperbola_sample_x(fit, min(d[0], d[-1]), max(d[0], d[-1]), self._CURVE_SAMPLES)
         traces = np.asarray(metres_to_trace(d, metres), dtype=float)
         return np.sort(np.clip(traces, 0.0, float(last)))
 
@@ -2285,7 +2495,7 @@ class ProfileDock(QgsDockWidget):
             distance = self._velocity_axis(key).metres
         if zero is None:
             zero = self._line_zero(key)
-        traces = self._curve_traces(distance, key)
+        traces = self._curve_traces(fit, distance)
         t = retime_ns(
             hyperbola_time(fit, trace_to_metres(distance, traces)),
             zero,
@@ -2934,12 +3144,20 @@ class ProfileDock(QgsDockWidget):
             menu = QMenu(self.view)
             menu.setToolTipsVisible(True)
             current = self.view.axis_units[0 if side == "left" else 1]
+            if self.spectrum_active:
+                menu.addAction(BACK_TO_TIME_TEXT).triggered.connect(
+                    lambda _=False: self._back_to_time_view()
+                )
+                menu.addSeparator()
             for text, unit in (("Time (ns)", "ns"), ("Samples", "sample"), ("Depth (m)", "m")):
                 action = menu.addAction(text)
                 action.setData(unit)
                 action.setCheckable(True)
                 action.setChecked(unit == current)
-                if unit == "m" and not self.view.has_velocity:
+                if self.spectrum_active:
+                    action.setEnabled(False)
+                    action.setToolTip(SPECTRUM_AXIS_TIP)
+                elif unit == "m" and not self.view.has_velocity:
                     action.setEnabled(False)
                     action.setToolTip(AXIS_DEPTH_GREYED_TIP)
                 action.triggered.connect(lambda _=False, u=unit: self._set_axis_unit(side, u))
@@ -3121,11 +3339,16 @@ class ProfileDock(QgsDockWidget):
             self._cutoff_step = None
             return
         line = None if self._key is None else self.session.line_for_key(self._key)
+        self._sync_spectrum_state()
+        spectrum = self.spectrum_active
         # `_shown_radargram` stays COMPACTED (`_trace_box` maps through its trace_index); only
         # the picture and the axes see the full width, with a NaN column per trimmed trace.
-        drawn = rg
-        if line is not None and rg.trace_index is not None:
-            drawn = rg.expanded(line.n_traces)
+        # Spectrum (#34) draws the record's spectra instead, as rows of frequency bins; the
+        # shown radargram stays the time record, which every time overlay reads.
+        drawn = spectrum_rows(rg) if spectrum else rg
+        self._open_top = open_extent_mhz(drawn.data, drawn.dt_ns) if spectrum else None
+        if line is not None and drawn.trace_index is not None:
+            drawn = drawn.expanded(line.n_traces)
         distance = None
         if line is not None and drawn.n_traces == line.n_traces:
             distance = self._safe_distance(line)
@@ -3138,14 +3361,26 @@ class ProfileDock(QgsDockWidget):
             drawn.dt_ns,
             distance,
             zero_ns=drawn.zero_ns,
+            open_top=self._open_top,
         )
         self.view.set_trimmed([] if line is None else [(t.first, t.last) for t in line.trims])
-        reference = self._scale_reference(rg)
-        self.image = (
-            self.image.with_radargram(drawn, reference)
-            if self.image is not None
-            else RadargramImage(drawn, self.percentile, self.colormap_name, reference=reference)
-        )
+        if spectrum:
+            assert self._key is not None
+            stack = self.session.stack_for(self._key, insert=self._preview_key is None)
+            self.image = SpectrumImage(
+                drawn,
+                float(self.spectrum_range_slider.value()),
+                self.spectrum_colormap_combo.currentText(),
+            )
+            self.view.set_spectrum(drawn.data)
+            self.view.set_band_lines(band_lines(stack))
+        else:
+            reference = self._scale_reference(rg)
+            self.image = (
+                self.image.with_radargram(drawn, reference)
+                if isinstance(self.image, RadargramImage)
+                else RadargramImage(drawn, self.percentile, self.colormap_name, reference=reference)
+            )
         self.view.set_image(self.image.image)
         step_text = ""
         if self._effective_difference_index >= 0 and self._key is not None:
@@ -3413,7 +3648,14 @@ class ProfileDock(QgsDockWidget):
         at the moment they are drawn (so a payload deferred through a
         preview lands on the working line's clock, not the preview's).
         None means `points` are already on the shown clock.
+
+        While Spectrum is active the strip stays hidden (its curve is in time), and the
+        latest request is replayed when Spectrum goes off.
         """
+        self._strip_request = (points, owner, input_zero_ns)
+        if self.spectrum_active:
+            self.gain_strip.hide()
+            return
         if self._preview_key is not None:
             self._deferred_strip = None if points is None else (points, owner, input_zero_ns)
             if points is None:

@@ -71,6 +71,22 @@ def test_each_row_takes_the_next_empty_mag_grid(mag_site, dialog, folder):
     assert [dialog.row_grid(0), dialog.row_grid(1)] == ["M2", "M3"]  # M1 holds a file
 
 
+def test_import_is_greyed_out_until_the_list_has_a_file(dialog, folder):
+    button = dialog.import_button
+    assert not button.isEnabled()
+    assert button.toolTip() == "Add a file to import first."
+    dialog.add_files([synthetic_grad601(folder, "a.dat")])
+    assert button.isEnabled()
+    assert button.toolTip() == ""
+
+
+def test_an_unreadable_file_alone_leaves_import_greyed_out(dialog, folder):
+    ragged = folder / "ragged.dat"
+    ragged.write_text("1 2 3\n4 5\n")
+    dialog.add_files([ragged])
+    assert not dialog.import_button.isEnabled()
+
+
 def test_a_row_with_no_free_grid_has_none_and_import_says_so(mag_site, dialog, folder):
     session, _ = mag_site
     dialog.add_files([synthetic_grad601(folder, "a.dat"), synthetic_grad601(folder, "b.dat")])
@@ -285,8 +301,15 @@ def plugin(fake_iface, qgis_app):
     p = NsgeoPlugin(fake_iface)
     p.initGui()
     messages = []
-    p.message = lambda text, level=None, title="nsgeo": messages.append(text)
+    durations = []
+
+    def message(text, level=None, title="nsgeo", duration=6):
+        messages.append(text)
+        durations.append(duration)
+
+    p.message = message
     p.messages = messages
+    p.durations = durations
     try:
         yield p
     finally:
@@ -389,6 +412,28 @@ def test_the_summary_says_how_many_readings_are_missing_and_where(plugin, mag_si
     d.add_files([synthetic_grad601(root / "raw" / "mag", "m3.dat", missing=((2, 3, 6),))])
     d.accept()
     assert "m3.dat: 6 readings are missing data, on traverse 3." in plugin.messages
+
+
+def test_the_import_reports_every_file_in_one_message_that_stays(plugin, mag_site):
+    _, root = mag_site
+    _open(plugin, root)
+    _fresh_grid(plugin.session, "M3")
+    plugin.open_mag_import_dialog("M2")
+    d = plugin._mag_import_dialog
+    folder = root / "raw" / "mag"
+    d.add_files(
+        [
+            synthetic_grad601(folder, "a.dat", missing=((2, 3, 6),)),
+            synthetic_grad601(folder, "b.dat"),
+        ]
+    )
+    plugin.messages.clear()
+    plugin.durations.clear()
+    d.accept()
+    assert plugin.messages == [
+        "a.dat: 6 readings are missing data, on traverse 3. b.dat: No readings are missing data."
+    ]
+    assert plugin.durations == [0]  # kept until the owner closes it
 
 
 def test_importing_shows_the_mag_panel_on_the_imported_grid(plugin, mag_site):

@@ -910,7 +910,8 @@ def cube_record(
         "transform": choice.transform or "none",
         "cell": float(frame.cell),
         "lines": list(line_keys),
-        # which clock `z` is on: "time_zero" (each line reads 0 at its first break) or "radar"
+        # which clock `z` is on: "time_zero" (each line reads 0 where its Time zero
+        # step put it) or "radar"
         "time_base": time_base,
         "z": {"t0_ns": z.t0_ns, "t1_ns": t1_ns, "dz_ns": z.dz_ns},
         "array": line_key(written, root),

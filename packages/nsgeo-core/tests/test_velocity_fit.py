@@ -35,6 +35,59 @@ def test_hyperbola_time_evaluates_the_fitted_curve():
     assert hyperbola_time(fit, probe)[2] == pytest.approx(t0)  # the apex time is t0
 
 
+def _fit(apex_m: float, t0: float, v: float):
+    from nsgeo.velocity_fit import HyperbolaFit
+
+    return HyperbolaFit(
+        apex_x_m=apex_m, t0_ns=t0, v_m_ns=v, v_stderr_m_ns=0.0, rms_ns=0.0, n_points=3
+    )
+
+
+def test_curve_samples_crowd_at_the_apex_and_include_it():
+    """#278: sampled evenly along the line, a narrow hyperbola on a long line
+    got two vertices on its bend and none at its peak. The numbers are the
+    author's narrowest hand fit: half-width v*t0/2 = 6.8 traces at 60
+    traces/m on a 1742-trace line, apex at trace 1100."""
+    from nsgeo.velocity_fit import hyperbola_sample_x, hyperbola_time
+
+    tpm, n = 60.0, 1742
+    a_m = 6.8 / tpm
+    t0 = 4.0
+    fit = _fit(1100 / tpm, t0, 2 * a_m / t0)
+    lo, hi = 0.0, (n - 1) / tpm
+    x = hyperbola_sample_x(fit, lo, hi, 200)
+    assert np.all(np.diff(x) > 0)
+    assert (x[0], x[-1]) == (lo, hi)
+    assert fit.apex_x_m in x  # the peak is a vertex, so nothing is cut off it
+    assert x.size == 201
+    # crowded at the bend, sparse along the straight legs
+    gaps = np.diff(x)
+    assert gaps.min() < a_m / 10 and gaps.max() > 50 * gaps.min()
+    # drawn through these points, the curve stays on the hyperbola near its peak
+    fine = np.linspace(fit.apex_x_m - 3 * a_m, fit.apex_x_m + 3 * a_m, 4001)
+    drawn = np.interp(fine, x, hyperbola_time(fit, x))
+    assert np.max(drawn - hyperbola_time(fit, fine)) < 0.01 * t0
+
+
+def test_curve_samples_are_even_in_the_hyperbolas_parameter():
+    from nsgeo.velocity_fit import hyperbola_sample_x
+
+    fit = _fit(5.0, 20.0, 0.1)
+    a = 0.1 * 20.0 / 2
+    x = hyperbola_sample_x(fit, 7.0, 30.0, 50)  # apex outside: no extra point
+    assert x.size == 50
+    u = np.arcsinh((x - 5.0) / a)
+    np.testing.assert_allclose(np.diff(u), np.diff(u)[0], rtol=1e-9)
+
+
+def test_curve_samples_without_a_bend_are_even():
+    """t0 = 0 is a V with no bend to crowd at: evenly spaced, as before."""
+    from nsgeo.velocity_fit import hyperbola_sample_x
+
+    x = hyperbola_sample_x(_fit(5.0, 0.0, 0.1), 0.0, 10.0, 11)
+    np.testing.assert_allclose(x, np.linspace(0.0, 10.0, 11))
+
+
 def test_a_wrong_apex_guess_is_recovered_by_the_search():
     v, t0, x0 = 0.1, 20.0, 5.0
     x = np.array([2.0, 3.5, 5.0, 6.5, 8.0])
