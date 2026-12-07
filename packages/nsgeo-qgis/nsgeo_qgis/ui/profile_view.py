@@ -240,6 +240,9 @@ class ProfileView(QWidget):
         self._cutoff_offset = 0.0
         self._pick_mode = False
         self._velocity_mode = False
+        # While a velocity dialog is open (#185): the middle-button pan and the
+        # wheel zoom, and no other gesture.
+        self._navigate_only = False
         # The velocity gesture: where a left press began (local x, y), and the
         # box dragged from it once the pointer has travelled far enough.
         self._box_press: tuple[float, float] | None = None
@@ -811,6 +814,22 @@ class ProfileView(QWidget):
     def set_pick_mode(self, flag: bool) -> None:
         self._pick_mode = flag
         self.setCursor(Qt.CursorShape.CrossCursor if flag else Qt.CursorShape.ArrowCursor)
+
+    @property
+    def navigate_only(self) -> bool:
+        return self._navigate_only
+
+    def set_navigate_only(self, flag: bool) -> None:
+        """While on, the view pans (middle-button drag) and zooms (the wheel)
+        and takes no other gesture: no pick, velocity point or box, trim,
+        selection, cutoff drag or axis menu. A gesture under way is dropped."""
+        self._navigate_only = bool(flag)
+        if self._navigate_only:
+            self._abandon_stale_cutoff_grab()
+            self._cancel_velocity_box()
+            self._cancel_trim_gestures()
+            self._press = None
+            self._dragging = False
 
     def set_velocity_fit_mode(self, flag: bool) -> None:
         self._velocity_mode = bool(flag)
@@ -1740,6 +1759,8 @@ class ProfileView(QWidget):
         x, y = self._local(event)
         if event.button() == Qt.MouseButton.MiddleButton:
             self._pan_last = event_pos(event)
+            return
+        if self._navigate_only:
             return
         if event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
             side = self.axis_strip_at(x, y)

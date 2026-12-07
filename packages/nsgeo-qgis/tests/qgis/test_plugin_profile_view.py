@@ -3023,3 +3023,135 @@ def test_a_densely_sampled_lit_fit_curve_stays_dashed(view):
     assert sum(inked) > len(inked) / 3  # the curve is drawn there
     gaps = sum(1 for a, b in zip(inked, inked[1:]) if a and not b)
     assert gaps >= 10  # and dashed: many dash-to-gap steps, not one solid line
+
+
+# ---- navigate only (#185): while a velocity dialog is open, the view pans and
+# zooms and takes no other gesture -----------------------------------------------
+_GESTURE_SIGNALS = (
+    "pick_requested",
+    "velocity_point_requested",
+    "velocity_point_discarded",
+    "velocity_box_drawn",
+    "velocity_mode_requested",
+    "range_selected",
+    "selection_cleared",
+    "cutoff_dragged",
+    "axis_menu_requested",
+    "trim_dragged",
+    "trim_edge_moved",
+    "trim_row_clicked",
+)
+
+
+def _gestures(v):
+    got: list[str] = []
+    for name in _GESTURE_SIGNALS:
+        getattr(v, name).connect(lambda *_, n=name: got.append(n))
+    return got
+
+
+def _every_gesture(v):
+    """A click with each modifier, in each mode, a drag, a right click, a click
+    on an axis and a drag of the cutoff line."""
+    r = v.image_rect()
+    mid = QPoint(r.left() + r.width() // 2, r.top() + r.height() // 2)
+    for mods in (Qt.KeyboardModifier.NoModifier, _SHIFT, _CTRL, _CTRL | _SHIFT):
+        QTest.mouseClick(v, Qt.MouseButton.LeftButton, mods, mid)
+    for setter in (v.set_pick_mode, v.set_velocity_fit_mode, v.set_trim_mode):
+        setter(True)
+        _click(v, Qt.MouseButton.LeftButton, mid)
+        _click(v, Qt.MouseButton.RightButton, mid)
+        _drag_traces(v, 20, 80)
+        setter(False)
+    _drag_traces(v, 20, 80)
+    _click(v, Qt.MouseButton.LeftButton, QPoint(r.left() - 10, mid.y()))  # the depth axis
+    _, _, line_y = _on_line(v)
+    _press_left(v, r.left() + 100, r.top() + line_y)
+    _send_move_while_pressed(v, QPoint(r.left() + 100, r.top() + line_y + 40))
+    _release_left(v, r.left() + 100, r.top() + line_y + 40)
+
+
+def test_every_gesture_reaches_the_view_when_not_navigating_only(view):
+    # The control for the test below: these gestures are real ones.
+    v, _ = view
+    got = _gestures(v)
+
+    _every_gesture(v)
+
+    assert {
+        "pick_requested",
+        "velocity_mode_requested",
+        "velocity_point_requested",
+        "range_selected",
+        "trim_dragged",
+        "axis_menu_requested",
+        "cutoff_dragged",
+    } <= set(got)
+
+
+def test_navigate_only_takes_no_pick_trace_trim_or_selection(view):
+    v, _ = view
+    got = _gestures(v)
+    v.set_navigate_only(True)
+
+    _every_gesture(v)
+
+    assert got == []
+    assert v._selection == (-1, -1)
+
+
+def test_navigate_only_still_zooms_and_pans(view):
+    v, _ = view
+    r = v.image_rect()
+    v.set_navigate_only(True)
+    ev = QWheelEvent(
+        QPointF(404, 154),
+        QPointF(404, 154),
+        QPoint(0, 0),
+        QPoint(0, 120),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    QApplication.sendEvent(v, ev)
+    assert (v.transform.trace_lo, v.transform.trace_hi) == pytest.approx(_ZOOMED_TRACES)
+    zoomed = v.transform
+    QTest.mousePress(
+        v,
+        Qt.MouseButton.MiddleButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(r.left() + 200, r.top() + 100),
+    )
+    _send_move_while_pressed(
+        v, QPoint(r.left() + 250, r.top() + 120), held_button=Qt.MouseButton.MiddleButton
+    )
+    QTest.mouseRelease(
+        v,
+        Qt.MouseButton.MiddleButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(r.left() + 250, r.top() + 120),
+    )
+    assert v.transform.trace_lo < zoomed.trace_lo
+    assert v.transform.time_lo < zoomed.time_lo
+
+
+def test_navigate_only_drops_a_gesture_already_under_way(view):
+    v, _ = view
+    got = _gestures(v)
+    _drag_traces(v, 20, 80, release=False)
+    v.set_navigate_only(True)
+    r = v.image_rect()
+    _release_left(v, r.left() + 300, r.top() + 30)
+    assert got == []
+
+
+def test_navigate_only_off_gives_the_gestures_back(view):
+    v, _ = view
+    got = _gestures(v)
+    v.set_navigate_only(True)
+    v.set_navigate_only(False)
+    v.set_pick_mode(True)
+    r = v.image_rect()
+    _click(v, Qt.MouseButton.LeftButton, QPoint(r.left() + 100, r.top() + 50))
+    assert got == ["pick_requested"]

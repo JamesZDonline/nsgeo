@@ -2618,12 +2618,19 @@ class ProfileDock(QgsDockWidget):
         """The line (or cut) on screen: the preview when there is one."""
         return self._key
 
+    def navigation_widgets(self) -> list[QWidget]:
+        """The widgets that pan and zoom the view: the view itself and the
+        Fit and 1:1 buttons (the Fit button's menu is its child)."""
+        return [self.view, self.fit_button, self.one_to_one_button]
+
     def begin_review(self) -> None:
         """Remember the working line and its view, and the windows held per
         ruler, for `end_review` to put back. Called once, as a velocity dialog
         opens, before any preview. With a (hover) preview already up, what is
-        on screen is not the working line's view: no view is remembered then."""
+        on screen is not the working line's view: no view is remembered then.
+        Until `end_review` the view only pans and zooms (`set_navigate_only`)."""
         try:
+            self.view.set_navigate_only(True)
             self._review_held = dict(self._held)
             self._review_snapshot = None
             if self._preview_key is None:
@@ -2648,8 +2655,10 @@ class ProfileDock(QgsDockWidget):
         """Unlight the fit, stop drawing saved fits on a preview, and put the
         working line's view back as `begin_review` found it, when the working
         line and its axes are still the ones it found. The windows held for
-        other rulers go back too: a framed fit is not a zoom anyone chose."""
+        other rulers go back too: a framed fit is not a zoom anyone chose. The
+        view takes every gesture again."""
         try:
+            self.view.set_navigate_only(False)
             self._review = None
             self._frame_pending = False
             self._highlighted_fit = None
