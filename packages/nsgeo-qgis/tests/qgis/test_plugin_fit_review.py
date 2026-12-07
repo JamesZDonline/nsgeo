@@ -15,6 +15,7 @@ from qgis.PyQt.QtWidgets import QDialog, QMessageBox
 
 GRID_A = Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, "EPSG:32616", 0.5)
 N_TRACES = 400  # 6.65 m at 60 traces a metre: room for a 1:1 window either side of the apex
+# A tall view, so 1:1 with the whole record down (about 5 m) is narrower than the line.
 
 
 @pytest.fixture
@@ -44,8 +45,8 @@ def plugin(fake_iface, tmp_path, answer_modal):
     s.add_velocity_fit(k2, _stored(10.0, 0.095, apex=120))
     s.add_velocity_fit(k2, _stored(20.0, 0.09, apex=200))
     s.add_velocity_fit(k4, _stored(20.0, 0.09, apex=200))
+    plugin.profile_dock.view.resize(300, 500)  # before line 1's view is laid out
     s.open_line(k1)
-    plugin.profile_dock.view.resize(500, 300)
     try:
         yield plugin
     finally:
@@ -62,16 +63,12 @@ def _preview(plugin, key, trace=0):
 
 
 def _assert_framed(plugin, key, fit_id):
-    """The view is framed on `key`'s `fit_id` as the design says: from the
-    record's top to 25% past its deepest point, 1:1 across at its velocity,
-    centred on its apex column."""
+    """The view is framed on `key`'s `fit_id` as the design says: the whole
+    record down, 1:1 across at its velocity, centred on its apex column."""
     view = plugin.profile_dock.view
     t = view.transform
     fit = plugin.session.line_for_key(key).velocity_fits[fit_id]
-    deepest = max(ns for _, ns in fit.points)  # no time zero step: the shown clock is the radar's
-    depth = deepest - t.t0_ns
-    assert t.time_lo == pytest.approx(t.t0_ns)
-    assert t.time_hi == pytest.approx(deepest + max(0.25 * depth, 10 * t.dt_ns))
+    assert (t.time_lo, t.time_hi) == pytest.approx((t.t0_ns, t.t_end))
     across_m = float(
         view.metres_at_trace_units(t.trace_hi) - view.metres_at_trace_units(t.trace_lo)
     )
@@ -160,8 +157,7 @@ def test_review_of_an_unmeasurable_fit_frames_its_points_with_no_curve(plugin, m
     t = view.transform
     lo, hi = min(tr for tr, _ in fit.points), max(tr for tr, _ in fit.points)
     assert t.trace_lo <= lo and hi + 1 <= t.trace_hi
-    assert t.time_lo == pytest.approx(t.t0_ns)
-    assert t.time_hi > max(ns for _, ns in fit.points)
+    assert (t.time_lo, t.time_hi) == pytest.approx((t.t0_ns, t.t_end))
     assert message_log == []
 
 
@@ -471,6 +467,7 @@ def test_an_unmeasurable_fit_is_framed_one_to_one_at_the_lines_velocity(plugin, 
     metres = view.metres_at_trace_units
     across_m = float(metres(t.trace_hi) - metres(t.trace_lo))
     down_m = (t.time_hi - t.time_lo) * v / 2
+    assert (t.time_lo, t.time_hi) == pytest.approx((t.t0_ns, t.t_end))
     assert across_m / t.width == pytest.approx(down_m / t.height, rel=1e-3)
     assert message_log == []
 

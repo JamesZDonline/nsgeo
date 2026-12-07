@@ -974,11 +974,10 @@ class ProfileView(QWidget):
         self,
         apex_unit: float,
         keep_units: tuple[float, float],
-        deepest_ns: float,
         v_m_ns: float | None,
     ) -> None:
-        """Frame a reviewed velocity fit (#185, `fit_frame_window`): down to past
-        `deepest_ns`, across at 1:1 for `v_m_ns`, or for the line's velocity
+        """Frame a reviewed velocity fit (#185, `fit_frame_window`): the whole
+        record down, across at 1:1 for `v_m_ns`, or for the line's velocity
         when the fit has none, centred on `apex_unit` (a column centre)."""
         t = self.transform
         if t is None:
@@ -992,10 +991,9 @@ class ProfileView(QWidget):
         if v_m_ns is not None and v_m_ns > 0:
             ns_per_metre: float | None = 2.0 / v_m_ns
         else:
-            # At the framed window's middle time: its depth plus a quarter, halved.
-            ns_per_metre = self._ns_per_metre_at(t.t0_ns + 0.625 * (deepest_ns - t.t0_ns))
+            ns_per_metre = self._ns_per_metre_at((t.t0_ns + t.t_end) / 2)  # the record's middle
         self.transform = fit_frame_window(
-            t, apex_unit, keep_units, deepest_ns, ns_per_metre, metres_at, units_at
+            t, apex_unit, keep_units, ns_per_metre, metres_at, units_at
         )
         self.view_changed.emit()
         self.update()

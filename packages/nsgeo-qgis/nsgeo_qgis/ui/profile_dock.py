@@ -2721,12 +2721,10 @@ class ProfileDock(QgsDockWidget):
             v, apex = at.v_m_ns, float(at.apex_trace)
         except ValueError:
             pass  # framed by its points, at the line's velocity
-        shown = self.shown_zero_ns()
         traces = [tr + 0.5 for tr, _ in stored.points]
-        times = [float(retime_ns(t, 0.0, shown)) for _, t in stored.points]
         if not traces:
             return
-        self.view.frame_fit(apex + 0.5, (min(traces), max(traces)), max(times), v)
+        self.view.frame_fit(apex + 0.5, (min(traces), max(traces)), v)
 
     def _velocity_time_zero_note(self, v_now: float | None, zero: float) -> str:
         """Why a fit's times may not be measured from the first break: said when

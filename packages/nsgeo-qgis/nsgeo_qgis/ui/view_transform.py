@@ -464,10 +464,6 @@ def _true_scale_walk(t: ViewTransform, ns_per_metre: float) -> ViewTransform:
     return t.with_walk_window(mid_w - metres / 2, mid_w + metres / 2, t.t0_ns, t.t_end)
 
 
-# How far below a reviewed fit's deepest point its frame reaches: a quarter of
-# its depth below the record's top, and at least this many samples.
-FIT_FRAME_DEPTH_MARGIN = 0.25
-FIT_FRAME_MIN_DEPTH_SAMPLES = 10
 # The clicked points' span is widened by this much of itself on each side.
 FIT_FRAME_POINTS_MARGIN = 0.10
 
@@ -476,49 +472,37 @@ def fit_frame_window(
     t: ViewTransform,
     apex_unit: float,
     keep_units: tuple[float, float],
-    deepest_ns: float,
     ns_per_metre: float | None,
     metres_at: Callable[[float], float] | None,
     units_at: Callable[[float], float] | None,
 ) -> ViewTransform:
     """The window a reviewed velocity fit is framed in (#185).
 
-    Down: from the record's top to `deepest_ns` (the deepest clicked point,
-    on this transform's clock) plus a quarter of that depth, at least
-    `FIT_FRAME_MIN_DEPTH_SAMPLES` samples. Across: the width at which a metre
-    along the line is as long on screen as a metre down at `ns_per_metre`,
-    centred on `apex_unit`.
+    Down: the whole record, as `fit_height` gives. Across: the width at which
+    a metre along the line is as long on screen as a metre down at
+    `ns_per_metre`, centred on `apex_unit`.
 
     `keep_units` (the clicked points, in trace units), with a tenth of their
-    span added each side, always fits: when 1:1 is narrower, the window grows
-    down and across together, so it stays 1:1; only once the whole record is
-    shown does it widen alone. Without `ns_per_metre` or metres along the line
+    span added each side, always fits: when 1:1 is narrower, the window widens
+    across alone. Without `ns_per_metre` or metres along the line
     (`metres_at`/`units_at`, trace units to metres and back), the window keeps
     `t`'s span across, still widened to the points. Near a line's end the
     window slides to stay on the line (`with_window`), so the apex is then off
     centre.
     """
-    record_ns = t.n_samples * t.dt_ns
-    depth = max(deepest_ns - t.t0_ns, 0.0)
-    margin = max(depth * FIT_FRAME_DEPTH_MARGIN, FIT_FRAME_MIN_DEPTH_SAMPLES * t.dt_ns)
-    span_ns = min(depth + margin, record_ns)
     k_lo, k_hi = sorted(keep_units)
     pad = (k_hi - k_lo) * FIT_FRAME_POINTS_MARGIN
     k_lo, k_hi = k_lo - pad, k_hi + pad
     if ns_per_metre is None or not ns_per_metre > 0 or metres_at is None or units_at is None:
         # Trace units stand in for metres: the window's own span across.
         lo, hi = _covering(apex_unit, t.trace_hi - t.trace_lo, k_lo, k_hi)
-        return t.with_window(lo, hi, t.t0_ns, t.t0_ns + span_ns)
+        return t.with_window(lo, hi, t.t0_ns, t.t_end)
     ends = sorted((float(metres_at(k_lo)), float(metres_at(k_hi))))
-    need_m = ends[1] - ends[0]
-    across_m = t.width * span_ns / (t.height * ns_per_metre)  # 1:1 at this depth
-    if across_m < need_m:
-        grow = min(need_m / across_m, record_ns / span_ns)  # both ways, up to the record
-        span_ns *= grow
-        across_m = max(across_m * grow, need_m)  # past the record: across alone
+    record_ns = t.n_samples * t.dt_ns
+    across_m = t.width * record_ns / (t.height * ns_per_metre)  # 1:1, the whole record down
     m_lo, m_hi = _covering(float(metres_at(apex_unit)), across_m, ends[0], ends[1])
     lo, hi = sorted((float(units_at(m_lo)), float(units_at(m_hi))))
-    return t.with_window(lo, hi, t.t0_ns, t.t0_ns + span_ns)
+    return t.with_window(lo, hi, t.t0_ns, t.t_end)
 
 
 def _covering(centre: float, span: float, need_lo: float, need_hi: float) -> tuple[float, float]:

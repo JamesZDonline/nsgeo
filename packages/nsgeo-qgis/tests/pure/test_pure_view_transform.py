@@ -739,9 +739,10 @@ def test_the_walk_window_follows_replace_and_with_window():
     assert w == dataclasses.replace(w) and hash(w) == hash(dataclasses.replace(w))
 
 
-# ---- fit_frame_window (#185): a reviewed fit framed down to past its deepest
-# point, and across at 1:1 for its velocity. 100 ns of record in 800 x 400 px,
-# 0.05 m per trace unit; 0.1 m/ns is 20 ns per metre down.
+# ---- fit_frame_window (#185): a reviewed fit framed with the whole record
+# down, and across at 1:1 for its velocity. 100 ns of record in 800 x 400 px,
+# 0.05 m per trace unit; 0.1 m/ns is 20 ns per metre down, so the whole record
+# is 5 m down in 400 px (80 px/m) and 800 px across is 10 m, 200 units.
 _FRAME = ViewTransform.fit(1000, 1000, 0.0, 0.1, 800, 400)
 
 
@@ -753,60 +754,49 @@ def _u_at(m):
     return m / 0.05
 
 
-def test_fit_frame_fills_the_height_from_the_top_to_past_the_deepest_point():
-    w = fit_frame_window(_FRAME, 300, (295, 305), 40.0, 20.0, _m_at, _u_at)
-    assert (w.time_lo, w.time_hi) == pytest.approx((0.0, 50.0))  # 40 + 25%
-
-
-def test_fit_frame_depth_margin_is_at_least_ten_samples():
-    w = fit_frame_window(_FRAME, 300, (299, 301), 2.0, 20.0, _m_at, _u_at)
-    assert (w.time_lo, w.time_hi) == pytest.approx((0.0, 3.0))  # 2 + max(0.5, 10 * 0.1)
+def test_fit_frame_shows_the_whole_record_down():
+    zoomed = _FRAME.with_window(250.0, 350.0, 30.0, 60.0)
+    w = fit_frame_window(zoomed, 300, (295, 305), 20.0, _m_at, _u_at)
+    assert (w.time_lo, w.time_hi) == pytest.approx((zoomed.t0_ns, zoomed.t_end))
 
 
 def test_fit_frame_is_one_to_one_at_the_given_velocity():
-    w = fit_frame_window(_FRAME, 300, (295, 305), 40.0, 20.0, _m_at, _u_at)
-    # 50 ns at 20 ns/m is 2.5 m down in 400 px: 160 px/m, so 800 px is 5 m = 100 units
-    assert (w.trace_lo, w.trace_hi) == pytest.approx((250.0, 350.0))
+    w = fit_frame_window(_FRAME, 300, (295, 305), 20.0, _m_at, _u_at)
+    assert (w.trace_lo, w.trace_hi) == pytest.approx((200.0, 400.0))
 
 
-def test_fit_frame_widens_both_ways_to_keep_the_clicked_points():
-    w = fit_frame_window(_FRAME, 300, (250, 370), 40.0, 20.0, _m_at, _u_at)
-    # the points' 120 units and 12 each side are 144 units (7.2 m); 1:1 kept: 72 ns down
-    assert (w.trace_lo, w.trace_hi) == pytest.approx((238.0, 382.0))
-    assert (w.time_lo, w.time_hi) == pytest.approx((0.0, 72.0))
-
-
-def test_fit_frame_gives_up_one_to_one_only_when_the_record_runs_out():
-    w = fit_frame_window(_FRAME, 300, (200, 400), 40.0, 20.0, _m_at, _u_at)
-    assert (w.time_lo, w.time_hi) == pytest.approx((0.0, 100.0))  # the whole record
-    assert (w.trace_lo, w.trace_hi) == pytest.approx((180.0, 420.0))  # every point, +10%
+def test_fit_frame_widens_across_alone_to_keep_the_clicked_points():
+    w = fit_frame_window(_FRAME, 300, (150, 470), 20.0, _m_at, _u_at)
+    # the points' 320 units and 32 each side are 384 units, slid to cover them
+    assert (w.trace_lo, w.trace_hi) == pytest.approx((118.0, 502.0))
+    assert (w.time_lo, w.time_hi) == pytest.approx((0.0, 100.0))
 
 
 def test_fit_frame_without_a_velocity_keeps_the_span_and_centres_the_apex():
-    z = _FRAME.with_window(0.0, 200.0, 0.0, 100.0)
-    w = fit_frame_window(z, 300, (295, 305), 40.0, None, _m_at, _u_at)
+    z = _FRAME.with_window(0.0, 200.0, 20.0, 50.0)
+    w = fit_frame_window(z, 300, (295, 305), None, _m_at, _u_at)
     assert (w.trace_lo, w.trace_hi) == pytest.approx((200.0, 400.0))
-    assert (w.time_lo, w.time_hi) == pytest.approx((0.0, 50.0))
-    no_metres = fit_frame_window(z, 300, (295, 305), 40.0, 20.0, None, None)
+    assert (w.time_lo, w.time_hi) == pytest.approx((0.0, 100.0))
+    no_metres = fit_frame_window(z, 300, (295, 305), 20.0, None, None)
     assert (no_metres.trace_lo, no_metres.trace_hi) == pytest.approx((200.0, 400.0))
 
 
 def test_fit_frame_without_a_velocity_still_keeps_the_clicked_points():
     z = _FRAME.with_window(0.0, 100.0, 0.0, 100.0)
-    w = fit_frame_window(z, 300, (250, 370), 40.0, None, _m_at, _u_at)
+    w = fit_frame_window(z, 300, (250, 370), None, _m_at, _u_at)
     assert (w.trace_lo, w.trace_hi) == pytest.approx((238.0, 382.0))
 
 
 def test_fit_frame_near_the_line_end_slides_to_stay_on_the_line():
-    w = fit_frame_window(_FRAME, 20, (15, 25), 40.0, 20.0, _m_at, _u_at)
-    assert (w.trace_lo, w.trace_hi) == pytest.approx((0.0, 100.0))
+    w = fit_frame_window(_FRAME, 20, (15, 25), 20.0, _m_at, _u_at)
+    assert (w.trace_lo, w.trace_hi) == pytest.approx((0.0, 200.0))
 
 
 def test_fit_frame_keeps_a_mirrored_transform_mirrored():
     m = ViewTransform.fit(1000, 1000, 0.0, 0.1, 800, 400, mirrored=True)
-    w = fit_frame_window(m, 300, (295, 305), 40.0, 20.0, _m_at, _u_at)
+    w = fit_frame_window(m, 300, (295, 305), 20.0, _m_at, _u_at)
     assert w.mirrored
-    assert (w.trace_lo, w.trace_hi) == pytest.approx((250.0, 350.0))
+    assert (w.trace_lo, w.trace_hi) == pytest.approx((200.0, 400.0))
 
 
 def test_fit_frame_is_one_to_one_on_an_uneven_walk_axis():
@@ -814,8 +804,8 @@ def test_fit_frame_is_one_to_one_on_an_uneven_walk_axis():
     d = np.concatenate([np.arange(500) * 0.05, 25.0 + np.arange(500) * 0.1])
     axis = TraceAxis.from_distance(d)
     a = ViewTransform.fit(1000, 1000, 0.0, 0.1, 800, 400, axis=axis)
-    w = fit_frame_window(a, 700, (695, 705), 40.0, 20.0, axis.walk_at, axis.units_at_walk)
+    w = fit_frame_window(a, 700, (695, 705), 20.0, axis.walk_at, axis.units_at_walk)
     lo, hi = sorted(w._walk_window())
-    assert hi - lo == pytest.approx(5.0)
+    assert hi - lo == pytest.approx(10.0)
     assert (lo + hi) / 2 == pytest.approx(float(axis.walk_at(700)))
-    assert (w.time_lo, w.time_hi) == pytest.approx((0.0, 50.0))
+    assert (w.time_lo, w.time_hi) == pytest.approx((0.0, 100.0))
