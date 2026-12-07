@@ -505,6 +505,8 @@ class NsgeoPlugin:
         self.profile_dock = ProfileDock(self.session, main)
         self.profile_dock.error.connect(lambda msg: self.message(msg, Qgis.MessageLevel.Warning))
         self.profile_dock.pick_requested.connect(self._on_pick_requested)
+        self.profile_dock.pick_delete_requested.connect(self._on_pick_delete_requested)
+        self.profile_dock.pick_undo_requested.connect(self._on_pick_undo_requested)
         self.profile_dock.velocity_mode_requested.connect(self._on_velocity_mode_requested)
         self.profile_dock.trim_mode_changed.connect(self._on_trim_mode_changed)
         self.profile_dock.spectrum_mode_changed.connect(self._on_spectrum_mode_changed)
@@ -3036,6 +3038,30 @@ class NsgeoPlugin:
                 self.session.add_pick(key, trace, time_ns, zero_ns=shown)
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not author the pick: {exc}", Qgis.MessageLevel.Critical)
+
+    def _on_pick_delete_requested(self, key: str, fid: int) -> None:
+        """Relay a pick to delete from the profile to the session (#36), and say what
+        happened on the message bar: what went and how to get it back, or why not.
+        Guarded for the reason `_on_pick_requested` gives."""
+        try:
+            if self.session is None:
+                return
+            text = self.session.delete_pick(key, fid)
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            self.message(f"could not delete the pick: {exc}", Qgis.MessageLevel.Warning)
+            return
+        self.message(text, Qgis.MessageLevel.Info)
+
+    def _on_pick_undo_requested(self) -> None:
+        """Ctrl+Z on the profile: undo the newest pick action and say what it did (#36)."""
+        try:
+            if self.session is None:
+                return
+            text = self.session.undo_pick()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            self.message(f"could not undo: {exc}", Qgis.MessageLevel.Warning)
+            return
+        self.message(text, Qgis.MessageLevel.Info)
 
     def _add_cut_pick(self, key: str, column: int, time_ns: float) -> None:
         """A pick on the open cut: its distance and provenance come from the

@@ -692,9 +692,24 @@ line, the depth and the velocity.
   note or delete a pick. Read
   [#22](https://github.com/JamesZDonline/nsgeo/issues/22) under
   [Known issues](#5-known-issues-in-040) before you do.
+- To delete a pick, right-click it on the profile with **Pick** on, or
+  Shift+right-click it with **Pick** off. While the pointer is close enough to a
+  pick to delete it, that pick is outlined in orange. The message bar names the
+  pick that was deleted. There is no question to answer first, because nothing is
+  lost: see the next point.
+- Ctrl+Z (Cmd+Z on a Mac) on the profile undoes the last pick you made or deleted
+  there. Undoing a pick removes it, and undoing a delete puts the pick back with
+  its note and its surfaces. Press it again to go further back, as far as when you
+  opened the site. Click the profile first, so the shortcut goes to it rather than
+  to the map.
+- Undo leaves a pick in place if it has changed since you made it: given a note,
+  added to a surface, or edited on the map. The message bar says so. Right-click
+  the pick to delete it instead.
+- A pick with unsaved edits in the picks layer cannot be deleted from the profile.
+  Save or discard the layer's edits first.
 - A pick follows its line, so dragging it on the map does not move it: it goes
   back onto its line when you save the layer's edits. To move a pick along its
-  line, delete it and pick again on the profile.
+  line, delete it on the profile and pick again.
 
 ### Trimming traces
 
