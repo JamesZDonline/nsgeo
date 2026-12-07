@@ -3215,3 +3215,33 @@ def test_a_pick_drawn_outside_the_image_cannot_be_deleted(view):
     ((x, y),) = v._pick_positions(v.transform)
     assert y < 0
     assert v.pick_at(x, 0) is None
+
+
+def test_a_densely_sampled_lit_fit_curve_stays_dashed(view):
+    """#278: fit curves now crowd their samples at the bend, so a segment
+    can be under a pixel long. Drawn one `drawLine` per segment, every segment
+    restarted the dash pattern on a dash, and the selected fit's dashed blue
+    curve came out solid. One polyline keeps the dashes running along it."""
+    v, _rg = view
+    t = v.transform
+    ns = (t.time_lo + t.time_hi) / 2
+    curve = [(float(i) / 4, ns) for i in range(int(t.trace_hi) * 4)]  # a quarter trace apart
+    v.set_saved_velocity_fits([curve], highlighted=0)
+    v.grab_image()  # warm-up: the first paint after a change is not the settled one
+    shot = v.grab_image()
+    r = v.image_rect()
+    y = r.top() + round(t.y_of_time(ns))
+    xs = range(r.left() + 20, r.right() - 20)
+
+    def blue(x: int) -> bool:
+        # the opaque selection blue, far bluer than red, which no grey
+        # radargram pixel gets near (see the selection band test)
+        return any(
+            QColor(shot.pixel(x, yy)).blue() - QColor(shot.pixel(x, yy)).red() > 100
+            for yy in (y - 1, y, y + 1)
+        )
+
+    inked = [blue(x) for x in xs]
+    assert sum(inked) > len(inked) / 3  # the curve is drawn there
+    gaps = sum(1 for a, b in zip(inked, inked[1:]) if a and not b)
+    assert gaps >= 10  # and dashed: many dash-to-gap steps, not one solid line

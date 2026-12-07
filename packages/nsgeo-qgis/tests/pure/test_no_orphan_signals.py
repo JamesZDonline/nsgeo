@@ -99,8 +99,9 @@ SHADOWED = {
     # LiveRamp connects QGIS's QgsGradientColorRampDialog.changed (a stop
     # moved), which nsgeo does not declare. M19a Task 2: MagSetupForm.changed
     # (a field was edited), connected by both of its users, MagImportDialog and
-    # MagSetupDialog.
-    "changed": {"declared": 3, "connects": 5},
+    # MagSetupDialog. #34: ProcessingDock connects Qt's QAction.changed on its
+    # View menu's two items (one connect, in a loop), which nsgeo does not declare.
+    "changed": {"declared": 3, "connects": 6},
     # M17b's AddDataDialog.imported and M19a's MagImportDialog.imported, met at
     # the main merge (2026-11-20): plugin.py connects each where it opens it.
     "imported": {"declared": 2, "connects": 2},
