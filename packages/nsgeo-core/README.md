@@ -144,6 +144,8 @@ User-ordered processing steps. Nothing runs automatically.
 | `default_params` | Constructor parameters that have a real default. |
 | `first_break_ns` | The radar-clock time of a radargram's first break, by the Time zero step's own rule. |
 | `first_break_row_or_none` | The row of a radargram's first break by the Time zero step's own rule, or None when it has no signal. |
+| `zero_crossing_ns` | The time of the zero crossing into a radargram's direct wave's first strong lobe, where Time zero's `zero_crossing` mode puts 0 ns; raises with the reason when the direct wave is missing, weak or clipped. |
+| `zero_crossing_row` | The row nearest that zero crossing. |
 | `get_step` | Look a step class up by name. |
 | `grouped_steps` | The registered steps by group, in menu order. |
 | `is_unipolar` | Whether a step's output has no negative side. |
@@ -302,6 +304,7 @@ Amplitude to pixels, with no Qt.
 | `FixedRange` | A user-chosen display limit. |
 | `Normalizer` | The protocol that chooses a symmetric amplitude limit. |
 | `PercentileClip` | A limit at a percentile of the absolute amplitude. |
+| `RangeHistogram` | What `range_histogram` returns: the counts per bin and the shares of the values below and above the range. |
 | `UNIPOLAR_COLORMAPS` | Names of the colormaps for data with no negative side. |
 | `UnipolarClip` | A limit for data with no negative side. |
 | `colormap` | A 256-entry RGB lookup table, by name. |
@@ -310,6 +313,7 @@ Amplitude to pixels, with no Qt.
 | `display_range` | The colour range for an array by one of QGIS's computed rules: minimum and maximum, cumulative cut, or mean ± standard deviations. |
 | `fitted_stops` | A chosen number of colour stops that redraw a lookup table as closely as that many can, for cutting a ramp of hundreds of stops down to a few to drag. |
 | `gradient_stops` | The fewest colour stops that redraw a lookup table by straight-line blending, for a GIS gradient editor. |
+| `range_histogram` | An array's finite values counted in equal bins over a colour range, with the shares that fall below and above it, for the histogram behind a ramp's stops. |
 | `row_envelope` | Per-row percentile of amplitude magnitude over the traces (strided above a cap), for showing headroom against the display limit. |
 | `sample_stride` | The step of the strided subsample a clip measures a large array by; `limit_over_slices` takes the same values without joining its slices. |
 | `section_rgba8` | A section's values to (H, W, 4) uint8, transparent wherever blank, in either polarity. |
@@ -317,6 +321,19 @@ Amplitude to pixels, with no Qt.
 | `to_index8_unipolar` | Map 0..limit to 0..255. |
 | `to_rgb8` | Amplitudes, a limit and a (256, 3) lookup table to an (H, W, 3) uint8 RGB array, mapped as `to_index8` does. |
 | `to_rgba8` | Amplitudes, a limit and a lookup table to an (H, W, 4) uint8 RGBA array. Keyword-only `unipolar`: when true, maps as `to_index8_unipolar` does and alpha is 0 wherever the data is not finite; when false, maps as `to_rgb8` does, fully opaque. |
+
+### `nsgeo.spectrum`
+
+Each trace's amplitude spectrum in dB, for the Profile panel's Spectrum view.
+
+| Name | Purpose |
+|---|---|
+| `trace_spectra` | `(n_freq, n_traces)` linear amplitude of each trace: mean removed, the first and last `TAPER_FRAC` faded with a cosine, zero-padded as the Bandpass step pads. A trace with any non-finite sample gives a NaN column. |
+| `spectrum_size` | The number of frequency rows and the MHz between them for traces of a given length and sample interval. Raises `ValueError` for no samples or a sample interval that is not positive. |
+| `to_db` | Amplitude in dB against the strongest finite value: 0 dB at the strongest, −∞ at zero, NaN kept; all NaN when nothing is positive. |
+| `open_extent_mhz` | The frequency a spectrum view first opens down to: the highest row where the average over traces is no more than `OPEN_FLOOR_DB` below its peak, never under four rows, Nyquist when no trace has a spectrum. |
+| `TAPER_FRAC` | The fraction of each trace faded at each end (0.1). |
+| `OPEN_FLOOR_DB` | How far below its peak the average spectrum may fall and stay in the opening view (60 dB). |
 
 ### `nsgeo.velocity`
 
@@ -384,6 +401,7 @@ Radar velocity from a diffraction hyperbola, with its standard error.
 | `HyperbolaFit` | A fitted hyperbola: apex position, apex time, velocity, velocity standard error, RMS residual and point count. |
 | `fit_hyperbola` | Least-squares hyperbola through points in metres and nanoseconds; scans the apex near a guess. Raises `ValueError` when no physical fit exists. |
 | `hyperbola_time` | Two-way time in nanoseconds of a fitted hyperbola at given positions in metres; the one statement of the model outside the solver, for drawing a fit. |
+| `hyperbola_sample_x` | Positions in metres to draw a fitted hyperbola through: even in its own sinh parameter, so they crowd at the bend however long the line, with the apex among them. |
 | `fit_number` | N of a stored fit's id `fit-N`, and 0 for any other id; a line's next fit id is one above the highest it has used. |
 | `StoredFit` | A fit as persisted on a `Line`: trace indices not metres, with the clicked points (radar-clock times), the zero its numbers were measured from, and a UTC timestamp, so several fits can later feed a Dix conversion. `to_dict` and `from_dict` give the survey-JSON form. |
 | `refit` | A stored fit's clicked points fitted again with times measured from a given radar-clock zero. Raises `ValueError` as `fit_hyperbola` does, and `CROSSES_CARRY_FIT` when the points lie either side of a carry. |

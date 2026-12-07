@@ -251,6 +251,8 @@ TRACES_PER_M = 60.0
 TRUE_V = 0.1
 TRUE_T0 = 20.0
 APEX_TRACE = 30
+# A fit's curve: 200 samples crowded at its bend, and its apex (#278).
+CURVE_POINTS = 201
 
 
 def _hyperbola_ns(trace: int) -> float:
@@ -299,12 +301,13 @@ def test_the_fitted_curve_is_handed_to_the_view_in_traces_and_ns(plugin):
     _click_hyperbola(plugin)
 
     curve = _view(plugin)._velocity_curve
-    assert len(curve) == 200
+    assert len(curve) == CURVE_POINTS
     traces = [c[0] for c in curve]
     assert min(traces) == pytest.approx(0.0) and max(traces) == pytest.approx(59.0)
     tr, t = min(curve, key=lambda c: c[1])  # the apex: the curve's earliest time
     assert tr == pytest.approx(APEX_TRACE, abs=0.5)
-    assert t == pytest.approx(dock.velocity_fit_result().t0_ns, abs=0.01)
+    # The apex is a sample, so the drawn peak is the fit's own, not cut off (#278).
+    assert t == pytest.approx(dock.velocity_fit_result().t0_ns, abs=1e-6)
     for tr, t in curve:  # and it follows the clicked data's own curve
         assert t == pytest.approx(
             math.sqrt(TRUE_T0**2 + (4 / TRUE_V**2) * ((tr - 30) / 60) ** 2), abs=0.25
@@ -329,7 +332,7 @@ def test_a_line_with_no_traces_per_metre_explains_instead_of_raising(plugin, tmp
     s = plugin.session
     _velocity_on(plugin)
     _click_hyperbola(plugin)  # a curve on the calibrated line, to be cleared
-    assert len(_view(plugin)._velocity_curve) == 200
+    assert len(_view(plugin)._velocity_curve) == CURVE_POINTS
     path = synthetic_dzt(tmp_path / "raw", "TIMEMODE.DZT", n_traces=60, traces_per_metre=0.0)
     line = Line.open(path, GridPlacement("A", "y", 3.0, 0.0))
     s.add_lines([line])
@@ -1111,7 +1114,7 @@ def test_a_velocity_discard_on_a_previewed_line_changes_nothing(plugin):
 def test_the_curve_and_points_are_not_painted_over_a_previewed_line(plugin):
     s, dock = plugin.session, _velocity_on(plugin)
     _click_hyperbola(plugin)
-    assert len(_view(plugin)._velocity_curve) == 200
+    assert len(_view(plugin)._velocity_curve) == CURVE_POINTS
 
     s.set_preview(s.keys()[1], 5)
 
@@ -1120,7 +1123,7 @@ def test_the_curve_and_points_are_not_painted_over_a_previewed_line(plugin):
     assert len(dock.velocity_points()) == 5  # the working line's points are kept
 
     s.clear_preview()  # and they come back when the preview ends
-    assert len(_view(plugin)._velocity_curve) == 200
+    assert len(_view(plugin)._velocity_curve) == CURVE_POINTS
     assert len(_view(plugin)._velocity_points) == 5
 
 

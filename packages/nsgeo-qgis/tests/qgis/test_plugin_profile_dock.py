@@ -3454,31 +3454,51 @@ def test_the_difference_view_keeps_the_trace_axis(gps_open):
     assert after.trace_at_walk(10.45) is None
 
 
-def test_the_fit_curve_is_sampled_evenly_in_metres(gps_open):
+def _assert_sampled_by_the_hyperbola(dock, fit, n_traces):
+    """#278: the curve runs the whole line, ascending, and its samples are
+    `hyperbola_sample_x`'s, in the measuring axis's metres: the apex is one
+    of them and they are closest together there."""
+    from nsgeo.velocity_fit import hyperbola_sample_x
+    from nsgeo_qgis.ui.ruler import trace_to_metres
+
+    d = dock._velocity_axis().metres
+    traces = np.array([a for a, _ in dock.velocity_curve_points(fit)])
+    assert np.all(np.diff(traces) > 0)  # ascending in trace order
+    assert (traces[0], traces[-1]) == pytest.approx((0.0, n_traces - 1))
+    metres = np.sort(trace_to_metres(d, traces))
+    expected = hyperbola_sample_x(fit, min(d[0], d[-1]), max(d[0], d[-1]), 200)
+    np.testing.assert_allclose(metres, expected, atol=1e-9)
+    assert np.min(np.abs(metres - fit.apex_x_m)) < 1e-9
+    gaps = np.diff(metres)
+    at_apex = int(np.argmin(np.abs(metres - fit.apex_x_m)))
+    assert gaps[at_apex] < gaps[0] and gaps[at_apex] < gaps[-1]
+
+
+def test_a_gps_lines_fit_curve_is_sampled_by_the_hyperbola_in_metres(gps_open):
     from nsgeo.velocity_fit import HyperbolaFit
 
     session, dock, key, line = gps_open
     fit = HyperbolaFit(
         apex_x_m=5.0, t0_ns=20.0, v_m_ns=0.1, v_stderr_m_ns=0.0, rms_ns=0.0, n_points=3
     )
-    pts = dock.velocity_curve_points(fit)
-    traces = np.array([a for a, _ in pts])
-    assert np.all(np.diff(traces) > 0)  # ascending in trace order
-    metres = np.interp(traces, np.arange(line.n_traces), line.distance_along())
-    steps = np.diff(metres)
-    assert np.std(steps) / np.mean(steps) < 0.01
+    _assert_sampled_by_the_hyperbola(dock, fit, line.n_traces)
 
 
-def test_a_tape_lines_curve_stays_even_in_traces(opened):
+def test_a_tape_lines_fit_curve_is_sampled_by_the_hyperbola(opened):
     from nsgeo.velocity_fit import HyperbolaFit
 
     session, dock, key, line = opened
     session.set_profiles(key, line.load())
+    d = dock._velocity_axis().metres  # this line's metres run below zero
     fit = HyperbolaFit(
-        apex_x_m=2.0, t0_ns=20.0, v_m_ns=0.1, v_stderr_m_ns=0.0, rms_ns=0.0, n_points=3
+        apex_x_m=float(d[0] + d[-1]) / 2,
+        t0_ns=20.0,
+        v_m_ns=0.1,
+        v_stderr_m_ns=0.0,
+        rms_ns=0.0,
+        n_points=3,
     )
-    traces = np.array([a for a, _ in dock.velocity_curve_points(fit)])
-    np.testing.assert_allclose(traces, np.linspace(0.0, line.n_traces - 1, 200))
+    _assert_sampled_by_the_hyperbola(dock, fit, line.n_traces)
 
 
 def test_fit_and_one_to_one_keep_a_gps_lines_axis(gps_open):

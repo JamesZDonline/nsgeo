@@ -154,7 +154,8 @@ any other QGIS panel.
   line's velocity; it is greyed out where the line has no velocity or no
   distance along it. **Trim traces**, after **1:1**, cuts spin filler out of the
   line (see [Trimming traces](#trimming-traces)); it is greyed out until a line is
-  open. The **Show slice band** checkbox, next to the colormap,
+  open. The
+  **Show slice band** checkbox, next to the colormap,
   hides or shows the depth window of the slice on the profile. Click an axis
   beside the profile to show it in ns, samples or metres of depth. The read-out
   above the profile gives the position under the pointer in those units, and the
@@ -163,8 +164,8 @@ any other QGIS panel.
   **Ctrl** (**Cmd** on a Mac) to zoom along the line only, or **Shift** to zoom
   in time only. Dragging with the middle button pans.
 - **nsgeo Processing** (right) holds the processing steps for the open line:
-  **Add step**, **Remove**, **↑** and **↓**, **Difference**, **Apply to grid…** and
-  **Presets**.
+  **Add step**, **Remove**, **↑** and **↓**, **View** (**Difference** and
+  **Spectrum**), **Apply to grid…** and **Presets**.
 - **nsgeo Slices** (right) builds time and depth slices across a grid. The first
   time nsgeo starts, it sits as a tab behind **nsgeo Processing**.
 - **nsgeo Surfaces** (right) lists the surfaces you have made from picks, and
@@ -614,7 +615,10 @@ changed.
 - Select a step to see and change its settings below the list.
 - Untick a step to switch it off without removing it. Use **↑** and **↓**, or
   drag, to change the order. **Remove** deletes the selected step.
-- **Difference** shows what the selected step removed, rather than the result.
+- **View → Difference** shows what the selected step removed, rather than the result.
+  **View → Spectrum** shows each trace's frequency content instead of its amplitude
+  (see [The spectrum view](#the-spectrum-view)). The two can be on together, and
+  **View** looks pressed while either is on.
 - Select a **Gain curve** step, and a strip beside the profile lets you drag its
   control points. It works on its own, without **Automatic gain control** before it. The
   profile's brightness is measured as if the gain curve were switched off, so
@@ -633,8 +637,17 @@ changed.
   out too), with the rows it crops dimmed above the line, which reads 0 ns.
   Where a later step refuses that record (migration does), it shows the record
   Time zero receives instead.
-  Switching its **Mode** to **sample** starts the row at the automatic first
-  break, so nothing moves until you drag.
+  Switching its **Mode** to **sample** starts the row where the mode you left
+  put 0 ns, to the nearest sample, so nothing moves until you drag.
+- Time zero has three modes. **first_break**, the default, puts 0 ns where the
+  line's mean amplitude first reaches the threshold. **zero_crossing** puts it
+  at the zero crossing into the direct wave's first strong lobe, the same edge
+  the hyperbola tracer marks on a reflection and the one you click; choose it
+  so fitted velocities are read on a clock that starts where your fits do. It
+  lands about 1 ns (four or five samples) later than first_break, and refuses
+  a line whose direct wave is too weak or clipped, saying so. **sample** is
+  the row you give. Changing a line's mode moves its 0 ns, as any change to its
+  Time zero does.
 
 Nothing runs unless you add it. Your DZT files are only ever read and never
 changed, so any step can be undone.
@@ -759,6 +772,39 @@ data between them. Press an operator mark when you set the cart down and again w
 the spin ends. Then the spin lies wholly after the landing fix, the carry is
 drawn empty by itself, and the suggestion's edges land on your marks, to the trace.
 
+### The spectrum view
+
+**View → Spectrum**, in the Processing panel beside **Difference**, shows how strong
+each frequency is in each trace. Distance along the line stays across, and frequency
+runs down in MHz, from 0 at the top to the highest frequency the record can hold. Use
+it to choose a bandpass, and to find radio interference: a noise source shows as a
+band at one frequency, often brighter along the stretch of line nearest to it.
+
+- The spectrum is taken from whatever the profile would show: the processed line,
+  the Difference view, or the record with Time zero or Time cutoff left out while one
+  of them is selected. With **Difference** on as well, it is the spectrum of what the
+  selected step removed. To compare before and after a bandpass, tick and untick the
+  Bandpass step. Spectrum does not need a step selected.
+- Each trace is taken whole. Its average is removed first, and its ends are faded,
+  so the cut at each end does not spread energy across every frequency.
+- Strength is in dB against the strongest frequency on the line, so traces can be
+  compared. The slider beside it sets how far below that the colours reach (20 to
+  100 dB, 60 to start with); anything weaker is drawn in the bottom colour. The
+  colour list offers the single-sided tables, the ones slices use.
+- When Spectrum comes on, or a line is first shown with it on, the view opens from
+  0 MHz down to where the line's average falls 60 dB below its peak. **Fit height**
+  shows the whole range.
+- Each Bandpass step that is ticked shows its **Low** and **High** as dashed green
+  lines across the spectrum. Change the numbers in the Processing panel to move them.
+- The read-out gives the frequency and the strength under the pointer.
+- Picks, velocity fits, the slice band, the Time zero and Time cutoff line and the
+  gain curve are hidden while Spectrum is on, and come back when you turn it off.
+  **Pick** and **Velocity** are greyed out. The axis menus offer **Back to time
+  view**, which turns Spectrum off, so you can leave it with the Processing panel
+  closed.
+- Spectrum stays on when you open another line or hover one on the map. It is
+  greyed out while a cut is shown, and starts off each time QGIS starts.
+
 ### Step 7: Build slices
 
 Open the **nsgeo Slices** tab, next to **nsgeo Processing**.
@@ -866,10 +912,34 @@ Open the **nsgeo Slices** tab, next to **nsgeo Processing**.
      leaves it open. As you drag a stop, add one or change its colour, the
      slice recolours on the map; there is no OK and Apply to click for each
      try. The title gives the amplitudes the two ends of the ramp stand for
-     on this slice, for example *0 is -0.42, 1 is 0.42*. You can move the
-     depth slider while it is open: a computed range is worked out again for
-     each slice, and your stops keep their places along the ramp. **OK** keeps
-     the ramp and **Cancel** puts back the one you started with. A ramp of
+     on this slice, for example *0 is -0.42, 1 is 0.42*.
+
+     Above the stops is the slice's histogram: how many cells have each
+     amplitude, on an axis that runs from the ramp's left end to its right,
+     so each stop sits under the amplitude it colours. To pull out a
+     reflection, find its bump in the histogram and drag a stop under it.
+     Empty cells are not counted. The share of the slice that falls outside
+     the range is written at each end, for example *8 % below* and *2 %
+     above*. **Log counts** (on to start) draws the counts on a log scale, so
+     the thin tails, where reflections usually are, show beside the tall peak
+     near zero; untick it to see the peak's shape. Your choice is kept until
+     you close QGIS.
+
+     **Min** and **Max**, above the histogram, are the amplitudes at the two
+     ends. Each change recolours the slice at once: the arrows and the mouse
+     wheel step by 1 % of the range, and a typed number applies when you
+     press Enter or leave the box. Changing either one makes the range typed
+     numbers, the same at every depth, just as typing them on the Symbology
+     page does. The line under them says what the range does now. If the
+     range was computed when you opened Ramp…, **Reset range**
+     puts that rule back and works it out for the slice on screen.
+
+     You can move the depth slider while Ramp… is open: a computed range is
+     worked out again for each slice, the histogram is counted again, and
+     your stops keep their places along the ramp. **OK** keeps everything.
+     **Cancel** puts back the ramp, the range and its rule as they were when
+     you opened Ramp…; a computed range is worked out for the depth on
+     screen. A ramp of
      hundreds of stops (QGIS's Turbo has 253) is too many to drag: choose it
      on the Symbology page, then in Ramp… click **Fewer stops**. The ramp is
      redrawn with the number of stops in the box beside it (7 to start), as

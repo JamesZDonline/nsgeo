@@ -17,6 +17,7 @@ from qgis.core import (
     QgsSingleBandGrayRenderer,
     QgsSingleBandPseudoColorRenderer,
 )
+from qgis.PyQt import sip
 
 #: 20 columns by 10 rows, 1 m cells, top-left at (500000, 4000010).
 GT = (500000.0, 1.0, 0.0, 4000010.0, 0.0, -1.0)
@@ -42,7 +43,11 @@ def layer(qgis_app, tmp_path):
     _tif(path, _ramp_values())
     made = QgsRasterLayer(str(path), "slice", "gdal")
     assert made.isValid()
-    return made
+    yield made
+    # Gone before QGIS exits: pytest keeps the last test's fixture values
+    # until after the session's teardown, and a layer that outlives
+    # `exitQgis()` crashes the process at exit.
+    sip.delete(made)
 
 
 def _shade(renderer, value):
@@ -328,3 +333,82 @@ def test_crop_outside_the_slice_is_empty():
         10,
         20,
     )
+
+
+# ---- the range's rule, for the live Min and Max (#240) ------------------------------------
+
+
+def test_typing_a_range_switches_a_computed_rule_to_user_defined(layer):
+    own_colours.seed_style(layer, "seismic", 5.0, False)
+    _set_origin(layer, QgsRasterMinMaxOrigin.Limits.CumulativeCut, lower=0.02, upper=0.98)
+    assert own_colours.follows_each_slice(layer)
+    assert own_colours.set_typed_range(layer, -1.5, 2.5)
+    assert own_colours.style_range(layer) == pytest.approx((-1.5, 2.5))
+    assert layer.renderer().minMaxOrigin().limits() == own_colours.LIMIT_TYPED
+    assert not own_colours.follows_each_slice(layer)
+
+
+def test_a_typed_range_keeps_the_colours_along_the_ramp(layer):
+    own_colours.seed_style(layer, "seismic", 5.0, False)
+    assert own_colours.set_typed_range(layer, -1.0, 3.0)
+    items = layer.renderer().shader().rasterShaderFunction().colorRampItemList()
+    assert [i.value for i in items] == pytest.approx([-1.0, -1.0 + 128 / 255 * 4.0, 3.0])
+    assert items[1].color.name() == "#ffffff"
+
+
+def test_a_grey_renderer_has_no_typed_range_to_take_its_rule(layer):
+    renderer = QgsSingleBandGrayRenderer(layer.dataProvider(), 1)
+    layer.setRenderer(renderer)
+    assert not own_colours.set_typed_range(layer, -1.0, 1.0)
+
+
+def test_a_rule_read_and_put_back_works_out_again(layer):
+    own_colours.seed_style(layer, "seismic", 5.0, False)
+    _set_origin(layer, QgsRasterMinMaxOrigin.Limits.MinimumMaximum)
+    rule = own_colours.range_rule(layer)
+    assert own_colours.set_typed_range(layer, -1.0, 1.0)
+    assert rule.limits() == QgsRasterMinMaxOrigin.Limits.MinimumMaximum, "a copy, not the style's"
+    assert own_colours.set_range_rule(layer, rule)
+    assert own_colours.style_range(layer) == pytest.approx((-1.0, 1.0)), "the rule moves no end"
+    assert own_colours.follows_each_slice(layer)
+    assert own_colours.refit(layer, _ramp_values(), GT)
+    assert own_colours.style_range(layer) == pytest.approx((-4.0, 6.0))
+
+
+def test_no_layer_has_no_rule(layer):
+    assert own_colours.range_rule(None) is None
+    assert not own_colours.follows_each_slice(None)
+
+
+@pytest.mark.parametrize(
+    ("limits", "kwargs", "text"),
+    [
+        ("MinimumMaximum", {}, "Range: min/max, worked out again for each depth"),
+        (
+            "CumulativeCut",
+            {"lower": 0.02, "upper": 0.98},
+            "Range: cumulative cut 2–98 %, worked out again for each depth",
+        ),
+        ("StdDev", {"factor": 1.5}, "Range: mean ± 1.5 SD, worked out again for each depth"),
+    ],
+)
+def test_the_status_line_says_how_a_computed_range_is_worked_out(layer, limits, kwargs, text):
+    own_colours.seed_style(layer, "seismic", 5.0, False)
+    _set_origin(layer, getattr(QgsRasterMinMaxOrigin.Limits, limits), **kwargs)
+    assert own_colours.range_rule_text(layer) == text
+
+
+def test_the_status_line_for_typed_numbers(layer):
+    own_colours.seed_style(layer, "seismic", 5.0, False)
+    assert own_colours.range_rule_text(layer) == "Range: typed, the same at every depth"
+
+
+def test_the_status_line_for_updated_canvas(layer):
+    own_colours.seed_style(layer, "seismic", 5.0, False)
+    _set_origin(
+        layer,
+        QgsRasterMinMaxOrigin.Limits.MinimumMaximum,
+        extent=QgsRasterMinMaxOrigin.Extent.UpdatedCanvas,
+    )
+    assert own_colours.range_rule_text(layer) == "Range: fitted to the map view as it draws"
+    assert not own_colours.follows_each_slice(layer)

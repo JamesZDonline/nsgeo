@@ -23,6 +23,7 @@ EXPECTED_PUBLIC = {
     "hyperbola_trace",
     "processing",
     "slices",
+    "spectrum",
     "suggest",
     "project",
     "render",

@@ -504,3 +504,31 @@ def test_display_range_is_none_when_there_is_no_range_to_fit(values):
 def test_display_range_refuses_an_unknown_kind():
     with pytest.raises(ValueError, match="kind"):
         render.display_range(np.ones(3), "histogram")
+
+
+def test_range_histogram_counts_inside_and_says_what_falls_outside():
+    values = np.array([[-2.0, -0.5, 0.0], [0.5, 0.9, 3.0], [np.nan, np.inf, 1.0]])
+    shown = render.range_histogram(values, -1.0, 1.0, 4)
+    assert shown.counts.tolist() == [0, 1, 1, 3]  # 1.0 itself is in the last bin
+    assert shown.below == pytest.approx(1 / 7)  # -2.0; nan and inf not counted
+    assert shown.above == pytest.approx(1 / 7)  # 3.0
+
+
+def test_range_histogram_of_nothing_finite_is_empty():
+    shown = render.range_histogram(np.full((3, 3), np.nan), -1.0, 1.0, 8)
+    assert shown.counts.tolist() == [0] * 8
+    assert (shown.below, shown.above) == (0.0, 0.0)
+
+
+def test_range_histogram_with_no_width_is_empty():
+    shown = render.range_histogram(np.arange(9.0).reshape(3, 3), 2.0, 2.0, 5)
+    assert shown.counts.tolist() == [0] * 5
+    assert (shown.below, shown.above) == (0.0, 0.0)
+
+
+def test_range_histogram_of_values_known_finite_counts_the_same():
+    values = np.array([-2.0, -0.5, 0.0, 0.5, 0.9, 3.0, 1.0])
+    known = render.range_histogram(values, -1.0, 1.0, 4, finite=True)
+    checked = render.range_histogram(values, -1.0, 1.0, 4)
+    assert known.counts.tolist() == checked.counts.tolist()
+    assert (known.below, known.above) == (checked.below, checked.above)

@@ -57,7 +57,9 @@ the known issues.
   Stacks can be saved as presets and applied to a whole grid. A
   difference view shows what a step removed.
 - **Display.** Display gain and colour tables change only how the profile looks,
-  never the data.
+  never the data. A Spectrum view, beside the difference view in the Processing
+  panel's View menu, shows each trace's frequency content in dB, with the bandpass
+  edges marked.
 - **Picks.** Click the profile to record a pick at a trace and two-way time. Picks
   are stored in the site's GeoPackage as a QGIS point layer, with the distance
   along the line and the depth. A pick stays on its line when the grid or the
@@ -119,6 +121,7 @@ release's notes list everything in it.
 | | Whole site never stuck, never frozen: a fine cell no longer freezes QGIS while its fill and colour stretch are worked out, in Whole site or This grid; the work happens in the background with its progress, a Cancel that puts the picture's settings back, and the last picture kept until the new one lands (Whole site at 0.02 m on ten grids: 197 s frozen before, now the picture in about 93 s with QGIS responsive). Also: a stuck site wait names what holds it, the stretch's memory peak is lower, Export is greyed while an export runs, and the site engine's review follow-ups ([#193], [#166], [#75], [#157], [#235]) | next release |
 | | The profile: a Show slice band checkbox; Fit becomes a button with Fit width and Fit height, and 1:1 shows true scale; each vertical axis shows ns, samples or m, chosen by clicking it; a cursor read-out that gives a selection's length while you drag it; a time zoom stays put when Time zero changes; and Time zero set by dragging its line on the profile, which shows the processed record to full depth while you do; Ctrl+wheel zooms along the line only and Shift+wheel in time only ([#131], [#5], [#11], [#14], [#158], [#163], [#238], [#275], [#276]) | next release |
 | | Move the colour ramp's stops and watch the slice recolour: with my own colours on, Ramp… in the Slices panel keeps QGIS's Select Color Ramp open and live on the slice, its title giving the amplitudes at each end; Fewer stops cuts a ramp such as Turbo's 253 stops down to a handful to drag ([#183]) | next release |
+| | The slice's histogram in Ramp…: how many cells have each amplitude, drawn above the stops so each sits under the amplitude it colours, with log counts and the share outside the range; Min and Max boxes beside it recolour the slice live, a computed range becoming typed numbers until Reset range ([#239], [#240]) | next release |
 | | 3-D follow-ups: surfaces stay fresh after an untouched ParaView export and after a reopen without Save site; the 3-D view reports a line it can't read only once, and reads time zero from channel 0, as the volume does; a cut pick in the outlier list moves the profile's cursor to it ([#204], [#203], [#219], [#218], [#228], [#243]) | next release |
 | M18 | Issue cleanup, the first batches: changing a grid's coordinate system keeps unsaved picks and your own picks style; a saved QGIS project takes over the site's restored layer group instead of doubling it; saved velocity fits follow a line's Scale; a grid velocity change keeps a cut's solve, and adding, renaming or deleting a cut refills only the cuts; clearer Whole site wording while it places grids or after a Cancel; closing a site tells the panels before it goes; a sturdier release build; and tests and developer tools tightened from earlier reviews ([#245], [#246], [#247], [#248], [#249], [#250], [#251], [#253], [#254], [#255], [#256], [#257], [#258]) | next release |
 | M19a | Magnetometer grids on the map, M19's first part: Bartington Grad601 files added onto magnetometer grids with Add data ▾ ▸ Magnetometer…, mapped in a new Mag panel one grid at a time or the whole site beside the GPR; missing readings left blank; a typed destagger and stretch per traverse in Edit lines; a file's setup changed after import; the mag map exported as a GeoTIFF in nT. A site with magnetometer data saves as schema 5, which 0.4.0 cannot open ([#267]) | next release |
@@ -358,6 +361,8 @@ Grouped by area. The order within a group is not a priority.
 [#236]: https://github.com/JamesZDonline/nsgeo/issues/236
 [#232]: https://github.com/JamesZDonline/nsgeo/issues/232
 [#237]: https://github.com/JamesZDonline/nsgeo/issues/237
+[#239]: https://github.com/JamesZDonline/nsgeo/issues/239
+[#240]: https://github.com/JamesZDonline/nsgeo/issues/240
 [#241]: https://github.com/JamesZDonline/nsgeo/issues/241
 [#243]: https://github.com/JamesZDonline/nsgeo/pull/243
 [#245]: https://github.com/JamesZDonline/nsgeo/pull/245

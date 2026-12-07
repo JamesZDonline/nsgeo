@@ -38,9 +38,10 @@ feature, not a hyperbola with its apex in the box; when they are too flat,
 their curvature lies inside the window that holds them to the lobe and the
 fit's sigma is far too small.
 
-This is not the Time zero step's rule (0.2 of the direct wave's peak); the
-small fixed offset between the two is a follow-up. ``trace_hyperbola`` takes
-no Time zero fraction.
+This is not the Time zero step's default rule (0.2 of the direct wave's
+peak). Its ``zero_crossing`` mode reads this same edge on the direct wave
+(#210), with the lobe rule both share in ``nsgeo._lobes``. ``trace_hyperbola``
+takes no Time zero fraction.
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from nsgeo._lobes import _dominant_period_ns, _first_strong_lobe, _zero_at
 from nsgeo.velocity_fit import fit_hyperbola, hyperbola_time
 
 __all__ = [
@@ -97,15 +99,6 @@ _COARSE_APEXES_MAX = 64
 #: its cost stays near that of ``_COARSE_APEXES`` apexes on
 #: ``_COARSE_TRACES`` traces.
 _COARSE_TRACES_MIN = 48
-#: The first strong lobe is the earliest lobe on the stack, within a period
-#: before its peak, that reaches this fraction of that peak. On the stacks
-#: near the apex (below) of the boxes around the author's hand fits, the lobe
-#: whose crossing lies nearest their hand curve reaches 0.43-1.00 of the peak
-#: (0.63 or more on all but one) and the lobes ahead of it 0.11-0.61: no
-#: ratio parts them, and 0.5 takes that lobe on 15 of the 20 the scan finds.
-#: The measured wavelet's precursor is 0.21 and its first strong lobe 0.69
-#: (tests/planted.py, REAL_WAVELET).
-_STRONG_LOBE = 0.5
 #: "Strong" is judged on the stack of only the traces where the scan's curve
 #: lies within this many periods of its apex time (at least ``_MIN_BOX`` of
 #: them). Stacked over the whole box, the bigger the box the more of the legs
@@ -191,13 +184,6 @@ def _check_trust(x_m: np.ndarray, t_ns: np.ndarray, spacing_m: float, period_ns:
         raise ValueError(_TOO_FLAT)
 
 
-def _zero_at(seg: np.ndarray, times: np.ndarray, j: int) -> float:
-    """Where the signal crosses zero between samples j - 1 and j, read by
-    linear interpolation."""
-    a0, a1 = float(seg[j - 1]), float(seg[j])
-    return float(times[j - 1] + a0 / (a0 - a1) * (times[j] - times[j - 1]))
-
-
 def _crossings(seg: np.ndarray, times: np.ndarray, sign: float) -> tuple[np.ndarray, np.ndarray]:
     """(times, peaks): each zero crossing into a lobe of ``sign`` in one
     trace's samples, and the peak of the lobe it starts (as a positive
@@ -212,20 +198,6 @@ def _crossings(seg: np.ndarray, times: np.ndarray, sign: float) -> tuple[np.ndar
         found_t.append(_zero_at(seg, times, int(j)))
         found_p.append(float(s[j:k].max()))
     return np.array(found_t), np.array(found_p)
-
-
-def _dominant_period_ns(box: np.ndarray, dt_ns: float) -> float:
-    """Period at the peak of the box's mean amplitude spectrum (DC excluded)."""
-    seg = box - box.mean(axis=0, keepdims=True)
-    seg = seg * np.hanning(seg.shape[0])[:, None]
-    n_fft = 4 * seg.shape[0]
-    spectrum = np.abs(np.fft.rfft(seg, n=n_fft, axis=0)).mean(axis=1)
-    freq = np.fft.rfftfreq(n_fft, dt_ns)
-    lo, hi = 1.0 / (40.0 * dt_ns), 1.0 / (4.0 * dt_ns)
-    band = (freq >= lo) & (freq <= hi)
-    if not band.any() or spectrum[band].max() <= 0.0:
-        return 10.0 * dt_ns
-    return float(1.0 / freq[band][int(np.argmax(spectrum[band]))])
 
 
 def _score(
@@ -337,31 +309,6 @@ def _stack_along(
         count[inside] += 1.0
     reached = count > 0.0
     return lags[reached], total[reached] / count[reached]
-
-
-def _first_strong_lobe(
-    lags: np.ndarray, stack: np.ndarray, period_ns: float
-) -> tuple[float, float] | None:
-    """(lag, sign) of the zero crossing into the first strong lobe on the
-    stack: the earliest lobe, within a period before the stack's peak near the
-    curve, that reaches ``_STRONG_LOBE`` of that peak. None when no such lobe
-    starts with a crossing."""
-    near = np.flatnonzero(np.abs(lags) <= 0.5 * period_ns)
-    if near.size == 0:
-        return None
-    top = int(near[int(np.argmax(np.abs(stack[near])))])
-    sign = np.sign(stack)
-    starts = np.flatnonzero((sign[1:] != sign[:-1]) & (sign[1:] != 0.0)) + 1
-    ends = [*starts[1:], stack.size]
-    for j, k in zip(starts, ends):
-        peak = j + int(np.argmax(np.abs(stack[j:k])))
-        if lags[peak] < lags[top] - period_ns:
-            continue
-        if lags[peak] > lags[top]:
-            break
-        if abs(stack[peak]) >= _STRONG_LOBE * abs(stack[top]):
-            return _zero_at(stack, lags, int(j)), float(sign[peak])
-    return None
 
 
 def trace_hyperbola(
