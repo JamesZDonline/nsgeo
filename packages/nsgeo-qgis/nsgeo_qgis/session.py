@@ -125,6 +125,23 @@ class Pick:
         return retime_ns(self.time_ns, self.zero_ns or 0.0, 0.0)
 
 
+@dataclasses.dataclass(frozen=True)
+class _PickAction:
+    """One entry of the profile's pick undo history (#36): a pick made (`added`, its row
+    `fid`, as written) or deleted (`deleted`, with the snapshot `take_pick` returned)."""
+
+    kind: str  # "added" | "deleted"
+    fid: int
+    pick: Pick
+    snapshot: Any = None
+
+
+#: What Ctrl+Z on the profile says when the history is empty (#36).
+NOTHING_TO_UNDO = (
+    "Nothing to undo: no pick has been made or deleted in the profile since the site was opened."
+)
+
+
 def _log(message: str, level: Qgis.MessageLevel = Qgis.MessageLevel.Warning) -> None:
     QgsMessageLog.logMessage(message, "nsgeo", level)
 
@@ -243,6 +260,9 @@ class SiteSession(QObject):
         # until then, which is the normal state of a session built by a
         # test that has no layers at all.
         self._pick_store: Any | None = None
+        # The pick actions made from the profile this site session, oldest first, for
+        # `undo_pick` (#36). Cleared by `close_site`.
+        self._pick_history: list[_PickAction] = []
 
     # ---- state ------------------------------------------------------------
     @property
@@ -568,6 +588,7 @@ class SiteSession(QObject):
         self._profiles.clear()
         self._channel.clear()
         self._allow_absolute = False
+        self._pick_history = []
         self._set_dirty(False)
         self.site_closed.emit()
 
@@ -2259,7 +2280,7 @@ class SiteSession(QObject):
             note="",
             created=_dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
         )
-        self._pick_store.write_pick(pick)
+        self._pick_history.append(_PickAction("added", self._pick_store.write_pick(pick), pick))
         self.picks_changed.emit()
         return pick
 
@@ -2332,7 +2353,7 @@ class SiteSession(QObject):
             note="",
             created=_dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
         )
-        self._pick_store.write_pick(pick)
+        self._pick_history.append(_PickAction("added", self._pick_store.write_pick(pick), pick))
         self.picks_changed.emit()
         return pick
 
@@ -2389,6 +2410,115 @@ class SiteSession(QObject):
             return []
         picks: list[Pick] = self._pick_store.picks_for(key)
         return picks
+
+    def picks_with_ids(self, key: str) -> list[tuple[int, Pick]]:
+        """`picks_for` with each pick's row id in the `picks` table, in the same order, so
+        the profile can name the row a marker stands for (#36). Empty with no store."""
+        if self._pick_store is None:
+            return []
+        rows: list[tuple[int, Pick]] = self._pick_store.pick_ids_for(key)
+        return rows
+
+    def delete_pick(self, key: str, fid: int) -> str:
+        """Delete the pick in row `fid` of line or cut `key`, from the profile (#36), and
+        return what the message bar says. Recorded for `undo_pick`, which puts the row
+        back exactly.
+
+        Refuses like `add_pick`, raising: `key` must be the working line or cut
+        (ValueError), a store must be attached (RuntimeError), and `fid` must be one of
+        `key`'s picks (LookupError). A pick with unsaved edits in the picks layer's edit
+        buffer is refused too (ValueError): its row on disk is not what the user sees, the
+        rule surfaces follow. Other picks can be deleted while the layer is being edited.
+        `picks_changed` follows the delete; nothing is dirtied, as for `add_pick`.
+        """
+        if key != self._current_key:
+            raise ValueError(
+                f"a pick is deleted on the working line ({self._current_key!r}), not {key!r}; "
+                f"select the line on the map to work on it"
+            )
+        store = self._pick_store
+        if store is None:
+            raise RuntimeError("no pick store is attached to this session; cannot delete a pick")
+        if all(row_fid != fid for row_fid, _ in store.pick_ids_for(key)):
+            # LookupError, not KeyError: str() of a KeyError quotes its message.
+            raise LookupError(f"{key} has no pick with id {fid}")
+        if store.unsaved_among([fid]):
+            raise ValueError(
+                "this pick has unsaved edits on the map; "
+                "save or discard the picks layer's edits first"
+            )
+        snapshot = store.take_pick(fid)
+        self._pick_history.append(_PickAction("deleted", fid, snapshot.pick, snapshot))
+        self.picks_changed.emit()
+        place = self._pick_place(snapshot.pick)
+        return f"Deleted the pick {place}. Ctrl+Z in the profile puts it back."
+
+    def undo_pick(self) -> str:
+        """Undo the newest pick action made from the profile this site session and return
+        what the message bar says (#36). A delete is undone by putting the row back with
+        every attribute it had; a pick made is undone by deleting its row, unless the row
+        has since been removed, given a note or a surface, or has unsaved edits on the map
+        -- then it is left alone, since undo could not give it back, and the entry is
+        dropped all the same so the next Ctrl+Z goes on. `NOTHING_TO_UNDO` when the history
+        is empty. Not limited to the working line: the message names the line or cut.
+
+        A failed write raises and keeps a delete's entry, so the row can still come back.
+        """
+        if not self._pick_history:
+            return NOTHING_TO_UNDO
+        store = self._pick_store
+        if store is None:
+            raise RuntimeError("no pick store is attached to this session; cannot undo")
+        action = self._pick_history[-1]
+        place = self._pick_place(action.pick)
+        if action.kind == "deleted":
+            new = store.put_back(action.snapshot)
+            self._pick_history.pop()
+            # An older entry naming the row by its old id (the pick that made it) must
+            # find it under the new one.
+            self._pick_history = [
+                dataclasses.replace(a, fid=new) if a.fid == action.fid else a
+                for a in self._pick_history
+            ]
+            self.picks_changed.emit()
+            return f"Put back the pick {place}."
+        self._pick_history.pop()
+        rows = store.pick_rows([action.fid])
+        made = action.pick
+        # The id must still name the pick that was made: a picks rebuild (a CRS change)
+        # copies rows into a fresh table, so an id alone could name another pick.
+        if not rows or (rows[0].pick.line_key, rows[0].pick.trace, rows[0].pick.created) != (
+            made.line_key,
+            made.trace,
+            made.created,
+        ):
+            return f"The pick {place} was already removed; nothing to undo for it."
+        now = rows[0].pick
+        if (
+            store.unsaved_among([action.fid])
+            or now.note != action.pick.note
+            or now.feature_id != action.pick.feature_id
+        ):
+            return (
+                f"The pick {place} has been changed since it was made, "
+                f"so it was left in place; right-click it to delete it."
+            )
+        store.take_pick(action.fid)
+        self.picks_changed.emit()
+        return f"Removed the pick {place}."
+
+    def _pick_place(self, pick: Pick) -> str:
+        """Where a pick is, for a message: its trace and time on a line, its distance
+        and time on a cut, and the line's key or the cut's name."""
+        key = pick.line_key
+        if not is_cut_key(key):
+            return f"at trace {pick.trace}, {pick.time_ns:.1f} ns on {key}"
+        try:
+            name = f"cut {self.cut_for_key(key).name}"
+        except KeyError:
+            name = key
+        distance = 0.0 if pick.distance_m is None else pick.distance_m
+        return f"at {distance:.2f} m, {pick.time_ns:.1f} ns on {name}"
 
     # ---- preview (spec §3.3) ----------------------------------------------
     def set_preview(self, key: str | None, trace: int = -1) -> None:
