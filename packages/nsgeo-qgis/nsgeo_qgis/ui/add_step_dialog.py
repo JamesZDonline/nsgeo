@@ -21,8 +21,11 @@ from nsgeo_qgis.ui.param_form import ParamForm
 
 def header_facts(header: DztHeader) -> str:
     nyquist = nyquist_mhz(header.dt_ns)
+    antenna = header.antenna or "?"
+    if header.frequency_mhz is not None:  # from a converted file's header text (#296)
+        antenna += f", {header.frequency_mhz:g} MHz"
     return (
-        f"From this file's header: antenna {header.antenna or '?'} · sample interval "
+        f"From this file's header: antenna {antenna} · sample interval "
         f"{header.dt_ns:.4f} ns · Nyquist {nyquist:.0f} MHz · {header.n_samples} samples"
     )
 
