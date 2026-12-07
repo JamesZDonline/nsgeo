@@ -148,9 +148,15 @@ class StoredFit:
     # measured from. `points` are always on the radar clock, so a fit made
     # before time zero relabelled the axis (zero_ns 0.0) needs no conversion.
     zero_ns: float = 0.0
+    # The antenna separation and lead (`HyperbolaFit`) the stored numbers were
+    # measured with. A fit is measured again with its line's current ones
+    # (`fit_at_zero`); these say only what the numbers above came from. Saved
+    # only when not 0, so a fit made without them saves as it always did.
+    antsep_m: float = 0.0
+    lead_ns: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        doc: dict[str, Any] = {
             "t0_ns": self.t0_ns,
             "v_m_ns": self.v_m_ns,
             "v_stderr_m_ns": self.v_stderr_m_ns,
@@ -160,6 +166,11 @@ class StoredFit:
             "fitted_at": self.fitted_at,
             "zero_ns": self.zero_ns,
         }
+        if self.antsep_m:
+            doc["antsep_m"] = self.antsep_m
+        if self.lead_ns:
+            doc["lead_ns"] = self.lead_ns
+        return doc
 
     @classmethod
     def from_dict(cls, doc: dict[str, Any]) -> StoredFit:
@@ -172,6 +183,8 @@ class StoredFit:
             points=tuple((int(trace), float(t_ns)) for trace, t_ns in doc["points"]),
             fitted_at=str(doc["fitted_at"]),
             zero_ns=float(doc.get("zero_ns", 0.0)),
+            antsep_m=float(doc.get("antsep_m", 0.0)),
+            lead_ns=float(doc.get("lead_ns", 0.0)),
         )
 
 
@@ -453,8 +466,12 @@ def refit(
     zero_ns: float,
     left_out: Collection[int] = (),
     carries: np.ndarray | None = None,
+    *,
+    antsep_m: float = 0.0,
+    lead_ns: float = 0.0,
 ) -> HyperbolaFit:
-    """Fit `fit`'s clicked points again, measuring time from `zero_ns`.
+    """Fit `fit`'s clicked points again, measuring time from `zero_ns`, with
+    the antenna separation `antsep_m` and lead `lead_ns` (`fit_hyperbola`).
 
     Each point's x is the line's distance at its trace (clamped to the line);
     its t is its radar-clock time minus `zero_ns`. The apex guess is the first
@@ -474,7 +491,7 @@ def refit(
         raise ValueError("The fit has no points to measure again.")
     if carries is not None and fit_crosses_carry(fit, carries, left_out):
         raise ValueError(CROSSES_CARRY_FIT)
-    return fit_hyperbola(x, t, float(x[0]))
+    return fit_hyperbola(x, t, float(x[0]), antsep_m=antsep_m, lead_ns=lead_ns)
 
 
 def fit_at_zero(
@@ -483,13 +500,18 @@ def fit_at_zero(
     zero_ns: float,
     left_out: Collection[int] = (),
     carries: np.ndarray | None = None,
+    *,
+    antsep_m: float = 0.0,
+    lead_ns: float = 0.0,
 ) -> StoredFit:
-    """`fit` measured from `zero_ns` with the ruler `distance_m`: its points
-    not on a trace in `left_out`, fitted again. Always fitted again, because a
-    saved fit is a record of clicked traces and the line's ruler may not be the
-    one it was made on; on the same ruler and zero it gives the saved numbers.
-    Raises `ValueError` as `refit` does, including `CROSSES_CARRY_FIT`."""
-    again = refit(fit, distance_m, zero_ns, left_out, carries)
+    """`fit` measured from `zero_ns` with the ruler `distance_m` and the
+    antenna separation `antsep_m` and lead `lead_ns`: its points not on a trace
+    in `left_out`, fitted again, noting the separation and lead it was measured
+    with. Always fitted again, because a saved fit is a record of clicked
+    traces and the line's ruler, zero and separation may not be the ones it was
+    made with; with the same ones it gives the saved numbers. Raises
+    `ValueError` as `refit` does, including `CROSSES_CARRY_FIT`."""
+    again = refit(fit, distance_m, zero_ns, left_out, carries, antsep_m=antsep_m, lead_ns=lead_ns)
     distance_m = np.asarray(distance_m, dtype=float)
     return dataclasses.replace(
         fit,
@@ -499,6 +521,8 @@ def fit_at_zero(
         rms_ns=again.rms_ns,
         apex_trace=int(np.argmin(np.abs(distance_m - again.apex_x_m))),
         zero_ns=zero_ns,
+        antsep_m=antsep_m,
+        lead_ns=lead_ns,
     )
 
 

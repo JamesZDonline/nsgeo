@@ -15,9 +15,12 @@ import pytest
 from nsgeo.velocity import C_M_PER_NS
 from nsgeo.velocity_fit import (
     MAX_ANTSEP_M,
+    StoredFit,
+    fit_at_zero,
     fit_hyperbola,
     fit_lead_ns,
     hyperbola_time,
+    refit,
     two_leg_time_ns,
 )
 
@@ -186,3 +189,80 @@ def test_fit_lead_is_the_air_wave_time_only_under_a_time_zero_step():
     assert fit_lead_ns(0.23, True) == pytest.approx(0.23 / C_M_PER_NS)
     assert fit_lead_ns(0.23, False) == 0.0
     assert fit_lead_ns(0.0, True) == 0.0
+
+
+# --- Saved fits (#296): a fit notes the model its numbers were measured with.
+
+TODAYS_KEYS = {
+    "t0_ns",
+    "v_m_ns",
+    "v_stderr_m_ns",
+    "rms_ns",
+    "apex_trace",
+    "points",
+    "fitted_at",
+    "zero_ns",
+}
+
+
+def _stored(depth: float = 0.1, **model: float) -> tuple[StoredFit, np.ndarray]:
+    """A saved fit whose clicked points are two-leg times on a Time zero clock,
+    one per trace of a 0.02 m ruler, and that ruler. The apex is clicked first,
+    as the panel asks: it is the refit's apex guess."""
+    distance = np.arange(500) * 0.02
+    x, t = _two_leg_points(depth, n=15)
+    traces = np.rint(x / 0.02).astype(int)
+    traces = traces[np.argsort(np.abs(traces - 250), kind="stable")]
+    x = distance[traces]
+    t = two_leg_time_ns(x, APEX, depth, S, V) - LEAD
+    fit = StoredFit(
+        t0_ns=1.0,
+        v_m_ns=0.1,
+        v_stderr_m_ns=0.01,
+        rms_ns=0.1,
+        apex_trace=250,
+        points=tuple((int(i), float(ti)) for i, ti in zip(traces, t)),
+        fitted_at="2026-12-07T00:00:00+00:00",
+        **model,
+    )
+    return fit, distance
+
+
+def test_a_fit_without_separation_saves_todays_keys():
+    fit, _ = _stored()
+    assert set(fit.to_dict()) == TODAYS_KEYS
+    assert StoredFit.from_dict(fit.to_dict()) == fit
+
+
+def test_a_fit_with_separation_round_trips():
+    fit, _ = _stored(antsep_m=S, lead_ns=LEAD)
+    doc = fit.to_dict()
+    assert set(doc) == TODAYS_KEYS | {"antsep_m", "lead_ns"}
+    assert (doc["antsep_m"], doc["lead_ns"]) == (S, LEAD)
+    assert StoredFit.from_dict(doc) == fit
+
+
+def test_a_separation_without_a_lead_saves_only_the_separation():
+    fit, _ = _stored(antsep_m=S)
+    assert set(fit.to_dict()) == TODAYS_KEYS | {"antsep_m"}
+    assert StoredFit.from_dict(fit.to_dict()) == fit
+
+
+def test_fit_at_zero_measures_with_the_given_separation_and_records_it():
+    fit, distance = _stored()
+    again = fit_at_zero(fit, distance, 0.0, antsep_m=S, lead_ns=LEAD)
+    assert again.v_m_ns == pytest.approx(V, rel=1e-6)
+    assert (again.antsep_m, again.lead_ns) == (S, LEAD)
+    assert again.apex_trace == 250
+    today = fit_at_zero(fit, distance, 0.0)
+    assert today.v_m_ns > 1.1 * V  # the zero-offset fit reads fast on these points
+    assert (today.antsep_m, today.lead_ns) == (0.0, 0.0)
+
+
+def test_fit_at_zero_follows_the_given_model_not_the_recorded_one():
+    """A fit follows its line's current separation; what it recorded is only
+    what its stored numbers were measured with."""
+    fit, distance = _stored(antsep_m=S, lead_ns=LEAD)
+    assert fit_at_zero(fit, distance, 0.0).antsep_m == 0.0
+    assert refit(fit, distance, 0.0).antsep_m == 0.0
+    assert refit(fit, distance, 0.0, antsep_m=S, lead_ns=LEAD).v_m_ns == pytest.approx(V, rel=1e-6)

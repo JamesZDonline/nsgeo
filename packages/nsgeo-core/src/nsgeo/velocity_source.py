@@ -76,6 +76,10 @@ class SourceFit:
     v_m_ns: float
     v_stderr_m_ns: float
     zero_ns: float
+    # The antenna separation and lead the numbers were measured with
+    # (`StoredFit`); saved only when not 0.
+    antsep_m: float = 0.0
+    lead_ns: float = 0.0
 
     @classmethod
     def of(cls, line_key: str, fit_id: str, line_label: str, fit: StoredFit) -> SourceFit:
@@ -90,6 +94,8 @@ class SourceFit:
             v_m_ns=fit.v_m_ns,
             v_stderr_m_ns=fit.v_stderr_m_ns,
             zero_ns=fit.zero_ns,
+            antsep_m=fit.antsep_m,
+            lead_ns=fit.lead_ns,
         )
 
     def names(self, fit_id: str, fit: StoredFit) -> bool:
@@ -97,7 +103,7 @@ class SourceFit:
         return self.fit_id == fit_id and self.fitted_at == fit.fitted_at
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        doc: dict[str, Any] = {
             "line_key": self.line_key,
             "fit_id": self.fit_id,
             "fitted_at": self.fitted_at,
@@ -107,6 +113,11 @@ class SourceFit:
             "v_stderr_m_ns": self.v_stderr_m_ns,
             "zero_ns": self.zero_ns,
         }
+        if self.antsep_m:
+            doc["antsep_m"] = self.antsep_m
+        if self.lead_ns:
+            doc["lead_ns"] = self.lead_ns
+        return doc
 
     @classmethod
     def from_dict(cls, doc: dict[str, Any]) -> SourceFit:
@@ -119,6 +130,8 @@ class SourceFit:
             v_m_ns=_finite_number(doc["v_m_ns"]),
             v_stderr_m_ns=_finite_number(doc["v_stderr_m_ns"]),
             zero_ns=_finite_number(doc["zero_ns"]),
+            antsep_m=_finite_number(doc.get("antsep_m", 0.0)),
+            lead_ns=_finite_number(doc.get("lead_ns", 0.0)),
         )
 
 
