@@ -370,6 +370,18 @@ def fewer_stops(ramp: QgsGradientColorRamp, count: int) -> QgsGradientColorRamp:
     return fewer
 
 
+def wants_fewer_stops(ramp: QgsGradientColorRamp, most: int) -> bool:
+    """Whether Ramp… should cut `ramp` down as it opens (#294): more than
+    `most` stops, its two ends counted as the Fewer stops box counts them,
+    on a continuous ramp that is opaque throughout. Fewer stops would change
+    a discrete ramp's classes and drop transparency, so those are left as
+    they are."""
+    if ramp.isDiscrete() or len(ramp.stops()) + 2 <= most:
+        return False
+    colours = [ramp.color1(), ramp.color2(), *(stop.color for stop in ramp.stops())]
+    return all(colour.alpha() == 255 for colour in colours)
+
+
 def ramp_title(layer: QgsRasterLayer | None) -> str:
     """The live ramp dialog's title (#183): which amplitudes the two ends of
     its 0–1 strip stand for on the slice now."""

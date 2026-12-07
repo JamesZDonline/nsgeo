@@ -1589,6 +1589,11 @@ class NsgeoPlugin:
                     Qgis.MessageLevel.Warning,
                 )
                 return
+            # Before open() builds a dialog: a dense ramp is cut down as it
+            # opens (#294), and the recolour that follows must find the dialog
+            # in this scope. One already open keeps the scope it was made for.
+            if self._live_ramp.dialog is None:
+                self._live_ramp_scope = dock.scope()
             if not self._live_ramp.open():
                 self.message(
                     "Ramp… edits a gradient colour ramp. On the Symbology page, choose "
@@ -1596,7 +1601,6 @@ class NsgeoPlugin:
                     Qgis.MessageLevel.Warning,
                 )
                 return
-            self._live_ramp_scope = dock.scope()
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             self.message(f"could not open the colour ramp: {exc}", Qgis.MessageLevel.Warning)
 

@@ -937,10 +937,15 @@ Open the **nsgeo Slices** tab, next to **nsgeo Processing**.
      **Cancel** puts back the ramp, the range and its rule as they were when
      you opened Ramp…; a computed range is worked out for the depth on
      screen. A ramp of
-     hundreds of stops (QGIS's Turbo has 253) is too many to drag: choose it
-     on the Symbology page, then in Ramp… click **Fewer stops**. The ramp is
-     redrawn with the number of stops in the box beside it (7 to start), as
-     close to the original as that many allow. Six or seven keep Turbo's look.
+     hundreds of stops (QGIS's Turbo has 255, its two ends included) is too
+     many to drag. **Fewer stops** redraws the ramp with the number of stops
+     in the box beside it (7 to start), ends included, as close to the
+     original as that many allow. Six or seven keep Turbo's look. Ramp… does
+     this by itself when it opens on a ramp of more than 20 stops, and a note
+     beside the button says so; **Cancel** puts the full ramp back. A discrete
+     ramp, or one with any transparency, opens as it is, since fewer stops
+     would change its classes or drop the transparency: click **Fewer stops**
+     yourself if you want it.
      Ramp… needs a **Singleband pseudocolor** style with a gradient ramp,
      which is what your colours start as. It closes, keeping your changes, if you switch back to
      nsgeo colours, tick **Show coverage** or change scope.

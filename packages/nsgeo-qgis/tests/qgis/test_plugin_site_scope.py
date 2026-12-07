@@ -4264,6 +4264,85 @@ def test_fewer_stops_refits_the_ramp_on_the_slice_and_cancel_still_undoes_it(plu
     assert _stops(plugin) == before
 
 
+def _ramp_on_slice(plugin, ramp):
+    from nsgeo_qgis.own_colours import set_ramp
+
+    _own(plugin.slices_dock)
+    assert set_ramp(plugin.slice_layer.layer, ramp)
+
+
+def test_ramp_opens_a_dense_ramp_with_fewer_stops_and_says_so(plugin):
+    """#294: a ramp of more than 20 stops opens cut to the Fewer stops box's 7."""
+    from qgis.core import QgsStyle
+
+    turbo = QgsStyle.defaultStyle().colorRamp("Turbo")
+    total = len(turbo.stops()) + 2
+    _ramp_on_slice(plugin, turbo)
+    dialog = _open_ramp(plugin)
+    live = plugin._live_ramp
+    assert len(dialog.ramp().stops()) == 5, "seven stops, the two ends included"
+    assert len(_stops(plugin)) == 5, "on the slice at once"
+    assert live.fewer_note.isVisible()
+    assert live.fewer_note.text() == (
+        f"The ramp's {total} stops were redrawn as 7. Cancel puts them back."
+    )
+
+
+def test_ramp_clicked_again_raises_the_open_dialog_as_it_is(plugin, monkeypatch):
+    """#294: Fewer stops runs only as the dialog opens, and a second click
+    keeps the scope the open dialog was made for."""
+    from qgis.core import QgsStyle
+
+    _ramp_on_slice(plugin, QgsStyle.defaultStyle().colorRamp("Turbo"))
+    dialog = _open_ramp(plugin)
+    live = plugin._live_ramp
+    note = live.fewer_note.text()
+    scope = plugin._live_ramp_scope
+    _with_white_at(dialog, 0.5)
+    monkeypatch.setattr(plugin.slices_dock, "scope", lambda: "elsewhere")
+    plugin.slices_dock.ramp_button.click()
+    assert live.dialog is dialog
+    assert _stops(plugin) == [0.5], "not cut again"
+    assert live.fewer_note.text() == note
+    assert plugin._live_ramp_scope == scope
+
+
+def test_cancel_puts_back_the_dense_ramp_ramp_opened_with(plugin):
+    """#294: the automatic Fewer stops is undone by Cancel like any other change."""
+    from qgis.core import QgsStyle
+
+    _ramp_on_slice(plugin, QgsStyle.defaultStyle().colorRamp("Turbo"))
+    before = _stops(plugin)
+    assert len(before) > 200
+    dialog = _open_ramp(plugin)
+    assert len(_stops(plugin)) == 5
+    dialog.reject()
+    _events()
+    assert _stops(plugin) == before
+
+
+def test_ramp_leaves_a_ramp_of_twenty_stops_or_a_discrete_one_as_it_is(plugin):
+    """#294: 20 stops is not too many; a discrete ramp would change its classes."""
+    from qgis.core import QgsGradientColorRamp, QgsGradientStop
+    from qgis.PyQt.QtGui import QColor
+
+    for total, discrete in ((20, False), (40, True)):
+        inner = [
+            QgsGradientStop(i / (total - 1), QColor(200, 20 * (i % 10), 40))
+            for i in range(1, total - 1)
+        ]
+        _ramp_on_slice(
+            plugin, QgsGradientColorRamp(QColor(0, 0, 0), QColor(255, 255, 255), discrete, inner)
+        )
+        before = _stops(plugin)
+        dialog = _open_ramp(plugin)
+        assert len(dialog.ramp().stops()) == total - 2
+        assert _stops(plugin) == before
+        assert not plugin._live_ramp.fewer_note.isVisible()
+        dialog.accept()
+        _events()
+
+
 def test_moving_a_stop_recolours_the_slice_at_once_and_is_remembered(plugin):
     from nsgeo_qgis.own_colours import style_range, style_text
 
