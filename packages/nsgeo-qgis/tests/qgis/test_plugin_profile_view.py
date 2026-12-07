@@ -3278,6 +3278,8 @@ _GESTURE_SIGNALS = (
     "trim_dragged",
     "trim_edge_moved",
     "trim_row_clicked",
+    "pick_delete_requested",
+    "undo_key_pressed",
 )
 
 
@@ -3307,6 +3309,16 @@ def _every_gesture(v):
     _press_left(v, r.left() + 100, r.top() + line_y)
     _send_move_while_pressed(v, QPoint(r.left() + 100, r.top() + line_y + 40))
     _release_left(v, r.left() + 100, r.top() + line_y + 40)
+    # A right-click on a pick, in Pick mode and with Shift, and the Undo key (#36).
+    t = v.transform
+    v.set_picks([(50, 20.0)])
+    on_pick = QPoint(round(r.left() + t.x_of_trace(50.5)), round(r.top() + t.y_of_time(20.0)))
+    QTest.mouseClick(v, Qt.MouseButton.RightButton, _SHIFT, on_pick)
+    v.set_pick_mode(True)
+    _click(v, Qt.MouseButton.RightButton, on_pick)
+    v.set_pick_mode(False)
+    v.setFocus()
+    QTest.keyClick(v, Qt.Key.Key_Z, _CTRL)
 
 
 def test_every_gesture_reaches_the_view_when_not_navigating_only(view):
@@ -3324,6 +3336,8 @@ def test_every_gesture_reaches_the_view_when_not_navigating_only(view):
         "trim_dragged",
         "axis_menu_requested",
         "cutoff_dragged",
+        "pick_delete_requested",
+        "undo_key_pressed",
     } <= set(got)
 
 

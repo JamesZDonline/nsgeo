@@ -369,7 +369,8 @@ class ProfileView(QWidget):
     def keyPressEvent(self, event: Any) -> None:  # noqa: N802
         try:
             if event.matches(QKeySequence.StandardKey.Undo) and self._has_own_focus():
-                self.undo_key_pressed.emit()
+                if not self._navigate_only:  # a pick undo is a pick edit
+                    self.undo_key_pressed.emit()
                 event.accept()
                 return
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
@@ -865,8 +866,9 @@ class ProfileView(QWidget):
 
     def set_navigate_only(self, flag: bool) -> None:
         """While on, the view pans (middle-button drag) and zooms (the wheel)
-        and takes no other gesture: no pick, velocity point or box, trim,
-        selection, cutoff drag or axis menu. A gesture under way is dropped."""
+        and takes no other gesture: no pick, pick deletion or Undo, velocity
+        point or box, trim, selection, cutoff drag or axis menu. A gesture
+        under way is dropped."""
         self._navigate_only = bool(flag)
         if self._navigate_only:
             self._abandon_stale_cutoff_grab()
