@@ -3407,3 +3407,29 @@ def test_navigate_only_off_gives_the_gestures_back(view):
     r = v.image_rect()
     _click(v, Qt.MouseButton.LeftButton, QPoint(r.left() + 100, r.top() + 50))
     assert got == ["pick_requested"]
+
+
+def test_navigate_only_disables_the_bottom_overlay_and_gives_it_back(view):
+    # The trim strip floats over the view as its child: its Trim, Keep and
+    # Undo buttons are trimming, which waits too.
+    from qgis.PyQt.QtWidgets import QPushButton
+
+    v, _ = view
+    strip = QPushButton("Trim")
+    v.set_bottom_overlay(strip)
+
+    v.set_navigate_only(True)
+    assert not strip.isEnabled()
+    v.set_navigate_only(False)
+    assert strip.isEnabled()
+
+
+def test_navigate_only_shows_the_plain_arrow(view):
+    v, _ = view
+    r = v.image_rect()
+    v.set_pick_mode(True)
+    v.set_navigate_only(True)
+
+    send_hover(v, QPoint(r.left() + 100, r.top() + 50))
+
+    assert v.cursor().shape() == Qt.CursorShape.ArrowCursor

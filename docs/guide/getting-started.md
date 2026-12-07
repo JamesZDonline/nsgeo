@@ -223,10 +223,10 @@ panel waits until you stop for a quarter of a second before it switches line.
 While the dialog is open you can pan and zoom the Profile panel: the mouse
 wheel (with Ctrl or Shift for one direction), a middle-button drag, and **Fit**
 and **1:1**. Nothing else on the profile responds until the dialog closes: no
-picks, velocity points or trimming, and no other line opens. The rest of QGIS
-waits too, as it does for any dialog that needs an answer. Closing the dialog
-puts back the line you had open, with its zoom and any velocity points you had
-not yet saved.
+picks, velocity points or trimming, and no other line opens. The map, the other
+panels and the toolbars wait too, as for any dialog that needs an answer.
+Closing the dialog puts back the line you had open, with its zoom and any
+velocity points you had not yet saved.
 
 ---
 

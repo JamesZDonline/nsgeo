@@ -157,3 +157,59 @@ def test_the_gate_goes_with_its_dialog(scene):
     QTest.mouseClick(scene.other, Qt.MouseButton.LeftButton)
 
     assert scene.clicks == ["other"]
+
+
+class _Watched(QWidget):
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.seen: list[str] = []
+
+    def enterEvent(self, event):  # noqa: N802
+        self.seen.append("enter")
+
+    def leaveEvent(self, event):  # noqa: N802
+        self.seen.append("leave")
+
+
+def test_the_pointer_crossing_a_blocked_widget_is_not_seen(scene):
+    # Under exec() a blocked window has no Enter or Leave: the map's own hover
+    # preview, which a Leave clears, must not see one either.
+    from qgis.PyQt.QtCore import QEvent
+
+    outside, inside = _Watched(scene.main.centralWidget()), _Watched(scene.pointer)
+    scene.gate.install()
+
+    for w in (outside, inside):
+        QApplication.sendEvent(w, QEvent(QEvent.Type.Enter))
+        QApplication.sendEvent(w, QEvent(QEvent.Type.Leave))
+
+    assert outside.seen == []
+    assert inside.seen == ["enter", "leave"]
+
+
+def test_typed_text_does_not_reach_a_blocked_widget(scene):
+    from qgis.PyQt.QtGui import QInputMethodEvent
+    from qgis.PyQt.QtWidgets import QLineEdit
+
+    edit = QLineEdit(scene.main.centralWidget())
+    scene.gate.install()
+
+    ev = QInputMethodEvent("", [])
+    ev.setCommitString("typed")
+    QApplication.sendEvent(edit, ev)
+
+    assert edit.text() == ""
+
+
+def test_a_failing_filter_says_so_once_and_lets_events_through(scene, message_log, monkeypatch):
+    def _broken(obj, event):
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(scene.gate, "_blocks", _broken)
+    scene.gate.install()
+
+    QTest.mouseClick(scene.other, Qt.MouseButton.LeftButton)
+    QTest.mouseClick(scene.other, Qt.MouseButton.LeftButton)
+
+    assert scene.clicks == ["other", "other"]
+    assert len([m for m in message_log if "could not filter" in m]) == 1

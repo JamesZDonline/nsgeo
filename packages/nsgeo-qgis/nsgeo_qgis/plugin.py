@@ -4203,7 +4203,8 @@ class NsgeoPlugin:
         blocked all the same (`InputGate`), and the panel's view takes no
         gesture but pan and zoom (`ProfileDock.begin_review`), so no line is
         opened, picked, traced or trimmed until the dialog closes. Only one at
-        a time: another request raises the open one."""
+        a time: another request raises the open one. The site closing cancels
+        it."""
         if self._velocity_dialog is not None:
             dialog.deleteLater()
             self._velocity_dialog.raise_()
@@ -4218,6 +4219,8 @@ class NsgeoPlugin:
         def finished(result: int) -> None:
             try:
                 gate.remove()
+                with contextlib.suppress(TypeError, RuntimeError):
+                    self.session.site_closed.disconnect(dialog.reject)
                 if result == QDialog.DialogCode.Accepted:
                     review.close()  # before the velocity changes what the working line shows
                     apply()
@@ -4239,6 +4242,10 @@ class NsgeoPlugin:
             dialog.fit_highlighted.connect(review.show)
             dialog.finished.connect(finished)
             dialog.destroyed.connect(clear_if_current)
+            # The gate blocks every way to close the site from QGIS's own
+            # windows, but not a native menu bar (macOS): a site closed under
+            # the dialog cancels it.
+            self.session.site_closed.connect(dialog.reject)
             self._velocity_dialog = dialog
             review.show(dialog.highlighted_ref(), at_once=True)
             gate.install()

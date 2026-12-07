@@ -16,7 +16,6 @@ from qgis.PyQt.QtWidgets import QDialog, QMessageBox
 
 GRID_A = Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, "EPSG:32616", 0.5)
 N_TRACES = 400  # 6.65 m at 60 traces a metre: room for a 1:1 window either side of the apex
-# A tall view, so 1:1 with the whole record down (about 5 m) is narrower than the line.
 
 
 @pytest.fixture
@@ -46,7 +45,9 @@ def plugin(fake_iface, tmp_path, answer_modal):
     s.add_velocity_fit(k2, _stored(10.0, 0.095, apex=120))
     s.add_velocity_fit(k2, _stored(20.0, 0.09, apex=200))
     s.add_velocity_fit(k4, _stored(20.0, 0.09, apex=200))
-    plugin.profile_dock.view.resize(300, 500)  # before line 1's view is laid out
+    # A tall view, so 1:1 with the whole record down (about 5 m) is narrower
+    # than the line; set before line 1's view is laid out.
+    plugin.profile_dock.view.resize(300, 500)
     s.open_line(k1)
     try:
         yield plugin
@@ -726,3 +727,46 @@ def test_unload_with_a_velocity_dialog_open_closes_it(plugin, answer_modal, mess
     _click(elsewhere)
     assert clicks == [True]  # the gate is gone
     elsewhere.deleteLater()
+
+
+def test_the_pointer_leaving_the_map_keeps_the_reviewed_line(plugin, message_log):
+    # The map clears its hover preview when the pointer leaves it; with the
+    # dialog open, reaching the Profile panel must not drop the review's.
+    from qgis.PyQt.QtCore import QEvent
+    from qgis.PyQt.QtWidgets import QApplication
+
+    s = plugin.session
+    k2 = s.keys()[1]
+    plugin.open_grid_velocity_dialog("A")
+    d = plugin._velocity_dialog
+    d.select_row(2)  # line 2's fit-2
+    _wait()
+    assert s.preview_key == k2
+
+    QApplication.sendEvent(plugin.iface.mapCanvas().viewport(), QEvent(QEvent.Type.Leave))
+
+    assert s.preview_key == k2
+    d.reject()
+    assert message_log == []
+
+
+def test_the_trim_strip_is_off_while_a_velocity_dialog_is_open(plugin, message_log):
+    dock = plugin.profile_dock
+    plugin.open_velocity_dialog(plugin.session.keys()[0])
+
+    assert not dock.trim_strip.isEnabled()
+    plugin._velocity_dialog.reject()
+    assert dock.trim_strip.isEnabled()
+    assert message_log == []
+
+
+def test_closing_the_site_closes_the_velocity_dialog(plugin, message_log):
+    plugin.open_grid_velocity_dialog("A")
+    closed = []
+    plugin._velocity_dialog.finished.connect(closed.append)
+
+    plugin.session.close_site()
+
+    assert closed == [QDialog.DialogCode.Rejected]
+    assert plugin._velocity_dialog is None
+    assert message_log == []

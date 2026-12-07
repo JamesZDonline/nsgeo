@@ -867,9 +867,12 @@ class ProfileView(QWidget):
     def set_navigate_only(self, flag: bool) -> None:
         """While on, the view pans (middle-button drag) and zooms (the wheel)
         and takes no other gesture: no pick, pick deletion or Undo, velocity
-        point or box, trim, selection, cutoff drag or axis menu. A gesture
-        under way is dropped."""
+        point or box, trim, selection, cutoff drag or axis menu, and the
+        bottom overlay (the trim strip) is disabled. A gesture under way is
+        dropped."""
         self._navigate_only = bool(flag)
+        if self._overlay is not None:  # the trim strip: trimming waits too
+            self._overlay.setEnabled(not self._navigate_only)
         if self._navigate_only:
             self._abandon_stale_cutoff_grab()
             self._cancel_velocity_box()
@@ -2073,11 +2076,13 @@ class ProfileView(QWidget):
                 else:
                     self.set_selection(*span)
             return
-        armed = inside and self._deletes_picks(event.modifiers())
+        armed = inside and not self._navigate_only and self._deletes_picks(event.modifiers())
         self._set_hover_pick(self.pick_at(x, y) if armed else None)
         # Pick wins the press over the grab, so in pick mode the line must
-        # not advertise a drag.
-        if self._near_cutoff(x, y) and not (self._pick_mode or self._velocity_mode):
+        # not advertise a drag. Navigating only, nothing but the arrow.
+        if self._navigate_only:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+        elif self._near_cutoff(x, y) and not (self._pick_mode or self._velocity_mode):
             self.setCursor(Qt.CursorShape.SizeVerCursor)
         elif self._trim_mode and self._edge_at(x, y) is not None:
             self.setCursor(Qt.CursorShape.SizeHorCursor)
