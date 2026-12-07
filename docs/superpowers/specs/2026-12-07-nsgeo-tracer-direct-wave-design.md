@@ -83,7 +83,8 @@ apex within 4 traces and velocity 0.8-1.25 times the hand fit (the investigation
 `packages/nsgeo-core/src/nsgeo/hyperbola_trace.py` only:
 
 - `_DIRECT_WAVE_PERIODS = 1.5`, `_DIRECT_WAVE_V_MAX_M_NS = 0.2`, and the reason
-  `IN_DIRECT_WAVE`, exported, as the panel shows it.
+  `_IN_DIRECT_WAVE`, private like the module's other reasons (`_TOO_FLAT`); the panel
+  shows the `ValueError`'s text.
 - `trace_hyperbola` decides "in the direct wave" from the box's top and its period, before
   the scan; the scan onwards runs in a helper, and the reason is substituted around it.
   `_check_trust` returns the fit it already makes, so the velocity is checked without a

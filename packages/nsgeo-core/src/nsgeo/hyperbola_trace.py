@@ -64,7 +64,6 @@ from nsgeo._lobes import _dominant_period_ns, _first_strong_lobe, _zero_at
 from nsgeo.velocity_fit import HyperbolaFit, fit_hyperbola, hyperbola_time
 
 __all__ = [
-    "IN_DIRECT_WAVE",
     "MAX_BOX_CELLS",
     "MAX_DOTS",
     "MIN_DOTS",
@@ -176,7 +175,7 @@ _DIRECT_WAVE_PERIODS = 1.5
 #: No ground is this fast; an antenna separation reads a shallow fit up to
 #: about 28% fast.
 _DIRECT_WAVE_V_MAX_M_NS = 0.2
-IN_DIRECT_WAVE = (
+_IN_DIRECT_WAVE = (
     "The hyperbola's apex is inside the direct wave near time zero, where the tracer "
     "cannot follow it: click its points by hand."
 )
@@ -394,10 +393,10 @@ def trace_hyperbola(
         dots, v = _trace_in_box(box_data, box_times, x_box, dt, period, tr0, max_dots)
     except ValueError as exc:
         if in_direct_wave:
-            raise ValueError(IN_DIRECT_WAVE) from exc
+            raise ValueError(_IN_DIRECT_WAVE) from exc
         raise
     if in_direct_wave and v > _DIRECT_WAVE_V_MAX_M_NS:
-        raise ValueError(IN_DIRECT_WAVE)
+        raise ValueError(_IN_DIRECT_WAVE)
     return dots
 
 
