@@ -22,6 +22,10 @@ def write_dzt(
     rh_data: int = 128,
     tag: int = 2047,
     epsr: float = 14.0,
+    antenna: str = "HS350US",
+    text: bytes | None = None,
+    text_offset: int = 130,
+    ntext: int | None = None,
 ) -> None:
     """Write `data` (n_samples, n_traces) as a DZT file.
 
@@ -31,6 +35,11 @@ def write_dzt(
 
     For n_channels > 1, `data` is (n_channels, n_samples, n_traces) and
     channels are interleaved per trace, which is how GSSI writes them.
+
+    `text` is a header text block written at `text_offset`, with `rh_text` and
+    `rh_ntext` pointing at it (`ntext` overrides the length written, to make a
+    block that claims more than is there). Bytes past the header are dropped,
+    as a block cut short.
     """
     if data.ndim == 2:
         if n_channels != 1:
@@ -61,11 +70,17 @@ def write_dzt(
     struct.pack_into("<f", head, 26, range_ns)
     struct.pack_into("<H", head, 52, n_channels)
     struct.pack_into("<f", head, 54, epsr)  # rhf_epsr
-    head[98 : 98 + 7] = b"HS350US"
+    name = antenna.encode("latin-1")[:14]
+    head[98 : 98 + len(name)] = name
 
     headsize = MINHEADSIZE * rh_data if rh_data < MINHEADSIZE else MINHEADSIZE * n_channels
     blob = bytearray(headsize)
     blob[:MINHEADSIZE] = head
+    if text is not None:
+        struct.pack_into("<H", blob, 44, text_offset)
+        struct.pack_into("<H", blob, 46, len(text) if ntext is None else ntext)
+        fits = text[: max(headsize - text_offset, 0)]
+        blob[text_offset : text_offset + len(fits)] = fits
 
     # 8- and 16-bit are unsigned offset binary on disk, as real GSSI files
     # are: `data` is signed amplitude, so the centre is added before writing.

@@ -9,6 +9,7 @@ real data, and each is called out at the point it matters.
 from __future__ import annotations
 
 import math
+import re
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,6 +38,23 @@ _CENTRES = {8: 1 << 7, 16: 1 << 15, 32: 0}
 #: sample count and the time of every sample stay exactly as the header says.
 TRACE_HEADER_SAMPLES = 2
 
+#: The furthest into the file `read_header` reads for a header text block that
+#: runs past the first 1024 bytes. Never past the start of the samples either.
+_MAX_TEXT_END = 65536
+
+#: Antenna names that say nothing about the antenna, so the header text is read
+#: for what it records. A pulseEKKO export writes "not specified".
+_UNNAMED_ANTENNAS = ("", "not specified")
+
+#: The largest antenna separation read from header text, in metres; one above
+#: it is dropped. Equal to `nsgeo.velocity_fit.MAX_ANTSEP_M` (a test holds them
+#: equal); not imported, because this reader imports nothing of the rest.
+_MAX_ANTSEP_M = 5.0
+
+_NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
+_UNIT_METRES = {"m": 1.0, "meter": 1.0, "meters": 1.0, "metre": 1.0, "metres": 1.0}
+_UNIT_FEET = {"ft": 0.3048, "foot": 0.3048, "feet": 0.3048}
+
 
 class DztError(Exception):
     """Raised when a DZT file is malformed or uses an unsupported variant."""
@@ -56,6 +74,12 @@ class DztHeader:
     epsr: float
     antenna: str
     zero: int
+    #: Read from the header's free text when the antenna is unnamed (a
+    #: pulseEKKO export: `parse_header_text`), else None. Distances in metres.
+    frequency_mhz: float | None = None
+    antsep_m: float | None = None
+    start_pos_m: float | None = None
+    final_pos_m: float | None = None
 
     @property
     def dt_ns(self) -> float:
@@ -70,6 +94,69 @@ class DztHeader:
     def dtype(self) -> str:
         """The on-disk sample dtype (not the dtype `read_samples` returns)."""
         return _DTYPES[self.bits]
+
+
+def _key_number(text: str, key: str) -> float | None:
+    """The number after the first `KEY=` in `text`, or None. The key may not
+    follow a letter or underscore (so MY_ANTSEP is not ANTSEP), case is
+    ignored, and spaces may sit either side of the `=`."""
+    match = re.search(rf"(?<![A-Za-z_]){key}\s*=\s*({_NUMBER})", text, re.IGNORECASE)
+    return float(match.group(1)) if match else None
+
+
+def parse_header_text(block: bytes, antenna: str) -> dict[str, float]:
+    """What a header text block records, by `DztHeader` field name.
+
+    A DZT converted from pulseEKKO keeps the original header as free text:
+    `FREQ=500`, `ANTSEP=0.230`, `STARTPOS=...`, `FINALPOS=...` and `UNITS=...`
+    among other lines, some running on into the next without a line break.
+    Read only when `antenna` is blank or "not specified": a named antenna's
+    file is left as it always was. The text ends at the first NUL. `UNITS` of
+    metres or feet gives metres; none counts as metres, and any other unit
+    drops the distances. A frequency that is not finite and positive, a
+    separation outside 0 to 5 m, or a position that is not finite is dropped
+    on its own. Never raises: anything unreadable gives no field.
+    """
+    try:
+        if antenna.strip().lower() not in _UNNAMED_ANTENNAS:
+            return {}
+        text = block.split(b"\x00", 1)[0].decode("latin-1")
+        fields: dict[str, float] = {}
+        freq = _key_number(text, "FREQ")
+        if freq is not None and math.isfinite(freq) and freq > 0:
+            fields["frequency_mhz"] = freq
+        unit = re.search(r"(?<![A-Za-z_])UNITS\s*=\s*([A-Za-z]+)", text, re.IGNORECASE)
+        name = unit.group(1).lower() if unit else "m"
+        scale = _UNIT_METRES.get(name, _UNIT_FEET.get(name))
+        if scale is None:
+            return fields
+        antsep = _key_number(text, "ANTSEP")
+        if antsep is not None and 0.0 <= antsep * scale <= _MAX_ANTSEP_M:
+            fields["antsep_m"] = antsep * scale  # a NaN fails the comparison
+        for field, key in (("start_pos_m", "STARTPOS"), ("final_pos_m", "FINALPOS")):
+            value = _key_number(text, key)
+            if value is not None and math.isfinite(value * scale):
+                fields[field] = value * scale
+        return fields
+    except Exception:  # noqa: BLE001 -- free text from any writer: unreadable means none
+        return {}
+
+
+def _text_block(raw: bytes) -> bytes:
+    """The bytes `rh_text` (offset 44) and `rh_ntext` (46) point at, as far as
+    `raw` holds them; empty when the header holds none."""
+    if len(raw) < 48:
+        return b""
+    offset, length = struct.unpack_from("<HH", raw, 44)
+    return raw[offset : offset + length] if length else b""
+
+
+def _text_end(raw: bytes) -> int:
+    """Where the header text block ends, by its own pointer; 0 for none."""
+    if len(raw) < 48:
+        return 0
+    offset, length = struct.unpack_from("<HH", raw, 44)
+    return offset + length if length else 0
 
 
 def parse_header(raw: bytes) -> DztHeader:
@@ -125,6 +212,8 @@ def parse_header(raw: bytes) -> DztHeader:
             f"would shift every position along the line"
         )
 
+    text_fields = parse_header_text(_text_block(raw), antenna)
+
     return DztHeader(
         tag=tag,
         n_samples=n_samples,
@@ -138,13 +227,22 @@ def parse_header(raw: bytes) -> DztHeader:
         epsr=epsr,
         antenna=antenna,
         zero=zero,
+        **text_fields,
     )
 
 
 def read_header(path: str | Path) -> DztHeader:
-    """Read only the header. Cheap: reads 1024 bytes regardless of file size."""
+    """Read only the header. Cheap: reads 1024 bytes regardless of file size,
+    and more only for a header text block that runs past them (up to its end,
+    the start of the samples, or 64 KiB, whichever is first)."""
     with open(path, "rb") as fh:
-        return parse_header(fh.read(MINHEADSIZE))
+        raw = fh.read(MINHEADSIZE)
+        end = _text_end(raw)
+        if end > len(raw):
+            limit = min(end, parse_header(raw).data_offset, _MAX_TEXT_END)
+            if limit > len(raw):
+                raw += fh.read(limit - len(raw))
+        return parse_header(raw)
 
 
 def _bytes_per_trace(header: DztHeader) -> int:
