@@ -1070,6 +1070,59 @@ def test_switching_to_sample_with_no_arrival_keeps_the_row_and_says_so(qgis_app,
     assert "row 0" in dock.form.message.text()
 
 
+def _direct_wave_at(k, n=512, traces=40):
+    """A direct wave on every trace: a faint lobe, then a strong one of the
+    other sign starting between rows k - 1 and k, then the peak."""
+    import numpy as np
+
+    rows = np.arange(n, dtype=float) - (k - 0.4)
+    trace = 0.2 * np.exp(-(((rows + 3.0) / 1.5) ** 2))  # faint precursor
+    trace -= 0.7 * np.exp(-(((rows - 2.5) / 1.5) ** 2))  # first strong lobe
+    trace += 1.0 * np.exp(-(((rows - 7.0) / 1.5) ** 2))  # peak
+    return np.repeat((1_000_000 * trace).astype(np.int32)[:, None], traces, axis=1)
+
+
+def test_the_mode_field_offers_zero_crossing_and_first_break_stays_the_default(opened):
+    session, dock, key = opened
+    session.append_step(key, build_step("time_zero"))
+    dock.list.setCurrentRow(0)
+    combo = dock.form.editors["mode"]
+    assert [combo.itemData(i) for i in range(combo.count())] == [
+        "first_break",
+        "zero_crossing",
+        "sample",
+    ]
+    assert dock.form.values()["mode"] == "first_break"
+    assert "zero_crossing" in combo.toolTip()
+
+
+def test_switching_from_zero_crossing_to_sample_starts_at_the_crossing(qgis_app, tmp_path):
+    from nsgeo.processing import first_break_row_or_none, zero_crossing_row
+
+    session, dock, key, _ = _stepped_line(tmp_path, _direct_wave_at(37))
+    session.append_step(key, build_step("time_zero", mode="zero_crossing"))
+    dock.list.setCurrentRow(0)
+    source = session.stack_for(key).source
+    crossing = zero_crossing_row(source)
+    assert crossing != first_break_row_or_none(source, 0.2)
+    dock.form.set_value("mode", "sample")
+    step = session.stack_for(key).entries[0][0]
+    assert step.params["mode"] == "sample" and step.params["sample"] == crossing
+    assert dock.form.editors["sample"].value() == crossing
+
+
+def test_switching_from_zero_crossing_with_no_direct_wave_says_so(qgis_app, tmp_path):
+    import numpy as np
+
+    session, dock, key, _ = _stepped_line(tmp_path, np.zeros((512, 40), dtype=np.int32))
+    session.append_step(key, build_step("time_zero", mode="zero_crossing"))
+    dock.list.setCurrentRow(0)
+    dock.form.set_value("mode", "sample")
+    step = session.stack_for(key).entries[0][0]
+    assert step.params["mode"] == "sample" and step.params["sample"] == 0
+    assert dock.form.message.text().startswith("Couldn't find the zero crossing")
+
+
 def test_an_edit_that_stays_in_sample_mode_is_not_reseeded(qgis_app, tmp_path):
     session, dock, key, _ = _stepped_line(tmp_path, _arrival_at(37))
     session.append_step(key, build_step("time_zero", mode="sample", sample=100))

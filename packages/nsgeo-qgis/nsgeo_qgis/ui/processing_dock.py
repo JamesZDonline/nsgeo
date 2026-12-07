@@ -675,8 +675,13 @@ class ProcessingDock(QgsDockWidget):
             self.form.show_row(name, params[name])
         else:
             # After the replace: a commit that builds clears the message.
+            what = (
+                "the zero crossing"
+                if current.params.get("mode") == "zero_crossing"
+                else "the first break"
+            )
             self.form.message.setText(
-                "Couldn't find the first break, so Time zero starts at row "
+                f"Couldn't find {what}, so Time zero starts at row "
                 f"{params[name]}. Drag its line or type the row."
             )
 
@@ -684,10 +689,11 @@ class ProcessingDock(QgsDockWidget):
         self, key: str, row: int, current: Any, params: dict[str, Any]
     ) -> tuple[dict[str, Any], tuple[str, bool] | None]:
         """On a commit that brings a `row` field into view (its `when` matched
-        the step on screen no longer and matches now), start the row at the
-        first break of the step's input, so the step's result does not move.
+        the step on screen no longer and matches now), start the row where the
+        mode being left puts 0 ns on the step's input (its first break, or the
+        row nearest its zero crossing), so the step's result does not move.
         Returns the params to build (a new dict; `params` is not changed) and
-        `(row field name, whether a first break was found)`, or None when this
+        `(row field name, whether that row was found)`, or None when this
         commit shows no row field. When none is found the stored row stays.
         Every such switch seeds, not only the first: the row the user last
         typed may be far from where the data is."""
@@ -698,7 +704,9 @@ class ProcessingDock(QgsDockWidget):
                 continue
             if "threshold" not in params:
                 return params, None
-            found = step_inputs.time_zero_seed(self.session, key, row, float(params["threshold"]))
+            # Seeded from the mode being left, at its own threshold.
+            left = {**params, "mode": current.params.get("mode")}
+            found = step_inputs.time_zero_seed(self.session, key, row, left)
             if found is None:
                 return params, (spec.name, False)
             return {**params, spec.name: found}, (spec.name, True)
