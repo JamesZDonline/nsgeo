@@ -304,6 +304,7 @@ Amplitude to pixels, with no Qt.
 | `FixedRange` | A user-chosen display limit. |
 | `Normalizer` | The protocol that chooses a symmetric amplitude limit. |
 | `PercentileClip` | A limit at a percentile of the absolute amplitude. |
+| `RangeHistogram` | What `range_histogram` returns: the counts per bin and the shares of the values below and above the range. |
 | `UNIPOLAR_COLORMAPS` | Names of the colormaps for data with no negative side. |
 | `UnipolarClip` | A limit for data with no negative side. |
 | `colormap` | A 256-entry RGB lookup table, by name. |
@@ -312,6 +313,7 @@ Amplitude to pixels, with no Qt.
 | `display_range` | The colour range for an array by one of QGIS's computed rules: minimum and maximum, cumulative cut, or mean ± standard deviations. |
 | `fitted_stops` | A chosen number of colour stops that redraw a lookup table as closely as that many can, for cutting a ramp of hundreds of stops down to a few to drag. |
 | `gradient_stops` | The fewest colour stops that redraw a lookup table by straight-line blending, for a GIS gradient editor. |
+| `range_histogram` | An array's finite values counted in equal bins over a colour range, with the shares that fall below and above it, for the histogram behind a ramp's stops. |
 | `row_envelope` | Per-row percentile of amplitude magnitude over the traces (strided above a cap), for showing headroom against the display limit. |
 | `sample_stride` | The step of the strided subsample a clip measures a large array by; `limit_over_slices` takes the same values without joining its slices. |
 | `section_rgba8` | A section's values to (H, W, 4) uint8, transparent wherever blank, in either polarity. |

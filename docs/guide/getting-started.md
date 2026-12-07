@@ -909,10 +909,34 @@ Open the **nsgeo Slices** tab, next to **nsgeo Processing**.
      leaves it open. As you drag a stop, add one or change its colour, the
      slice recolours on the map; there is no OK and Apply to click for each
      try. The title gives the amplitudes the two ends of the ramp stand for
-     on this slice, for example *0 is -0.42, 1 is 0.42*. You can move the
-     depth slider while it is open: a computed range is worked out again for
-     each slice, and your stops keep their places along the ramp. **OK** keeps
-     the ramp and **Cancel** puts back the one you started with. A ramp of
+     on this slice, for example *0 is -0.42, 1 is 0.42*.
+
+     Above the stops is the slice's histogram: how many cells have each
+     amplitude, on an axis that runs from the ramp's left end to its right,
+     so each stop sits under the amplitude it colours. To pull out a
+     reflection, find its bump in the histogram and drag a stop under it.
+     Empty cells are not counted. The share of the slice that falls outside
+     the range is written at each end, for example *8 % below* and *2 %
+     above*. **Log counts** (on to start) draws the counts on a log scale, so
+     the thin tails, where reflections usually are, show beside the tall peak
+     near zero; untick it to see the peak's shape. Your choice is kept until
+     you close QGIS.
+
+     **Min** and **Max**, above the histogram, are the amplitudes at the two
+     ends. Each change recolours the slice at once: the arrows and the mouse
+     wheel step by 1 % of the range, and a typed number applies when you
+     press Enter or leave the box. Changing either one makes the range typed
+     numbers, the same at every depth, just as typing them on the Symbology
+     page does. The line under them says what the range does now. If the
+     range was computed when you opened Ramp…, **Reset range**
+     puts that rule back and works it out for the slice on screen.
+
+     You can move the depth slider while Ramp… is open: a computed range is
+     worked out again for each slice, the histogram is counted again, and
+     your stops keep their places along the ramp. **OK** keeps everything.
+     **Cancel** puts back the ramp, the range and its rule as they were when
+     you opened Ramp…; a computed range is worked out for the depth on
+     screen. A ramp of
      hundreds of stops (QGIS's Turbo has 253) is too many to drag: choose it
      on the Symbology page, then in Ramp… click **Fewer stops**. The ramp is
      redrawn with the number of stops in the box beside it (7 to start), as
