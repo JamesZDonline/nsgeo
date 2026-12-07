@@ -233,6 +233,9 @@ class MagImportDialog(QDialog):
             return None, str(exc)
 
     def _refresh(self) -> None:
+        has_files = bool(self._rows)
+        self.import_button.setEnabled(has_files)
+        self.import_button.setToolTip("" if has_files else "Add a file to import first.")
         setup, error = self._setup_or_none()
         grid_ids = self._grids()
         for i, row in enumerate(self._rows):

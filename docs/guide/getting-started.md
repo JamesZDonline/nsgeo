@@ -1294,7 +1294,8 @@ magnetometer grid.
    **Magnetometer**, or click **New mag grid…** in the import dialog. A new mag
    grid starts at 30 × 30 m. A grid keeps its instrument once it exists.
 2. **Click Add data ▾, then Magnetometer…** (or right-click the grid, then
-   **Add magnetometer data…**), then **Add files…**. You can add several files at once. Each takes
+   **Add magnetometer data…**), then **Add files…**. **Import** stays greyed
+   out until the list has a file. You can add several files at once. Each takes
    the next magnetometer grid that has no file; change it in the **Grid**
    column. The **Fits** column says whether the file's length and width match
    its grid. If a file does not fit, Import asks first. Readings past the grid's
@@ -1307,7 +1308,8 @@ magnetometer grid.
    your survey. nsgeo remembers the setup for this site and offers it again at
    the next import.
 4. **Click Import.** For each file, nsgeo says how many readings are missing
-   data and on which traverses. Missing data are runs of zeros that the download
+   data and on which traverses, in one message on the message bar that stays
+   until you close it. Missing data are runs of zeros that the download
    writes where a sensor logged nothing. They are left out of the map.
    Readings the instrument did not log are left blank: interpolation never
    fills them.
