@@ -1109,7 +1109,7 @@ def test_the_layer_keeps_the_array_it_draws_and_forgets_it_on_clear(mapped):
 
 
 def test_refit_own_works_a_computed_rule_out_again_and_reports_it(mapped):
-    """#240: Follow each depth again puts a computed rule back over typed
+    """#240: Reset range puts a computed rule back over typed
     numbers; the range is then worked out for the slice on screen, and the
     change is remembered like the user's own edit."""
     from nsgeo_qgis.own_colours import range_rule, set_range_rule, set_typed_range

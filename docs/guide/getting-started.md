@@ -882,7 +882,7 @@ Open the **nsgeo Slices** tab, next to **nsgeo Processing**.
      press Enter or leave the box. Changing either one makes the range typed
      numbers, the same at every depth, just as typing them on the Symbology
      page does. The line under them says what the range does now. If the
-     range was computed when you opened Ramp…, **Follow each depth again**
+     range was computed when you opened Ramp…, **Reset range**
      puts that rule back and works it out for the slice on screen.
 
      You can move the depth slider while Ramp… is open: a computed range is

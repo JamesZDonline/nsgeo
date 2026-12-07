@@ -11,7 +11,7 @@ Above QGIS's stop strip nsgeo adds the slice's histogram (#239,
 it colours; and above that, **Min** and **Max** boxes (#240) that move the
 range's two ends live. Changing an end makes the range typed ("User
 defined"), as typing it on the Symbology page does; a line says what the range
-does now, and **Follow each depth again** puts back the computed rule the
+does now, and **Reset range** puts back the computed rule the
 dialog opened with. The histogram and the boxes follow the depth slider.
 **Log counts** (on to start) is kept for the QGIS session.
 
@@ -184,7 +184,7 @@ class LiveRamp(QObject):
         rules = QHBoxLayout(rule_row)
         rules.setContentsMargins(0, 0, 0, 0)
         self.rule_label = QLabel(rule_row)
-        self.follow_button = QPushButton("Follow each depth again", rule_row)
+        self.follow_button = QPushButton("Reset range", rule_row)
         self.follow_button.setToolTip(
             "Put back the computed range the slice had when this opened,\n"
             "worked out again for each depth."

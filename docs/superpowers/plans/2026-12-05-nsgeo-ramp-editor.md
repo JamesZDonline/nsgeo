@@ -4,7 +4,7 @@
 
 **Goal:** In the live Ramp… dialog (#183), show the slice's histogram above QGIS's stop strip on an amplitude axis (#239), and add Min and Max boxes that recolour the slice as they change (#240).
 
-**Architecture:** QGIS's own Select Color Ramp dialog stays the host, as #183 left it. nsgeo puts three things into it, as it already puts Fewer stops: a range row (Min, Max, Log counts), a status line with **Follow each depth again**, and a histogram panel directly above the stop strip (`mStopEditor`), inset so that its left edge is the strip's 0 and its right edge the strip's 1. The histogram's axis is therefore the colour range, Min to Max. Counting is pure numpy in nsgeo-core; reading and changing the style's min/max rule lives in `own_colours`; the slice layer keeps the array it last drew so the dialog can count it.
+**Architecture:** QGIS's own Select Color Ramp dialog stays the host, as #183 left it. nsgeo puts three things into it, as it already puts Fewer stops: a range row (Min, Max, Log counts), a status line with **Reset range**, and a histogram panel directly above the stop strip (`mStopEditor`), inset so that its left edge is the strip's 0 and its right edge the strip's 1. The histogram's axis is therefore the colour range, Min to Max. Counting is pure numpy in nsgeo-core; reading and changing the style's min/max rule lives in `own_colours`; the slice layer keeps the array it last drew so the dialog can count it.
 
 **Tech Stack:** Python, numpy, PyQt via `qgis.PyQt`, QGIS 3.40 to 4.x; pytest tiers: core, pure, QGIS (`packages/nsgeo-qgis/scripts/qgis_tests.sh`).
 
@@ -15,7 +15,7 @@
 3. It is counted again for each new depth while the dialog is open.
 4. A **Log counts** checkbox, ticked by default, remembered for the session only (not saved with the survey).
 5. Min and Max are two number boxes; their arrows step by 1 % of the current range.
-6. Changing an end switches the range to "User defined". A status line says what the range does now; when the dialog opened on a computed range and an end has since been changed, **Follow each depth again** puts that rule back and works the range out for the slice on screen.
+6. Changing an end switches the range to "User defined". A status line says what the range does now; when the dialog opened on a computed range and an end has since been changed, **Reset range** puts that rule back and works the range out for the slice on screen.
 7. The controls sit in the Ramp… dialog.
 8. Cancel puts back the ramp, the range and its rule as they were when the dialog opened. OK keeps everything.
 9. Out of scope: a symmetric-about-zero lock, the histogram for nsgeo colours, grey renderers.
@@ -29,7 +29,7 @@ The worker's own calls, accepted by the owner: about 2 px a bin; a thin zero lin
 - GUI thread only for everything touching a layer.
 - No new dependency: numpy and Qt painting only (as `ui/gain_strip.py`, `ui/trim_strip.py` do).
 - The dialog stays modeless: the map keeps drawing while it is open.
-- User-facing text in plain words, as the guide writes it: "Follow each depth again", "Log counts", "8 % below", "2 % above".
+- User-facing text in plain words, as the guide writes it: "Reset range", "Log counts", "8 % below", "2 % above".
 - Status line copy, exactly:
   - computed: `Range: min/max, worked out again for each depth` · `Range: cumulative cut 2–98 %, worked out again for each depth` (the style's own percentages, `:g`) · `Range: mean ± 2 SD, worked out again for each depth` (the style's factor, `:g`)
   - Updated canvas: `Range: fitted to the map view as it draws`
@@ -215,7 +215,7 @@ def test_the_histogram_lines_up_with_qgis_stop_strip(qgis_app):
 
 **Interfaces:**
 - Consumes: Task 2's `own_colours` functions and `SliceLayer.shown_array` / `refit_own`; Task 3's `RampHistogram`.
-- Produces: `LiveRamp(layer, parent=None, *, values: Callable[[], np.ndarray | None] = lambda: None, refit: Callable[[], bool] = lambda: False)`; while open, attributes `histogram: RampHistogram`, `min_box`, `max_box: QDoubleSpinBox`, `log_check: QCheckBox`, `rule_label: QLabel`, `follow_button: QPushButton` (all None when closed, as `stops_spin` is). `follow()` now also refreshes the boxes (signals blocked), the histogram's values and range, the status line, and whether Follow each depth again shows. An instance attribute `log_counts = True` on the plugin's one `LiveRamp` (built once in `initGui`, so it lives as long as the QGIS session) carries the Log counts choice; a class attribute would leak from one test's plugin to the next.
+- Produces: `LiveRamp(layer, parent=None, *, values: Callable[[], np.ndarray | None] = lambda: None, refit: Callable[[], bool] = lambda: False)`; while open, attributes `histogram: RampHistogram`, `min_box`, `max_box: QDoubleSpinBox`, `log_check: QCheckBox`, `rule_label: QLabel`, `follow_button: QPushButton` (all None when closed, as `stops_spin` is). `follow()` now also refreshes the boxes (signals blocked), the histogram's values and range, the status line, and whether Reset range shows. An instance attribute `log_counts = True` on the plugin's one `LiveRamp` (built once in `initGui`, so it lives as long as the QGIS session) carries the Log counts choice; a class attribute would leak from one test's plugin to the next.
 
 Layout inside QGIS's dialog, top to bottom around `mStopEditor`: the range row (`Min [box]`, stretch, `Log counts`, stretch, `Max [box]`), the status row (`rule_label`, stretch, `follow_button`), the histogram, then QGIS's stop strip, then Fewer stops as today. Boxes: `setDecimals` enough for 4 significant figures of the range, `setKeyboardTracking(False)` so typing applies on Enter or leaving the box while arrows and wheel apply at once, single step = 1 % of `hi - lo` at the time the dialog opens or follows.
 
@@ -275,7 +275,7 @@ def test_log_counts_is_kept_for_the_session(plugin):
 - [ ] **Step 2: Run them, see them fail** — `qgis_tests.sh packages/nsgeo-qgis/tests/qgis/test_plugin_site_scope.py -k "ramp or cancel or log_counts or follow_each" -q`
 - [ ] **Step 3: Implement** in `live_ramp.py` and wire in `plugin.py`, as specified above; update the module docstring (what the dialog now holds; what Cancel puts back). Keep `_on_finished` clearing every new attribute.
 - [ ] **Step 4: Run them and the existing #183 live ramp tests, see all pass**; then `test_plugin_slices_dock.py -k ramp` and `tests/pure/test_no_orphan_signals.py`.
-- [ ] **Step 5: Guide** — rewrite the Ramp… paragraph of `docs/guide/getting-started.md`: the histogram above the stops and what its two end notes mean, Log counts, Min and Max and that changing one makes the range typed, Follow each depth again, and Cancel now putting back the range too. Check the README's Ramp… mention and correct it only if it is now wrong.
+- [ ] **Step 5: Guide** — rewrite the Ramp… paragraph of `docs/guide/getting-started.md`: the histogram above the stops and what its two end notes mean, Log counts, Min and Max and that changing one makes the range typed, Reset range, and Cancel now putting back the range too. Check the README's Ramp… mention and correct it only if it is now wrong.
 - [ ] **Step 6: Commit** — `feat: the slice histogram and live Min/Max in Ramp… (#239, #240)`
 
 ---

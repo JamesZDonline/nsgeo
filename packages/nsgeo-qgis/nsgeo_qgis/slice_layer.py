@@ -504,7 +504,7 @@ class SliceLayer(QObject):
 
     def refit_own(self) -> bool:
         """Work the user's computed min/max out again for the slice on screen
-        (#240: Follow each depth again); True when the range moved. Not one of
+        (#240: Reset range); True when the range moved. Not one of
         this class's own changes: the new style is reported through
         `own_style_changed`, so it is remembered as the user's edit. False
         with no slice, or with the plugin's colours on. Never raises."""
