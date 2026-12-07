@@ -14,6 +14,7 @@ the error says the velocity is unconstrained.
 from __future__ import annotations
 
 import dataclasses
+import math
 import re
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -33,6 +34,7 @@ __all__ = [
     "fit_crosses_carry",
     "fit_hyperbola",
     "fit_number",
+    "hyperbola_sample_x",
     "hyperbola_time",
     "radar_clock_note",
     "refit",
@@ -119,6 +121,32 @@ def hyperbola_time(fit: HyperbolaFit, x_m: Any) -> np.ndarray:
     """
     dx = np.asarray(x_m, dtype=float) - fit.apex_x_m
     return np.sqrt(fit.t0_ns**2 + (4.0 / fit.v_m_ns**2) * dx**2)
+
+
+def hyperbola_sample_x(fit: HyperbolaFit, lo_m: float, hi_m: float, n: int) -> np.ndarray:
+    """Positions in metres, ascending from ``lo_m`` to ``hi_m``, to draw the
+    fitted hyperbola through.
+
+    ``n`` of them are even in the hyperbola's own parameter ``u``
+    (``x = apex + a sinh u``, ``t = t0 cosh u``, ``a = v t0 / 2``), so they
+    crowd where it bends and thin out along its nearly straight legs, however
+    long the line; evenly along the line, a narrow hyperbola on a long line
+    got a couple of corners and its peak cut off (#278). The apex is added as
+    one more when it lies inside, so the drawn peak is the fit's own. With no
+    bend (``t0`` of 0) they are evenly spaced.
+    """
+    if not hi_m > lo_m:
+        raise ValueError(f"hyperbola_sample_x needs lo_m < hi_m, got {lo_m}, {hi_m}")
+    apex = fit.apex_x_m
+    a = fit.v_m_ns * fit.t0_ns / 2.0
+    if not (math.isfinite(a) and a > 0):
+        return np.linspace(lo_m, hi_m, n)
+    u = np.linspace(math.asinh((lo_m - apex) / a), math.asinh((hi_m - apex) / a), n)
+    x = apex + a * np.sinh(u)
+    x[0], x[-1] = lo_m, hi_m  # exact ends: sinh(asinh(.)) rounds
+    if lo_m < apex < hi_m:
+        x = np.union1d(x, [apex])
+    return x
 
 
 def _solve(x_m: np.ndarray, t_ns: np.ndarray, apex_m: float, dof: int) -> HyperbolaFit | str:

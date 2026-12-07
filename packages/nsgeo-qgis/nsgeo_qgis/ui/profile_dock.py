@@ -149,6 +149,7 @@ from nsgeo.velocity_fit import (
     fit_at_zero,
     fit_crosses_carry,
     fit_hyperbola,
+    hyperbola_sample_x,
     hyperbola_time,
     radar_clock_note,
 )
@@ -2452,23 +2453,17 @@ class ProfileDock(QgsDockWidget):
         zero = self.session.line_zero(self._working_key)
         return 0.0 if zero is None else zero
 
-    def _curve_traces(self, distance: Any) -> Any:
-        """The trace positions a fit curve is sampled at, ascending: evenly in
-        trace index, except on a GPS line (a trace axis), where evenly in
-        `distance`, its measuring axis's metres. Those step by the wheel, so
-        the samples are even in traces there too except at a carry: its one
-        step holds as many samples as its metres."""
+    def _curve_traces(self, fit: HyperbolaFit, distance: Any) -> Any:
+        """The trace positions `fit`'s curve is sampled at, ascending, across
+        the whole line: placed in `distance`, the measuring axis's metres, by
+        `hyperbola_sample_x`, so they crowd at the bend and the apex is one of
+        them (#278). On a GPS line those metres step by the wheel, so a carry's
+        one step holds as many samples as its metres."""
         last = len(distance) - 1
-        key = self._working_key
-        placed = (
-            self.session.line_for_key(key).placement
-            if key is not None and not is_cut_key(key)
-            else None
-        )
-        if not isinstance(placed, TrackPlacement) or last < 1:
-            return np.linspace(0.0, last, self._CURVE_SAMPLES)
         d = np.asarray(distance, dtype=float)
-        metres = np.linspace(d[0], d[-1], self._CURVE_SAMPLES)
+        if last < 1 or not abs(d[-1] - d[0]) > 0:  # one trace, a still line or NaN
+            return np.linspace(0.0, max(last, 0), self._CURVE_SAMPLES)
+        metres = hyperbola_sample_x(fit, min(d[0], d[-1]), max(d[0], d[-1]), self._CURVE_SAMPLES)
         traces = np.asarray(metres_to_trace(d, metres), dtype=float)
         return np.sort(np.clip(traces, 0.0, float(last)))
 
@@ -2484,7 +2479,7 @@ class ProfileDock(QgsDockWidget):
             distance = self._velocity_axis().metres
         if zero is None:
             zero = self._line_zero()
-        traces = self._curve_traces(distance)
+        traces = self._curve_traces(fit, distance)
         t = retime_ns(
             hyperbola_time(fit, trace_to_metres(distance, traces)),
             zero,
