@@ -1494,8 +1494,9 @@ class ProfileView(QWidget):
     def pick_at(self, x: float, y: float) -> int | None:
         """The pick nearest the local point (`x`, `y`) within `PICK_GRAB_PX` of its point
         (the marker's tip), as an index into the list last given to `set_picks`, or None.
-        Nearest in SCREEN space, as for the velocity discard: trace and ns scale apart."""
-        if self.transform is None:
+        Nearest in SCREEN space, as for the velocity discard: trace and ns scale apart.
+        None on the spectrum, which draws no picks: a pick is a time (#34)."""
+        if self.transform is None or self._spectrum is not None:
             return None
         t = self.transform
         nearest: tuple[float, int] | None = None

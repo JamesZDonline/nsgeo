@@ -3217,6 +3217,22 @@ def test_a_pick_drawn_outside_the_image_cannot_be_deleted(view):
     assert v.pick_at(x, 0) is None
 
 
+def test_a_pick_hidden_by_the_spectrum_cannot_be_deleted(view):
+    """The spectrum draws no picks (#34), so a right-click there deletes none (#36)."""
+    v, _ = view
+    v.set_picks([(100, 10.0)])
+    ((x, y),) = v._pick_positions(v.transform)
+    got = _deletes(v)
+    v.set_spectrum(np.zeros((8, 8)))
+    _hover_with(v, x, y, SHIFT)
+    assert v.hovered_pick() is None
+    _right_click(v, x, y, SHIFT)
+    assert got == []
+    v.set_spectrum(None)
+    _right_click(v, x, y, SHIFT)
+    assert got == [0]
+
+
 def test_a_densely_sampled_lit_fit_curve_stays_dashed(view):
     """#278: fit curves now crowd their samples at the bend, so a segment
     can be under a pixel long. Drawn one `drawLine` per segment, every segment
