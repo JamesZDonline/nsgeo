@@ -501,3 +501,79 @@ def test_a_few_survivors_are_all_returned_not_just_the_apex():
     dots = trace_hyperbola(data, t, x, TraceBox(60, 140, 10.0, 30.0), max_dots=1000)
     assert len(dots) > ht.MAX_DOTS
     assert len({d[0] for d in dots}) == len(dots)
+
+
+# ---- the direct wave (#297) ------------------------------------------------
+# A box around an apex in the first period or two below time zero takes in the
+# direct wave's ringing, which then rules the box: the scan prefers a broad,
+# nearly flat curve and the fit comes out wrong or is refused for another
+# reason. Such a box is refused with one plain reason instead.
+
+P = REAL_PERIOD_NS
+IN_DIRECT_WAVE = (
+    r"^The hyperbola's apex is inside the direct wave near time zero, where the tracer "
+    r"cannot follow it: click its points by hand\.$"
+)
+
+
+def _direct_wave_scene(hyperbolas, *, seed=1, direct_wave=8.0):
+    """240 traces: ``hyperbolas`` under a direct wave ``direct_wave`` times a
+    hyperbola's amplitude, edge at 0 ns, ringing three times a period apart
+    (each 0.6 of the last, alternating sign), its amplitude varying slowly
+    along the line, as background removal leaves it."""
+    data, t, x = plant(240, N_SAMPLES, hyperbolas, noise_ratio=REAL_NOISE_RATIO, seed=seed)
+    edge = wavelet_edge_ns(REAL_WAVELET)
+    along = 1.0 + 0.5 * np.sin(2.0 * np.pi * np.arange(data.shape[1]) / 97.0)
+    for k in range(3):
+        ring = (-0.6) ** k * wavelet_at(t - (k * P - edge), REAL_WAVELET)
+        data += direct_wave * ring[:, None] * along[None, :]
+    return data, t, x
+
+
+def _shallow_and_deep(seed=1):
+    return _direct_wave_scene([Planted(60, P, 0.1), Planted(170, 6.0 * P, 0.1)], seed=seed)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_a_shallow_box_in_the_direct_wave_says_so(seed):
+    # Today the ringing gives a fit far faster than light (11-78 m/ns), refused
+    # as "exceeds the speed of light". The box's top lies above 0 ns, as on a
+    # line with no Time zero step: still in the direct wave.
+    data, t, x = _shallow_and_deep(seed)
+    with pytest.raises(ValueError, match=IN_DIRECT_WAVE):
+        trace_hyperbola(data, t, x, TraceBox(30, 90, -1.0, 4.0 * P))
+
+
+def test_a_deeper_box_beside_the_direct_wave_still_traces():
+    data, t, x = _shallow_and_deep()
+    dots = trace_hyperbola(data, t, x, TraceBox(140, 200, 4.5 * P, 9.0 * P))
+    assert _within_2_sigma(_fit(dots, x), 0.1)
+
+
+def test_a_flat_trace_in_the_direct_wave_is_refused():
+    # No real ground is as fast as 0.25 m/ns; in the direct wave a fit that
+    # fast is the ringing's broad curve, not a hyperbola. Today it traces.
+    data, t, x = _direct_wave_scene([Planted(60, P, 0.25)], direct_wave=0.0)
+    with pytest.raises(ValueError, match=IN_DIRECT_WAVE):
+        trace_hyperbola(data, t, x, TraceBox(20, 100, 0.0, 3.0 * P))
+
+
+def test_a_fast_hyperbola_below_the_direct_wave_still_traces():
+    # The box's top two periods down is below the direct wave: traced as before.
+    data, t, x = _direct_wave_scene([Planted(120, 3.0 * P, 0.25)], direct_wave=0.0)
+    dots = trace_hyperbola(data, t, x, TraceBox(30, 210, 2.0 * P, 6.0 * P))
+    assert _within_2_sigma(_fit(dots, x), 0.25)
+
+
+def test_a_shallow_hyperbola_with_no_direct_wave_still_traces():
+    # A box reaching time zero is refused only when its trace fails or is flat.
+    data, t, x = _direct_wave_scene([Planted(60, P, 0.1)], direct_wave=0.0)
+    dots = trace_hyperbola(data, t, x, TraceBox(30, 90, 0.0, 4.0 * P))
+    # Clean enough that the fit's sigma is 0.06% of v: a 2% band, not 2 sigma.
+    assert _fit(dots, x).v_m_ns == pytest.approx(0.1, rel=0.02)
+
+
+def test_a_too_small_box_in_the_direct_wave_keeps_its_reason():
+    data, t, x = _shallow_and_deep()
+    with pytest.raises(ValueError, match="The box is too small to hold a hyperbola"):
+        trace_hyperbola(data, t, x, TraceBox(60, 64, 0.0, 4.0 * P))
