@@ -72,6 +72,10 @@ SHADOWED = {
     # open_grid_dialog wires it to `_start_pick` (#63, Task 5). All three
     # declarations are consumed.
     "pick_requested": {"declared": 3, "connects": 3},
+    # #36: ProfileView.pick_delete_requested (a marker's index) is wired to the dock's
+    # `_on_pick_delete_requested`; ProfileDock's own (key and row id) to plugin.py's
+    # `_on_pick_delete_requested`. Both consumed.
+    "pick_delete_requested": {"declared": 2, "connects": 2},
     # ProfileDock.error is connected (plugin.py wires it to `self.message`).
     # ParamForm's own error -- again a separate declaration sharing the
     # name -- is not: the real orphan, in a different file. ParamForm is

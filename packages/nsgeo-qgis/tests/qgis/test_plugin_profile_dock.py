@@ -1370,7 +1370,8 @@ def test_a_failing_pick_read_is_logged_not_escaped(dock_with_picks, monkeypatch,
     def boom(key):
         raise RuntimeError("the picks table went away")
 
-    monkeypatch.setattr(session, "picks_for", boom)
+    # The dock reads the picks with their row ids (#36).
+    monkeypatch.setattr(session, "picks_with_ids", boom)
     session.picks_changed.emit()
 
     assert any("the picks table went away" in m for m in message_log)
