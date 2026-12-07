@@ -317,6 +317,35 @@ def test_a_ramp_of_hundreds_of_stops_is_refitted_to_a_handful(qgis_app):
     assert len(turbo.stops()) > 200, "the ramp given is not changed"
 
 
+def _ramp_of(total, *, discrete=False, alpha=255):
+    """A gradient of `total` stops, its two ends included."""
+    from qgis.core import QgsGradientColorRamp, QgsGradientStop
+    from qgis.PyQt.QtGui import QColor
+
+    inner = [
+        QgsGradientStop(i / (total - 1), QColor(i * 10 % 256, 80, 160, alpha))
+        for i in range(1, total - 1)
+    ]
+    return QgsGradientColorRamp(QColor(0, 0, 0), QColor(255, 255, 255), discrete, inner)
+
+
+@pytest.mark.parametrize(("total", "wanted"), [(7, False), (20, False), (21, True), (256, True)])
+def test_a_ramp_wants_fewer_stops_above_the_most_counting_its_ends(qgis_app, total, wanted):
+    """#294: Ramp… cuts a ramp of more than 20 stops, ends included."""
+    assert own_colours.wants_fewer_stops(_ramp_of(total), 20) is wanted
+
+
+def test_a_discrete_or_see_through_ramp_never_wants_fewer_stops(qgis_app):
+    """#294: Fewer stops would change a discrete ramp's classes and drop transparency."""
+    assert not own_colours.wants_fewer_stops(_ramp_of(40, discrete=True), 20)
+    assert not own_colours.wants_fewer_stops(_ramp_of(40, alpha=128), 20)
+    see_through_end = _ramp_of(40)
+    end = see_through_end.color2()
+    end.setAlpha(0)
+    see_through_end.setColor2(end)
+    assert not own_colours.wants_fewer_stops(see_through_end, 20)
+
+
 # ---- the legend line and the crop ---------------------------------------------------------
 
 

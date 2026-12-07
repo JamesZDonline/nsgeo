@@ -24,7 +24,10 @@ for the slice on screen.
 Under the stop editor nsgeo adds **Fewer stops**: the ramp redrawn with as
 many stops as the box beside it says, as close to the ramp as that many
 allow (`own_colours.fewer_stops`). A ramp of hundreds of stops, such as
-QGIS's Turbo, becomes a handful to drag.
+QGIS's Turbo, becomes a handful to drag. Ramp… does that by itself as it
+opens on a ramp of more than 20 stops (#294), if the ramp is continuous and
+opaque (`own_colours.wants_fewer_stops`), and a note beside the button says
+so; Cancel puts the dense ramp back like any other change.
 
 GUI thread only. Every slot guards its own body (see `plugin.py`'s docstring).
 """
@@ -55,6 +58,9 @@ from nsgeo_qgis.ui.ramp_histogram import RampHistogram
 
 #: The widest amplitude the Min and Max boxes take.
 _BOX_LIMIT = 1e10
+#: The most stops the Fewer stops box offers; a ramp with more is cut down as
+#: Ramp… opens (#294).
+_MOST_STOPS = 20
 
 
 class LiveRamp(QObject):
@@ -90,6 +96,8 @@ class LiveRamp(QObject):
         #: The Fewer stops row, while the dialog is open.
         self.stops_spin: QSpinBox | None = None
         self.fewer_button: QPushButton | None = None
+        #: Says the ramp was cut down as the dialog opened (#294).
+        self.fewer_note: QLabel | None = None
         #: The histogram, the range row and the status row, while it is open.
         self.histogram: RampHistogram | None = None
         self.min_box: QDoubleSpinBox | None = None
@@ -120,6 +128,7 @@ class LiveRamp(QObject):
         self.dialog = dialog
         self._add_range_and_histogram(dialog)
         self._add_fewer_stops(dialog)
+        self._fewer_on_open(ramp)
         self.follow()
         dialog.show()
         return True
@@ -271,7 +280,7 @@ class LiveRamp(QObject):
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
         spin = QSpinBox(row)
-        spin.setRange(2, 20)
+        spin.setRange(2, _MOST_STOPS)
         spin.setValue(7)
         spin.setSuffix(" stops")
         button = QPushButton("Fewer stops", row)
@@ -282,12 +291,28 @@ class LiveRamp(QObject):
         button.clicked.connect(self._on_fewer_stops)
         layout.addWidget(button)
         layout.addWidget(spin)
+        note = QLabel(row)
+        note.setVisible(False)
+        layout.addWidget(note)
         layout.addStretch(1)
         outer = dialog.layout()
         editor = dialog.findChild(QWidget, "mStopEditor")
         at = outer.indexOf(editor) + 1 if editor is not None else outer.count() - 1
         outer.insertWidget(max(at, 0), row)
-        self.stops_spin, self.fewer_button = spin, button
+        self.stops_spin, self.fewer_button, self.fewer_note = spin, button, note
+
+    def _fewer_on_open(self, ramp: QgsGradientColorRamp) -> None:
+        """A dense ramp opens cut to the Fewer stops box's count (#294). The
+        original was copied first, so Cancel still puts it back."""
+        if not own_colours.wants_fewer_stops(ramp, _MOST_STOPS):
+            return
+        self._on_fewer_stops()
+        if self.fewer_note is not None and self.stops_spin is not None:
+            self.fewer_note.setText(
+                f"The ramp's {len(ramp.stops()) + 2} stops were redrawn as "
+                f"{self.stops_spin.value()}. Cancel puts them back."
+            )
+            self.fewer_note.setVisible(True)
 
     def _on_fewer_stops(self) -> None:
         try:
@@ -336,7 +361,7 @@ class LiveRamp(QObject):
     def _on_finished(self, _result: int) -> None:
         dialog, self.dialog, self._original = self.dialog, None, None
         self._original_range = self._original_rule = None
-        self.stops_spin = self.fewer_button = None
+        self.stops_spin = self.fewer_button = self.fewer_note = None
         self.histogram = self.min_box = self.max_box = self.log_check = None
         self.rule_label = self.follow_button = None
         if dialog is not None:
