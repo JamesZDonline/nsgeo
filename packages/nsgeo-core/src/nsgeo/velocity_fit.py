@@ -46,8 +46,8 @@ from nsgeo.velocity_display import (
 
 __all__ = [
     "CROSSES_CARRY_FIT",
-    "MAX_ANTSEP_M",
     "HyperbolaFit",
+    "MAX_ANTSEP_M",
     "StoredFit",
     "applied_fit_note",
     "fit_at_zero",
