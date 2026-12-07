@@ -304,28 +304,37 @@ class LiveRamp(QObject):
     def _fewer_on_open(self, ramp: QgsGradientColorRamp) -> None:
         """A dense ramp opens cut to the Fewer stops box's count (#294). The
         original was copied first, so Cancel still puts it back."""
-        if not own_colours.wants_fewer_stops(ramp, _MOST_STOPS):
-            return
-        self._on_fewer_stops()
-        if self.fewer_note is not None and self.stops_spin is not None:
-            self.fewer_note.setText(
-                f"The ramp's {len(ramp.stops()) + 2} stops were redrawn as "
-                f"{self.stops_spin.value()}. Cancel puts them back."
-            )
-            self.fewer_note.setVisible(True)
+        try:
+            if not own_colours.wants_fewer_stops(ramp, _MOST_STOPS):
+                return
+            if self._refit_stops() and self.fewer_note is not None and self.stops_spin is not None:
+                self.fewer_note.setText(
+                    f"The ramp's {len(ramp.stops()) + 2} stops were redrawn as "
+                    f"{self.stops_spin.value()}. Cancel puts them back."
+                )
+                self.fewer_note.setVisible(True)
+        except Exception as exc:  # noqa: BLE001 -- the dialog opens as it is
+            _log(f"could not cut the colour ramp down as it opened: {exc}")
 
     def _on_fewer_stops(self) -> None:
+        self._refit_stops()
+
+    def _refit_stops(self) -> bool:
+        """Fewer stops: the ramp redrawn with the box's count. False when it
+        could not be; never raises."""
         try:
             if self.dialog is None or self.stops_spin is None:
-                return
+                return False
             QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
             try:
                 fewer = own_colours.fewer_stops(self.dialog.ramp(), self.stops_spin.value())
             finally:
                 QGuiApplication.restoreOverrideCursor()
             self.dialog.setRamp(fewer)  # emits `changed`: the slice follows
+            return True
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             _log(f"could not refit the colour ramp: {exc}")
+            return False
 
     def _put(self, ramp: QgsGradientColorRamp) -> None:
         layer = self._layer()

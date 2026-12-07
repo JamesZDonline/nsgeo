@@ -4288,6 +4288,25 @@ def test_ramp_opens_a_dense_ramp_with_fewer_stops_and_says_so(plugin):
     )
 
 
+def test_ramp_clicked_again_raises_the_open_dialog_as_it_is(plugin, monkeypatch):
+    """#294: Fewer stops runs only as the dialog opens, and a second click
+    keeps the scope the open dialog was made for."""
+    from qgis.core import QgsStyle
+
+    _ramp_on_slice(plugin, QgsStyle.defaultStyle().colorRamp("Turbo"))
+    dialog = _open_ramp(plugin)
+    live = plugin._live_ramp
+    note = live.fewer_note.text()
+    scope = plugin._live_ramp_scope
+    _with_white_at(dialog, 0.5)
+    monkeypatch.setattr(plugin.slices_dock, "scope", lambda: "elsewhere")
+    plugin.slices_dock.ramp_button.click()
+    assert live.dialog is dialog
+    assert _stops(plugin) == [0.5], "not cut again"
+    assert live.fewer_note.text() == note
+    assert plugin._live_ramp_scope == scope
+
+
 def test_cancel_puts_back_the_dense_ramp_ramp_opened_with(plugin):
     """#294: the automatic Fewer stops is undone by Cancel like any other change."""
     from qgis.core import QgsStyle
