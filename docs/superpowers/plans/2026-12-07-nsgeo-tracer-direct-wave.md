@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A box whose top reaches into the direct wave, and whose trace fails or comes out flat, is refused with one plain reason: the apex is inside the direct wave; click it by hand (#297).
+**Goal:** A box whose top reaches into the direct wave, and whose trace fails or comes out flat, is refused with one plain reason: the box's top is inside the direct wave; click the points by hand, or draw the top lower (#297).
 
 **Architecture:** `trace_hyperbola` decides "in the direct wave" from the box's top and the box's dominant period before the scan. It runs the scan onwards in a helper, replaces any refusal from it with the direct-wave reason when in the zone, and refuses a trace in the zone whose fit is faster than 0.2 m/ns. Core only; the panel shows the `ValueError` text unchanged.
 
@@ -14,7 +14,7 @@
 
 - Only `packages/nsgeo-core/src/nsgeo/hyperbola_trace.py` and `packages/nsgeo-core/tests/test_hyperbola_trace.py` change.
 - `_DIRECT_WAVE_PERIODS = 1.5`; `_DIRECT_WAVE_V_MAX_M_NS = 0.2`.
-- `_IN_DIRECT_WAVE = "The hyperbola's apex is inside the direct wave near time zero, where the tracer cannot follow it: click its points by hand."` (private, like `_TOO_FLAT`; the tests match its text).
+- `_IN_DIRECT_WAVE = "The box's top is inside the direct wave near time zero, where the tracer cannot follow a hyperbola. If the apex is inside it too, click its points by hand; if the apex is lower, draw the box's top below the direct wave."` (reworded after review from the first wording, which spoke of the apex) (private, like `_TOO_FLAT`; the tests match its text).
 - The box-size refusals ("too small", "too big") keep their own text.
 - No dataset name, path or number in code, tests or docs (privacy rule).
 
@@ -24,7 +24,7 @@
 2. A box below the zone is traced exactly as today, even with a fast fit. Pinned by `test_a_fast_hyperbola_below_the_direct_wave_still_traces`.
 3. A box in the zone that traces a slow, real hyperbola is not refused. Pinned by `test_a_shallow_hyperbola_with_no_direct_wave_still_traces`.
 4. A too-small box in the zone keeps its own reason. Pinned by `test_a_too_small_box_in_the_direct_wave_keeps_its_reason`.
-5. The direct-wave refusal chains the original reason (`raise ... from exc`) so a log shows what failed underneath. Checked in review, not by a test.
+5. The direct-wave refusal chains the original reason (`raise ... from exc`), so a debugger shows what failed underneath (the panel shows only the text). Checked in review, not by a test.
 
 ---
 

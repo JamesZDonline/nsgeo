@@ -42,11 +42,12 @@ A box whose top lies in the direct wave, within ``_DIRECT_WAVE_PERIODS`` of
 0 ns, holds its ringing, and the ringing rules the box: its period, the
 scan's curve (broad and nearly flat) and the lobe the dots follow (#297).
 There, a trace that fails, or whose fit is faster than real ground, is
-refused with one reason: the apex is inside the direct wave; click it by
-hand. A box below it is traced as before, and so is one there whose trace
-holds. 0 ns is the line's own zero: the Time zero step's when the stack has
-one, else the header's, which on the lines measured lies within 0.7 ns of the
-direct wave's first break.
+refused with one reason: the box's top is inside the direct wave; click
+the points by hand, or draw the top lower if the apex is below it. A box
+below it is traced as before, and so is one there whose trace holds. 0 ns
+is the line's own zero: the Time zero step's when the stack has one, else
+the header's, which on the lines measured lies within 0.7 ns of the direct
+wave's first break.
 
 This is not the Time zero step's default rule (0.2 of the direct wave's
 peak). Its ``zero_crossing`` mode reads this same edge on the direct wave
@@ -175,9 +176,12 @@ _DIRECT_WAVE_PERIODS = 1.5
 #: No ground is this fast; an antenna separation reads a shallow fit up to
 #: about 28% fast.
 _DIRECT_WAVE_V_MAX_M_NS = 0.2
+#: Said of the box, not the apex: a tall box whose top reaches 0 ns around a
+#: deeper hyperbola gets it too, and is traced once its top is drawn lower.
 _IN_DIRECT_WAVE = (
-    "The hyperbola's apex is inside the direct wave near time zero, where the tracer "
-    "cannot follow it: click its points by hand."
+    "The box's top is inside the direct wave near time zero, where the tracer cannot "
+    "follow a hyperbola. If the apex is inside it too, click its points by hand; if the "
+    "apex is lower, draw the box's top below the direct wave."
 )
 _TOO_FLAT = (
     "The traced points are too flat to give a velocity: draw the box further down "

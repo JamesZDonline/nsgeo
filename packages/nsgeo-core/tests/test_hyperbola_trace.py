@@ -511,8 +511,9 @@ def test_a_few_survivors_are_all_returned_not_just_the_apex():
 
 P = REAL_PERIOD_NS
 IN_DIRECT_WAVE = (
-    r"^The hyperbola's apex is inside the direct wave near time zero, where the tracer "
-    r"cannot follow it: click its points by hand\.$"
+    r"^The box's top is inside the direct wave near time zero, where the tracer cannot "
+    r"follow a hyperbola\. If the apex is inside it too, click its points by hand; if the "
+    r"apex is lower, draw the box's top below the direct wave\.$"
 )
 
 
@@ -542,6 +543,14 @@ def test_a_shallow_box_in_the_direct_wave_says_so(seed):
     data, t, x = _shallow_and_deep(seed)
     with pytest.raises(ValueError, match=IN_DIRECT_WAVE):
         trace_hyperbola(data, t, x, TraceBox(30, 90, -1.0, 4.0 * P))
+
+
+def test_a_box_whose_top_lies_just_below_time_zero_is_in_the_direct_wave():
+    # Most boxes on a line with a Time zero step start a little below 0 ns.
+    # Today this one is refused as too faint.
+    data, t, x = _shallow_and_deep()
+    with pytest.raises(ValueError, match=IN_DIRECT_WAVE):
+        trace_hyperbola(data, t, x, TraceBox(30, 90, 0.5 * P, 4.0 * P))
 
 
 def test_a_deeper_box_beside_the_direct_wave_still_traces():

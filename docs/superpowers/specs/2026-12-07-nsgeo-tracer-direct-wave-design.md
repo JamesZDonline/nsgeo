@@ -17,7 +17,8 @@ of returning a wrong fit. This improves the message, not the success rate.
 ## Goals, non-goals, anti-goals
 
 - Goal: a box that reaches into the direct wave and cannot be traced gets one plain
-  reason: the apex is inside the direct wave; click its points by hand.
+  reason: the box's top is inside the direct wave; click the points by hand when the apex
+  is inside it too, or draw the box's top lower when the apex is below it.
 - Goal: a box there that traces a nearly flat curve is refused with that reason instead of
   returning the wrong fit.
 - Non-goal: tracing around the ringing (that would change the success rate; a follow-up).
@@ -93,8 +94,13 @@ apex within 4 traces and velocity 0.8-1.25 times the hand fit (the investigation
 The panel already shows a `ValueError`'s text as the box note, so nothing in `nsgeo-qgis`
 changes.
 
-The reason, my call on wording: "The hyperbola's apex is inside the direct wave near time
-zero, where the tracer cannot follow it: click its points by hand."
+The reason, my call on wording: "The box's top is inside the direct wave near time zero,
+where the tracer cannot follow a hyperbola. If the apex is inside it too, click its points
+by hand; if the apex is lower, draw the box's top below the direct wave." It speaks of the
+box, not the apex, because the zone is decided by the box's top: a tall box dragged from
+0 ns down around a deep hyperbola falls in it too, and is traced once its top is drawn
+lower (found in review). Deciding the zone by the scan's apex instead does not work: on the
+failing boxes the scan's apex lies 1-4 periods down whatever the true apex.
 
 ## Tests
 
@@ -123,5 +129,9 @@ mis-traces today where the test expects the new reason.
   the hand fit) is not caught, nor is the 0.163 m/ns wrong fit above, nor a deeper box
   whose scan takes gently dipping layers (0.244 m/ns, its top 1.77 periods down, outside
   the zone).
+- A tall box from 0 ns down around a deep hyperbola is refused with this reason when it
+  fails or is flat, where it was refused with another before. The ringing in such a box
+  also raises its dominant period (about 4.9 ns against 3.0 ns for a tight box), which
+  widens the zone. The reason tells the user to draw the top lower.
 - A line recorded with its header zero far from the direct wave and no Time zero step puts
   the zone in the wrong place: such boxes get today's behaviour.
