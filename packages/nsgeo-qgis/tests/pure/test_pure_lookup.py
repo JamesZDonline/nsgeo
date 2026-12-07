@@ -14,6 +14,7 @@ from nsgeo_qgis.lookup import (
     identity_curve,
     nearest_trace,
     plan_import,
+    preview_lines,
     recompute_offsets,
     roles_from_ring,
     rotate_roles,
@@ -133,6 +134,44 @@ def test_rows_to_lines_builds_grid_placements(three):
     lines = rows_to_lines(rows, OPTS)
     p = lines[1].placement
     assert (p.grid_id, p.axis, p.offset, p.direction, p.label) == ("A", "y", 0.5, -1, "FILE__002")
+
+
+# ---- the Grid-mode preview (#230) ---------------------------------------------
+
+GRID_A = Grid("A", (100.0, 200.0), 0.0, 5.0, 11.0, "EPSG:32632", 0.5)
+
+
+def test_preview_lines_put_each_ready_row_where_import_would(three):
+    rows = plan_import(three, OPTS)
+    rows[1].include = False  # an excluded row draws nothing, and keeps its index out
+    drawn = preview_lines(rows, OPTS, GRID_A)
+    assert [i for i, _ in drawn] == [0, 2]
+    lines = rows_to_lines(rows, OPTS)
+    for (i, ends), line in zip(drawn, lines):
+        n = rows[i].n_traces
+        want = GRID_A.to_world(line.placement.local(n, rows[i].traces_per_metre))[[0, -1]]
+        np.testing.assert_allclose(ends, want)
+
+
+def test_a_reversed_row_runs_from_the_far_edge_back(three):
+    rows = plan_import(three, OPTS)
+    ((_, ends),) = [d for d in preview_lines(rows, OPTS, GRID_A) if d[0] == 1]
+    span = (rows[1].n_traces - 1) / rows[1].traces_per_metre
+    np.testing.assert_allclose(ends, [[100.5, 211.0], [100.5, 211.0 - span]])
+
+
+def test_a_fitted_row_spans_the_grid_and_an_unplaceable_one_is_left_out(tmp_path):
+    good = synthetic_dzt(tmp_path, "FILE__001.DZT", n_traces=120)
+    bad = synthetic_dzt(tmp_path, "FILE__002.DZT", traces_per_metre=0.0)
+    opts = dataclasses.replace(OPTS, fit_to_grid=True)
+    rows = plan_import([good, bad], opts)
+    drawn = preview_lines(rows, opts, GRID_A)
+    assert [i for i, _ in drawn] == [0]
+    np.testing.assert_allclose(drawn[0][1], [[100.0, 200.0], [100.0, 211.0]])
+
+
+def test_no_grid_previews_nothing(three):
+    assert preview_lines(plan_import(three, OPTS), OPTS, None) == []
 
 
 def test_nearest_trace_within_tolerance():
