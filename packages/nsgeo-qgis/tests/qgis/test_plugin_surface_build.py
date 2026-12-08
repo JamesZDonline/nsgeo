@@ -249,7 +249,7 @@ def _change(name, session, surfaces, layers, record):
     elif name == "volume":
         session.remember_volume(GRID, period_ns=3.0)
     elif name == "velocity":
-        session.set_grid_velocity(GRID, VelocityModel(layers=((0.0, 0.1),)))
+        session.apply_grid_velocity(GRID, VelocityModel(layers=((0.0, 0.1),)), None)
     else:  # pragma: no cover
         raise AssertionError(name)
 
@@ -597,21 +597,21 @@ def test_a_surface_follows_the_grid_velocity_not_a_lines_override(built_site):
     does: a line's own override moves neither, the grid's velocity moves both."""
     session, _, _, layers, surfaces = built_site
     keys = session.keys()
-    session.set_grid_velocity(GRID, VelocityModel(layers=((0.0, 0.05),)))
-    session.set_line_velocity(keys[0], VelocityModel(layers=((0.0, 0.2),)))
+    session.apply_grid_velocity(GRID, VelocityModel(layers=((0.0, 0.05),)), None)
+    session.apply_line_velocity(keys[0], VelocityModel(layers=((0.0, 0.2),)), None)
     record, _ = _surface(built_site)
     surfaces.build([record.feature_id], progress=_noop)
     slow = _mean_depth(surfaces, record)
     # the same build with no override on any line: the depths are the grid velocity's alone
-    session.set_line_velocity(keys[0], None)
+    session.apply_line_velocity(keys[0], None, None)
     surfaces.build([record.feature_id], progress=_noop)
     assert _mean_depth(surfaces, record) == pytest.approx(slow, rel=1e-6)
-    session.set_line_velocity(keys[0], VelocityModel(layers=((0.0, 0.2),)))
+    session.apply_line_velocity(keys[0], VelocityModel(layers=((0.0, 0.2),)), None)
     assert surfaces.state(record.feature_id).stale == ()
-    session.set_line_velocity(keys[0], VelocityModel(layers=((0.0, 0.3),)))
-    session.set_line_velocity(keys[1], VelocityModel(layers=((0.0, 0.25),)))
+    session.apply_line_velocity(keys[0], VelocityModel(layers=((0.0, 0.3),)), None)
+    session.apply_line_velocity(keys[1], VelocityModel(layers=((0.0, 0.25),)), None)
     assert surfaces.state(record.feature_id).stale == ()
-    session.set_grid_velocity(GRID, VelocityModel(layers=((0.0, 0.1),)))
+    session.apply_grid_velocity(GRID, VelocityModel(layers=((0.0, 0.1),)), None)
     assert surfaces.state(record.feature_id).stale == ("velocity",)
     surfaces.build([record.feature_id], progress=_noop)
     assert _mean_depth(surfaces, record) == pytest.approx(2.0 * slow, rel=0.05)

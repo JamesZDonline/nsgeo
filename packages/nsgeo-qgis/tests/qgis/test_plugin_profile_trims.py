@@ -364,7 +364,7 @@ def test_a_velocity_click_on_a_trimmed_column_adds_no_point(bare):
 
 
 def test_the_dialog_applies_the_fit_the_profile_draws_when_a_point_is_trimmed(bare):
-    from nsgeo_qgis.ui.velocity_dialog import fits_at_line_zero
+    from nsgeo_qgis.ui.velocity_fits import fits_at_line_zero
 
     session, dock, tmp_path = bare
     key = _open(session, _tape(tmp_path))

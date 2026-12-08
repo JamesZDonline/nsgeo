@@ -653,6 +653,46 @@ def test_wheel_event_zooms_about_the_cursor(view):
     assert (t.time_lo, t.time_hi) == (pytest.approx(2.4), pytest.approx(53.6))
 
 
+_CTRL = Qt.KeyboardModifier.ControlModifier
+_SHIFT = Qt.KeyboardModifier.ShiftModifier
+_ZOOMED_TRACES = (20.0, 180.0)  # one notch in at (404, 154): see the test above
+_ZOOMED_TIMES = (2.4, 53.6)
+
+
+@pytest.mark.parametrize(
+    ("mods", "angle", "traces_zoomed", "times_zoomed"),
+    [
+        pytest.param(_CTRL, (0, 120), True, False, id="ctrl-along-the-line-only"),
+        pytest.param(_SHIFT, (0, 120), False, True, id="shift-time-only"),
+        # macOS, and some Linux mice, send Shift+wheel as a sideways scroll.
+        pytest.param(_SHIFT, (120, 0), False, True, id="shift-sent-sideways-time-only"),
+        pytest.param(_CTRL | _SHIFT, (0, 120), True, True, id="ctrl-shift-both"),
+        # Without Shift a sideways scroll (a trackpad swipe) still zooms nothing.
+        pytest.param(Qt.KeyboardModifier.NoModifier, (120, 0), False, False, id="sideways-nothing"),
+        pytest.param(_CTRL, (120, 0), False, False, id="ctrl-sideways-nothing"),
+    ],
+)
+def test_wheel_with_ctrl_or_shift_zooms_one_axis(view, mods, angle, traces_zoomed, times_zoomed):
+    v, _rg = view
+    before = v.transform
+    ev = QWheelEvent(
+        QPointF(404, 154),
+        QPointF(404, 154),
+        QPoint(0, 0),
+        QPoint(*angle),
+        Qt.MouseButton.NoButton,
+        mods,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    QApplication.sendEvent(v, ev)
+    t = v.transform
+    traces = _ZOOMED_TRACES if traces_zoomed else (before.trace_lo, before.trace_hi)
+    times = _ZOOMED_TIMES if times_zoomed else (before.time_lo, before.time_hi)
+    assert (t.trace_lo, t.trace_hi) == pytest.approx(traces)
+    assert (t.time_lo, t.time_hi) == pytest.approx(times)
+
+
 def test_middle_drag_pans_the_view(view):
     """I2: middle-button pan had no positive test either -- deleting
     `self.transform = self.transform.panned(d.x(), d.y())` from
@@ -2953,3 +2993,443 @@ def test_profile_has_no_squeezed_band(make_view):
     t = v.transform
     send_hover(v, QPoint(r.left() + int(t.x_of_trace(90.5)), r.top() + 2))
     assert "squeezed" not in v.readout_text() and v.readout_text()
+
+
+# ---- deleting a pick from the profile (#36) ---------------------------------
+
+SHIFT = Qt.KeyboardModifier.ShiftModifier
+
+
+def _right_click(v, x, y, mods=Qt.KeyboardModifier.NoModifier):
+    r = v.image_rect()
+    QTest.mouseClick(
+        v, Qt.MouseButton.RightButton, mods, QPoint(round(r.left() + x), round(r.top() + y))
+    )
+
+
+def _hover_with(v, x, y, mods=Qt.KeyboardModifier.NoModifier):
+    from qgis.PyQt.QtGui import QMouseEvent
+
+    r = v.image_rect()
+    local = QPointF(r.left() + x, r.top() + y)
+    ev = QMouseEvent(
+        QEvent.Type.MouseMove,
+        local,
+        QPointF(v.mapToGlobal(local.toPoint())),
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.NoButton,
+        mods,
+    )
+    QApplication.sendEvent(v, ev)
+
+
+def _deletes(v):
+    got = []
+    v.pick_delete_requested.connect(got.append)
+    return got
+
+
+def test_a_right_click_in_pick_mode_deletes_the_nearest_pick(view):
+    v, _ = view
+    v.set_picks([(100, 10.0), (101, 10.0)])
+    (x1, _), (x2, y2) = v._pick_positions(v.transform)
+    assert 0 < x2 - x1 < 10  # both within reach of one click
+    got = _deletes(v)
+    v.set_pick_mode(True)
+    _right_click(v, x2 - 1, y2)  # nearer the second, yet the first is in reach too
+    assert got == [1]
+
+
+def test_a_right_click_deletes_only_within_ten_pixels(view):
+    v, _ = view
+    v.set_picks([(100, 10.0)])
+    ((x, y),) = v._pick_positions(v.transform)
+    got = _deletes(v)
+    v.set_pick_mode(True)
+    # Literal distances, as for the velocity discard: a 100 px reach must fail here.
+    _right_click(v, x + 12, y)
+    assert got == []
+    _right_click(v, x + 8, y)
+    assert got == [0]
+
+
+def test_a_right_click_off_any_pick_deletes_nothing(view):
+    v, _ = view
+    v.set_picks([(100, 10.0)])
+    got = _deletes(v)
+    v.set_pick_mode(True)
+    _right_click(v, 600, 200)
+    assert got == []
+
+
+def test_a_plain_right_click_with_pick_off_deletes_nothing_and_shift_does(view):
+    v, _ = view
+    v.set_picks([(100, 10.0)])
+    ((x, y),) = v._pick_positions(v.transform)
+    got = _deletes(v)
+    _right_click(v, x, y)
+    assert got == []
+    _right_click(v, x, y, SHIFT)
+    assert got == [0]
+
+
+def test_shift_right_click_in_velocity_mode_deletes_a_pick_not_a_fit_point(view):
+    v, _ = view
+    v.set_picks([(100, 10.0)])
+    v.set_velocity_fit_mode(True)
+    v.set_velocity_fit([(100, 10.0)], [])
+    ((x, y),) = v._pick_positions(v.transform)
+    got = _deletes(v)
+    discarded = []
+    v.velocity_point_discarded.connect(discarded.append)
+    _right_click(v, x, y, SHIFT)
+    assert got == [0] and discarded == []
+    _right_click(v, x, y)
+    assert got == [0] and discarded == [0]
+
+
+def test_shift_right_click_off_a_pick_in_velocity_mode_discards_no_fit_point(view):
+    v, _ = view
+    v.set_velocity_fit_mode(True)
+    v.set_velocity_fit([(100, 10.0)], [])
+    ((x, y),) = v._velocity_positions(v.transform)
+    discarded = []
+    v.velocity_point_discarded.connect(discarded.append)
+    _right_click(v, x, y, SHIFT)
+    assert discarded == []
+
+
+def test_a_right_click_during_a_drag_select_leaves_the_drag_alone(view):
+    v, _ = view
+    v.set_picks([(150, 10.0)])
+    ((px, py),) = v._pick_positions(v.transform)
+    sel, cleared = [], []
+    v.range_selected.connect(lambda a, b: sel.append((a, b)))
+    v.selection_cleared.connect(lambda: cleared.append(1))
+    got = _deletes(v)
+    r = v.image_rect()
+    _press_left(v, r.left() + 100, r.top() + 50)
+    _send_move_while_pressed(v, QPoint(r.left() + 300, r.top() + 50))
+    span = v._selection
+    _right_click(v, px, py, SHIFT)
+    assert got == [0]
+    assert sel == [] and cleared == []  # the right click neither commits nor clears
+    _release_left(v, r.left() + 300, r.top() + 50)
+    assert sel == [span] and cleared == []
+
+
+def test_the_marker_under_the_pointer_is_outlined_only_while_delete_is_armed(view):
+    v, _ = view
+    v.set_picks([(100, 10.0)])
+    ((x, y),) = v._pick_positions(v.transform)
+    _hover_with(v, x, y)
+    assert v.hovered_pick() is None  # Pick off, no Shift: a right click would not delete
+    _hover_with(v, x, y, SHIFT)
+    assert v.hovered_pick() == 0
+    v.set_pick_mode(True)
+    _hover_with(v, x + 1, y)
+    assert v.hovered_pick() == 0
+    _hover_with(v, x + 30, y)
+    assert v.hovered_pick() is None
+    _hover_with(v, x, y)
+    v.set_picks([(100, 10.0)])
+    assert v.hovered_pick() is None
+
+
+def test_the_outlined_marker_is_drawn_in_the_cursor_colour(view):
+    v, _ = view
+    v.set_picks([(100, 10.0)])
+    v.set_pick_mode(True)
+    ((x, y),) = v._pick_positions(v.transform)
+    r = v.image_rect()
+
+    def cursor_coloured_near_marker():
+        img = v.grab().toImage()
+        return any(
+            QColor(img.pixel(round(r.left() + x) + dx, round(r.top() + y) - 9 + dy)).name()
+            == CURSOR_COLOUR.name()
+            for dx in range(-7, 8)
+            for dy in range(-2, 3)
+        )
+
+    assert not cursor_coloured_near_marker()
+    _hover_with(v, x, y)
+    assert cursor_coloured_near_marker()
+
+
+def test_ctrl_z_on_the_view_asks_for_undo(view):
+    v, _ = view
+    got = []
+    v.undo_key_pressed.connect(lambda: got.append(1))
+    QTest.keyClick(v, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert got == [1]
+    QTest.keyClick(v, Qt.Key.Key_Y, Qt.KeyboardModifier.ControlModifier)
+    assert got == [1]
+
+
+def test_ctrl_z_wins_over_an_application_undo_shortcut(view):
+    from qgis.PyQt.QtGui import QKeySequence
+    from qgis.PyQt.QtWidgets import QAction
+
+    v, _ = view
+    app_undo = []
+    action = QAction(v.window())
+    action.setShortcut(QKeySequence(QKeySequence.StandardKey.Undo))
+    action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+    action.triggered.connect(lambda: app_undo.append(1))
+    v.window().addAction(action)
+    got = []
+    v.undo_key_pressed.connect(lambda: got.append(1))
+    v.setFocus()
+    QTest.keyClick(v, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert got == [1] and app_undo == []
+
+
+def test_ctrl_z_with_a_child_of_the_view_focused_is_not_a_pick_undo(view):
+    """The trim strip is the view's child, and its buttons take focus: Ctrl+Z there must
+    not reach the view's pick undo, nor be kept from the application's own Undo."""
+    from qgis.PyQt.QtGui import QKeySequence
+    from qgis.PyQt.QtWidgets import QAction, QPushButton
+
+    v, _ = view
+    button = QPushButton("Undo", v)
+    button.show()
+    app_undo = []
+    action = QAction(v.window())
+    action.setShortcut(QKeySequence(QKeySequence.StandardKey.Undo))
+    action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+    action.triggered.connect(lambda: app_undo.append(1))
+    v.window().addAction(action)
+    got = []
+    v.undo_key_pressed.connect(lambda: got.append(1))
+    button.setFocus()
+    QTest.keyClick(button, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert got == []
+
+
+def test_a_pick_drawn_outside_the_image_cannot_be_deleted(view):
+    v, _ = view
+    # A pick at the very top of the record: its tip sits on the image's top edge,
+    # and one just above the shown window is clipped away entirely.
+    v.set_picks([(100, v.transform.time_of_y(-5))])
+    ((x, y),) = v._pick_positions(v.transform)
+    assert y < 0
+    assert v.pick_at(x, 0) is None
+
+
+def test_a_pick_hidden_by_the_spectrum_cannot_be_deleted(view):
+    """The spectrum draws no picks (#34), so a right-click there deletes none (#36)."""
+    v, _ = view
+    v.set_picks([(100, 10.0)])
+    ((x, y),) = v._pick_positions(v.transform)
+    got = _deletes(v)
+    v.set_spectrum(np.zeros((8, 8)))
+    _hover_with(v, x, y, SHIFT)
+    assert v.hovered_pick() is None
+    _right_click(v, x, y, SHIFT)
+    assert got == []
+    v.set_spectrum(None)
+    _right_click(v, x, y, SHIFT)
+    assert got == [0]
+
+
+def test_a_densely_sampled_lit_fit_curve_stays_dashed(view):
+    """#278: fit curves now crowd their samples at the bend, so a segment
+    can be under a pixel long. Drawn one `drawLine` per segment, every segment
+    restarted the dash pattern on a dash, and the selected fit's dashed blue
+    curve came out solid. One polyline keeps the dashes running along it."""
+    v, _rg = view
+    t = v.transform
+    ns = (t.time_lo + t.time_hi) / 2
+    curve = [(float(i) / 4, ns) for i in range(int(t.trace_hi) * 4)]  # a quarter trace apart
+    v.set_saved_velocity_fits([curve], highlighted=0)
+    v.grab_image()  # warm-up: the first paint after a change is not the settled one
+    shot = v.grab_image()
+    r = v.image_rect()
+    y = r.top() + round(t.y_of_time(ns))
+    xs = range(r.left() + 20, r.right() - 20)
+
+    def blue(x: int) -> bool:
+        # the opaque selection blue, far bluer than red, which no grey
+        # radargram pixel gets near (see the selection band test)
+        return any(
+            QColor(shot.pixel(x, yy)).blue() - QColor(shot.pixel(x, yy)).red() > 100
+            for yy in (y - 1, y, y + 1)
+        )
+
+    inked = [blue(x) for x in xs]
+    assert sum(inked) > len(inked) / 3  # the curve is drawn there
+    gaps = sum(1 for a, b in zip(inked, inked[1:]) if a and not b)
+    assert gaps >= 10  # and dashed: many dash-to-gap steps, not one solid line
+
+
+# ---- navigate only (#185): while a velocity dialog is open, the view pans and
+# zooms and takes no other gesture -----------------------------------------------
+_GESTURE_SIGNALS = (
+    "pick_requested",
+    "velocity_point_requested",
+    "velocity_point_discarded",
+    "velocity_box_drawn",
+    "velocity_mode_requested",
+    "range_selected",
+    "selection_cleared",
+    "cutoff_dragged",
+    "axis_menu_requested",
+    "trim_dragged",
+    "trim_edge_moved",
+    "trim_row_clicked",
+    "pick_delete_requested",
+    "undo_key_pressed",
+)
+
+
+def _gestures(v):
+    got: list[str] = []
+    for name in _GESTURE_SIGNALS:
+        getattr(v, name).connect(lambda *_, n=name: got.append(n))
+    return got
+
+
+def _every_gesture(v):
+    """A click with each modifier, in each mode, a drag, a right click, a click
+    on an axis and a drag of the cutoff line."""
+    r = v.image_rect()
+    mid = QPoint(r.left() + r.width() // 2, r.top() + r.height() // 2)
+    for mods in (Qt.KeyboardModifier.NoModifier, _SHIFT, _CTRL, _CTRL | _SHIFT):
+        QTest.mouseClick(v, Qt.MouseButton.LeftButton, mods, mid)
+    for setter in (v.set_pick_mode, v.set_velocity_fit_mode, v.set_trim_mode):
+        setter(True)
+        _click(v, Qt.MouseButton.LeftButton, mid)
+        _click(v, Qt.MouseButton.RightButton, mid)
+        _drag_traces(v, 20, 80)
+        setter(False)
+    _drag_traces(v, 20, 80)
+    _click(v, Qt.MouseButton.LeftButton, QPoint(r.left() - 10, mid.y()))  # the depth axis
+    _, _, line_y = _on_line(v)
+    _press_left(v, r.left() + 100, r.top() + line_y)
+    _send_move_while_pressed(v, QPoint(r.left() + 100, r.top() + line_y + 40))
+    _release_left(v, r.left() + 100, r.top() + line_y + 40)
+    # A right-click on a pick, in Pick mode and with Shift, and the Undo key (#36).
+    t = v.transform
+    v.set_picks([(50, 20.0)])
+    on_pick = QPoint(round(r.left() + t.x_of_trace(50.5)), round(r.top() + t.y_of_time(20.0)))
+    QTest.mouseClick(v, Qt.MouseButton.RightButton, _SHIFT, on_pick)
+    v.set_pick_mode(True)
+    _click(v, Qt.MouseButton.RightButton, on_pick)
+    v.set_pick_mode(False)
+    v.setFocus()
+    QTest.keyClick(v, Qt.Key.Key_Z, _CTRL)
+
+
+def test_every_gesture_reaches_the_view_when_not_navigating_only(view):
+    # The control for the test below: these gestures are real ones.
+    v, _ = view
+    got = _gestures(v)
+
+    _every_gesture(v)
+
+    assert {
+        "pick_requested",
+        "velocity_mode_requested",
+        "velocity_point_requested",
+        "range_selected",
+        "trim_dragged",
+        "axis_menu_requested",
+        "cutoff_dragged",
+        "pick_delete_requested",
+        "undo_key_pressed",
+    } <= set(got)
+
+
+def test_navigate_only_takes_no_pick_trace_trim_or_selection(view):
+    v, _ = view
+    got = _gestures(v)
+    v.set_navigate_only(True)
+
+    _every_gesture(v)
+
+    assert got == []
+    assert v._selection == (-1, -1)
+
+
+def test_navigate_only_still_zooms_and_pans(view):
+    v, _ = view
+    r = v.image_rect()
+    v.set_navigate_only(True)
+    ev = QWheelEvent(
+        QPointF(404, 154),
+        QPointF(404, 154),
+        QPoint(0, 0),
+        QPoint(0, 120),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    QApplication.sendEvent(v, ev)
+    assert (v.transform.trace_lo, v.transform.trace_hi) == pytest.approx(_ZOOMED_TRACES)
+    zoomed = v.transform
+    QTest.mousePress(
+        v,
+        Qt.MouseButton.MiddleButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(r.left() + 200, r.top() + 100),
+    )
+    _send_move_while_pressed(
+        v, QPoint(r.left() + 250, r.top() + 120), held_button=Qt.MouseButton.MiddleButton
+    )
+    QTest.mouseRelease(
+        v,
+        Qt.MouseButton.MiddleButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(r.left() + 250, r.top() + 120),
+    )
+    assert v.transform.trace_lo < zoomed.trace_lo
+    assert v.transform.time_lo < zoomed.time_lo
+
+
+def test_navigate_only_drops_a_gesture_already_under_way(view):
+    v, _ = view
+    got = _gestures(v)
+    _drag_traces(v, 20, 80, release=False)
+    v.set_navigate_only(True)
+    r = v.image_rect()
+    _release_left(v, r.left() + 300, r.top() + 30)
+    assert got == []
+
+
+def test_navigate_only_off_gives_the_gestures_back(view):
+    v, _ = view
+    got = _gestures(v)
+    v.set_navigate_only(True)
+    v.set_navigate_only(False)
+    v.set_pick_mode(True)
+    r = v.image_rect()
+    _click(v, Qt.MouseButton.LeftButton, QPoint(r.left() + 100, r.top() + 50))
+    assert got == ["pick_requested"]
+
+
+def test_navigate_only_disables_the_bottom_overlay_and_gives_it_back(view):
+    # The trim strip floats over the view as its child: its Trim, Keep and
+    # Undo buttons are trimming, which waits too.
+    from qgis.PyQt.QtWidgets import QPushButton
+
+    v, _ = view
+    strip = QPushButton("Trim")
+    v.set_bottom_overlay(strip)
+
+    v.set_navigate_only(True)
+    assert not strip.isEnabled()
+    v.set_navigate_only(False)
+    assert strip.isEnabled()
+
+
+def test_navigate_only_shows_the_plain_arrow(view):
+    v, _ = view
+    r = v.image_rect()
+    v.set_pick_mode(True)
+    v.set_navigate_only(True)
+
+    send_hover(v, QPoint(r.left() + 100, r.top() + 50))
+
+    assert v.cursor().shape() == Qt.CursorShape.ArrowCursor

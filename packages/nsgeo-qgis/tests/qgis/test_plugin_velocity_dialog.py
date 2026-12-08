@@ -16,6 +16,7 @@ from nsgeo.velocity_fit import (
     fit_at_zero,
     fit_hyperbola,
 )
+from nsgeo_qgis.ui.velocity_dialog import VelocityDialog
 from plugin_testing import (
     CARRIED_WALK,
     CRS,
@@ -133,7 +134,7 @@ def test_selecting_a_fit_and_accepting_applies_its_velocity(plugin, drive_dialog
     s, key = plugin.session, plugin.session.keys()[0]
     s.add_velocity_fit(key, _stored(18.0, 0.0900))
     wanted = s.add_velocity_fit(key, _stored(41.0, 0.1200))
-    calls = drive_dialog(QDialog, "exec", lambda d: (d.select_fit(wanted), d.accept()))
+    calls = drive_dialog(VelocityDialog, "show", lambda d: (d.select_fit(wanted), d.accept()))
 
     plugin.open_velocity_dialog(key)
 
@@ -146,13 +147,13 @@ def test_selecting_a_fit_and_accepting_applies_its_velocity(plugin, drive_dialog
 
 def test_the_dialog_opens_seeded_with_the_resolved_velocity(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.set_line_velocity(key, VelocityModel.constant(0.0777))
+    s.apply_line_velocity(key, VelocityModel.constant(0.0777), None)
     assert _dialog(plugin).spin.value() == pytest.approx(0.0777)
 
 
 def test_the_dialog_seeds_from_the_grid_when_the_line_has_no_override(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.set_grid_velocity("A", VelocityModel.constant(0.0888))
+    s.apply_grid_velocity("A", VelocityModel.constant(0.0888), None)
     assert s.line_for_key(key).velocity is None
     assert _dialog(plugin).spin.value() == pytest.approx(0.0888)
 
@@ -182,7 +183,7 @@ def test_typing_a_velocity_with_no_fit_selected_still_applies_and_leaves_no_poin
     s, key = plugin.session, plugin.session.keys()[0]
     fit_id = s.add_velocity_fit(key, _stored(18.0, 0.09))
     apply_fit(s, key, fit_id)  # the override came from the fit...
-    drive_dialog(QDialog, "exec", lambda d: (d.spin.setValue(0.0850), d.accept()))
+    drive_dialog(VelocityDialog, "show", lambda d: (d.spin.setValue(0.0850), d.accept()))
 
     plugin.open_velocity_dialog(key)  # ...and then the user types a different number
 
@@ -217,7 +218,7 @@ def test_a_measured_line_velocity_names_the_fit_it_came_from(plugin):
 
     s, key = plugin.session, plugin.session.keys()[0]
     fit_id = s.add_velocity_fit(key, _stored(18.4, 0.09))
-    s.set_line_velocity(key, VelocityModel.constant(0.09))
+    s.apply_line_velocity(key, VelocityModel.constant(0.09), None)
     assert velocity_source(s, key) == "line override"  # typed: no pointer yet
     apply_fit(s, key, fit_id)
     assert velocity_source(s, key) == "line override (fit at 18.4 ns)"
@@ -231,7 +232,7 @@ def test_a_pointer_to_a_fit_that_is_gone_leaves_the_bare_source(plugin):
     from nsgeo_qgis.ui.profile_dock import velocity_source
 
     s, key = plugin.session, plugin.session.keys()[0]
-    s.set_line_velocity(key, VelocityModel.constant(0.09))
+    s.apply_line_velocity(key, VelocityModel.constant(0.09), None)
     line = s.line_for_key(key)
     # A record whose member names a fit id the line does not have, as a hand-edited file leaves it.
     stored = _stored(18.4, 0.09)
@@ -250,7 +251,7 @@ def test_clear_override_removes_the_line_velocity_and_the_pointer(plugin, drive_
     fit_id = s.add_velocity_fit(key, _stored(18.0, 0.09))
     apply_fit(s, key, fit_id)
     assert velocity_source(s, key) == "line override (fit at 18.0 ns)"
-    drive_dialog(QDialog, "exec", lambda d: d.clear_button.click())
+    drive_dialog(VelocityDialog, "show", lambda d: d.clear_button.click())
 
     plugin.open_velocity_dialog(key)
 
@@ -272,7 +273,7 @@ def test_clear_override_is_reachable_with_no_override_set(plugin):
 def test_cancel_changes_nothing(plugin, drive_dialog):
     s, key = plugin.session, plugin.session.keys()[0]
     before = s.line_for_key(key)
-    drive_dialog(QDialog, "exec", lambda d: (d.spin.setValue(0.2), d.reject()))
+    drive_dialog(VelocityDialog, "show", lambda d: (d.spin.setValue(0.2), d.reject()))
 
     plugin.open_velocity_dialog(key)
 
@@ -548,7 +549,7 @@ def test_the_prompt_for_a_fit_not_behind_the_velocity_does_not_mention_the_veloc
 
 def test_after_a_delete_the_spin_box_shows_the_lines_own_velocity_again(plugin, answer_modal):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.set_line_velocity(key, VelocityModel.constant(0.0777))
+    s.apply_line_velocity(key, VelocityModel.constant(0.0777), None)
     bad = s.add_velocity_fit(key, _stored(41.0, 0.1500))
     _answer_delete(answer_modal, QMessageBox.StandardButton.Yes)
     dialog = _dialog(plugin)
@@ -566,7 +567,7 @@ def test_a_delete_stands_even_when_the_dialog_is_then_cancelled(plugin, answer_m
     bad = s.add_velocity_fit(key, _stored(41.0, 0.15))
     _answer_delete(answer_modal, QMessageBox.StandardButton.Yes)
     drive_dialog(
-        QDialog, "exec", lambda d: (d.select_fit(bad), d.delete_button.click(), d.reject())
+        VelocityDialog, "show", lambda d: (d.select_fit(bad), d.delete_button.click(), d.reject())
     )
 
     plugin.open_velocity_dialog(key)
@@ -601,7 +602,7 @@ def test_the_fit_selected_in_the_dialog_is_lit_on_the_profile_until_it_closes(pl
         seen.append(_highlighted_apex(view))
         d.reject()
 
-    drive_dialog(QDialog, "exec", _drive)
+    drive_dialog(VelocityDialog, "show", _drive)
 
     plugin.open_velocity_dialog(key)
 
@@ -617,7 +618,9 @@ def test_the_fit_behind_the_velocity_is_lit_as_the_dialog_opens(plugin, drive_di
     applied = s.add_velocity_fit(key, _stored(41.0, 0.12, apex=20))
     apply_fit(s, key, applied)
     seen = []
-    drive_dialog(QDialog, "exec", lambda d: (seen.append(_highlighted_apex(view)), d.reject()))
+    drive_dialog(
+        VelocityDialog, "show", lambda d: (seen.append(_highlighted_apex(view)), d.reject())
+    )
 
     plugin.open_velocity_dialog(key)
 
@@ -638,7 +641,7 @@ def test_a_deleted_fit_is_no_longer_lit(plugin, answer_modal, drive_dialog):
         seen.append((view._saved_velocity_highlight, len(view._saved_velocity_curves)))
         d.reject()
 
-    drive_dialog(QDialog, "exec", _drive)
+    drive_dialog(VelocityDialog, "show", _drive)
 
     plugin.open_velocity_dialog(key)
 
@@ -653,8 +656,8 @@ def test_a_dialog_for_a_line_the_profile_is_not_showing_lights_nothing(plugin, d
     fit_id = s.add_velocity_fit(other, _stored(41.0, 0.12))
     seen = []
     drive_dialog(
-        QDialog,
-        "exec",
+        VelocityDialog,
+        "show",
         lambda d: (d.select_fit(fit_id), seen.append(view._saved_velocity_highlight), d.reject()),
     )
 
@@ -699,8 +702,8 @@ def test_deleting_another_fit_leaves_the_applied_fit_selected_so_apply_keeps_it(
     apply_fit(s, key, applied)
     _answer_delete(answer_modal, QMessageBox.StandardButton.Yes)
     drive_dialog(
-        QDialog,
-        "exec",
+        VelocityDialog,
+        "show",
         lambda d: (d.select_fit(other), d.delete_button.click(), d.accept()),
     )
 
@@ -719,7 +722,7 @@ def test_apply_after_deleting_the_fit_behind_the_velocity_keeps_the_velocity_exa
     applied = s.add_velocity_fit(key, _stored(18.0, 0.09123456))
     apply_fit(s, key, applied)
     _answer_delete(answer_modal, QMessageBox.StandardButton.Yes)
-    drive_dialog(QDialog, "exec", lambda d: (d.delete_button.click(), d.accept()))
+    drive_dialog(VelocityDialog, "show", lambda d: (d.delete_button.click(), d.accept()))
 
     plugin.open_velocity_dialog(key)
 
@@ -737,7 +740,7 @@ def test_an_untouched_apply_on_a_line_with_no_override_creates_none(
     rounded to 4 dp, as the line's own override."""
     s, key = plugin.session, plugin.session.keys()[0]
     assert s.line_for_key(key).velocity is None
-    drive_dialog(QDialog, "exec", lambda d: d.accept())
+    drive_dialog(VelocityDialog, "show", lambda d: d.accept())
 
     plugin.open_velocity_dialog(key)
 
@@ -745,7 +748,7 @@ def test_an_untouched_apply_on_a_line_with_no_override_creates_none(
     assert line.velocity is None and line.velocity_source is None
     assert message_log == []
 
-    s.set_grid_velocity("A", VelocityModel.constant(0.0912345))
+    s.apply_grid_velocity("A", VelocityModel.constant(0.0912345), None)
     plugin.open_velocity_dialog(key)
     line = s.line_for_key(key)
     assert line.velocity is None and line.velocity_source is None
@@ -760,7 +763,7 @@ def test_an_untouched_apply_writes_nothing(plugin, drive_dialog, message_log):
         changed, dirtied = [], []
         s.lines_changed.connect(lambda changed=changed: changed.append(1))
         s.dirty_changed.connect(dirtied.append)
-        drive_dialog(QDialog, "exec", lambda d: d.accept())
+        drive_dialog(VelocityDialog, "show", lambda d: d.accept())
 
         plugin.open_velocity_dialog(key)
 
@@ -772,7 +775,7 @@ def test_an_untouched_apply_writes_nothing(plugin, drive_dialog, message_log):
 
 def test_a_number_typed_on_a_line_with_no_override_sets_one(plugin, drive_dialog, message_log):
     s, key = plugin.session, plugin.session.keys()[0]
-    drive_dialog(QDialog, "exec", lambda d: (d.spin.setValue(0.0950), d.accept()))
+    drive_dialog(VelocityDialog, "show", lambda d: (d.spin.setValue(0.0950), d.accept()))
 
     plugin.open_velocity_dialog(key)
 
@@ -783,8 +786,8 @@ def test_a_number_typed_on_a_line_with_no_override_sets_one(plugin, drive_dialog
 
 def test_a_number_typed_over_the_untouched_override_still_applies(plugin, drive_dialog):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.set_line_velocity(key, VelocityModel.constant(0.09123456))
-    drive_dialog(QDialog, "exec", lambda d: (d.spin.setValue(0.0950), d.accept()))
+    s.apply_line_velocity(key, VelocityModel.constant(0.09123456), None)
+    drive_dialog(VelocityDialog, "show", lambda d: (d.spin.setValue(0.0950), d.accept()))
 
     plugin.open_velocity_dialog(key)
 
@@ -901,7 +904,7 @@ def test_an_applied_velocity_stays_put_and_is_flagged_after_a_scale_change(
         d.table.cellClicked.emit(0, 2)
         d.accept()
 
-    drive_dialog(QDialog, "exec", _click_then_accept)
+    drive_dialog(VelocityDialog, "show", _click_then_accept)
     plugin.open_velocity_dialog(key)
     line = s.line_for_key(key)
     assert line.velocity.surface_velocity == pytest.approx(current, rel=1e-9)
@@ -945,7 +948,7 @@ def test_the_dialog_flags_an_applied_velocity_its_fit_no_longer_measures(
     assert applied_fit_note(stored.v_m_ns, current) in dialog.flag_text(0)
     assert dialog.highlighted_fit_id() == fit_id  # selected for the profile curve
     assert dialog.spin.value() == pytest.approx(stored.v_m_ns, abs=1e-4)  # box not filled
-    drive_dialog(QDialog, "exec", lambda d: d.accept())
+    drive_dialog(VelocityDialog, "show", lambda d: d.accept())
     plugin.open_velocity_dialog(key)
     line = s.line_for_key(key)
     assert line.velocity == before.velocity
@@ -955,7 +958,7 @@ def test_the_dialog_flags_an_applied_velocity_its_fit_no_longer_measures(
         d.table.cellClicked.emit(0, 2)
         d.accept()
 
-    drive_dialog(QDialog, "exec", _click_then_accept)
+    drive_dialog(VelocityDialog, "show", _click_then_accept)
     plugin.open_velocity_dialog(key)
     line = s.line_for_key(key)
     assert line.velocity == VelocityModel.constant(current)
@@ -971,7 +974,7 @@ def test_an_untouched_apply_keeps_a_single_fit_record_and_its_date(
     s, key = plugin.session, plugin.session.keys()[0]
     ids = _save_three(plugin)
     record = _record_of(plugin, ids[:1], applied_at="2026-11-01T00:00:00Z")
-    drive_dialog(QDialog, "exec", lambda d: d.accept())
+    drive_dialog(VelocityDialog, "show", lambda d: d.accept())
     plugin.open_velocity_dialog(key)
     line = s.line_for_key(key)
     assert line.velocity_source == record
@@ -1039,28 +1042,6 @@ def test_a_pick_is_kept_when_an_unusable_row_is_then_selected(plugin, message_lo
     assert message_log == []
 
 
-@pytest.fixture
-def shown(qgis_app):
-    """`show(dialog)`: the dialog shown at a fixed size, so real clicks land
-    on real cell geometry; hidden and deleted after the test."""
-    from qgis.PyQt.QtWidgets import QApplication
-
-    dialogs = []
-
-    def show(dialog):
-        dialogs.append(dialog)
-        dialog.resize(700, 500)
-        dialog.show()
-        QApplication.processEvents()
-        return dialog
-
-    yield show
-    for dialog in dialogs:
-        dialog.hide()
-        dialog.deleteLater()
-    QApplication.processEvents()
-
-
 def test_a_real_click_in_a_tick_cell_off_the_box_does_not_pick(plugin, shown, message_log):
     # The click selects the row (an unselected one), which is what used to
     # pick: a selection made from the tick column must not fill the box.
@@ -1084,6 +1065,42 @@ def test_a_real_click_in_a_tick_cell_off_the_box_does_not_pick(plugin, shown, me
     assert dialog.spin.value() == pytest.approx(0.0910)
     source = dialog.chosen_source()
     assert source.method == METHOD_FIT and source.members[0].fit_id == ids[1]
+    assert message_log == []
+
+
+def test_arrow_keys_in_the_tick_column_pick_the_fit_they_reach(plugin, shown, message_log):
+    # Tab lands the keyboard on the tick column; Up and Down there must pick
+    # as they do in any other column (#189). Only a mouse press on the tick
+    # cell ticks without picking.
+    from nsgeo.velocity_source import METHOD_FIT
+    from qgis.PyQt.QtTest import QTest
+
+    ids = _save_three(plugin)
+    dialog = shown(_dialog(plugin))
+    dialog.table.setFocus()
+    dialog.table.setCurrentCell(0, 0)
+    assert dialog.table.currentColumn() == 0
+
+    QTest.keyClick(dialog.table, Qt.Key.Key_Down)
+
+    assert dialog.table.currentRow() == 1 and dialog.table.currentColumn() == 0
+    assert dialog.spin.value() == pytest.approx(0.0910)
+    source = dialog.chosen_source()
+    assert source.method == METHOD_FIT and source.members[0].fit_id == ids[1]
+
+    QTest.keyClick(dialog.table, Qt.Key.Key_Down)
+    assert dialog.spin.value() == pytest.approx(0.0920)
+    assert message_log == []
+
+
+def test_the_tick_column_is_only_as_wide_as_its_box(plugin, shown, message_log):
+    # Most of a row is for picking: a click beside the box in a tick cell
+    # ticks instead, so the cell must not run past what it holds (#189).
+    _save_three(plugin)
+    dialog = shown(_dialog(plugin))
+    table = dialog.table
+    # The header's minimum section size (36 to 51 px by style) once won.
+    assert table.columnWidth(0) == table.sizeHintForColumn(0)
     assert message_log == []
 
 
@@ -1186,8 +1203,8 @@ def test_an_unrefittable_fit_is_listed_but_never_applied(plugin, drive_dialog):
     assert dialog.selected_fit_id() is None
     assert dialog.spin.value() == seeded  # its stored v was not loaded
 
-    s.set_line_velocity(key, VelocityModel.constant(0.09))
-    drive_dialog(QDialog, "exec", lambda d: (d.select_fit(fit_id), d.accept()))
+    s.apply_line_velocity(key, VelocityModel.constant(0.09), None)
+    drive_dialog(VelocityDialog, "show", lambda d: (d.select_fit(fit_id), d.accept()))
     plugin.open_velocity_dialog(key)
     line = s.line_for_key(key)
     assert line.velocity == VelocityModel.constant(0.09)
@@ -1303,11 +1320,11 @@ def test_a_zero_sigma_fit_ticked_shows_why_and_disables_use_average(
 ):
     import dataclasses
 
-    from nsgeo_qgis.ui import velocity_dialog
+    from nsgeo_qgis.ui import velocity_fits
 
     # Points exactly on a hyperbola measure a σ of rounding error, not 0: the
     # fit at 20 ns is given a measured σ of 0 here, as a degenerate fit might.
-    real = velocity_dialog.fit_at_zero
+    real = velocity_fits.fit_at_zero
 
     def zero_sigma(fit, *args, **kwargs):
         measured = real(fit, *args, **kwargs)
@@ -1315,11 +1332,37 @@ def test_a_zero_sigma_fit_ticked_shows_why_and_disables_use_average(
             return dataclasses.replace(measured, v_stderr_m_ns=0.0)
         return measured
 
-    monkeypatch.setattr(velocity_dialog, "fit_at_zero", zero_sigma)
+    monkeypatch.setattr(velocity_fits, "fit_at_zero", zero_sigma)
     _save_three(plugin, ((10.0, 0.090, 0.002), (20.0, 0.091, 0.0)))
     dialog = _dialog(plugin)
     assert "cannot be weighted" in dialog.average_text()
     assert "20.0 ns" in dialog.average_text()
+    assert not dialog.use_average_button.isEnabled()
+    assert message_log == []
+
+
+def test_two_tiny_sigmas_ticked_name_the_fit_that_overflows_the_total(
+    plugin, message_log, monkeypatch
+):
+    import dataclasses
+
+    from nsgeo_qgis.ui import velocity_fits
+
+    # Each weight 1/σ² is finite (1e308); the two together are not (#189).
+    real = velocity_fits.fit_at_zero
+
+    def tiny_sigma(fit, *args, **kwargs):
+        measured = real(fit, *args, **kwargs)
+        if round(measured.t0_ns, 1) in (9.8, 15.0):
+            return dataclasses.replace(measured, v_stderr_m_ns=1e-154)
+        return measured
+
+    monkeypatch.setattr(velocity_fits, "fit_at_zero", tiny_sigma)
+    _save_three(plugin)
+    dialog = _dialog(plugin)
+    assert dialog.average_text() == (
+        "The fit at 15.0 ns has σ 1e-154; it cannot be weighted with the fits before it."
+    )
     assert not dialog.use_average_button.isEnabled()
     assert message_log == []
 
@@ -1407,7 +1450,7 @@ def test_an_untouched_apply_keeps_the_record_as_it_was(plugin, message_log, driv
     s, key = plugin.session, plugin.session.keys()[0]
     ids = _save_three(plugin)
     record = _record_of(plugin, ids[:2])
-    drive_dialog(QDialog, "exec", lambda d: d.accept())
+    drive_dialog(VelocityDialog, "show", lambda d: d.accept())
 
     plugin.open_velocity_dialog(key)
 
@@ -1486,7 +1529,7 @@ def test_a_record_with_every_member_unchanged_has_no_change_lines(plugin, messag
 
 def _dialog_without_record(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.set_line_velocity(key, VelocityModel.constant(0.09))
+    s.apply_line_velocity(key, VelocityModel.constant(0.09), None)
     dialog = _dialog(plugin)
     assert dialog.source_note_text() == ""
     return dialog
@@ -1496,7 +1539,7 @@ def test_clear_override_drops_velocity_and_record(plugin, message_log, drive_dia
     s, key = plugin.session, plugin.session.keys()[0]
     ids = _save_three(plugin)
     _record_of(plugin, ids)
-    drive_dialog(QDialog, "exec", lambda d: d.clear_button.click())
+    drive_dialog(VelocityDialog, "show", lambda d: d.clear_button.click())
     plugin.open_velocity_dialog(key)
     line = s.line_for_key(key)
     assert line.velocity is None and line.velocity_source is None

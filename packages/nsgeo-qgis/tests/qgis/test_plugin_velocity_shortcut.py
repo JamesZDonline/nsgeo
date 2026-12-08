@@ -3,6 +3,7 @@ mode off, through the assembled plugin with real Qt mouse events."""
 
 from __future__ import annotations
 
+import pytest
 from nsgeo_qgis.plugin import VELOCITY_ON_CUT_TIP, VELOCITY_TIP
 from plugin_testing import send_move_while_pressed, spin_until
 from qgis.PyQt.QtCore import Qt
@@ -94,6 +95,7 @@ def test_shift_click_still_picks_with_velocity_on(plugin):  # noqa: F811
     assert dock.velocity_points() == []
 
 
+@pytest.mark.usefixtures("slice_cuts")  # the cut runs past the lines' ends: a cube cut (#215)
 def test_ctrl_click_on_a_cut_places_nothing_and_says_why(plugin, monkeypatch):  # noqa: F811
     s, v = plugin.session, _view(plugin)
     # A cut draws once its grid is shown in the Slices panel.

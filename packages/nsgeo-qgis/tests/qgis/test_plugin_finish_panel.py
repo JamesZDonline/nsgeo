@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 from nsgeo_qgis.slices_plan import METHOD_LABELS, SliceFinish
-from nsgeo_qgis.ui.finish_panel import FinishPanel, busy_cursor
+from nsgeo_qgis.ui.busy import busy_cursor
+from nsgeo_qgis.ui.finish_panel import FinishPanel
 from plugin_testing import connect_message_log
 from qgis.PyQt.QtWidgets import QApplication
 

@@ -106,6 +106,10 @@ class FillFlow(QObject):
         """The shared stretch is being measured."""
         return self._stretching
 
+    def measuring(self, stretch_key: Hashable) -> bool:
+        """The shared stretch for `stretch_key` is being measured."""
+        return self._stretching and self._stretch_key == stretch_key
+
     @property
     def latched(self) -> bool:
         return self._latched

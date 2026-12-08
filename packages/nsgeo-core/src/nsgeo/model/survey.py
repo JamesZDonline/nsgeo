@@ -22,6 +22,7 @@ from nsgeo.geometry.ruled import RuledLine, grid_run, monotonic_along
 from nsgeo.geometry.spacing import MeasuringAxis, gap_steps, walk_sign, wheel_with_carries
 from nsgeo.geometry.track import TrackPlacement
 from nsgeo.io.dzt import DztHeader, read_header, read_samples, trace_count
+from nsgeo.mag import MagFile, MagSetup
 from nsgeo.model.cut import Cut
 from nsgeo.model.trim import Trim, kept_index
 from nsgeo.velocity import VelocityModel
@@ -224,6 +225,15 @@ class Line:
     def trace_coords_kept(self, frames: Mapping[str, Grid]) -> np.ndarray:
         return self.trace_coords(frames)[self.kept_index()]
 
+    def trace_local_kept(self) -> np.ndarray | None:
+        """The kept traces in their grid's own metres, or None for a line not
+        placed in a grid (a GPS line has only world coordinates). Slices bin
+        these, not the world coordinates, for a grid line (#269)."""
+        placement = self.placement
+        if not isinstance(placement, GridPlacement):
+            return None
+        return placement.trace_local(self.n_traces, self.header)[self.kept_index()]
+
 
 @dataclass
 class Site:
@@ -302,6 +312,18 @@ class Site:
     #: and lives apart from `lines`, so line-only code never sees one.
     cuts: list[Cut] = field(default_factory=list)
 
+    #: Magnetometer files, at most one per mag grid. Like a line, a
+    #: `MagFile` is identity-equal and names its file on disk.
+    mag_files: list[MagFile] = field(default_factory=list)
+
+    #: The setup the next import starts from (the author's last choice).
+    mag_setup: MagSetup | None = None
+
+    #: The Mag panel's remembered choices: `{"scope": "grid" | "site",
+    #: "grid": a mag grid id, "cell": metres, "finish": {"method",
+    #: "max_distance_spacings", "smooth_x_m", "smooth_y_m"}, "palette": str}`.
+    #: Every key is optional; a missing key is the default.
+    mag_view: dict[str, Any] = field(default_factory=dict)
     #: The site's PINNED CRS (P9, R9): the file's `"crs"`, the CRS fixed when
     #: the site gained its first GPS line, or one set on a grid-free site.
     #: Never copied from a grid on load. `effective_crs()` is the answer to ask.
@@ -327,11 +349,16 @@ class Site:
         if dupes:
             raise ValueError(f"duplicate grid ids: {sorted(dupes)}")
         known = set(ids)
+        mag_grids = {g.id for g in self.grids if g.instrument == "mag"}
         site_crs = self.effective_crs()
         for line in self.lines:
             grid_id = getattr(line.placement, "grid_id", None)
             if grid_id is not None and grid_id not in known:
                 raise ValueError(f"line {line.path.name} references unknown grid {grid_id!r}")
+            if grid_id in mag_grids:
+                raise ValueError(
+                    f"line {line.path.name} is on grid {grid_id!r}, which is a magnetometer grid"
+                )
             if isinstance(line.placement, TrackPlacement):
                 placed = line.placement.crs
                 if site_crs is None:
@@ -350,3 +377,21 @@ class Site:
         for cut in self.cuts:
             if cut.grid_id not in known:
                 raise ValueError(f"cut {cut.name!r} references unknown grid {cut.grid_id!r}")
+            if cut.grid_id in mag_grids:
+                raise ValueError(
+                    f"cut {cut.name!r} is on grid {cut.grid_id!r}, which is a magnetometer grid"
+                )
+        per_grid: dict[str, int] = {}
+        for mag in self.mag_files:
+            if mag.grid_id not in known:
+                raise ValueError(
+                    f"mag file {mag.path.name} references unknown grid {mag.grid_id!r}"
+                )
+            if mag.grid_id not in mag_grids:
+                raise ValueError(
+                    f"mag file {mag.path.name} is on grid {mag.grid_id!r}, which is a GPR grid"
+                )
+            per_grid[mag.grid_id] = per_grid.get(mag.grid_id, 0) + 1
+        for grid_id, n in per_grid.items():
+            if n > 1:
+                raise ValueError(f"grid {grid_id!r} holds {n} mag files; a mag grid holds one")

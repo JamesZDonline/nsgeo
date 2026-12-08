@@ -497,7 +497,7 @@ def test_picks_land_on_the_cube_clock_with_and_without_time_zero(site, monkeypat
 @needs_real_data
 def test_pick_depths_use_the_volume_velocity(site, monkeypatch):
     session, _, export = site
-    session.set_grid_velocity("Grid A", VelocityModel([(0.0, 0.1), (20.0, 0.06)]))
+    session.apply_grid_velocity("Grid A", VelocityModel([(0.0, 0.1), (20.0, 0.06)]), None)
     choice = _choice(session)
     key = sorted(session.keys())[0]
     picks = [
@@ -1045,10 +1045,10 @@ def test_depths_follow_the_grids_velocity_not_a_lines_override(synth_site):
     choice = _choice(session)
     base = export.summary("Grid A", choice)
     # A line override on the first line must move nothing ...
-    session.set_line_velocity(keys[0], VelocityModel([(0.0, 0.2)]))
+    session.apply_line_velocity(keys[0], VelocityModel([(0.0, 0.2)]), None)
     assert export.summary("Grid A", choice).max_depth_m == pytest.approx(base.max_depth_m)
     # ... while the grid's own velocity moves the volume's depth.
-    session.set_grid_velocity("Grid A", VelocityModel([(0.0, 0.05)]))
+    session.apply_grid_velocity("Grid A", VelocityModel([(0.0, 0.05)]), None)
     grid_vel = session.grid_depth_velocity("Grid A")
     summary = export.summary("Grid A", choice)
     end = _full_end_ns(export, session)

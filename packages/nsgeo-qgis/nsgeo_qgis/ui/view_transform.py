@@ -10,6 +10,7 @@ x = 0 and `trace_lo` at the right edge; the trace index stays the recorded one.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
@@ -288,25 +289,39 @@ class ViewTransform:
         """The whole record down; the trace window is kept."""
         return self.with_window(self.trace_lo, self.trace_hi, self.t0_ns, self.t_end)
 
-    def zoomed(self, factor: float, anchor_x: float, anchor_y: float) -> ViewTransform:
-        """Scale both spans by 1/factor keeping the data point under the
-        anchor pixel fixed. Clamped by with_window."""
+    def zoomed(
+        self,
+        factor: float,
+        anchor_x: float,
+        anchor_y: float,
+        *,
+        across: bool = True,
+        down: bool = True,
+    ) -> ViewTransform:
+        """Scale the spans by 1/factor keeping the data point under the
+        anchor pixel fixed. `across=False` keeps the window along the line
+        and `down=False` the time window as they were. Clamped by
+        with_window."""
         if self.axis is not None:
-            return self._zoomed_walk(factor, anchor_x, anchor_y)
-        at = self.trace_of_x(anchor_x)
+            return self._zoomed_walk(factor, anchor_x, anchor_y, across=across, down=down)
+        lo, hi = self.trace_lo, self.trace_hi
+        if across:
+            at = self.trace_of_x(anchor_x)
+            t_span = (hi - lo) / factor
+            fx = anchor_x / self.width
+            # Mirrored, the anchor sits fx of the way from the window's high end.
+            hi = at + fx * t_span if self.mirrored else at - fx * t_span + t_span
+            lo = hi - t_span
+        return self.with_window(lo, hi, *self._zoomed_time(factor, anchor_y, down))
+
+    def _zoomed_time(self, factor: float, anchor_y: float, down: bool) -> tuple[float, float]:
+        """The time window `zoomed` gives: scaled about the anchor, or as it was."""
+        if not down:
+            return self.time_lo, self.time_hi
         tt = self.time_of_y(anchor_y)
-        t_span = (self.trace_hi - self.trace_lo) / factor
         s_span = (self.time_hi - self.time_lo) / factor
-        fx = anchor_x / self.width
-        fy = anchor_y / self.height
-        # Mirrored, the anchor sits fx of the way from the window's high end.
-        t_hi = at + fx * t_span if self.mirrored else at - fx * t_span + t_span
-        return self.with_window(
-            t_hi - t_span,
-            t_hi,
-            tt - fy * s_span,
-            tt - fy * s_span + s_span,
-        )
+        tlo = tt - anchor_y / self.height * s_span
+        return tlo, tlo + s_span
 
     def panned(self, dx_px: float, dy_px: float) -> ViewTransform:
         """Drag by (dx, dy) pixels: positive dx moves the data right, i.e.
@@ -333,18 +348,19 @@ class ViewTransform:
             time_hi,
         )
 
-    def _zoomed_walk(self, factor: float, anchor_x: float, anchor_y: float) -> ViewTransform:
+    def _zoomed_walk(
+        self, factor: float, anchor_x: float, anchor_y: float, *, across: bool, down: bool
+    ) -> ViewTransform:
+        tlo, thi = self._zoomed_time(factor, anchor_y, down)
+        if not across:
+            # Kept in trace units: a round trip through metres could move it.
+            return self.with_window(self.trace_lo, self.trace_hi, tlo, thi)
         wlo, whi = self._walk_window()
         aw = self.walk_of_x(anchor_x)
-        tt = self.time_of_y(anchor_y)
         w_span = (whi - wlo) / factor
-        s_span = (self.time_hi - self.time_lo) / factor
         fx = anchor_x / self.width
-        fy = anchor_y / self.height
         w_hi = aw + fx * w_span if self.mirrored else aw - fx * w_span + w_span
-        return self.with_walk_window(
-            w_hi - w_span, w_hi, tt - fy * s_span, tt - fy * s_span + s_span
-        )
+        return self.with_walk_window(w_hi - w_span, w_hi, tlo, thi)
 
     def _panned_walk(self, dx_px: float, dy_px: float) -> ViewTransform:
         wlo, whi = self._walk_window()
@@ -446,6 +462,55 @@ def _true_scale_walk(t: ViewTransform, ns_per_metre: float) -> ViewTransform:
     metres = t.width / down
     mid_w = (wlo + whi) / 2
     return t.with_walk_window(mid_w - metres / 2, mid_w + metres / 2, t.t0_ns, t.t_end)
+
+
+# The clicked points' span is widened by this much of itself on each side.
+FIT_FRAME_POINTS_MARGIN = 0.10
+
+
+def fit_frame_window(
+    t: ViewTransform,
+    apex_unit: float,
+    keep_units: tuple[float, float],
+    ns_per_metre: float | None,
+    metres_at: Callable[[float], float] | None,
+    units_at: Callable[[float], float] | None,
+) -> ViewTransform:
+    """The window a reviewed velocity fit is framed in (#185).
+
+    Down: the whole record, as `fit_height` gives. Across: the width at which
+    a metre along the line is as long on screen as a metre down at
+    `ns_per_metre`, centred on `apex_unit`.
+
+    `keep_units` (the clicked points, in trace units), with a tenth of their
+    span added each side, always fits: when 1:1 is narrower, the window widens
+    across alone. Without `ns_per_metre` or metres along the line
+    (`metres_at`/`units_at`, trace units to metres and back), the window keeps
+    `t`'s span across, still widened to the points. Near a line's end the
+    window slides to stay on the line (`with_window`), so the apex is then off
+    centre.
+    """
+    k_lo, k_hi = sorted(keep_units)
+    pad = (k_hi - k_lo) * FIT_FRAME_POINTS_MARGIN
+    k_lo, k_hi = k_lo - pad, k_hi + pad
+    if ns_per_metre is None or not ns_per_metre > 0 or metres_at is None or units_at is None:
+        # Trace units stand in for metres: the window's own span across.
+        lo, hi = _covering(apex_unit, t.trace_hi - t.trace_lo, k_lo, k_hi)
+        return t.with_window(lo, hi, t.t0_ns, t.t_end)
+    ends = sorted((float(metres_at(k_lo)), float(metres_at(k_hi))))
+    record_ns = t.n_samples * t.dt_ns
+    across_m = t.width * record_ns / (t.height * ns_per_metre)  # 1:1, the whole record down
+    m_lo, m_hi = _covering(float(metres_at(apex_unit)), across_m, ends[0], ends[1])
+    lo, hi = sorted((float(units_at(m_lo)), float(units_at(m_hi))))
+    return t.with_window(lo, hi, t.t0_ns, t.t_end)
+
+
+def _covering(centre: float, span: float, need_lo: float, need_hi: float) -> tuple[float, float]:
+    """`span` about `centre`, widened to and slid over [need_lo, need_hi]."""
+    span = max(span, need_hi - need_lo)
+    lo = centre - span / 2
+    lo = min(max(lo, need_hi - span), need_lo)
+    return lo, lo + span
 
 
 def nice_ticks(vmin: float, vmax: float, target: int = 6) -> np.ndarray:

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
 import threading
 
 import numpy as np
 import pytest
 from nsgeo.slices import SliceWindow, SolveStopped
-from nsgeo_qgis import slices_engine
+from nsgeo_qgis import fill_jobs
 from nsgeo_qgis.slices_plan import Resolution, SliceFinish, SourceChoice
 from plugin_testing import spin_until
 from test_plugin_slices_dock import _docked_with
@@ -36,10 +37,8 @@ def test_a_fill_job_builds_what_fill_for_builds(sourced, monkeypatch, method):  
     assert job.land() is True
     assert engine.fill_held(cov, finish)
     calls = []
-    real = slices_engine.plan_fill
-    monkeypatch.setattr(
-        slices_engine, "plan_fill", lambda *a, **k: calls.append(1) or real(*a, **k)
-    )
+    real = fill_jobs.plan_fill
+    monkeypatch.setattr(fill_jobs, "plan_fill", lambda *a, **k: calls.append(1) or real(*a, **k))
     assert np.array_equal(engine.finish(values, cov, finish), expected, equal_nan=True)
     assert calls == []
     if expected_preview is not None:
@@ -92,6 +91,47 @@ def test_a_fill_job_lands_nowhere_after_its_engine_moved_on(sourced, move):  # n
     assert engine._weights is None
 
 
+def _only_disposed(engine):
+    engine._disposed = True
+
+
+def _only_the_frame(engine):
+    engine._frame = dataclasses.replace(engine._frame, nx=engine._frame.nx + 1)
+
+
+@pytest.mark.parametrize("guard", [_only_disposed, _only_the_frame])
+def test_each_landing_guard_refuses_on_its_own(sourced, guard):  # noqa: F811
+    """#236: the disposed and frame guards in `_land_fill` were never decisive,
+    because every way to reach them also moved the epoch. Here only the one
+    guard differs: without it the job would land."""
+    engine, session, _, _ = sourced
+    job, _, _ = _held_job(engine, session)
+    guard(engine)
+    assert job.epoch == engine._fill_epoch, "only the guard under test may differ"
+    assert job.land() is False
+    assert engine._weights is None
+
+
+def test_fill_key_is_the_key_a_fill_is_held_under(sourced):  # noqa: F811
+    """#236: `fill_key` directly. It is the held fill's key for these settings
+    at this frame, moves with the settings and the frame, and needs a frame."""
+    engine, session, _, _ = sourced
+    job, cov, finish = _held_job(engine, session)
+    assert engine.fill_key(finish) == job.key
+    assert job.land() is True
+    assert engine._weights[0] == engine.fill_key(finish)
+    assert engine.fill_key(SliceFinish(method="kriging")) != engine.fill_key(finish)
+    assert engine.fill_key(dataclasses.replace(finish, max_distance_spacings=1.5)) != (
+        engine.fill_key(finish)
+    )
+    before = engine.fill_key(finish)
+    engine.set_resolution(Resolution(cell=0.5, dz_ns=0.5, t0_ns=2.0, t1_ns=30.0))
+    assert engine.fill_key(finish) != before
+    engine.clear()
+    with pytest.raises(RuntimeError, match="no frame"):
+        engine.fill_key(finish)
+
+
 def test_a_dz_edit_keeps_a_running_job_landable(sourced):  # noqa: F811
     engine, session, _, _ = sourced
     job, cov, finish = _held_job(engine, session)
@@ -136,13 +176,13 @@ def test_the_fill_worker_names_its_threads(qgis_app, tmp_path):
         gen.close()
 
 
-def test_a_min_curvature_job_reports_the_plan_then_the_preview(sourced):  # noqa: F811
+def test_a_min_curvature_job_reports_the_plan_then_the_preview(sourced, monkeypatch):  # noqa: F811
     engine, session, _, _ = sourced
     _prepare(engine, session)
     _, cov = engine.slice_at(SliceWindow(4, 14))
     job = engine.fill_job(cov, _finish("min_curvature"))
     seen: list[tuple[str, float]] = []
-    original = slices_engine.plan_fill
+    original = fill_jobs.plan_fill
 
     def spy(populated, cell, method, md, sr, *, should_stop=None, progress=None):
         def tap(p):
@@ -151,11 +191,8 @@ def test_a_min_curvature_job_reports_the_plan_then_the_preview(sourced):  # noqa
 
         return original(populated, cell, method, md, sr, should_stop=should_stop, progress=tap)
 
-    slices_engine.plan_fill = spy
-    try:
-        job.run(lambda: False)
-    finally:
-        slices_engine.plan_fill = original
+    monkeypatch.setattr(fill_jobs, "plan_fill", spy)
+    job.run(lambda: False)
     plan = [f for m, f in seen if m == "min_curvature"]
     kriging = [f for m, f in seen if m == "kriging"]
     assert plan and kriging
@@ -178,6 +215,7 @@ def test_an_installed_landing_keeps_the_fill_a_refused_one_lets_go(sourced):  # 
     assert job.land() is True
     assert job.fill is not None
     assert job.fill is engine._weights[1]
+    assert job._populated.size == 0, "an installed job lets go of its mask (#236)"
     stale, _, _ = _held_job(engine, session)
     engine.clear()
     assert stale.land() is False

@@ -397,17 +397,9 @@ def _no_unhandled_modals(monkeypatch):
     is, rather than trusting every future test in this tier to remember
     not to call it.
     """
+    from plugin_testing import forbid
     from qgis.PyQt.QtTest import QTest
     from qgis.PyQt.QtWidgets import QDialog, QFileDialog, QInputDialog, QMenu, QMessageBox
-
-    def _forbid(cls: type, name: str, reason: str = "unexpected modal") -> None:
-        if not hasattr(cls, name):
-            return  # PyQt6 has no `exec_`
-
-        def _raise(*args: object, **kwargs: object) -> None:
-            raise AssertionError(f"{reason}: {cls.__name__}.{name}{args!r}")
-
-        monkeypatch.setattr(cls, name, staticmethod(_raise))
 
     for cls, name in (
         (QMessageBox, "question"),
@@ -423,8 +415,9 @@ def _no_unhandled_modals(monkeypatch):
         (QMenu, "exec_"),
         (QInputDialog, "getText"),
     ):
-        _forbid(cls, name)
-    _forbid(
+        forbid(monkeypatch, cls, name)
+    forbid(
+        monkeypatch,
         QTest,
         "mouseDClick",
         reason="QTest.mouseDClick corrupts mouse state that outlives this test -- "
@@ -553,6 +546,12 @@ def drive_dialog(monkeypatch):
     whichever `driver` chose) instead of blocking in a real modal event
     loop. Each call's dialog instance is appended to the returned list,
     so a test can still assert on which dialog was shown.
+
+    A modeless dialog that the plugin `show()`s and answers on `finished`
+    (a velocity dialog, #185) is driven the same way through its own class's
+    `show`: `drive_dialog(VelocityDialog, "show", driver)` runs `driver` in
+    place of showing it, and `finished` runs the plugin's ending there and
+    then, as a click would.
 
     Not for `QMenu.exec()`: a QMenu has no `result()`, so this would
     raise. A menu is answered with `answer_modal(QMenu, "exec", action)`
@@ -711,6 +710,39 @@ def site3(site3_factory):
     return site3_factory()
 
 
+# ---- M19: a site with GPR and magnetometer grids ----------------------------
+
+
+@pytest.fixture
+def mag_site(qgis_app, tmp_path):
+    """A GPR grid `G1` (20 x 20 m, two synthetic DZT lines), a mag grid `M1`
+    (4 x 4 m at (100, 100)) holding a synthetic Grad601 file, and an empty
+    mag grid `M2` (4 x 4 m at (104, 100)). Yields `(session, root)`."""
+    from nsgeo.geometry.grid import Grid
+    from nsgeo.geometry.placement import GridPlacement
+    from nsgeo.mag import MagFile, MagSetup
+    from nsgeo.model.survey import Line
+    from nsgeo_qgis.session import SiteSession
+    from plugin_testing import synthetic_dzt, synthetic_grad601
+
+    root = tmp_path / "mag_site"
+    root.mkdir()
+    session = SiteSession()
+    session.new_site(root)
+    session.add_grid(Grid("G1", (500.0, 700.0), 0.0, 20.0, 20.0, "EPSG:32616", 1.0))
+    session.add_grid(Grid("M1", (100.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32616", 0.5, instrument="mag"))
+    session.add_grid(Grid("M2", (104.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32616", 0.5, instrument="mag"))
+    lines = []
+    for i, offset in enumerate((3.0, 8.0)):
+        path = synthetic_dzt(root / "raw" / "G1", f"FILE__00{i + 1}.DZT")
+        lines.append(Line.open(path, GridPlacement("G1", "y", offset, 0.05, 1, path.stem)))
+    session.add_lines(lines)
+    m1 = synthetic_grad601(root / "raw" / "mag", "m1.dat")
+    session.set_mag_file(MagFile.open(m1, "M1", MagSetup()))
+    session.save()
+    yield session, root
+
+
 @pytest.fixture
 def synth_site(qgis_app, tmp_path):
     """Two synthetic lines on a 3 x 12 m grid, in a site folder with a space in its path:
@@ -834,6 +866,15 @@ def _profile_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(profile_dock, "profile_settings", lambda: store)
 
 
+@pytest.fixture
+def slice_cuts(_profile_settings):
+    """Cuts read the slice cube, not the default lines (#215): for tests about cube cuts.
+    Remembered as the Profile panel's *Section from*, which the plugin applies on open."""
+    from nsgeo_qgis.ui import profile_dock
+
+    profile_dock.profile_settings().setValue(profile_dock.CUT_MODE_KEY, "slice")
+
+
 @pytest.fixture(autouse=True)
 def _add_data_mode_memory(qgis_app):
     """The Add data dialog remembers its mode in QgsSettings and every import a
@@ -862,6 +903,32 @@ def _slice_previews_in_tmp(tmp_path, monkeypatch):
     monkeypatch.setattr(slice_layer, "_swept", False)
 
 
+@pytest.fixture(autouse=True)
+def _no_layer_outlives_its_test(qgis_app):
+    """Fail the test that leaves a layer in the project (#270).
+
+    A layer left in `QgsProject.instance()` steers every later test that
+    reads the project: a plugin test that never unloaded left its `grids`
+    layer behind, a Grid dialog several files later opened with that layer
+    current in its layer list, and the test failed only in some file orders.
+    Being autouse, this fixture is set up before the test's own function-scoped
+    fixtures and torn down after them, so it sees the project once they have
+    cleaned up. A wider-scoped fixture must not add layers to the project: it
+    would be torn down after this check, which would blame the test.
+    It removes what it finds, so the leak stops at the test that made it.
+    """
+    from qgis.core import QgsProject
+
+    project = QgsProject.instance()
+    before = set(project.mapLayers())
+    yield
+    left = {i: layer for i, layer in project.mapLayers().items() if i not in before}
+    if left:
+        names = sorted(layer.name() for layer in left.values())
+        project.removeMapLayers(list(left))
+        pytest.fail(f"layers left in the project after the test: {names}")
+
+
 @pytest.fixture
 def make_site():
     """SiteEngines for one test, disposed (after any preparation ends) on teardown."""
@@ -878,3 +945,51 @@ def make_site():
     for engine in made:
         engine.wait_until_idle(20_000)
         engine.dispose()
+
+
+@pytest.fixture
+def shown(qgis_app):
+    """`show(dialog)`: a velocity dialog shown at a fixed size, so real clicks
+    land on real cell geometry; hidden and deleted after the test."""
+    from qgis.PyQt.QtWidgets import QApplication
+
+    dialogs = []
+
+    def show(dialog):
+        dialogs.append(dialog)
+        dialog.resize(800, 500)
+        dialog.show()
+        QApplication.processEvents()
+        return dialog
+
+    yield show
+    for dialog in dialogs:
+        dialog.hide()
+        dialog.deleteLater()
+    QApplication.processEvents()
+
+
+@pytest.fixture(autouse=True)
+def _fill_budget_from_env(monkeypatch):
+    """`NSGEO_FILL_BUDGET_S` replaces the fill's wait on the GUI thread for the
+    run (#236): at a tiny budget such as 0.0001 every fill goes to the worker,
+    as it would on a runner many times slower than CI. A test that waits for
+    what it checks passes either way; one that assumes a quick fill draws in the
+    tick that asked for it fails. Unset, the budget is the plugin's own."""
+    budget = os.environ.get("NSGEO_FILL_BUDGET_S")
+    if budget:
+        from nsgeo_qgis.ui import fill_flow
+
+        monkeypatch.setattr(fill_flow, "FILL_BUDGET_S", float(budget))
+
+
+def pytest_terminal_summary(terminalreporter):
+    """The slow-fill fixtures' calibration, when this run made one (#236):
+    each run's build times against the reference machine's, so the fixtures'
+    margins rest on every CI run rather than one observation."""
+    fill_flow_tests = sys.modules.get("test_plugin_fill_flow")
+    lines = fill_flow_tests.calibration_report() if fill_flow_tests is not None else []
+    if lines:
+        terminalreporter.write_sep("-", "slow-fill calibration")
+        for line in lines:
+            terminalreporter.write_line(line)

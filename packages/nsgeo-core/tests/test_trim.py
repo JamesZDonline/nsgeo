@@ -102,3 +102,25 @@ def test_mostly_covered_counts_overlapping_rows_once():
     rows = (Trim(0, 5, "spin"), Trim(3, 8, "spin"))
     assert mostly_covered(0, 19, rows) is False
     assert mostly_covered(0, 15, rows) is True
+
+
+def test_trace_local_kept_is_the_grid_metres_of_the_kept_traces(tmp_path):
+    p = tmp_path / "L0.DZT"
+    write_dzt(p, np.zeros((512, 30), dtype=np.int32), traces_per_metre=10.0)
+    placement = GridPlacement(grid_id="G1", axis="y", offset=1.5)
+    line = dataclasses.replace(Line.open(p, placement), trims=(Trim(2, 4),))
+    local = line.trace_local_kept()
+    assert local is not None
+    np.testing.assert_array_equal(local, placement.local(30, 10.0)[line.kept_index()])
+
+
+def test_trace_local_kept_is_none_for_a_line_placed_by_gps(tmp_path):
+    from nsgeo.geometry.track import TrackFix, TrackPlacement
+
+    p = tmp_path / "L0.DZT"
+    write_dzt(p, np.zeros((512, 30), dtype=np.int32), traces_per_metre=10.0)
+    fixes = tuple(
+        TrackFix(trace=t, x=float(t), y=0.0, lat=45.2, lon=10.5, quality=4) for t in (0, 29)
+    )
+    line = Line.open(p, TrackPlacement(fixes=fixes, crs="LOCAL"))
+    assert line.trace_local_kept() is None

@@ -3,7 +3,8 @@
 nsgeo is a QGIS plugin for processing GPR surveys in their map context. You import
 GSSI DZT files into a grid placed on the map, then view and process each profile
 while the map shows where you are on the line. You can also pick reflections and
-build time and depth slices across a grid.
+build time and depth slices across a grid. It also maps magnetometer grids from
+Bartington Grad601 files.
 
 This guide covers nsgeo 0.4.0. It is **experimental**, so keep
 backups of your site folders. You need QGIS 3.40 to 3.44, or QGIS 4.x. You do not
@@ -106,7 +107,7 @@ stay exactly where they are.
 | **Open site…** | Opens an existing site by its `survey.nsgeo.json` file. |
 | **Save site** | Saves the site (see [Where your data lives](#4-where-your-data-lives)). |
 | **Add grid…** | Places a new grid on the map. |
-| **Add data ▾** | Adds survey data to the site. **GPR…** opens one dialog with a **Place lines by: Grid \| GPS** switch: DZT files placed by a grid's tapes (see [Step 3](#step-3-import-dzt-files)), or placed along their RTK GPS tracks (see [Step 3a](#step-3a-import-gps-lines)). |
+| **Add data ▾** | Adds survey data to the site. **GPR…** opens one dialog with a **Place lines by: Grid \| GPS** switch: DZT files placed by a grid's tapes (see [Step 3](#step-3-import-dzt-files)), or placed along their RTK GPS tracks (see [Step 3a](#step-3a-import-gps-lines)). **Magnetometer…** adds Bartington Grad601 grid files to magnetometer grids (see [Step 11](#step-11-magnetometer-grids)). |
 | **Pick** | Turns pick mode on and off. Click the profile to make a pick. |
 | **Velocity** | Turns velocity mode on and off. Click a diffraction hyperbola on the profile, or drag a box around it to trace it, to measure the radar velocity from it. Ctrl+click (Cmd+click on a Mac) does the same with velocity mode off. |
 | **Cut** | Turns cut mode on and off. Click points on a grid to draw a line, and the profile shows the vertical section beneath it (see [Step 8](#step-8-draw-a-cut)). |
@@ -131,7 +132,13 @@ any other QGIS panel.
   select them. Press Delete to remove them, or right-click the selection. Lines
   on one grid offer **Edit N lines…**. Any lines offer **Move N lines to grid**
   and **Remove N lines from site**. Removing never deletes the DZT files, and
-  the site file isn't changed until you choose **Save site**.
+  the site file isn't changed until you choose **Save site**. A magnetometer grid
+  has its own row, with one file row under it once a file is imported. Click
+  either to show the grid in **nsgeo Mag**. Right-click the grid for **Edit
+  grid…**, **Edit lines…** (enabled once a file is imported), **Add magnetometer
+  data…** and **Remove grid**, or the file row for
+  **Edit lines…**, **Change setup…** and **Remove file from site**, which never
+  deletes the `.dat` file.
 - **nsgeo Profile** (bottom) shows the open line's radargram. Its title names the
   line and its trace count. The **Display gain** slider and the colour table
   change only how the profile looks, never the data. Every line on a grid is
@@ -147,30 +154,38 @@ any other QGIS panel.
   line's velocity; it is greyed out where the line has no velocity or no
   distance along it. **Trim traces**, after **1:1**, cuts spin filler out of the
   line (see [Trimming traces](#trimming-traces)); it is greyed out until a line is
-  open. The **Show slice band** checkbox, next to the colormap,
+  open. The
+  **Show slice band** checkbox, next to the colormap,
   hides or shows the depth window of the slice on the profile. Click an axis
   beside the profile to show it in ns, samples or metres of depth. The read-out
   above the profile gives the position under the pointer in those units, and the
   length of the stretch while you drag a selection. The arrow under the
-  distance axis shows which way the line was walked. The mouse wheel zooms, and
-  dragging with the middle button pans.
+  distance axis shows which way the line was walked. The mouse wheel zooms; hold
+  **Ctrl** (**Cmd** on a Mac) to zoom along the line only, or **Shift** to zoom
+  in time only. Dragging with the middle button pans.
 - **nsgeo Processing** (right) holds the processing steps for the open line:
-  **Add step**, **Remove**, **↑** and **↓**, **Difference**, **Apply to grid…** and
-  **Presets**.
+  **Add step**, **Remove**, **↑** and **↓**, **View** (**Difference** and
+  **Spectrum**), **Apply to grid…** and **Presets**.
 - **nsgeo Slices** (right) builds time and depth slices across a grid. The first
   time nsgeo starts, it sits as a tab behind **nsgeo Processing**.
 - **nsgeo Surfaces** (right) lists the surfaces you have made from picks, and
   shows how well each one fits. It sits as a tab beside **nsgeo Slices**.
+- **nsgeo Mag** (right) maps a magnetometer grid, or every magnetometer grid that
+  holds a file. It starts closed: open it from **Panels ▾**, or click a
+  magnetometer grid in **nsgeo Survey**. **This grid** and **Whole site** choose
+  what is drawn. The map is drawn as the layer **Mag (live preview)**, and only
+  while the panel is open. Closing the panel leaves the layer as it was last
+  drawn.
 
 **Panels ▾** on the nsgeo toolbar ticks each panel that is open, including one
 sitting behind another tab. Tick a panel to bring it back in front, or untick it
 to close it. Below the ticks are three layouts:
 
 - **Profile work** keeps **nsgeo Survey** and **nsgeo Profile**, and closes
-  Processing, Slices and Surfaces.
+  Processing, Slices, Surfaces and Mag.
 - **Slices work** keeps **nsgeo Survey** and **nsgeo Slices**, and closes Profile,
-  Processing and Surfaces.
-- **Show all** opens all five again.
+  Processing, Surfaces and Mag.
+- **Show all** opens all six again.
 
 A layout only opens and closes panels: each one comes back at the size and in
 the place you left it, and QGIS's own panels are left alone. **View → Panels**
@@ -181,7 +196,10 @@ own velocity. It also lists the velocity fits you have measured on the line, and
 you can apply one of them as the override. Without an override, the line uses its
 grid's velocity (right-click the grid, then **Set velocity…**). If the grid has
 none either, it uses the dielectric in its file header. The profile names the
-source next to the velocity, for example `v = 0.080 m/ns (header ε 14)`.
+source next to the velocity, for example `v = 0.080 m/ns (header ε 14)`. Click the
+velocity and choose **Relative permittivity (RDP)** to show it as `RDP = 14.0 (header
+ε 14)` instead, or **Velocity (m/ns)** to go back. Velocity mode's read-outs follow
+the same choice, and it is kept for your next session.
 
 **Set velocity…** on a grid's right-click menu opens the grid's velocity dialog.
 It lists every velocity fit saved on the grid's lines, with the line each one is
@@ -194,6 +212,21 @@ panel shows, for example, `v 0.090 (average of 6 fits)`. Slices and cuts on the
 grid use the grid's velocity. Lines with their own override are starred, and
 **Apply** leaves their overrides alone. A line's **Set velocity override…** has
 the same ticks and **Use average** over that line's fits.
+
+In either dialog, selecting a fit shows it in the Profile panel, so you can
+check a suspicious one against the data. Its line is shown, as a preview
+(`PREVIEW:` in the panel's title) when it is not the line you have open, with
+the fit's curve drawn bold. The view is framed on the fit: the whole record
+down, as **Fit height** shows it, and across at 1:1 for the fit's own velocity,
+centred on its apex. When you step through the rows with the arrow keys, the
+panel waits until you stop for a quarter of a second before it switches line.
+While the dialog is open you can pan and zoom the Profile panel: the mouse
+wheel (with Ctrl or Shift for one direction), a middle-button drag, and **Fit**
+and **1:1**. Nothing else on the profile responds until the dialog closes: no
+picks, velocity points or trimming, and no other line opens. The map, the other
+panels and the toolbars wait too, as for any dialog that needs an answer.
+Closing the dialog puts back the line you had open, with its zoom and any
+velocity points you had not yet saved.
 
 ---
 
@@ -597,7 +630,10 @@ changed.
 - Select a step to see and change its settings below the list.
 - Untick a step to switch it off without removing it. Use **↑** and **↓**, or
   drag, to change the order. **Remove** deletes the selected step.
-- **Difference** shows what the selected step removed, rather than the result.
+- **View → Difference** shows what the selected step removed, rather than the result.
+  **View → Spectrum** shows each trace's frequency content instead of its amplitude
+  (see [The spectrum view](#the-spectrum-view)). The two can be on together, and
+  **View** looks pressed while either is on.
 - Select a **Gain curve** step, and a strip beside the profile lets you drag its
   control points. It works on its own, without **Automatic gain control** before it. The
   profile's brightness is measured as if the gain curve were switched off, so
@@ -616,8 +652,17 @@ changed.
   out too), with the rows it crops dimmed above the line, which reads 0 ns.
   Where a later step refuses that record (migration does), it shows the record
   Time zero receives instead.
-  Switching its **Mode** to **sample** starts the row at the automatic first
-  break, so nothing moves until you drag.
+  Switching its **Mode** to **sample** starts the row where the mode you left
+  put 0 ns, to the nearest sample, so nothing moves until you drag.
+- Time zero has three modes. **first_break**, the default, puts 0 ns where the
+  line's mean amplitude first reaches the threshold. **zero_crossing** puts it
+  at the zero crossing into the direct wave's first strong lobe, the same edge
+  the hyperbola tracer marks on a reflection and the one you click; choose it
+  so fitted velocities are read on a clock that starts where your fits do. It
+  lands about 1 ns (four or five samples) later than first_break, and refuses
+  a line whose direct wave is too weak or clipped, saying so. **sample** is
+  the row you give. Changing a line's mode moves its 0 ns, as any change to its
+  Time zero does.
 
 Nothing runs unless you add it. Your DZT files are only ever read and never
 changed, so any step can be undone.
@@ -647,9 +692,24 @@ line, the depth and the velocity.
   note or delete a pick. Read
   [#22](https://github.com/JamesZDonline/nsgeo/issues/22) under
   [Known issues](#5-known-issues-in-040) before you do.
+- To delete a pick, right-click it on the profile with **Pick** on, or
+  Shift+right-click it with **Pick** off. While the pointer is close enough to a
+  pick to delete it, that pick is outlined in orange. The message bar names the
+  pick that was deleted. There is no question to answer first, because nothing is
+  lost: see the next point.
+- Ctrl+Z (Cmd+Z on a Mac) on the profile undoes the last pick you made or deleted
+  there. Undoing a pick removes it, and undoing a delete puts the pick back with
+  its note and its surfaces. Press it again to go further back, as far as when you
+  opened the site. Click the profile first, so the shortcut goes to it rather than
+  to the map.
+- Undo leaves a pick in place if it has changed since you made it: given a note,
+  added to a surface, or edited on the map. The message bar says so. Right-click
+  the pick to delete it instead.
+- A pick with unsaved edits in the picks layer cannot be deleted from the profile.
+  Save or discard the layer's edits first.
 - A pick follows its line, so dragging it on the map does not move it: it goes
   back onto its line when you save the layer's edits. To move a pick along its
-  line, delete it and pick again on the profile.
+  line, delete it on the profile and pick again.
 
 ### Trimming traces
 
@@ -722,7 +782,7 @@ line:
 |---|---|
 | The profile | Drawn as the no-data hatch. Processing never sees the trimmed traces, so a step that averages across traces (background removal, the first break for Time zero, destagger, migration) does not mix them in. |
 | Slices | Built without them. Trimming a stretch rebuilds that line's grid. |
-| Cuts | A section is read from the slices, so it leaves them out too. |
+| Cuts | A section is read from the slices' lines or volume, so it leaves them out too. |
 | The 3D view, Export for ParaView and surfaces | Leave them out, with the picks on them. |
 | Picks | Kept, but drawn grey. A click on a trimmed column makes no pick. **Undo** brings the pick back as it was. |
 | Velocity fits | A saved fit point on a trimmed trace is drawn grey and left out of the fit. **Undo** brings it back. |
@@ -741,6 +801,39 @@ after you set it down, so the GPS has a fix at each end of the carry with little
 data between them. Press an operator mark when you set the cart down and again when
 the spin ends. Then the spin lies wholly after the landing fix, the carry is
 drawn empty by itself, and the suggestion's edges land on your marks, to the trace.
+
+### The spectrum view
+
+**View → Spectrum**, in the Processing panel beside **Difference**, shows how strong
+each frequency is in each trace. Distance along the line stays across, and frequency
+runs down in MHz, from 0 at the top to the highest frequency the record can hold. Use
+it to choose a bandpass, and to find radio interference: a noise source shows as a
+band at one frequency, often brighter along the stretch of line nearest to it.
+
+- The spectrum is taken from whatever the profile would show: the processed line,
+  the Difference view, or the record with Time zero or Time cutoff left out while one
+  of them is selected. With **Difference** on as well, it is the spectrum of what the
+  selected step removed. To compare before and after a bandpass, tick and untick the
+  Bandpass step. Spectrum does not need a step selected.
+- Each trace is taken whole. Its average is removed first, and its ends are faded,
+  so the cut at each end does not spread energy across every frequency.
+- Strength is in dB against the strongest frequency on the line, so traces can be
+  compared. The slider beside it sets how far below that the colours reach (20 to
+  100 dB, 60 to start with); anything weaker is drawn in the bottom colour. The
+  colour list offers the single-sided tables, the ones slices use.
+- When Spectrum comes on, or a line is first shown with it on, the view opens from
+  0 MHz down to where the line's average falls 60 dB below its peak. **Fit height**
+  shows the whole range.
+- Each Bandpass step that is ticked shows its **Low** and **High** as dashed green
+  lines across the spectrum. Change the numbers in the Processing panel to move them.
+- The read-out gives the frequency and the strength under the pointer.
+- Picks, velocity fits, the slice band, the Time zero and Time cutoff line and the
+  gain curve are hidden while Spectrum is on, and come back when you turn it off.
+  **Pick** and **Velocity** are greyed out. The axis menus offer **Back to time
+  view**, which turns Spectrum off, so you can leave it with the Processing panel
+  closed.
+- Spectrum stays on when you open another line or hover one on the map. It is
+  greyed out while a cut is shown, and starts off each time QGIS starts.
 
 ### Step 7: Build slices
 
@@ -823,6 +916,19 @@ Open the **nsgeo Slices** tab, next to **nsgeo Processing**.
    size you choose (see step 6).
 5. **Display** sets how the slice is coloured. **Colours** offers two choices:
    - **nsgeo colours** uses the **Stretch** and **Palette** below it.
+     **Stretch** starts on **this slice**: each slice uses the whole ramp,
+     so a faint deep slice is as easy to read as a strong shallow one.
+     **shared across the cube** (in Whole site, **shared across the site**)
+     measures one stretch over every depth instead, so the colours compare
+     from slice to slice; it is worked out in the background and the slice
+     is recoloured when it is ready. When you change something that rescales
+     the values (the thickness, the transform, the preset or lines, the
+     normalisation, a gain, the interpolation or a grid's line spacing), the
+     map keeps the slice it has, and the panel says **Working out the colour
+     stretch…**, until the new shared stretch is measured. The new slice is
+     then drawn once, in its shared colours. If the stretch cannot be worked
+     out, the slice is drawn with its own stretch instead. A new cell keeps the shared stretch it has until the new
+     one is ready. A saved cube remembers the stretch it was saved with.
    - **my own colours** keeps whatever you set on the slice layer's
      **Symbology** page in QGIS. The **Symbology…** button under the choice
      opens that page, where you can pick a colour ramp, type a min and max, or
@@ -836,14 +942,43 @@ Open the **nsgeo Slices** tab, next to **nsgeo Processing**.
      leaves it open. As you drag a stop, add one or change its colour, the
      slice recolours on the map; there is no OK and Apply to click for each
      try. The title gives the amplitudes the two ends of the ramp stand for
-     on this slice, for example *0 is -0.42, 1 is 0.42*. You can move the
-     depth slider while it is open: a computed range is worked out again for
-     each slice, and your stops keep their places along the ramp. **OK** keeps
-     the ramp and **Cancel** puts back the one you started with. A ramp of
-     hundreds of stops (QGIS's Turbo has 253) is too many to drag: choose it
-     on the Symbology page, then in Ramp… click **Fewer stops**. The ramp is
-     redrawn with the number of stops in the box beside it (7 to start), as
-     close to the original as that many allow. Six or seven keep Turbo's look.
+     on this slice, for example *0 is -0.42, 1 is 0.42*.
+
+     Above the stops is the slice's histogram: how many cells have each
+     amplitude, on an axis that runs from the ramp's left end to its right,
+     so each stop sits under the amplitude it colours. To pull out a
+     reflection, find its bump in the histogram and drag a stop under it.
+     Empty cells are not counted. The share of the slice that falls outside
+     the range is written at each end, for example *8 % below* and *2 %
+     above*. **Log counts** (on to start) draws the counts on a log scale, so
+     the thin tails, where reflections usually are, show beside the tall peak
+     near zero; untick it to see the peak's shape. Your choice is kept until
+     you close QGIS.
+
+     **Min** and **Max**, above the histogram, are the amplitudes at the two
+     ends. Each change recolours the slice at once: the arrows and the mouse
+     wheel step by 1 % of the range, and a typed number applies when you
+     press Enter or leave the box. Changing either one makes the range typed
+     numbers, the same at every depth, just as typing them on the Symbology
+     page does. The line under them says what the range does now. If the
+     range was computed when you opened Ramp…, **Reset range**
+     puts that rule back and works it out for the slice on screen.
+
+     You can move the depth slider while Ramp… is open: a computed range is
+     worked out again for each slice, the histogram is counted again, and
+     your stops keep their places along the ramp. **OK** keeps everything.
+     **Cancel** puts back the ramp, the range and its rule as they were when
+     you opened Ramp…; a computed range is worked out for the depth on
+     screen. A ramp of
+     hundreds of stops (QGIS's Turbo has 255, its two ends included) is too
+     many to drag. **Fewer stops** redraws the ramp with the number of stops
+     in the box beside it (7 to start), ends included, as close to the
+     original as that many allow. Six or seven keep Turbo's look. Ramp… does
+     this by itself when it opens on a ramp of more than 20 stops, and a note
+     beside the button says so; **Cancel** puts the full ramp back. A discrete
+     ramp, or one with any transparency, opens as it is, since fewer stops
+     would change its classes or drop the transparency: click **Fewer stops**
+     yourself if you want it.
      Ramp… needs a **Singleband pseudocolor** style with a gradient ramp,
      which is what your colours start as. It closes, keeping your changes, if you switch back to
      nsgeo colours, tick **Show coverage** or change scope.
@@ -938,14 +1073,37 @@ Open the **nsgeo Slices** tab, next to **nsgeo Processing**.
 
 A line you recorded shows what the radar saw along that one path. A **cut** is
 a line you draw yourself, anywhere on a grid. The profile then shows the
-vertical section beneath it, read from the same volume as the slices. Use it to
-follow a feature across the lines you recorded, or to see a slice's reflection
-from the side.
+vertical section beneath it. Use it to follow a feature across the lines you
+recorded, or to see a slice's reflection from the side.
 
-1. Show the grid in the **nsgeo Slices** panel first (Step 7). A cut reads the
-   panel's volume, and uses the panel's **Interpolation** settings and
-   **Palette**, so it looks like the slice, cut another way. Until the grid is
-   shown the profile tells you which grid to show.
+The profile's toolbar has a **Section from** choice while a cut is open. It
+applies to every cut, and nsgeo remembers it:
+
+- **Lines**, the first choice, reads the section from the lines the cut
+  crosses. Where the cut crosses a line, that line gives one column: the average
+  of its traces within 5 cm of the cut. A cut that crosses a line at a shallow
+  angle averages a longer stretch of it, up to half the line spacing. Each line
+  runs the slice preset's steps except **Automatic gain control** and the
+  amplitude transforms (absolute value, square, envelope), and the panel's
+  **Transform** is ignored, so the section keeps its sign: you can follow a
+  reflector from line to line and read its polarity. One gain is shared by every
+  line in the grid's slice source: at each time, the section is divided by the
+  RMS amplitude over all of their traces, smoothed over 4 ns. A strong reflector
+  therefore stays stronger than a weak one, between lines and along them. The
+  columns are blended only for drawing, and the outermost lines reach half a
+  line spacing past their crossings. The section is drawn like a line, with the
+  profile's own colour table and **Display gain**. The title reads *lines,
+  n crossed*. A cut that crosses none of the lines (one along them, or one past
+  their ends) says so: choose **Slice** to see it.
+- **Slice** reads the section from the same volume as the slices, with the
+  panel's **Interpolation** settings and **Palette**, so it looks like the
+  slice, cut another way.
+
+1. Show the grid in the **nsgeo Slices** panel first (Step 7). Both choices read
+   the panel's source for the grid: its preset, its lines and its depth range.
+   Until the grid is shown the profile tells you which grid to show. The first
+   time a **Lines** cut is opened on a grid, its lines are read, about a second
+   for two dozen lines. Until then, hovering a cut asks you to select it.
 2. Turn on **Cut** in the toolbar. Click inside a grid to start, click to add
    points, and right-click or press Enter to finish. Backspace removes the last
    point, and Esc cancels. The cut goes on the grid you first clicked in. It
@@ -956,14 +1114,16 @@ from the side.
    right from where you started. The depth axis is the grid's. The pale blue
    band shows the slice you are looking at in **nsgeo Slices**, so you can see
    which reflection a slice is made from. Blank stretches are places the cut
-   passes outside the grid, or farther than the **Max distance to data** from
-   any line.
+   passes outside the grid, or, with **Slice**, farther than the **Max distance
+   to data** from any line. With **Lines**, nothing is drawn farther than half a
+   line spacing before the first line crossed or after the last.
 
 If the grid is being prepared again, the profile says so and redraws the cut
-when it is ready. A grid whose volume is too large to hold in memory cannot be
-cut: use a coarser cell or a shorter depth range in **nsgeo Slices**.
+when it is ready. With **Slice**, a grid whose volume is too large to hold in
+memory cannot be cut: use a coarser cell or a shorter depth range in **nsgeo
+Slices**.
 
-With **Minimum curvature** chosen, a cut shows the **Kriging** fill at first,
+With **Slice** and **Minimum curvature** chosen, a cut shows the **Kriging** fill at first,
 and the title says so: *Kriging preview · minimum curvature n of N depths*,
 where N is how many depths the section has and n how many are finished so far.
 The finished section replaces it a depth at a time, starting at the slice you
@@ -984,8 +1144,11 @@ another layer, and the map goes back to following your recorded lines.
 
 **Pick** works on a cut as it does on a line: click the profile, and the pick
 lands on the cut's path on the map. A pick on a cut records its distance along
-the cut and its time, with a note of how the section was made. If you pick while
-the section is still the kriging preview, the pick says so. Picks on a cut use
+the cut and its time, with a note of how the section was made: **Lines** or
+**Slice**, and for **Lines** the steps that ran and the steps left out. A pick
+keeps its time when you switch between them, because both are on the same
+clock. If you pick while the section is still the kriging preview, the pick says
+so. Picks on a cut use
 the grid's velocity, or its first line's if the grid has none, and a cut is not
 processed: the steps in **nsgeo Processing** belong to recorded lines.
 
@@ -1155,6 +1318,71 @@ Click **Save site** before you close QGIS. nsgeo also asks before **New site…*
 or **Open site…** would discard unsaved changes. Next time, click **Open site…**
 and choose the site's `survey.nsgeo.json`.
 
+### Step 11: Magnetometer grids
+
+nsgeo also maps Bartington Grad601 grid files. Each file goes on its own
+magnetometer grid.
+
+1. **Make a magnetometer grid.** Click **Add grid…** and set **Instrument** to
+   **Magnetometer**, or click **New mag grid…** in the import dialog. A new mag
+   grid starts at 30 × 30 m. A grid keeps its instrument once it exists.
+2. **Click Add data ▾, then Magnetometer…** (or right-click the grid, then
+   **Add magnetometer data…**), then **Add files…**. **Import** stays greyed
+   out until the list has a file. You can add several files at once. Each takes
+   the next magnetometer grid that has no file; change it in the **Grid**
+   column. The **Fits** column says whether the file's length and width match
+   its grid. If a file does not fit, Import asks first. Readings past the grid's
+   edge are left off the map until you make the grid bigger, and nothing is
+   stretched.
+3. **Check the setup.** It describes how you walked: which way the traverses
+   run, the corner the first one starts at, the spacing, the sensors and
+   whether you walked a zigzag. The picture beside it shows the first eight
+   traverses and which way each was walked, so you can see whether it matches
+   your survey. nsgeo remembers the setup for this site and offers it again at
+   the next import.
+4. **Click Import.** For each file, nsgeo says how many readings are missing
+   data and on which traverses, in one message on the message bar that stays
+   until you close it. Missing data are runs of zeros that the download
+   writes where a sensor logged nothing. They are left out of the map.
+   Readings the instrument did not log are left blank: interpolation never
+   fills them.
+
+The **nsgeo Mag** panel opens on the grid you imported. **This grid** maps that
+grid and **Whole site** maps every magnetometer grid that holds a file. Choose
+the **Cell** size, the **Interpolation**, and the **Colours** and **Palette**.
+Clicking a magnetometer grid in **nsgeo Survey** shows it in the panel too.
+
+To destagger or stretch the traverses, right-click the grid (or its file) and
+choose **Edit lines…**. Each row is one traverse. Type a **Destagger** (m) or a
+**Scale**, or select rows and use the **Set** buttons, then click **OK**. A
+destagger moves a traverse along the way it was walked, so the traverses walked
+one way and the other move opposite ways: if features on neighbouring traverses
+are offset, try a quarter of a metre, one sign or the other. Only Scale and
+Destagger can be changed here. The map redraws with the new values.
+
+If the setup was wrong, for example the wrong start corner, change it after the
+import: click **Change setup…** beside the file in **nsgeo Mag**, or right-click
+the file row in **nsgeo Survey**. The form is the one the import used, with the
+file's own setup in it. The status under it shows how many readings would be
+missing and whether the file still fits its grid. Each traverse keeps the
+destagger and scale you typed. Tick **Use this setup for every magnetometer
+file on the site** to change every file at once, each keeping its own
+corrections. The setup also becomes the one the next import starts from. Click
+**Apply**. Nothing in the `.dat` file is changed.
+
+To keep the map, click **Export GeoTIFF…** under Display in **nsgeo Mag**. It
+writes what the panel shows, **This grid** or **Whole site**, at the panel's
+cell, as one band in nT with nothing where there is no data. The suggested file
+is `mag-<grid>.tif`, or `mag-site.tif`, in the site folder. A `.qml` style file
+beside it gives the same colours as the panel, or your own colours if they are
+on, so QGIS draws it as you saw it. The layer is added just under the live **Mag
+(live preview)** layer, so the panel's changes stay visible; hide the Mag layer
+to see the export. Your GPR slice exports go directly above it. If the file you
+choose is already a layer in the project, nsgeo asks before replacing it and its
+layer. A map too large to export at the cell is refused: choose a coarser cell.
+
+Measure on a magnetometer grid is not built yet.
+
 ---
 
 ## 4. Where your data lives
@@ -1166,9 +1394,10 @@ Everything for a site lives in its site folder:
 | `survey.nsgeo.json` | The site itself: its grids, its lines and where their DZT files are, each line's processing steps, your cuts, the presets, and the saved cubes. **Save site** writes it. |
 | `site.nsgeo.gpkg` | A GeoPackage with the map layers: **grids**, **lines**, **cuts**, **marks**, **picks** and (with GPS lines) **rtk_gaps**, and the list of your surfaces. |
 | `surfaces` | One folder per grid with each surface's last build: a mesh, its depths and a fit report. Regenerable: **Rebuild** writes them again. |
-| `slices` | Saved cubes (`.npz`), and exported GeoTIFFs unless you save them elsewhere. |
+| `slices` | Saved cubes (`.npz`), and exported GeoTIFFs unless you save them elsewhere (mag exports default to the site folder). |
 | `paraview` | One folder per grid for ParaView (Step 9), and a `.cache` of the fill that makes a second export quick. Safe to delete; **Export for ParaView…** writes it again. |
 | your DZT files | Read by nsgeo, never changed. |
+| your magnetometer `.dat` files | Read where they are, never changed or rewritten. The site stores each one's path relative to the survey file, as it does for DZT files. |
 
 **Picks are different from everything else.** nsgeo redraws the grids, lines,
 cuts and marks layers from `survey.nsgeo.json` and your DZT and DZX files
@@ -1192,6 +1421,8 @@ A few things to know:
 - **Keep DZT files inside the site folder.** If they are elsewhere, **Save site**
   asks whether to record them by their full path, and the site will then open
   only on a computer where that path exists.
+- **A site with magnetometer data saves in a newer survey-file version.** nsgeo
+  0.4.0 and earlier cannot open it. A site with only GPR data saves as before.
 - **A pick follows its line.** Editing a grid or a line moves its picks too, and
   dragging a pick on the map does not move it.
 - **A cut follows its grid.** Move or turn a grid and its cuts move with it, and

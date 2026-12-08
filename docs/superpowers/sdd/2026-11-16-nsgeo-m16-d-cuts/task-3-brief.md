@@ -37,21 +37,28 @@
 ```python
 def test_a_line_wall_follows_the_line_at_the_cubes_levels():
     line = prepared_lines([0], to_world)[0]
-    frame = CubeFrame.for_grid(GRID, CELL); z = AXIS
+    frame = CubeFrame.for_grid(GRID, CELL)
+    z = AXIS
     wall = line_wall(line, frame, z)
     assert wall.values.shape == (z.nz, wall_columns(line.data.shape[1]))
-    k = z.nz // 2; t = z.times_ns()[k]
+    k = z.nz // 2
+    t = z.times_ns()[k]
     i = int(round((t - line.t0_ns) / line.dt_ns))
     assert wall.values[k, 0] == pytest.approx(line.data[i, 0], rel=0.05)  # near a sample
     assert np.allclose(wall.local[0], frame.to_local(line.coords[:1])[0])
 
+
 def test_a_long_line_wall_is_capped_at_300_columns(): ...
-def test_a_cut_wall_samples_the_filled_cube_along_the_cut(): ...
+def test_a_cut_wall_samples_the_filled_cube_along_the_cut():
+    ...
     # a filled cube with a known ramp in x -> the wall's values follow the ramp along a cut in x
+
+
 def test_a_cut_wall_is_nan_where_the_cube_has_no_data(): ...
 def test_wall_points_stand_at_stretched_depth(): ...
 def test_structured_grid_round_trips_and_its_size_is_exact(tmp_path):
-    pts = np.random.default_rng(0).random((4, 5, 3)); amp = np.arange(20.0).reshape(4, 5)
+    pts = np.random.default_rng(0).random((4, 5, 3))
+    amp = np.arange(20.0).reshape(4, 5)
     n = write_structured_grid(tmp_path / "w.vts", pts, {"amplitude": amp})
     doc = read_vtk_xml(tmp_path / "w.vts")
     assert np.allclose(doc["points"].reshape(4, 5, 3), pts)

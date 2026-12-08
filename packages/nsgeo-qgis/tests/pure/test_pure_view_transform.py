@@ -10,6 +10,7 @@ from nsgeo_qgis.ui.view_transform import (
     MIN_TRACE_SPAN,
     ViewTransform,
     carry_time_window,
+    fit_frame_window,
     nice_ticks,
     true_scale_window,
 )
@@ -126,6 +127,31 @@ def test_zoom_keeps_the_point_under_the_anchor_fixed():
     assert z.trace_of_x(600.0) == pytest.approx(trace_before)
     assert z.time_of_y(100.0) == pytest.approx(time_before)
     assert (z.trace_hi - z.trace_lo) == pytest.approx(304.0)
+
+
+def test_zoom_across_only_keeps_the_time_window_exactly():
+    """Ctrl+wheel: the span along the line shrinks about the anchor; the
+    time window stays put however many notches are turned (with_window's
+    clamp may round its last bit once, so approx, not ==)."""
+    trace_before = FIT.trace_of_x(600.0)
+    z = FIT.zoomed(2.0, anchor_x=600.0, anchor_y=100.0, down=False)
+    assert z.trace_of_x(600.0) == pytest.approx(trace_before)
+    assert (z.trace_hi - z.trace_lo) == pytest.approx(304.0)
+    assert (z.time_lo, z.time_hi) == pytest.approx((FIT.time_lo, FIT.time_hi), abs=1e-12)
+    for _ in range(20):
+        z = z.zoomed(1.25, anchor_x=123.0, anchor_y=77.0, down=False)
+        z = z.zoomed(0.8, anchor_x=456.0, anchor_y=211.0, down=False)
+    assert (z.time_lo, z.time_hi) == pytest.approx((FIT.time_lo, FIT.time_hi), abs=1e-12)
+
+
+def test_zoom_down_only_keeps_the_trace_window_exactly():
+    """Shift+wheel: the time span shrinks about the anchor; the window
+    along the line is untouched."""
+    time_before = FIT.time_of_y(100.0)
+    z = FIT.zoomed(2.0, anchor_x=600.0, anchor_y=100.0, across=False)
+    assert z.time_of_y(100.0) == pytest.approx(time_before)
+    assert (z.time_hi - z.time_lo) == pytest.approx((FIT.time_hi - FIT.time_lo) / 2)
+    assert (z.trace_lo, z.trace_hi) == (FIT.trace_lo, FIT.trace_hi)
 
 
 def test_minimum_span_constants_are_four():
@@ -290,6 +316,14 @@ def test_mirrored_zoom_keeps_the_point_under_the_anchor_fixed():
     z = MIR.zoomed(2.0, anchor_x=600.0, anchor_y=100.0)
     assert z.trace_of_x(600.0) == pytest.approx(before)
     assert z.trace_hi - z.trace_lo == pytest.approx(304.0)
+
+
+def test_mirrored_zoom_across_only_keeps_the_point_and_the_time_window():
+    before = MIR.trace_of_x(600.0)
+    z = MIR.zoomed(2.0, anchor_x=600.0, anchor_y=100.0, down=False)
+    assert z.trace_of_x(600.0) == pytest.approx(before)
+    assert z.trace_hi - z.trace_lo == pytest.approx(304.0)
+    assert (z.time_lo, z.time_hi) == pytest.approx((MIR.time_lo, MIR.time_hi), abs=1e-12)
 
 
 def test_mirrored_pan_moves_the_data_with_the_pointer():
@@ -505,6 +539,22 @@ def test_zoom_keeps_the_metre_under_the_pointer():
         assert _wspan(ax, z) == pytest.approx(_wspan(ax, vt) / 2)
 
 
+def test_zoom_on_one_axis_keeps_the_other_in_metres_too():
+    for mirrored in (False, True):
+        vt, ax = _axis_vt(_UNEVEN, mirrored=mirrored)
+        before = float(ax.walk_at(vt.trace_of_x(300.0)))
+        across = vt.zoomed(2.0, 300.0, 100.0, down=False)
+        assert float(ax.walk_at(across.trace_of_x(300.0))) == pytest.approx(before, abs=1e-9)
+        assert _wspan(ax, across) == pytest.approx(_wspan(ax, vt) / 2)
+        assert (across.time_lo, across.time_hi) == pytest.approx(
+            (vt.time_lo, vt.time_hi), abs=1e-12
+        )
+        down = vt.zoomed(2.0, 300.0, 100.0, across=False)
+        assert (down.trace_lo, down.trace_hi) == (vt.trace_lo, vt.trace_hi)
+        assert down.time_of_y(100.0) == pytest.approx(vt.time_of_y(100.0))
+        assert (down.time_hi - down.time_lo) == pytest.approx((vt.time_hi - vt.time_lo) / 2)
+
+
 def test_pan_moves_by_metres():
     vt, ax = _axis_vt(_UNEVEN)
     z = vt.zoomed(3.0, 400.0, 100.0)
@@ -687,3 +737,75 @@ def test_the_walk_window_follows_replace_and_with_window():
     m = dataclasses.replace(w, mirrored=True)
     assert m.x_of_trace(100.0) == pytest.approx(800.0)
     assert w == dataclasses.replace(w) and hash(w) == hash(dataclasses.replace(w))
+
+
+# ---- fit_frame_window (#185): a reviewed fit framed with the whole record
+# down, and across at 1:1 for its velocity. 100 ns of record in 800 x 400 px,
+# 0.05 m per trace unit; 0.1 m/ns is 20 ns per metre down, so the whole record
+# is 5 m down in 400 px (80 px/m) and 800 px across is 10 m, 200 units.
+_FRAME = ViewTransform.fit(1000, 1000, 0.0, 0.1, 800, 400)
+
+
+def _m_at(u):
+    return 0.05 * u
+
+
+def _u_at(m):
+    return m / 0.05
+
+
+def test_fit_frame_shows_the_whole_record_down():
+    zoomed = _FRAME.with_window(250.0, 350.0, 30.0, 60.0)
+    w = fit_frame_window(zoomed, 300, (295, 305), 20.0, _m_at, _u_at)
+    assert (w.time_lo, w.time_hi) == pytest.approx((zoomed.t0_ns, zoomed.t_end))
+
+
+def test_fit_frame_is_one_to_one_at_the_given_velocity():
+    w = fit_frame_window(_FRAME, 300, (295, 305), 20.0, _m_at, _u_at)
+    assert (w.trace_lo, w.trace_hi) == pytest.approx((200.0, 400.0))
+
+
+def test_fit_frame_widens_across_alone_to_keep_the_clicked_points():
+    w = fit_frame_window(_FRAME, 300, (150, 470), 20.0, _m_at, _u_at)
+    # the points' 320 units and 32 each side are 384 units, slid to cover them
+    assert (w.trace_lo, w.trace_hi) == pytest.approx((118.0, 502.0))
+    assert (w.time_lo, w.time_hi) == pytest.approx((0.0, 100.0))
+
+
+def test_fit_frame_without_a_velocity_keeps_the_span_and_centres_the_apex():
+    z = _FRAME.with_window(0.0, 200.0, 20.0, 50.0)
+    w = fit_frame_window(z, 300, (295, 305), None, _m_at, _u_at)
+    assert (w.trace_lo, w.trace_hi) == pytest.approx((200.0, 400.0))
+    assert (w.time_lo, w.time_hi) == pytest.approx((0.0, 100.0))
+    no_metres = fit_frame_window(z, 300, (295, 305), 20.0, None, None)
+    assert (no_metres.trace_lo, no_metres.trace_hi) == pytest.approx((200.0, 400.0))
+
+
+def test_fit_frame_without_a_velocity_still_keeps_the_clicked_points():
+    z = _FRAME.with_window(0.0, 100.0, 0.0, 100.0)
+    w = fit_frame_window(z, 300, (250, 370), None, _m_at, _u_at)
+    assert (w.trace_lo, w.trace_hi) == pytest.approx((238.0, 382.0))
+
+
+def test_fit_frame_near_the_line_end_slides_to_stay_on_the_line():
+    w = fit_frame_window(_FRAME, 20, (15, 25), 20.0, _m_at, _u_at)
+    assert (w.trace_lo, w.trace_hi) == pytest.approx((0.0, 200.0))
+
+
+def test_fit_frame_keeps_a_mirrored_transform_mirrored():
+    m = ViewTransform.fit(1000, 1000, 0.0, 0.1, 800, 400, mirrored=True)
+    w = fit_frame_window(m, 300, (295, 305), 20.0, _m_at, _u_at)
+    assert w.mirrored
+    assert (w.trace_lo, w.trace_hi) == pytest.approx((200.0, 400.0))
+
+
+def test_fit_frame_is_one_to_one_on_an_uneven_walk_axis():
+    # 0.05 m a trace for the first 500 traces, 0.1 m after: the apex at 700 is on the wide part
+    d = np.concatenate([np.arange(500) * 0.05, 25.0 + np.arange(500) * 0.1])
+    axis = TraceAxis.from_distance(d)
+    a = ViewTransform.fit(1000, 1000, 0.0, 0.1, 800, 400, axis=axis)
+    w = fit_frame_window(a, 700, (695, 705), 20.0, axis.walk_at, axis.units_at_walk)
+    lo, hi = sorted(w._walk_window())
+    assert hi - lo == pytest.approx(10.0)
+    assert (lo + hi) / 2 == pytest.approx(float(axis.walk_at(700)))
+    assert (w.time_lo, w.time_hi) == pytest.approx((0.0, 100.0))

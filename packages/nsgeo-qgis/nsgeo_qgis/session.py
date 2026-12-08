@@ -24,7 +24,9 @@ from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from nsgeo.geometry import Grid, GridPlacement, RuledLine, TrackPlacement
+from nsgeo.mag import MagFile, MagSetup
 from nsgeo.model import (
     Cut,
     Line,
@@ -42,7 +44,7 @@ from nsgeo.processing import Radargram, StepStack, retime_ns
 from nsgeo.project import ProjectError, line_key, load_site, save_site
 from nsgeo.slices import NORMALISATION_METHODS
 from nsgeo.velocity import VelocityModel, resolve_velocity
-from nsgeo.velocity_fit import StoredFit
+from nsgeo.velocity_fit import StoredFit, fit_number
 from nsgeo.velocity_source import SourceFit, VelocitySource
 from qgis.core import Qgis, QgsMessageLog
 from qgis.PyQt.QtCore import QObject, pyqtSignal
@@ -62,6 +64,7 @@ from nsgeo_qgis.line_edit import (
     length_along,
     same_placement,
     span_m,
+    traverse_row,
     width_across,
 )
 from nsgeo_qgis.scene3d_plan import scene_stretch
@@ -122,12 +125,63 @@ class Pick:
         return retime_ns(self.time_ns, self.zero_ns or 0.0, 0.0)
 
 
+@dataclasses.dataclass(frozen=True)
+class _PickAction:
+    """One entry of the profile's pick undo history (#36): a pick made (`added`, its row
+    `fid`, as written) or deleted (`deleted`, with the snapshot `take_pick` returned)."""
+
+    kind: str  # "added" | "deleted"
+    fid: int
+    pick: Pick
+    snapshot: Any = None
+
+
+#: What Ctrl+Z on the profile says when the history is empty (#36).
+NOTHING_TO_UNDO = (
+    "Nothing to undo: no pick has been made or deleted in the profile since the site was opened."
+)
+
+
 def _log(message: str, level: Qgis.MessageLevel = Qgis.MessageLevel.Warning) -> None:
     QgsMessageLog.logMessage(message, "nsgeo", level)
 
 
 #: The slice scopes that each keep their own colours (#180).
-COLOUR_SCOPES = ("grid", "site")
+COLOUR_SCOPES = ("grid", "site", "mag")
+
+#: The memory the session may spend on the lines it has shown (#32): their
+#: samples, and what each line's stack keeps (its float copy of them and the
+#: result of every step). Past it, the least recently shown lines are dropped,
+#: and read again in the background if shown again. A line on screen, the
+#: previous working line and a cut are never dropped, so the total can stay
+#: over it while those alone are larger. Measured on Sunnyside: 2-26 MB a line,
+#: about 1.16 GB for all 70 shown. A candidate for a settings page. Not counted:
+#: core's read cache (`nsgeo.model.survey`, the last 16 files read) keeps a
+#: dropped line's raw samples a while longer, which is what makes a re-show cheap.
+LOADED_LINES_BUDGET_BYTES = 512 * 1024 * 1024
+
+
+def _records_nbytes(arrays: Iterable[np.ndarray], seen: set[int]) -> int:
+    """The bytes behind `arrays`, each buffer counted once across calls that
+    share `seen`: a view counts the array it views, whole, and only the first
+    time any view of it is met."""
+    total = 0
+    for array in arrays:
+        root = array
+        while isinstance(root.base, np.ndarray):
+            root = root.base
+        if id(root) not in seen:
+            seen.add(id(root))
+            total += root.nbytes
+    return total
+
+
+def _radargram_arrays(rg: Radargram) -> list[np.ndarray]:
+    return [
+        value
+        for value in (rg.data, rg.trace_x_m, rg.trace_index, rg.gap_after)
+        if isinstance(value, np.ndarray)
+    ]
 
 
 def source_radargram(line: Line, profile: Profile) -> Radargram:
@@ -153,12 +207,6 @@ def _merge_resolution(
     return None if new == old else new
 
 
-def _fit_number(fit_id: str) -> int:
-    """N of an id of the form `fit-N`; any other id counts as 0."""
-    match = re.fullmatch(r"fit-(\d+)", fit_id)
-    return int(match.group(1)) if match else 0
-
-
 class SiteSession(QObject):
     site_opened = pyqtSignal()
     site_closed = pyqtSignal()
@@ -166,6 +214,7 @@ class SiteSession(QObject):
     grids_changed = pyqtSignal()
     lines_changed = pyqtSignal()
     cuts_changed = pyqtSignal()
+    mag_changed = pyqtSignal()
     line_opened = pyqtSignal(str)  # "" when no line is current
     line_loaded = pyqtSignal(str)
     trace_changed = pyqtSignal(str, int)
@@ -206,6 +255,9 @@ class SiteSession(QObject):
         self._profiles: dict[str, list[Profile]] = {}
         self._channel: dict[str, int] = {}
         self._current_key: str | None = None
+        # The working line before the current one, kept loaded so two lines
+        # can be compared by switching between them (#32).
+        self._previous_key: str | None = None
         self._current_trace = -1
         self._selection: tuple[int, int] = (-1, -1)
         self._preview_key: str | None = None
@@ -215,6 +267,9 @@ class SiteSession(QObject):
         # until then, which is the normal state of a session built by a
         # test that has no layers at all.
         self._pick_store: Any | None = None
+        # The pick actions made from the profile this site session, oldest first, for
+        # `undo_pick` (#36). Cleared by `close_site`.
+        self._pick_history: list[_PickAction] = []
 
     # ---- state ------------------------------------------------------------
     @property
@@ -344,6 +399,7 @@ class SiteSession(QObject):
         self._profiles.clear()
         self._channel.clear()
         self._current_key = None
+        self._previous_key = None
         self._current_trace = -1
         self._selection = (-1, -1)
         self._allow_absolute = False
@@ -517,6 +573,7 @@ class SiteSession(QObject):
             return
         had_current_line = self._current_key is not None
         self._current_key = None
+        self._previous_key = None
         self._current_trace = -1
         self._selection = (-1, -1)
         self._preview_key = None
@@ -540,6 +597,7 @@ class SiteSession(QObject):
         self._profiles.clear()
         self._channel.clear()
         self._allow_absolute = False
+        self._pick_history = []
         self._set_dirty(False)
         self.site_closed.emit()
 
@@ -558,6 +616,148 @@ class SiteSession(QObject):
     def keys(self) -> list[str]:
         self._require_site()
         return list(self._lines_by_key)
+
+    # ---- magnetometer grids and files ---------------------------------------
+    def gpr_grids(self) -> list[Grid]:
+        return [g for g in self._require_site().grids if g.instrument == "gpr"]
+
+    def mag_grids(self) -> list[Grid]:
+        return [g for g in self._require_site().grids if g.instrument == "mag"]
+
+    def mag_key(self, mag: MagFile) -> str:
+        return line_key(mag.path, self.root, allow_absolute=True)
+
+    def mag_files(self) -> list[MagFile]:
+        return list(self._require_site().mag_files)
+
+    def mag_file_on(self, grid_id: str) -> MagFile | None:
+        for m in self._require_site().mag_files:
+            if m.grid_id == grid_id:
+                return m
+        return None
+
+    def mag_for_key(self, key: str) -> MagFile:
+        for m in self._require_site().mag_files:
+            if self.mag_key(m) == key:
+                return m
+        raise KeyError(f"no magnetometer file with key {key!r}")
+
+    def set_mag_file(self, mag: MagFile) -> MagFile | None:
+        """Put `mag` on its grid, replacing and returning that grid's file.
+        The grid must exist and be a magnetometer grid; one file is never
+        on two grids."""
+        site = self._require_site()
+        grid = next((g for g in site.grids if g.id == mag.grid_id), None)
+        if grid is None:
+            raise ValueError(f"mag file {mag.path.name} references unknown grid {mag.grid_id!r}")
+        if grid.instrument != "mag":
+            raise ValueError(
+                f"mag file {mag.path.name} is on grid {mag.grid_id!r}, which is a GPR grid"
+            )
+        key = self.mag_key(mag)
+        for other in site.mag_files:
+            if other.grid_id != mag.grid_id and self.mag_key(other) == key:
+                raise ValueError(f"{mag.path.name} is already on grid {other.grid_id!r}")
+        old = self.mag_file_on(mag.grid_id)
+        site.mag_files = [m for m in site.mag_files if m is not old] + [mag]
+        self._set_dirty(True)
+        self.mag_changed.emit()
+        return old
+
+    def edit_traverses(self, grid_id: str, edits: Sequence[LineEdit]) -> EditOutcome:
+        """Write each edit's scale and destagger into `grid_id`'s file, one
+        correction per traverse, as one change (mag plan B, Q6). A traverse is
+        skipped, and named, when the grid no longer holds that file
+        (`REMOVED`) or the traverse is no longer the one the table saw
+        (`CHANGED_ELSEWHERE`). The file is swapped once, through
+        `set_mag_file`, and only when something changed. `KeyError` for an
+        unknown grid."""
+        self._require_site()
+        grid = self.grid(grid_id)
+        mag = self.mag_file_on(grid_id)
+        keys = [e.key for e in edits]
+        if len(set(keys)) != len(keys):
+            raise ValueError("a traverse may be edited only once per change")
+        skipped: list[Skipped] = []
+        scales = list(mag.scales) if mag is not None else []
+        shifts = list(mag.shifts) if mag is not None else []
+        now = mag.traverses(grid) if mag is not None else ()
+        prefix = self.mag_key(mag) + "#" if mag is not None else None
+        changed: list[str] = []
+        for edit in edits:
+            label = edit.seen.label or edit.key
+            try:
+                row = traverse_row(edit.key)
+            except ValueError:
+                row = -1
+            if mag is None or prefix is None or not edit.key.startswith(prefix):
+                skipped.append(Skipped(edit.key, label, REMOVED))
+                continue
+            if not 0 <= row < len(now) or not same_placement(now[row].placement, edit.seen):
+                skipped.append(Skipped(edit.key, label, CHANGED_ELSEWHERE))
+                continue
+            placed = edit.placed(self._require_site().frames)
+            if not edit.changes(self._require_site().frames):
+                continue
+            scales[row] = placed.scale
+            shifts[row] = placed.travel_shift
+            changed.append(edit.key)
+        if changed and mag is not None:
+            self.set_mag_file(dataclasses.replace(mag, scales=tuple(scales), shifts=tuple(shifts)))
+        return EditOutcome(changed=tuple(changed), skipped=tuple(skipped))
+
+    def change_mag_setup(
+        self, grid_id: str, setup: MagSetup, *, every_file: bool = False
+    ) -> list[str]:
+        """Give `grid_id`'s file `setup`, or every mag file on the site when
+        `every_file` (which also remembers `setup` for the next import). Each
+        file keeps its scales and shifts. Returns the grid ids whose file
+        changed; one `mag_changed` and one dirty mark, only when something did.
+        `KeyError` for a grid with no file."""
+        site = self._require_site()
+        mag = self.mag_file_on(grid_id)
+        if mag is None:
+            raise KeyError(f"grid {grid_id!r} has no magnetometer file")
+        targets = list(site.mag_files) if every_file else [mag]
+        done = [m for m in targets if m.setup != setup]
+        if every_file:
+            self.remember_mag_setup(setup)
+        if not done:
+            return []
+        swap = {id(m): dataclasses.replace(m, setup=setup) for m in done}
+        site.mag_files = [swap.get(id(m), m) for m in site.mag_files]
+        self._set_dirty(True)
+        self.mag_changed.emit()
+        return [m.grid_id for m in done]
+
+    def remove_mag_file(self, key: str) -> None:
+        site = self._require_site()
+        gone = self.mag_for_key(key)
+        site.mag_files = [m for m in site.mag_files if m is not gone]
+        self._set_dirty(True)
+        self.mag_changed.emit()
+
+    def mag_setup(self) -> MagSetup | None:
+        return self._require_site().mag_setup
+
+    def remember_mag_setup(self, setup: MagSetup) -> None:
+        site = self._require_site()
+        if site.mag_setup == setup:
+            return
+        site.mag_setup = setup
+        self._set_dirty(True)
+
+    def mag_view(self) -> dict[str, Any]:
+        return copy.deepcopy(self._require_site().mag_view)
+
+    def set_mag_view(self, **fields: Any) -> None:
+        """Merge the Mag panel's remembered choices; dirty only when changed."""
+        site = self._require_site()
+        new = {**site.mag_view, **copy.deepcopy(fields)}
+        if new == site.mag_view:
+            return
+        site.mag_view = new
+        self._set_dirty(True)
 
     def keys_on_grid(self, grid_id: str) -> list[str]:
         """The keys of every line placed on `grid_id`, in survey order.
@@ -651,6 +851,8 @@ class SiteSession(QObject):
         for i, g in enumerate(site.grids):
             if g.id == grid.id:
                 old = g
+                if g.instrument != grid.instrument:
+                    raise ValueError("a grid's instrument cannot change")
                 site.grids[i] = grid
                 break
         else:
@@ -709,9 +911,16 @@ class SiteSession(QObject):
         site = self._require_site()
         grid = self.grid(grid_id)
         keys = self.keys_on_grid(grid_id)
-        if keys and not with_lines:
-            raise ValueError(f"grid {grid_id!r} still has {len(keys)} line(s); remove them first")
+        mags = [m for m in site.mag_files if m.grid_id == grid_id]
+        if (keys or mags) and not with_lines:
+            raise ValueError(
+                f"grid {grid_id!r} still has {len(keys) + len(mags)} line(s); remove them first"
+            )
         site.grids.remove(grid)
+        # A mag file is the mag grid's one "line": it goes with the grid.
+        site.mag_files = [m for m in site.mag_files if m.grid_id != grid_id]
+        if site.mag_view.get("grid") == grid_id:
+            site.mag_view = {k: v for k, v in site.mag_view.items() if k != "grid"}
         # M12: the grid's remembered slice source and its place in the
         # site view go with it, so neither outlives the grid on save.
         site.slice_sources.pop(grid_id, None)
@@ -738,20 +947,16 @@ class SiteSession(QObject):
             self.lines_changed.emit()
         if gone_cuts:
             self.cuts_changed.emit()
-
-    def set_grid_velocity(self, grid_id: str, model: VelocityModel | None) -> None:
-        # The report is empty: a velocity change moves no line.
-        # A bare number has no source: the record goes (grid velocity spec §7.2).
-        self.replace_grid(
-            dataclasses.replace(self.grid(grid_id), velocity=model, velocity_source=None)
-        )
+        if mags:
+            self.mag_changed.emit()
 
     def apply_grid_velocity(
         self, grid_id: str, model: VelocityModel | None, source: VelocitySource | None
     ) -> None:
         """Set a grid's velocity and the record of where it came from, in one
         `grids_changed`. Nothing changes, signals or marks the survey dirty when
-        the grid already holds both (an untouched Apply, spec 7.2 rule 1)."""
+        the grid already holds both (an untouched Apply, spec 7.2 rule 1).
+        A bare number, typed or cleared, has no record: `source` None."""
         grid = self.grid(grid_id)
         if grid.velocity == model and grid.velocity_source == source:
             return
@@ -762,7 +967,13 @@ class SiteSession(QObject):
         site = self._require_site()
         existing = set(self._lines_by_key)
         keyed: list[tuple[str, Line]] = []
+        mag_ids = {g.id for g in site.grids if g.instrument == "mag"}
         for line in lines:
+            grid_id = getattr(line.placement, "grid_id", None)
+            if grid_id in mag_ids:
+                raise ValueError(
+                    f"grid {grid_id!r} is a magnetometer grid; DZT lines go on GPR grids"
+                )
             key = self.line_key(line)
             if key in existing:
                 raise ValueError(f"line {key!r} is already in the site")
@@ -950,6 +1161,8 @@ class SiteSession(QObject):
             self._channel.pop(key, None)
         dropped_current = self._current_key in keys
         dropped_preview = self._preview_key in keys
+        if self._previous_key in keys:
+            self._previous_key = None
         if dropped_current:
             self._current_key = None
             self._current_trace = -1
@@ -1035,6 +1248,13 @@ class SiteSession(QObject):
             except KeyError:
                 gone = edit.grid_id or current.grid_id
                 skipped.append(Skipped(edit.key, label, f"its new grid {gone!r} no longer exists"))
+                continue
+            target = new.grid_id
+            if target is not None and frames[target].instrument == "mag":
+                # DZT lines never join a magnetometer grid (M19a; M17b for GPS lines).
+                skipped.append(
+                    Skipped(edit.key, label, f"its new grid {target!r} is a magnetometer grid")
+                )
                 continue
             if isinstance(edit, TrackEdit) and edit.grid_id is not None:
                 grid_crs = frames[edit.grid_id].crs
@@ -1137,16 +1357,6 @@ class SiteSession(QObject):
         outcome = self.edit_lines(edits)
         return dataclasses.replace(outcome, skipped=tuple(skipped) + outcome.skipped)
 
-    def set_line_velocity(self, key: str, model: VelocityModel | None) -> None:
-        site = self._require_site()
-        line = self.line_for_key(key)
-        # A bare number has no source: the record goes (grid velocity spec §7.2).
-        new_line = dataclasses.replace(line, velocity=model, velocity_source=None)
-        site.lines[site.lines.index(line)] = new_line
-        self._lines_by_key[key] = new_line  # same key: only the object changed
-        self._set_dirty(True)
-        self.lines_changed.emit()
-
     def set_lines_velocity(self, keys: Iterable[str], model: VelocityModel | None) -> list[str]:
         """Set (or, with None, clear) the velocity override of every line in
         `keys` and drop each one's velocity source record, as one change: one
@@ -1179,7 +1389,8 @@ class SiteSession(QObject):
     ) -> None:
         """Set a line's velocity and the record of where it came from, in one
         `lines_changed`. Nothing changes, signals or marks the survey dirty when
-        the line already holds both (an untouched Apply, spec 7.2 rule 1)."""
+        the line already holds both (an untouched Apply, spec 7.2 rule 1).
+        A bare number, typed or cleared, has no record: `source` None."""
         site = self._require_site()
         line = self.line_for_key(key)
         if line.velocity == model and line.velocity_source == source:
@@ -1192,10 +1403,10 @@ class SiteSession(QObject):
 
     def add_velocity_fit(self, key: str, fit: StoredFit) -> str:
         """Store a hyperbola fit on the line under a fresh id and return it.
-        Stores only: no velocity changes (`set_line_velocity` does that)."""
+        Stores only: no velocity changes (`apply_line_velocity` does that)."""
         site = self._require_site()
         line = self.line_for_key(key)
-        highest = max((_fit_number(i) for i in line.velocity_fits), default=0)
+        highest = max((fit_number(i) for i in line.velocity_fits), default=0)
         n = max(line.fit_serial, highest) + 1
         fit_id = f"fit-{n}"
         new_line = dataclasses.replace(
@@ -1282,6 +1493,8 @@ class SiteSession(QObject):
         """
         dropped_current = self._current_key in keys
         dropped_preview = self._preview_key in keys
+        if self._previous_key in keys:
+            self._previous_key = None
         if dropped_current:
             self._current_key = None
             self._current_trace = -1
@@ -1342,13 +1555,23 @@ class SiteSession(QObject):
         velocity of the grid's first line in survey order. That line's own
         override is ignored: a line override must never move a cut pick or a
         slice's depths. `KeyError` when the grid has neither."""
-        grid = self.grid(grid_id)
-        if grid.velocity is not None:
-            return grid.velocity
+        key = self.grid_depth_line(grid_id)
+        if key is not None:
+            return VelocityModel.from_dielectric(self.line_for_key(key).header.epsr)
+        velocity = self.grid(grid_id).velocity
+        assert velocity is not None  # grid_depth_line returns None only then
+        return velocity
+
+    def grid_depth_line(self, grid_id: str) -> str | None:
+        """The key of the line whose header `grid_depth_velocity` uses for
+        `grid_id`: its first line in survey order, or None when the grid has
+        a velocity of its own. `KeyError` as `grid_depth_velocity` raises."""
+        if self.grid(grid_id).velocity is not None:
+            return None
         keys = self.keys_on_grid(grid_id)
         if not keys:
             raise KeyError(f"grid {grid_id!r} has no velocity and no line to take one from")
-        return VelocityModel.from_dielectric(self.line_for_key(keys[0]).header.epsr)
+        return keys[0]
 
     # ---- stacks -----------------------------------------------------------
     def stack_for(self, key: str, *, insert: bool = True) -> StepStack:
@@ -1834,6 +2057,8 @@ class SiteSession(QObject):
             # asymmetry is deliberate.
             self.clear_preview()
             return
+        if self._current_key is not None:
+            self._previous_key = self._current_key
         self._current_key = key
         self._current_trace = -1
         self._selection = (-1, -1)
@@ -1845,6 +2070,7 @@ class SiteSession(QObject):
         # drives that render, and ProfileDock clears its own preview on it.
         self._preview_key = None
         self._preview_trace = -1
+        self._shown(key)
         self._open_serial += 1  # before the emit, so every slot of this open reads the same value
         self.line_opened.emit(key)
 
@@ -1874,10 +2100,67 @@ class SiteSession(QObject):
         # line.
         insert = key == self._current_key or key != self._preview_key
         stack = self.stack_for(key, insert=insert)  # validates the key before anything is cached
+        self._profiles.pop(key, None)  # re-inserted last: the most recently shown
         self._profiles[key] = list(profiles)
         self._channel.setdefault(key, 0)
         self._attach_source(key, stack)  # the only build: stack_for saw no profiles yet
+        self._keep_to_budget()
         self.line_loaded.emit(key)
+
+    # ---- the loaded lines' memory (#32) ------------------------------------
+    def loaded_bytes(self) -> int:
+        """The memory the loaded lines hold: their samples and what each
+        line's stack keeps. Arrays shared between them count once. 0 with no
+        site open."""
+        if self._site is None:
+            return 0
+        seen: set[int] = set()
+        return sum(self._line_bytes(key, seen) for key in self._profiles)
+
+    def _line_bytes(self, key: str, seen: set[int]) -> int:
+        arrays = [p.data for p in self._profiles.get(key) or []]
+        stack = self._require_site().stacks.get(key)
+        if stack is not None:
+            for rg in stack.held_records():
+                arrays.extend(_radargram_arrays(rg))
+        return _records_nbytes(arrays, seen)
+
+    def _shown(self, key: str) -> None:
+        """`key` was just put on screen: it becomes the most recently shown
+        loaded line, and the budget is kept."""
+        if key in self._profiles:
+            self._profiles[key] = self._profiles.pop(key)
+        self._keep_to_budget()
+
+    def _keep_to_budget(self) -> None:
+        """Drop the least recently shown lines until the loaded lines fit
+        `LOADED_LINES_BUDGET_BYTES`. Never the working line, the previewed
+        line, the previous working line or a cut, even when those alone are
+        over it. Dropping takes the samples and what the line's stack keeps;
+        the stack's steps stay, so nothing authored is lost, and the loader
+        reads the line again if it is shown."""
+        budget = LOADED_LINES_BUDGET_BYTES
+        seen: set[int] = set()
+        # Each line's bytes, newest first so a buffer two lines share is charged
+        # to the newer one: dropping the older then frees nothing it cannot.
+        costs = {key: self._line_bytes(key, seen) for key in reversed(self._profiles)}
+        total = sum(costs.values())
+        if total <= budget:
+            return
+        # A cut does not load through `set_profiles` today (the loader skips it);
+        # it is kept anyway, since nothing could read its section back.
+        keep = {self._current_key, self._preview_key, self._previous_key}
+        stacks = self._require_site().stacks
+        for key in list(self._profiles):  # oldest first
+            if key in keep or is_cut_key(key):
+                continue
+            del self._profiles[key]
+            stack = stacks.get(key)
+            if stack is not None:
+                self._attach_source(key, stack)  # no profiles: detaches, and forgets its results
+            total -= costs[key]
+            if total <= budget:
+                return
 
     def channel(self, key: str) -> int:
         return self._channel.get(key, 0)
@@ -2032,7 +2315,7 @@ class SiteSession(QObject):
             note="",
             created=_dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
         )
-        self._pick_store.write_pick(pick)
+        self._pick_history.append(_PickAction("added", self._pick_store.write_pick(pick), pick))
         self.picks_changed.emit()
         return pick
 
@@ -2105,7 +2388,7 @@ class SiteSession(QObject):
             note="",
             created=_dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
         )
-        self._pick_store.write_pick(pick)
+        self._pick_history.append(_PickAction("added", self._pick_store.write_pick(pick), pick))
         self.picks_changed.emit()
         return pick
 
@@ -2167,6 +2450,115 @@ class SiteSession(QObject):
         picks: list[Pick] = self._pick_store.picks_for(key)
         return picks
 
+    def picks_with_ids(self, key: str) -> list[tuple[int, Pick]]:
+        """`picks_for` with each pick's row id in the `picks` table, in the same order, so
+        the profile can name the row a marker stands for (#36). Empty with no store."""
+        if self._pick_store is None:
+            return []
+        rows: list[tuple[int, Pick]] = self._pick_store.pick_ids_for(key)
+        return rows
+
+    def delete_pick(self, key: str, fid: int) -> str:
+        """Delete the pick in row `fid` of line or cut `key`, from the profile (#36), and
+        return what the message bar says. Recorded for `undo_pick`, which puts the row
+        back exactly.
+
+        Refuses like `add_pick`, raising: `key` must be the working line or cut
+        (ValueError), a store must be attached (RuntimeError), and `fid` must be one of
+        `key`'s picks (LookupError). A pick with unsaved edits in the picks layer's edit
+        buffer is refused too (ValueError): its row on disk is not what the user sees, the
+        rule surfaces follow. Other picks can be deleted while the layer is being edited.
+        `picks_changed` follows the delete; nothing is dirtied, as for `add_pick`.
+        """
+        if key != self._current_key:
+            raise ValueError(
+                f"a pick is deleted on the working line ({self._current_key!r}), not {key!r}; "
+                f"select the line on the map to work on it"
+            )
+        store = self._pick_store
+        if store is None:
+            raise RuntimeError("no pick store is attached to this session; cannot delete a pick")
+        if all(row_fid != fid for row_fid, _ in store.pick_ids_for(key)):
+            # LookupError, not KeyError: str() of a KeyError quotes its message.
+            raise LookupError(f"{key} has no pick with id {fid}")
+        if store.unsaved_among([fid]):
+            raise ValueError(
+                "this pick has unsaved edits on the map; "
+                "save or discard the picks layer's edits first"
+            )
+        snapshot = store.take_pick(fid)
+        self._pick_history.append(_PickAction("deleted", fid, snapshot.pick, snapshot))
+        self.picks_changed.emit()
+        place = self._pick_place(snapshot.pick)
+        return f"Deleted the pick {place}. Ctrl+Z in the profile puts it back."
+
+    def undo_pick(self) -> str:
+        """Undo the newest pick action made from the profile this site session and return
+        what the message bar says (#36). A delete is undone by putting the row back with
+        every attribute it had; a pick made is undone by deleting its row, unless the row
+        has since been removed, given a note or a surface, or has unsaved edits on the map
+        -- then it is left alone, since undo could not give it back, and the entry is
+        dropped all the same so the next Ctrl+Z goes on. `NOTHING_TO_UNDO` when the history
+        is empty. Not limited to the working line: the message names the line or cut.
+
+        A failed write raises and keeps a delete's entry, so the row can still come back.
+        """
+        if not self._pick_history:
+            return NOTHING_TO_UNDO
+        store = self._pick_store
+        if store is None:
+            raise RuntimeError("no pick store is attached to this session; cannot undo")
+        action = self._pick_history[-1]
+        place = self._pick_place(action.pick)
+        if action.kind == "deleted":
+            new = store.put_back(action.snapshot)
+            self._pick_history.pop()
+            # An older entry naming the row by its old id (the pick that made it) must
+            # find it under the new one.
+            self._pick_history = [
+                dataclasses.replace(a, fid=new) if a.fid == action.fid else a
+                for a in self._pick_history
+            ]
+            self.picks_changed.emit()
+            return f"Put back the pick {place}."
+        self._pick_history.pop()
+        rows = store.pick_rows([action.fid])
+        made = action.pick
+        # The id must still name the pick that was made: a picks rebuild (a CRS change)
+        # copies rows into a fresh table, so an id alone could name another pick.
+        if not rows or (rows[0].pick.line_key, rows[0].pick.trace, rows[0].pick.created) != (
+            made.line_key,
+            made.trace,
+            made.created,
+        ):
+            return f"The pick {place} was already removed; nothing to undo for it."
+        now = rows[0].pick
+        if (
+            store.unsaved_among([action.fid])
+            or now.note != action.pick.note
+            or now.feature_id != action.pick.feature_id
+        ):
+            return (
+                f"The pick {place} has been changed since it was made, "
+                f"so it was left in place; right-click it to delete it."
+            )
+        store.take_pick(action.fid)
+        self.picks_changed.emit()
+        return f"Removed the pick {place}."
+
+    def _pick_place(self, pick: Pick) -> str:
+        """Where a pick is, for a message: its trace and time on a line, its distance
+        and time on a cut, and the line's key or the cut's name."""
+        key = pick.line_key
+        if not is_cut_key(key):
+            return f"at trace {pick.trace}, {pick.time_ns:.1f} ns on {key}"
+        try:
+            name = f"cut {self.cut_for_key(key).name}"
+        except KeyError:
+            name = key
+        distance = 0.0 if pick.distance_m is None else pick.distance_m
+        return f"at {distance:.2f} m, {pick.time_ns:.1f} ns on {name}"
+
     # ---- preview (spec §3.3) ----------------------------------------------
     def set_preview(self, key: str | None, trace: int = -1) -> None:
         """Set what the pointer is over. NOT a write target, ever.
@@ -2193,7 +2585,10 @@ class SiteSession(QObject):
             index = min(index, self.line_for_key(key).n_traces - 1)
         if (key, index) == (self._preview_key, self._preview_trace):
             return  # loop guard: a marker update that round-trips is a no-op
+        moved = key != self._preview_key
         self._preview_key, self._preview_trace = key, index
+        if moved:
+            self._shown(key)
         self.preview_changed.emit(key, index)
 
     def clear_preview(self) -> None:

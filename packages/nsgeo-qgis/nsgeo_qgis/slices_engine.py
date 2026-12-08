@@ -124,7 +124,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import hashlib
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Sequence
@@ -153,22 +152,20 @@ from nsgeo.slices import (
     finish_slice,
     limit_over_slices,
     north_up_plans_nbytes,
-    plan_fill,
     plan_line,
-    smooth,
     stream_slice,
 )
 from qgis.core import QgsApplication, QgsTask
 from qgis.PyQt.QtCore import QEventLoop, QObject, QTimer
 
-from nsgeo_qgis.fill_jobs import FillJob
+from nsgeo_qgis import fill_jobs
+from nsgeo_qgis.fill_jobs import FillJob, solve_key
 from nsgeo_qgis.line_edit import same_placement
 from nsgeo_qgis.log import log as _log
 from nsgeo_qgis.slices_plan import (
     DEFAULT_METHOD,
     LIVE_SOLVE_BUDGET_MS,
     NO_TRANSFORM,
-    PREVIEW_METHOD,
     SOLVED_SLICES_KEPT,
     MemoryEstimate,
     Resolution,
@@ -182,7 +179,13 @@ from nsgeo_qgis.slices_plan import (
     limit_windows,
     preset_transform_conflict,
 )
-from nsgeo_qgis.stretch_jobs import GridStretch, StretchJob, WindowSource, shared_windows
+from nsgeo_qgis.stretch_jobs import (
+    GridStretch,
+    StretchJob,
+    WindowSource,
+    shared_windows,
+    solved_draw,
+)
 
 #: How much of the previous redraw timing survives into the reported one.
 #: A plain last-value readout flickers between 2 ms and 9 ms on a drag and
@@ -206,21 +209,13 @@ _CANCEL_TIMEOUT_MS = 250
 #: way it usually would.
 _NOT_QUEUED = object()
 
+#: One line to prepare: key, line, world coordinates of its kept traces, and
+#: their grid-local metres with that grid's (origin, azimuth), or None twice.
+_Job = tuple[str, Any, np.ndarray, "np.ndarray | None", "tuple[tuple[float, float], float] | None"]
+
 
 def _ignore() -> None:
     """A detached engine's `on_grid_moved`: its moves no longer matter."""
-
-
-def solve_key(values: np.ndarray) -> bytes:
-    """The solved-slice cache key of `values` (plan call 8): a BLAKE2b digest
-    of their bytes, shape and dtype. The values themselves, never the window
-    they came from: another preset or line set at the same window gives other
-    values on the same plan, and must not be served this solve."""
-    values = np.ascontiguousarray(values)
-    digest = hashlib.blake2b(values.tobytes(), digest_size=16)
-    digest.update(str(values.shape).encode())
-    digest.update(str(values.dtype).encode())
-    return digest.digest()
 
 
 def _raw_first_break(record: Radargram) -> float | None:
@@ -299,48 +294,6 @@ class PendingSolve:
         if self.solved is None or self.ms is None:
             return False
         return self._engine._land(self._plan, self.key, self.solved, self.ms)
-
-
-#: The share of a minimum-curvature fill's progress that is the plan itself.
-CURVATURE_SHARE = 0.7
-
-
-def build_fill(
-    populated: np.ndarray,
-    cell: float,
-    settings: FinishSettings,
-    *,
-    should_stop: Callable[[], bool] | None = None,
-    progress: Callable[[float], None] | None = None,
-) -> tuple[SliceFill, FillWeights | None]:
-    """The one fill rule (plan call 5): the fill for these settings and, for
-    minimum curvature, the kriging stand-in at the same max distance and
-    search radius. Progress covers both: the plan to `CURVATURE_SHARE`, the
-    preview after it, ending at 1.0."""
-    md, sr = settings.max_distance_m, settings.search_radius_m
-    curvature = settings.method == "min_curvature"
-    share = CURVATURE_SHARE if curvature else 1.0
-
-    def first(part: float) -> None:
-        if progress is not None:
-            progress(part * share)
-
-    fill = plan_fill(
-        populated, cell, settings.method, md, sr, should_stop=should_stop, progress=first
-    )
-    preview: FillWeights | None = None
-    if isinstance(fill, CurvaturePlan):
-
-        def second(part: float) -> None:
-            if progress is not None:
-                progress(share + part * (1.0 - share))
-
-        built = plan_fill(
-            populated, cell, PREVIEW_METHOD, md, sr, should_stop=should_stop, progress=second
-        )
-        assert isinstance(built, FillWeights)  # kriging plans weights
-        preview = built
-    return fill, preview
 
 
 class SliceEngine(QObject):
@@ -687,7 +640,7 @@ class SliceEngine(QObject):
         if self._frame is None or not self._lines:
             return 0
         if self._covered is None:
-            self._covered = covered_cells(self._frame, (line.coords for line in self._lines))
+            self._covered = covered_cells(self._frame, self._lines)
         return self._covered
 
     def set_always_resident(self, flag: bool) -> None:
@@ -882,7 +835,7 @@ class SliceEngine(QObject):
             # `provenance()` already applies to `line_keys`, one field over.
             self._steps = tuple(dict(s) for s in steps)
 
-            jobs: list[tuple[str, Any, np.ndarray]] = []
+            jobs: list[_Job] = []
             frames = site.frames
             # Captured HERE, beside the `trace_coords` call below that actually
             # depends on it -- NOT in `_rebuild_geometry` (Ruling P). Task 3
@@ -918,7 +871,12 @@ class SliceEngine(QObject):
                             "left out of this source"
                         )
                         continue
-                    jobs.append((key, line, line.trace_coords_kept(frames)))
+                    coords = line.trace_coords_kept(frames)
+                    # A grid line is binned from its grid-local metres, never
+                    # through the world coordinates (#269); a GPS line has none.
+                    local = line.trace_local_kept() if grid is not None else None
+                    local_grid = None if local is None else (grid.origin, grid.azimuth)
+                    jobs.append((key, line, coords, local, local_grid))
                 except Exception as exc:  # noqa: BLE001 -- a missing grid or a stale key
                     self._report(f"{key}: {exc}")
             if not jobs:
@@ -964,7 +922,7 @@ class SliceEngine(QObject):
 
     def _start_task(
         self,
-        jobs: list[tuple[str, Any, np.ndarray]],
+        jobs: list[_Job],
         steps: Sequence[dict[str, Any]],
         transform: str,
         generation: int,
@@ -978,7 +936,7 @@ class SliceEngine(QObject):
 
         def work(task: QgsTask) -> Any:
             out: list[PreparedLine] = []
-            for index, (key, line, coords) in enumerate(jobs):
+            for index, (key, line, coords, local, local_grid) in enumerate(jobs):
                 if task.isCanceled():
                     return None
                 try:
@@ -1003,6 +961,8 @@ class SliceEngine(QObject):
                             zero_ns=float(result.zero_ns),
                             first_break_ns=first_break,
                             trace_index=radargram.trace_index,
+                            local=local,
+                            local_grid=local_grid,
                         )
                     )
                 except Exception as exc:  # noqa: BLE001 -- one bad line must not
@@ -1250,7 +1210,7 @@ class SliceEngine(QObject):
         see `_hand_over_the_move`.
 
         When the fingerprint has NOT changed, `replace_grid` may still
-        have run -- `set_grid_velocity` goes through it too, and
+        have run -- `apply_grid_velocity` goes through it too, and
         `grids_changed` carries no information about which grid or which
         field changed. `provenance()` reads `grid_depth_velocity` LIVE, but
         `cube()` freezes a `Provenance` snapshot into the `SliceCube` the
@@ -1536,7 +1496,7 @@ class SliceEngine(QObject):
         self._drop_fill()
         return FillJob(
             self,
-            (coverage > 0).copy(),
+            coverage > 0,  # a new array already: the job's own
             frame,
             settings,
             self._choice.grid_id,
@@ -1583,7 +1543,7 @@ class SliceEngine(QObject):
         # the new ones are built would double the peak, about 0.9 GB more at
         # the cell cap (`MAX_FRAME_CELLS`).
         self._drop_fill()
-        fill, preview = build_fill(populated, frame.cell, settings)
+        fill, preview = fill_jobs.build_fill(populated, frame.cell, settings)
         self._weights = (self._weights_key(frame, settings), fill, preview)
         return fill, preview
 
@@ -1677,8 +1637,7 @@ class SliceEngine(QObject):
         settings = self.finish_settings(finish)
         fill, _ = self._fill_for(coverage, frame, settings)
         if isinstance(fill, CurvaturePlan):
-            solved = self._solved_slice(fill, values, key)
-            return smooth(solved, frame.cell, settings.smooth_x_m, settings.smooth_y_m)
+            return solved_draw(self._solved_slice(fill, values, key), frame.cell, settings)
         return finish_slice(values, fill, frame.cell, settings)
 
     def preview(self, values: np.ndarray, coverage: np.ndarray, finish: SliceFinish) -> np.ndarray:
@@ -1842,8 +1801,8 @@ class SliceEngine(QObject):
             if hit is None:
                 return self.shared_limit(thickness_levels, clip, finish, preview=True), False
             solved.append(hit)
-        sx, sy = settings.smooth_x_m, settings.smooth_y_m
-        return limit_over_slices((smooth(s, frame.cell, sx, sy) for s in solved), clip), True
+        drawn = (solved_draw(s, frame.cell, settings) for s in solved)
+        return limit_over_slices(drawn, clip), True
 
     def shared_limit(
         self, thickness_levels: int, clip: Any, finish: SliceFinish, *, preview: bool = False
@@ -2044,6 +2003,16 @@ class SliceEngine(QObject):
         KeyError. The cube's own arrays are still correct, so losing the
         depth LABEL is the only honest consequence -- blanking the map
         and breaking "Save cube..." and "Export GeoTIFF" is not.
+
+        A resident cube freezes this record, and only an edit to the chosen
+        grid itself refreshes it (`_on_grids_changed` relabels the cube, or
+        re-prepares when the grid moved). On a grid with no velocity of its
+        own, a new first line in survey order (e.g. the first one removed,
+        or a line moved in ahead of it or away from it) changes the header
+        `grid_depth_velocity` falls back to without touching the grid, so
+        the cube keeps the old velocity until it is relabelled or rebuilt.
+        Accepted with spec 10's rule (#189): header dielectrics normally
+        agree across a grid.
         """
         if self._choice is None:
             raise RuntimeError("no source is chosen")

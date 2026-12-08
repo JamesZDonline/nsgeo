@@ -72,6 +72,10 @@ SHADOWED = {
     # open_grid_dialog wires it to `_start_pick` (#63, Task 5). All three
     # declarations are consumed.
     "pick_requested": {"declared": 3, "connects": 3},
+    # #36: ProfileView.pick_delete_requested (a marker's index) is wired to the dock's
+    # `_on_pick_delete_requested`; ProfileDock's own (key and row id) to plugin.py's
+    # `_on_pick_delete_requested`. Both consumed.
+    "pick_delete_requested": {"declared": 2, "connects": 2},
     # ProfileDock.error is connected (plugin.py wires it to `self.message`).
     # ParamForm's own error -- again a separate declaration sharing the
     # name -- is not: the real orphan, in a different file. ParamForm is
@@ -79,7 +83,9 @@ SHADOWED = {
     # Task 3 (M11) adds a third: SlicesDock.error, connected in plugin.py
     # the same way ProfileDock's is -- declared rises to 3, connects to 2,
     # and ParamForm.error stays the one genuine orphan of the three.
-    "error": {"declared": 3, "connects": 2},
+    "error": {"declared": 4, "connects": 3},
+    # M19a Task 6: MagDock.error is connected in plugin.py the same way
+    # (declared 4, connects 3); ParamForm.error stays the one orphan.
     # M12 Task 5: SlicesDock.choose_lines_requested (plugin.py connects it to
     # open_line_choice_dialog) and SiteSourcePanel's own, carrying the grid
     # id (slices_dock.py connects it to re-emit the dock's). Both consumed.
@@ -91,12 +97,26 @@ SHADOWED = {
     # M17b Task 4: GridImportPage.changed and GpsImportPage.changed (title,
     # Import text or enabled state moved). AddDataDialog connects each. #183:
     # LiveRamp connects QGIS's QgsGradientColorRampDialog.changed (a stop
-    # moved), which nsgeo does not declare, raising connects to 3.
-    "changed": {"declared": 2, "connects": 3},
+    # moved), which nsgeo does not declare. M19a Task 2: MagSetupForm.changed
+    # (a field was edited), connected by both of its users, MagImportDialog and
+    # MagSetupDialog. #34: ProcessingDock connects Qt's QAction.changed on its
+    # View menu's two items (one connect, in a loop), which nsgeo does not declare.
+    "changed": {"declared": 3, "connects": 6},
+    # M17b's AddDataDialog.imported and M19a's MagImportDialog.imported, met at
+    # the main merge (2026-11-20): plugin.py connects each where it opens it.
+    "imported": {"declared": 2, "connects": 2},
     # Interpolation Task 3: FinishPanel.edited joins ParamForm.edited. The dock
     # connects This grid's panel (Task 4); Task 5 connects the site's, raising
     # connects to 3.
-    "edited": {"declared": 2, "connects": 3},
+    # The Mag panel (M19a Task 6) connects its own FinishPanel: 4 connects.
+    "edited": {"declared": 2, "connects": 4},
+    # M19a Task 6: SlicesDock.symbology_requested and MagDock.symbology_requested
+    # (#180), each connected in plugin.py to open its layer's Symbology page.
+    "symbology_requested": {"declared": 2, "connects": 2},
+    # M19a Task 3: SlicesDock.export_requested (GPR slices) and
+    # MagDock.export_requested (Export GeoTIFF… on the Mag panel), each
+    # connected in plugin.py to its own export.
+    "export_requested": {"declared": 2, "connects": 2},
     # Hyperbola tracer: ProfileView.velocity_mode_requested (the Ctrl/Cmd press,
     # emitted from the view's press) is relayed by ProfileDock's own. The dock
     # connects the view's; the plugin connects the dock's.

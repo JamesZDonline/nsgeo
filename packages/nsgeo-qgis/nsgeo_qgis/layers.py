@@ -206,6 +206,18 @@ class PickRow:
     point: tuple[float, float] | None
 
 
+@dataclass(frozen=True)
+class PickSnapshot:
+    """A `picks` row as `SiteLayers.take_pick` took it out (#36): its fid, the pick read
+    from it, every attribute by field name (all but `fid`, raw, so a column the user
+    added in QGIS comes back too) and its geometry as WKB (None for a row with none)."""
+
+    fid: int
+    pick: Pick
+    attributes: dict[str, Any]
+    geometry_wkb: bytes | None
+
+
 # #68: the tables top to bottom in the site's group -- points over lines over
 # grid outlines, so a pick or mark on a line is never drawn under it. The
 # slice preview and exported GeoTIFFs join below them. A name here is where
@@ -2159,10 +2171,11 @@ class SiteLayers(QObject):
         world = grid.to_world(np.asarray([cut.point_at(float(distance_m))], dtype=float))
         return self._points(world, grid.crs)[0]
 
-    def write_pick(self, pick: Pick) -> None:
+    def write_pick(self, pick: Pick) -> int:
         """Write one authored pick through the loaded layer's data
         provider (parent spec §4.3 rule 2: never a second OGR handle on a
         package QGIS already has open).
+        Returns the new row's fid, for the profile's undo history (#36).
 
         Raises rather than returning a flag. `picks` is the one table
         `survey.nsgeo.json` cannot regenerate, so a write that fails must
@@ -2170,11 +2183,8 @@ class SiteLayers(QObject):
         deliberately does not emit `picks_changed` if this raises, and
         `plugin.py`'s relay puts the message on the bar.
         """
-        layer = self._picks_layer()
-        if layer is None:
-            raise RuntimeError("the picks table is not open; no site is loaded")
-        target = self.crs()
-        # Mirrors `_refill`'s identical guard, and for the identical
+        layer = self._writable_picks_layer()
+        # `_writable_picks_layer` mirrors `_refill`'s identical guard, and for the identical
         # reason: `_pick_point` computes through `_line_points` ->
         # `_points`, which puts the point in `target`, so writing it into
         # a layer still declaring a stale CRS would silently mislabel it.
@@ -2184,12 +2194,6 @@ class SiteLayers(QObject):
         # open here. The derived tables recover on their next refresh;
         # `picks` never does, so it needs the check `_refill` already
         # has, not a milder one.
-        if target is not None and layer.crs() != target:
-            raise RuntimeError(
-                f"refusing to write to 'picks': its CRS ({layer.crs().authid()}) does not "
-                f"match the package CRS ({target.authid()}); its own preparation must have "
-                f"failed this cycle"
-            )
         try:
             point = self._pick_point(pick)
         except KeyError:
@@ -2241,13 +2245,87 @@ class SiteLayers(QObject):
         ):
             if name in names:
                 feature[name] = value  # None writes NULL
-        ok, _ = layer.dataProvider().addFeatures([feature])
+        ok, added = layer.dataProvider().addFeatures([feature])
         if not ok:
             raise RuntimeError(
                 f"could not write the pick: {_provider_reason(layer.dataProvider())}"
             )
         layer.updateExtents()
         layer.triggerRepaint()
+        return int(added[0].id())
+
+    def _writable_picks_layer(self) -> QgsVectorLayer:
+        """The picks layer, for a write: RuntimeError when no site is loaded, or when the
+        layer still declares a CRS other than the package's (see `write_pick`)."""
+        layer = self._picks_layer()
+        if layer is None:
+            raise RuntimeError("the picks table is not open; no site is loaded")
+        target = self.crs()
+        if target is not None and layer.crs() != target:
+            raise RuntimeError(
+                f"refusing to write to 'picks': its CRS ({layer.crs().authid()}) does not "
+                f"match the package CRS ({target.authid()}); its own preparation must have "
+                f"failed this cycle"
+            )
+        return layer
+
+    def take_pick(self, fid: int) -> PickSnapshot:
+        """Delete the committed row `fid` through the data provider and return what it
+        held, for `put_back` (#36). The row leaves the layer's selection. KeyError when
+        no committed row has that fid or it is not a readable pick; RuntimeError when the
+        delete fails, in which case the row is untouched."""
+        layer = self._picks_layer()
+        if layer is None:
+            raise RuntimeError("the picks table is not open; no site is loaded")
+        provider = layer.dataProvider()
+        request = QgsFeatureRequest().setFilterFids([int(fid)])
+        feature = next(iter(provider.getFeatures(request)), None)
+        row = None if feature is None else self._pick_row(feature)
+        if feature is None or row is None:
+            raise KeyError(f"no saved pick with id {fid}")
+        names = [f.name() for f in provider.fields() if f.name() != "fid"]
+        geometry = feature.geometry()
+        snapshot = PickSnapshot(
+            fid=int(fid),
+            pick=row.pick,
+            attributes={n: feature[n] for n in names},
+            geometry_wkb=None if geometry.isNull() else bytes(geometry.asWkb()),
+        )
+        if not provider.deleteFeatures([int(fid)]):
+            raise RuntimeError(f"could not delete the pick: {_provider_reason(provider)}")
+        layer.deselect(int(fid))
+        layer.updateExtents()
+        layer.triggerRepaint()
+        return snapshot
+
+    def put_back(self, snapshot: PickSnapshot) -> int:
+        """Write a row `take_pick` took out back into the table, with every attribute it
+        had, and return its new fid (#36). Placed where its line or cut puts it now, as a
+        new pick would be; the saved geometry only when it cannot be placed. A column
+        dropped since is skipped. RuntimeError when the write fails."""
+        layer = self._writable_picks_layer()
+        provider = layer.dataProvider()
+        feature = QgsFeature(provider.fields())
+        try:
+            point = self._pick_point(snapshot.pick)
+        except KeyError:  # its line or cut is gone: keep where it was
+            point = None
+        if point is not None:
+            feature.setGeometry(QgsGeometry.fromPointXY(point))
+        elif snapshot.geometry_wkb is not None:
+            geometry = QgsGeometry()
+            geometry.fromWkb(snapshot.geometry_wkb)
+            feature.setGeometry(geometry)
+        names = {f.name() for f in provider.fields()}
+        for name, value in snapshot.attributes.items():
+            if name in names:
+                feature[name] = value
+        ok, added = provider.addFeatures([feature])
+        if not ok:
+            raise RuntimeError(f"could not put the pick back: {_provider_reason(provider)}")
+        layer.updateExtents()
+        layer.triggerRepaint()
+        return int(added[0].id())
 
     def picks_for(self, key: str) -> list[Pick]:
         """Every pick on `key`, ordered by (trace, time).
@@ -2269,6 +2347,11 @@ class SiteLayers(QObject):
         consistency with its neighbour, not because a concrete failure
         was found here.
         """
+        return [pick for _, pick in self.pick_ids_for(key)]
+
+    def pick_ids_for(self, key: str) -> list[tuple[int, Pick]]:
+        """`picks_for` with each pick's fid, in the same order (#36). Read through the
+        layer, so a row added in QGIS's editing mode is here with its negative fid."""
         layer = self._picks_layer()
         if layer is None:
             return []
@@ -2278,8 +2361,8 @@ class SiteLayers(QObject):
                 continue
             pick = self._row_to_pick(feature, key)
             if pick is not None:
-                picks.append(pick)
-        picks.sort(key=lambda p: (p.trace, p.time_ns))
+                picks.append((int(feature.id()), pick))
+        picks.sort(key=lambda fp: (fp[1].trace, fp[1].time_ns))
         return picks
 
     def _row_to_pick(self, feature: QgsFeature, key: str) -> Pick | None:

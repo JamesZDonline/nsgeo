@@ -2,7 +2,16 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from nsgeo.slices.binning import CoverageError, PreparedLine, build_cube, plan_line, stream_slice
+from nsgeo.geometry.grid import Grid
+from nsgeo.geometry.placement import GridPlacement
+from nsgeo.slices.binning import (
+    CoverageError,
+    PreparedLine,
+    build_cube,
+    covered_cells,
+    plan_line,
+    stream_slice,
+)
 from nsgeo.slices.cube import Provenance, SliceCube
 from nsgeo.slices.frame import CubeFrame, ZAxis
 
@@ -257,3 +266,76 @@ def test_cube_rejects_a_mean_of_the_wrong_shape():
 def test_provenance_round_trips_through_a_dict():
     p = prov()
     assert Provenance.from_dict(p.to_dict()) == p
+
+
+# -- Grid-local binning (#269) ------------------------------------------------
+
+UTM_GRID = Grid("R", (512345.0, 4512345.0), 17.0, 4.0, 4.0, "EPSG:32617", 0.25)
+
+
+def on_boundary_lines(grid=UTM_GRID):
+    """Lines every 0.25 m along y, 4 m long: each offset a whole number of 0.05 m cells."""
+    out = []
+    for i, offset in enumerate(np.arange(0.25, 4.0, 0.25)):
+        local = GridPlacement(grid.id, "y", float(offset)).local(160, 40.0)
+        out.append(
+            PreparedLine(
+                key=f"L{i}",
+                data=np.ones((4, 160), dtype=np.float32),
+                dt_ns=1.0,
+                t0_ns=0.0,
+                coords=grid.to_world(local),
+                local=local,
+                local_grid=(grid.origin, grid.azimuth),
+            )
+        )
+    return out
+
+
+def test_lines_on_cell_boundaries_of_a_rotated_utm_grid_bin_in_one_column():
+    """Through world coordinates, 17 degrees at UTM scale scattered all but the
+    first of these lines across two columns; in grid-local metres each is one."""
+    f = CubeFrame.for_grid(UTM_GRID, 0.05)
+    z = axis(nz=2)
+    for ln in on_boundary_lines():
+        _, coverage = stream_slice([ln], [plan_line(ln, f, z)], f, z, 0, 2)
+        columns = np.flatnonzero((coverage > 0).any(axis=0))
+        assert columns.size == 1, (ln.key, columns.tolist())
+        assert coverage.sum() == 160
+
+
+def test_local_metres_from_another_grid_are_not_used():
+    """`local` is in its grid's metres; a frame with another origin or azimuth
+    bins the world coordinates instead."""
+    ln = on_boundary_lines()[7]  # offset 2 m, inside both moved frames
+    for moved in (
+        Grid("S", (512346.0, 4512345.0), 17.0, 4.0, 4.0, "EPSG:32617", 0.25),
+        Grid("S", (512345.0, 4512345.0), 16.0, 4.0, 4.0, "EPSG:32617", 0.25),
+    ):
+        f = CubeFrame.for_grid(moved, 0.05)
+        ids = f.cell_index(ln.coords)
+        keep = ids >= 0
+        plan = plan_line(ln, f, axis(nz=2))
+        assert sorted(plan.cells.tolist()) == sorted(set(ids[keep].tolist()))
+
+
+def test_local_and_its_grid_come_together_with_one_row_per_trace():
+    data = np.ones((4, 3), dtype=np.float32)
+    coords = np.zeros((3, 2))
+    with pytest.raises(ValueError, match="local"):
+        PreparedLine("a", data, 1.0, 0.0, coords, local=np.zeros((3, 2)))
+    with pytest.raises(ValueError, match="local"):
+        PreparedLine("a", data, 1.0, 0.0, coords, local_grid=((0.0, 0.0), 0.0))
+    with pytest.raises(ValueError, match="local"):
+        PreparedLine(
+            "a", data, 1.0, 0.0, coords, local=np.zeros((2, 2)), local_grid=((0.0, 0.0), 0.0)
+        )
+
+
+def test_covered_cells_counts_a_prepared_line_as_it_is_binned():
+    """The estimate sizes the packed cube, so it must count what `build_cube` stores."""
+    f = CubeFrame.for_grid(UTM_GRID, 0.05)
+    z = axis(nz=2)
+    lines = on_boundary_lines()
+    cube = build_cube(lines, [plan_line(ln, f, z) for ln in lines], f, z, prov())
+    assert covered_cells(f, lines) == int((cube.coverage() > 0).sum()) == 15 * 80

@@ -66,14 +66,14 @@ the one `drawImage`, never a mirrored copy of the image.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, NamedTuple
 
 import numpy as np
 from nsgeo.velocity import VelocityModel
 from qgis.core import Qgis
 from qgis.PyQt.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, pyqtSignal
-from qgis.PyQt.QtGui import QBrush, QColor, QImage, QPainter, QPen
+from qgis.PyQt.QtGui import QBrush, QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF
 from qgis.PyQt.QtWidgets import QApplication, QWidget
 
 from nsgeo_qgis.log import log as _log
@@ -85,7 +85,12 @@ from nsgeo_qgis.ui.ruler import (
     trace_units_at,
 )
 from nsgeo_qgis.ui.trace_axis import TraceAxis
-from nsgeo_qgis.ui.view_transform import ViewTransform, nice_ticks, true_scale_window
+from nsgeo_qgis.ui.view_transform import (
+    ViewTransform,
+    fit_frame_window,
+    nice_ticks,
+    true_scale_window,
+)
 
 # The axis captions ("ns" / "m") get a row of their own above the image,
 # CAPTION_ROW tall; a tick label is a 16-px rect centred on its tick, so the
@@ -108,6 +113,8 @@ SELECTION_EDGE = QColor(48, 140, 198)
 PICK_COLOUR = QColor(224, 66, 27)
 # How close (pixels) a right-click must land to a fit point to discard it.
 VELOCITY_DISCARD_PX = 12.0
+# How close (pixels) a right-click must land to a pick's point to delete it (#36).
+PICK_GRAB_PX = 10.0
 DRAG_THRESHOLD_PX = 3
 
 # Spec 9.3's one overlay. Distinct from SELECTION_COLOUR, which is a
@@ -138,6 +145,10 @@ TRIM_HANDLE_PX = 8.0
 TRIM_HANDLE_H = 36.0
 TRIM_STATES = ("suggested", "trimmed", "kept")
 SUGGESTED_SUFFIX = " \u00b7 suggested: spin filler"
+#: A Bandpass step's Low and High drawn on the spectrum (#34): green, so they read as
+#: none of the orange cursor, blue selection, cyan slice band or magenta cutoff, and
+#: stand off every single-sided table.
+BAND_LINE_COLOUR = QColor(40, 190, 90)
 
 
 class TrimRow(NamedTuple):
@@ -179,6 +190,12 @@ class ProfileView(QWidget):
     pick_requested = pyqtSignal(int, float)  # trace index, two-way time (ns)
     velocity_point_requested = pyqtSignal(int, float)  # trace index, two-way time (ns)
     velocity_point_discarded = pyqtSignal(int)  # index into the last points list
+    # A right-click (Pick mode) or Shift+right-click on a pick (#36): its index in the
+    # list last given to `set_picks`. The view only says which marker; the dock knows
+    # the row.
+    pick_delete_requested = pyqtSignal(int)
+    # The platform's Undo key while the view has focus (#36).
+    undo_key_pressed = pyqtSignal()
     # A box dragged in velocity mode: first trace, last trace, top ns, bottom ns,
     # on the drawn axis, ordered and clipped to the radargram.
     velocity_box_drawn = pyqtSignal(int, int, float, float)
@@ -201,6 +218,8 @@ class ProfileView(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setMouseTracking(True)
+        # A click gives the view the keyboard, for Ctrl+Z (#36).
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self._hover: tuple[float, float] | None = None  # pointer on the image, for the read-out
         self.setMinimumSize(240, 120)
         self.transform: ViewTransform | None = None
@@ -230,7 +249,13 @@ class ProfileView(QWidget):
         self._cutoff_press_y = 0.0
         self._cutoff_offset = 0.0
         self._pick_mode = False
+        # The marker a right-click would delete now, outlined (#36): an index into
+        # `_picks`, or None.
+        self._hover_pick: int | None = None
         self._velocity_mode = False
+        # While a velocity dialog is open (#185): the middle-button pan and the
+        # wheel zoom, and no other gesture.
+        self._navigate_only = False
         # The velocity gesture: where a left press began (local x, y), and the
         # box dragged from it once the pointer has travelled far enough.
         self._box_press: tuple[float, float] | None = None
@@ -259,6 +284,10 @@ class ProfileView(QWidget):
         self._edge_drag: list[Any] | None = None
         # A widget floating over the bottom of the image (the trim strip), or None.
         self._overlay: QWidget | None = None
+        # Spectrum mode (#34): the drawn dB, rows being frequency bins, or None for the
+        # time view. The bandpass lines are (MHz, label), drawn only in that mode.
+        self._spectrum: np.ndarray | None = None
+        self._band_lines: list[tuple[float, str]] = []
 
     # ---- the bottom overlay -------------------------------------------------
     def set_bottom_overlay(self, widget: QWidget) -> None:
@@ -315,9 +344,38 @@ class ProfileView(QWidget):
         try:
             if event.type() == QEvent.Type.LayoutRequest:
                 self.place_overlay()
+            elif (
+                event.type() == QEvent.Type.ShortcutOverride
+                and event.matches(QKeySequence.StandardKey.Undo)
+                and self._has_own_focus()
+            ):
+                # Claim Undo before QGIS's own Undo action sees it, so Ctrl+Z here
+                # reaches `keyPressEvent` (#36). Only while the view has focus.
+                event.accept()
+                return True
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            _log(f"could not place the trim strip: {exc}", Qgis.MessageLevel.Warning)
+            _log(f"could not handle a view event: {exc}", Qgis.MessageLevel.Warning)
         return super().event(event)
+
+    def _has_own_focus(self) -> bool:
+        """Whether a key event here is the view's own: not one passed up from a child
+        that has focus, such as a button on the trim strip, whose Ctrl+Z is not a pick
+        undo (#36)."""
+        # The window's focus child, not QApplication's: that one is None while the
+        # window is inactive, and a key event passed up still came from the child.
+        focus = self.window().focusWidget()
+        return focus is None or focus is self or not self.isAncestorOf(focus)
+
+    def keyPressEvent(self, event: Any) -> None:  # noqa: N802
+        try:
+            if event.matches(QKeySequence.StandardKey.Undo) and self._has_own_focus():
+                if not self._navigate_only:  # a pick undo is a pick edit
+                    self.undo_key_pressed.emit()
+                event.accept()
+                return
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not handle the key: {exc}", Qgis.MessageLevel.Warning)
+        super().keyPressEvent(event)
 
     # ---- state ------------------------------------------------------------
     def image_rect(self) -> QRect:
@@ -467,6 +525,27 @@ class ProfileView(QWidget):
         """What the view says where there is no image (a cut with no section,
         cut spec §4.3). None goes back to the "loading…" `set_axes` leaves."""
         self._message = "loading…" if text is None else text
+        self.update()
+
+    def set_spectrum(self, db: np.ndarray | None) -> None:
+        """Enter spectrum mode with the drawn dB (rows are frequency bins, on the axes
+        the dock set: `t0_ns` and `dt_ns` are then in MHz), or leave it with None. In it
+        both vertical axes read MHz, the read-out gives the frequency and dB under the
+        pointer, every overlay that is a time (picks, velocity, slice band, cutoff line)
+        is hidden, and a pick or velocity click records nothing."""
+        self._spectrum = None if db is None else np.asarray(db, dtype=float)
+        if self._spectrum is not None:
+            self._cutoff_grab = None
+            self._cancel_velocity_box()
+        self.update()
+
+    @property
+    def spectrum_mode(self) -> bool:
+        return self._spectrum is not None
+
+    def set_band_lines(self, lines: Sequence[tuple[float, str]]) -> None:
+        """Bandpass edges as (MHz, label), drawn dashed across the spectrum only."""
+        self._band_lines = [(float(f), str(text)) for f, text in lines]
         self.update()
 
     def set_axis_units(self, left: str, right: str) -> None:
@@ -772,14 +851,38 @@ class ProfileView(QWidget):
 
     def set_picks(self, picks: list[tuple[int, float]]) -> None:
         self._picks = list(picks)
+        # The indices name the old list; the next move outlines afresh.
+        self._hover_pick = None
         self.update()
 
     def set_pick_mode(self, flag: bool) -> None:
         self._pick_mode = flag
+        self._set_hover_pick(None)
         self.setCursor(Qt.CursorShape.CrossCursor if flag else Qt.CursorShape.ArrowCursor)
+
+    @property
+    def navigate_only(self) -> bool:
+        return self._navigate_only
+
+    def set_navigate_only(self, flag: bool) -> None:
+        """While on, the view pans (middle-button drag) and zooms (the wheel)
+        and takes no other gesture: no pick, pick deletion or Undo, velocity
+        point or box, trim, selection, cutoff drag or axis menu, and the
+        bottom overlay (the trim strip) is disabled. A gesture under way is
+        dropped."""
+        self._navigate_only = bool(flag)
+        if self._overlay is not None:  # the trim strip: trimming waits too
+            self._overlay.setEnabled(not self._navigate_only)
+        if self._navigate_only:
+            self._abandon_stale_cutoff_grab()
+            self._cancel_velocity_box()
+            self._cancel_trim_gestures()
+            self._press = None
+            self._dragging = False
 
     def set_velocity_fit_mode(self, flag: bool) -> None:
         self._velocity_mode = bool(flag)
+        self._set_hover_pick(None)
         self._cancel_velocity_box()
         self.setCursor(Qt.CursorShape.CrossCursor if flag else Qt.CursorShape.ArrowCursor)
 
@@ -809,6 +912,7 @@ class ProfileView(QWidget):
         self._cursor = -1
         self._selection = (-1, -1)
         self._picks = []
+        self._hover_pick = None
         self._trimmed = []
         self._saved_velocity_points = []
         self._velocity_points = []
@@ -891,13 +995,24 @@ class ProfileView(QWidget):
         per_unit = self._window_metres_per_trace_unit()
         if per_unit is None or not (math.isfinite(per_unit) and per_unit > 0):
             return None
+        ns_per_metre = self._ns_per_metre_at((t.time_lo + t.time_hi) / 2)
+        if ns_per_metre is None:
+            return None
+        return per_unit, ns_per_metre
+
+    def _ns_per_metre_at(self, time_ns: float) -> float | None:
+        """Two-way ns per metre of depth at `time_ns`, by the line's velocity;
+        None without a transform or a velocity, or where it does not deepen."""
+        t = self.transform
+        if t is None or self._velocity is None:
+            return None
         h = t.dt_ns
-        tm = max((t.time_lo + t.time_hi) / 2, h)
+        tm = max(time_ns, h)
         z = self._velocity.depth_at
         slope = (float(z(tm + h)) - float(z(tm - h))) / (2 * h)
         if not (math.isfinite(slope) and slope > 0):
             return None
-        return per_unit, 1.0 / slope
+        return 1.0 / slope
 
     def true_scale_window_is_flat(self) -> bool:
         """True where metres and a velocity are there but the window spans no
@@ -925,10 +1040,47 @@ class ProfileView(QWidget):
         self.view_changed.emit()
         self.update()
 
-    def zoom_at(self, factor: float, x: float, y: float) -> None:
+    def frame_fit(
+        self,
+        apex_unit: float,
+        keep_units: tuple[float, float],
+        v_m_ns: float | None,
+    ) -> None:
+        """Frame a reviewed velocity fit (#185, `fit_frame_window`): the whole
+        record down, across at 1:1 for `v_m_ns`, or for the line's velocity
+        when the fit has none, centred on `apex_unit` (a column centre)."""
+        t = self.transform
+        if t is None:
+            return
+        metres_at: Callable[[float], float] | None = None
+        units_at: Callable[[float], float] | None = None
+        if t.axis is not None:
+            metres_at, units_at = t.axis.walk_at, t.axis.units_at_walk
+        elif self._distance is not None and len(self._distance) >= 2:
+            metres_at, units_at = self.metres_at_trace_units, self.trace_units_at_metres
+        if v_m_ns is not None and v_m_ns > 0:
+            ns_per_metre: float | None = 2.0 / v_m_ns
+        else:
+            ns_per_metre = self._ns_per_metre_at((t.t0_ns + t.t_end) / 2)  # the record's middle
+        self.transform = fit_frame_window(
+            t, apex_unit, keep_units, ns_per_metre, metres_at, units_at
+        )
+        self.view_changed.emit()
+        self.update()
+
+    def put_transform(self, t: ViewTransform) -> None:
+        """Show exactly `t`, a window this view held before (a review's end)."""
+        self.transform = t
+        self.view_changed.emit()
+        self.update()
+
+    def zoom_at(
+        self, factor: float, x: float, y: float, *, across: bool = True, down: bool = True
+    ) -> None:
+        """Zoom about (x, y); `across=False` or `down=False` keeps that axis."""
         if self.transform is None:
             return
-        self.transform = self.transform.zoomed(factor, x, y)
+        self.transform = self.transform.zoomed(factor, x, y, across=across, down=down)
         self.view_changed.emit()
         self.update()
 
@@ -1027,9 +1179,12 @@ class ProfileView(QWidget):
             self._paint_cutoff(painter, r, t)
             self._paint_selection(painter, r, t)
             self._paint_trim_rows(painter, r, t)
-            self._paint_picks(painter, r, t)
-            self._paint_velocity_fit(painter, r, t)
-            self._paint_velocity_box(painter, r)
+            if self._spectrum is None:
+                self._paint_picks(painter, r, t)
+                self._paint_velocity_fit(painter, r, t)
+                self._paint_velocity_box(painter, r)
+            else:
+                self._paint_band_lines(painter, r, t)
             self._paint_cursor(painter, r, t)
             painter.setClipping(False)
             self._paint_axes(painter, r, t)
@@ -1175,6 +1330,8 @@ class ProfileView(QWidget):
             note = f"(trimmed: {what})"
             return note if m is None else f"{float(m):.2f} m along {note}"
         s = t.sample_index_at(y)
+        if self._spectrum is not None:
+            return self._spectrum_readout(m, i, s, t)
         time_ns = t.t0_ns + s * t.dt_ns
         suggested = any(
             row.state == "suggested" and row.first <= i <= row.last for row in self._trim_rows
@@ -1194,6 +1351,22 @@ class ProfileView(QWidget):
                 parts.append(f"{depth:.2f} m deep")
         return " \u00b7 ".join(parts) + (SUGGESTED_SUFFIX if suggested else "")
 
+    def _spectrum_readout(self, m: Any, i: int, s: int, t: ViewTransform) -> str:
+        """Trace, frequency (the bin's centre) and dB under the pointer; no dB for a cell
+        with no spectrum."""
+        freq = t.t0_ns + (s + 0.5) * t.dt_ns
+        parts = [f"trace {i}" if m is None else f"{float(m):.2f} m along (trace {i})"]
+        parts.append(f"{freq:.0f} MHz")
+        db = self._spectrum
+        assert db is not None
+        if 0 <= s < db.shape[0] and 0 <= i < db.shape[1]:
+            value = float(db[s, i])
+            if value == -math.inf:
+                parts.append("\u2212\u221e dB")
+            elif math.isfinite(value):
+                parts.append(f"{value:.0f} dB")
+        return " \u00b7 ".join(parts)
+
     def _paint_readout(self, p: QPainter, r: QRect) -> None:
         text = self.readout_text()
         if not text:
@@ -1211,6 +1384,7 @@ class ProfileView(QWidget):
     def leaveEvent(self, event: Any) -> None:  # noqa: N802
         try:
             self._hover = None
+            self._hover_pick = None
             self.update()
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             _log(f"could not clear the read-out: {exc}", Qgis.MessageLevel.Warning)
@@ -1238,9 +1412,9 @@ class ProfileView(QWidget):
         A one-level window has zero time extent -- it averages a single
         sample, and saying otherwise would overstate what was averaged --
         so the floor is applied HERE, in pixels, rather than by widening
-        the window the readout reports.
+        the window the readout reports. None in spectrum mode too: the band is a time.
         """
-        if self._slice_band is None:
+        if self._slice_band is None or self._spectrum is not None:
             return None
         y0 = t.y_of_time(self._slice_band[0])
         y1 = t.y_of_time(self._slice_band[1])
@@ -1260,11 +1434,11 @@ class ProfileView(QWidget):
         p.drawLine(QPointF(r.left(), y1), QPointF(r.right(), y1))
 
     def _cutoff_y(self, t: ViewTransform) -> float | None:
-        """Local (unoffset) y of the cutoff line, or None when hidden.
-        Clamped into the record, so a cutoff past it (or a line carried
-        over onto a shorter one) sits on the bottom edge rather than off
-        the widget."""
-        if self._cutoff_ns is None:
+        """Local (unoffset) y of the cutoff line, or None when hidden (and always in
+        spectrum mode, where it is a time on a frequency axis). Clamped into the record,
+        so a cutoff past it (or a line carried over onto a shorter one) sits on the
+        bottom edge rather than off the widget."""
+        if self._cutoff_ns is None or self._spectrum is not None:
             return None
         return t.y_of_time(min(max(self._cutoff_ns, t.t0_ns), t.t_end))
 
@@ -1299,6 +1473,26 @@ class ProfileView(QWidget):
         # sits within a tag's height of the top.
         top = yy - h - 2 if yy - h - 2 >= r.top() else yy + 2
         return QRectF(max(r.left(), r.right() + 1 - 3 - w), top, w, h)
+
+    def _paint_band_lines(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
+        """The Bandpass edges, dashed across the image, each labelled at the right edge
+        above its line (below it when that would leave the image)."""
+        if not self._band_lines:
+            return
+        fm = self.fontMetrics()
+        for freq, text in self._band_lines:
+            yy = r.top() + t.y_of_time(freq)
+            if not r.top() - 1 <= yy <= r.bottom() + 1:
+                continue
+            p.setPen(QPen(BAND_LINE_COLOUR, 2, Qt.PenStyle.DashLine))
+            p.drawLine(QPointF(r.left(), yy), QPointF(r.right(), yy))
+            w = fm.horizontalAdvance(text) + 2 * CUTOFF_TAG_PAD_X
+            h = fm.height() + 2 * CUTOFF_TAG_PAD_Y
+            top = yy - h - 2 if yy - h - 2 >= r.top() else yy + 2
+            tag = QRectF(max(r.left(), r.right() + 1 - 3 - w), top, w, h)
+            p.fillRect(tag, BAND_LINE_COLOUR)
+            p.setPen(QColor(255, 255, 255))
+            p.drawText(tag, int(Qt.AlignmentFlag.AlignCenter), text)
 
     def _paint_cutoff(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
         y = self._cutoff_y(t)
@@ -1363,11 +1557,43 @@ class ProfileView(QWidget):
         return _centres(t, self._picks)
 
     def _paint_picks(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
-        p.setPen(QPen(QColor(255, 255, 255), 1))
-        for (trace, _), (x, y) in zip(self._picks, self._pick_positions(t), strict=True):
+        plain, lit = QPen(QColor(255, 255, 255), 1), QPen(CURSOR_COLOUR, 2)
+        positions = self._pick_positions(t)
+        for i, ((trace, _), (x, y)) in enumerate(zip(self._picks, positions, strict=True)):
+            p.setPen(lit if i == self._hover_pick else plain)
             p.setBrush(TRIMMED_COLOUR if self.trimmed_run(trace) else PICK_COLOUR)
             xx, yy = r.left() + x, r.top() + y
             p.drawPolygon(QPointF(xx, yy), QPointF(xx - 5, yy - 9), QPointF(xx + 5, yy - 9))
+
+    def pick_at(self, x: float, y: float) -> int | None:
+        """The pick nearest the local point (`x`, `y`) within `PICK_GRAB_PX` of its point
+        (the marker's tip), as an index into the list last given to `set_picks`, or None.
+        Nearest in SCREEN space, as for the velocity discard: trace and ns scale apart.
+        None on the spectrum, which draws no picks: a pick is a time (#34)."""
+        if self.transform is None or self._spectrum is not None:
+            return None
+        t = self.transform
+        nearest: tuple[float, int] | None = None
+        for i, (px, py) in enumerate(self._pick_positions(t)):
+            if not (0 <= px < t.width and 0 <= py <= t.height):
+                continue  # clipped away by the paint: a pick nobody can see
+            d = math.hypot(px - x, py - y)
+            if d <= PICK_GRAB_PX and (nearest is None or d < nearest[0]):
+                nearest = (d, i)
+        return None if nearest is None else nearest[1]
+
+    def hovered_pick(self) -> int | None:
+        """The pick a right-click would delete now, outlined on the profile (#36)."""
+        return self._hover_pick
+
+    def _deletes_picks(self, modifiers: Any) -> bool:
+        """Whether a right-click deletes a pick: in Pick mode, or with Shift held."""
+        return self._pick_mode or bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+
+    def _set_hover_pick(self, index: int | None) -> None:
+        if index != self._hover_pick:
+            self._hover_pick = index
+            self.update()
 
     def velocity_box_rect(self) -> QRectF | None:
         """The box being dragged, in the view's local pixels (the same frame as
@@ -1400,9 +1626,12 @@ class ProfileView(QWidget):
             lit = None
 
         def _draw(curve: list[tuple[float, float]]) -> None:
-            pts = [QPointF(r.left() + x, r.top() + y) for x, y in _centres(t, curve)]
-            for a, b in zip(pts, pts[1:], strict=False):
-                p.drawLine(a, b)
+            # One polyline, not a line per segment: a fit's samples crowd at
+            # its bend (#278), and each drawLine would restart a dashed pen
+            # on a dash, drawing the selected fit solid.
+            p.drawPolyline(
+                QPolygonF([QPointF(r.left() + x, r.top() + y) for x, y in _centres(t, curve)])
+            )
 
         p.setPen(QPen(faint, 1))
         for i, saved in enumerate(self._saved_velocity_curves):
@@ -1450,7 +1679,7 @@ class ProfileView(QWidget):
         p.drawText(
             QRectF(0, 0, r.left() - 6, CAPTION_ROW),
             int(Qt.AlignmentFlag.AlignRight),
-            f"{left_unit} \u25be",
+            self._axis_caption("left"),
         )
         p.drawLine(r.topRight(), r.bottomRight())
         for label, y in self._axis_ticks(right_unit, t):
@@ -1464,7 +1693,7 @@ class ProfileView(QWidget):
         p.drawText(
             QRectF(r.right() + 6, 0, MARGIN_RIGHT - 8, CAPTION_ROW),
             int(Qt.AlignmentFlag.AlignLeft),
-            f"{right_unit} \u25be",
+            self._axis_caption("right"),
         )
         # bottom: distance along the line, or trace index
         p.drawLine(r.bottomLeft(), r.bottomRight())
@@ -1480,6 +1709,13 @@ class ProfileView(QWidget):
             self._distance_caption(),
         )
 
+    def _axis_caption(self, side: str) -> str:
+        """The caption above a vertical axis: its unit and the menu mark. In spectrum mode
+        the unit is MHz, and the menu holds Back to time view."""
+        if self._spectrum is not None:
+            return "MHz \u25be"
+        return f"{self._axis_units[0 if side == 'left' else 1]} \u25be"
+
     def _time_ticks(self, t: ViewTransform) -> list[tuple[str, float]]:
         """Left-axis (two-way time) tick labels and pixel y-positions.
 
@@ -1493,7 +1729,10 @@ class ProfileView(QWidget):
 
     def _axis_ticks(self, unit: str, t: ViewTransform) -> list[tuple[str, float]]:
         """Tick labels and pixel y-positions for a vertical axis in `unit`.
-        Depth is blank without a velocity."""
+        Depth is blank without a velocity. In spectrum mode either side reads MHz,
+        whose rows the transform holds as it holds time."""
+        if self._spectrum is not None:
+            return self._time_ticks(t)
         if unit == "sample":
             return self._sample_ticks(t)
         if unit == "m":
@@ -1605,6 +1844,8 @@ class ProfileView(QWidget):
         if event.button() == Qt.MouseButton.MiddleButton:
             self._pan_last = event_pos(event)
             return
+        if self._navigate_only:
+            return
         if event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
             side = self.axis_strip_at(x, y)
             if side is not None:
@@ -1612,6 +1853,16 @@ class ProfileView(QWidget):
                 # selection, pick, velocity gesture or cutoff grab starts.
                 self.axis_menu_requested.emit(side, self.mapToGlobal(event_pos(event).toPoint()))
                 return
+        if event.button() == Qt.MouseButton.RightButton and self._deletes_picks(event.modifiers()):
+            # Delete a pick (#36). Ahead of the velocity discard, which a held Shift
+            # turns away from: Shift+right-click is about picks, hit or miss. Nothing
+            # here touches a left gesture's state, so a right-click landing mid-drag
+            # leaves that drag to finish (Plan 2's I4).
+            inside = 0 <= x < self.transform.width and 0 <= y < self.transform.height
+            index = self.pick_at(x, y) if inside else None
+            if index is not None:
+                self.pick_delete_requested.emit(index)
+            return
         if event.button() == Qt.MouseButton.RightButton and self._velocity_mode:
             self._abandon_stale_cutoff_grab()
             # Nearest in SCREEN space: the points live in trace/ns, whose
@@ -1641,6 +1892,11 @@ class ProfileView(QWidget):
             ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
             ctrl_velocity = ctrl and not shift
             ctrl_shift = ctrl and shift
+            if self._spectrum is not None and (
+                shift or ctrl or self._pick_mode or self._velocity_mode
+            ):
+                # A pick or a fit point is a time: on the spectrum it records nothing.
+                return
             if ctrl_velocity and not self._velocity_mode:
                 # A press in an axis margin changes no mode.
                 if not (0 <= x < self.transform.width and 0 <= y < self.transform.height):
@@ -1820,9 +2076,13 @@ class ProfileView(QWidget):
                 else:
                     self.set_selection(*span)
             return
+        armed = inside and not self._navigate_only and self._deletes_picks(event.modifiers())
+        self._set_hover_pick(self.pick_at(x, y) if armed else None)
         # Pick wins the press over the grab, so in pick mode the line must
-        # not advertise a drag.
-        if self._near_cutoff(x, y) and not (self._pick_mode or self._velocity_mode):
+        # not advertise a drag. Navigating only, nothing but the arrow.
+        if self._navigate_only:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+        elif self._near_cutoff(x, y) and not (self._pick_mode or self._velocity_mode):
             self.setCursor(Qt.CursorShape.SizeVerCursor)
         elif self._trim_mode and self._edge_at(x, y) is not None:
             self.setCursor(Qt.CursorShape.SizeHorCursor)
@@ -1956,13 +2216,24 @@ class ProfileView(QWidget):
                 self.update(QRect(0, 0, self.width(), MARGIN_TOP))
 
     def wheelEvent(self, event: Any) -> None:  # noqa: N802
+        """The wheel zooms both ways about the pointer; with Ctrl held it
+        zooms along the line only, with Shift held time only (both held:
+        both ways)."""
         if self.transform is None:
             return
         try:
             x, y = self._local(event)
-            steps = event.angleDelta().y() / 120.0
+            mods = event.modifiers()
+            ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+            shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+            delta = event.angleDelta()
+            # Some systems (macOS, some Linux mice) turn Shift+wheel into a
+            # sideways scroll, so with Shift a sideways-only delta counts.
+            # Without it a sideways scroll (a trackpad swipe) still does nothing.
+            notch = delta.y() or (delta.x() if shift else 0)
+            steps = notch / 120.0
             if steps:
-                self.zoom_at(1.25**steps, x, y)
+                self.zoom_at(1.25**steps, x, y, across=ctrl or not shift, down=shift or not ctrl)
         except Exception as exc:  # noqa: BLE001 -- see the module docstring:
             # wheelEvent is a Qt-invoked virtual method; an uncaught
             # exception here never reaches anything outside PyQt's own
