@@ -60,17 +60,25 @@ def usual_step(distance: np.ndarray) -> float:
         return float(np.median(steps))
 
 
-def gap_steps(distance: np.ndarray) -> np.ndarray:
+def gap_steps(distance: np.ndarray, ordinary: Any = None) -> np.ndarray:
     """Bool per step (length n - 1): the step is part of a gap.
 
     A gap is a run of consecutive steps each longer than `GAP_FACTOR` usual
-    steps whose lengths add up to at least `MIN_GAP_M`.
+    steps whose lengths add up to at least `MIN_GAP_M`. `ordinary` (bool, one per
+    step) marks steps that are never long: each counts as an ordinary step and breaks
+    a run, so a long step beside one is judged on its own. None marks none. Raises
+    ValueError for flags of the wrong shape.
     """
     usual = usual_step(distance)
     threshold = GAP_FACTOR * usual if usual > 0 else math.inf
     steps = _steps(distance)
     with np.errstate(invalid="ignore"):
         long = np.asarray(steps > threshold, dtype=bool)
+    if ordinary is not None:
+        ordinary = np.asarray(ordinary, dtype=bool)
+        if ordinary.shape != long.shape:
+            raise ValueError(f"{long.size} ordinary flags are needed, got {ordinary.shape}")
+        long &= ~ordinary
     out = np.zeros(long.size, dtype=bool)
     i = 0
     while i < long.size:

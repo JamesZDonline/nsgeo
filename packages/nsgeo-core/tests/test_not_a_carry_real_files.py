@@ -46,9 +46,7 @@ def test_rejecting_file_026s_two_carries_closes_both_gaps():
         plain,
         placement=dataclasses.replace(plain.placement, not_carries=((1495, 1497), (1498, 1500))),
     )
-    inside = [1495, 1496, 1498, 1499]  # step 1497 joins the two windows: a gap of its own
-    assert gap_steps(line.distance_along())[inside].any()
-    assert not line.gap_flags()[inside].any()
-    assert not line.measuring_axis().carries[inside].any()
-    assert plain.measuring_axis().carries[inside].any()
-    assert line.gap_flags()[1497] and line.measuring_axis().carries[1497]
+    assert gap_steps(line.distance_along())[1495:1500].any()
+    assert not line.gap_flags()[1495:1500].any()
+    assert not line.measuring_axis().carries[1495:1500].any()
+    assert plain.measuring_axis().carries[1495:1500].any()

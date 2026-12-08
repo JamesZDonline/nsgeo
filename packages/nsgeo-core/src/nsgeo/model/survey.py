@@ -142,8 +142,9 @@ class Line:
         """The gaps of this line's walked distance, one per step: the one source every
         drawing and measure takes its carries from (#263).
 
-        A GPS line: `gap_steps(distance_along())`, with every step of a rejected carry
-        (`TrackPlacement.carries`) cleared. Any other line: all False. Raises `ValueError`
+        A GPS line: `gap_steps(distance_along())`, where every step of a rejected carry
+        (`TrackPlacement.carries`) is an ordinary step: none is a gap, and a long step
+        beside one is judged on its own. Any other line: all False. Raises `ValueError`
         where `distance_along()` does.
         """
         distance = self.distance_along()
@@ -151,11 +152,11 @@ class Line:
         placement = self.placement
         if not isinstance(placement, TrackPlacement):
             return flags
-        flags = gap_steps(distance)
+        ordinary = np.zeros(flags.size, dtype=bool)
         for carry in placement.carries(self.header):
             if carry.rejected:
-                flags[max(carry.first, 0) : max(carry.last, 0)] = False
-        return flags
+                ordinary[max(carry.first, 0) : max(carry.last, 0)] = True
+        return gap_steps(distance, ordinary)
 
     def measuring_axis(self) -> MeasuringAxis:
         """Metres along the line as fits, the tracer and migration measure them (#262).

@@ -314,3 +314,19 @@ def test_gap_flags_of_a_line_with_no_gps_are_all_false(tmp_path):
     line = _line(tmp_path)
     flags = line.gap_flags()
     assert flags.shape == (line.n_traces - 1,) and not flags.any()
+
+
+def test_a_short_long_step_between_two_rejected_carries_is_no_gap(tmp_path):
+    from nsgeo.geometry.spacing import gap_steps
+
+    # carries 20-22 and 23-25 (2 traces over 1.0 m each); step 22 is one trace over 0.45 m
+    anchors = [(0, 0.0), (20, 0.34), (22, 1.34), (23, 1.79), (25, 2.79), (45, 2.79 + 20 / 60)]
+
+    def line(**kw):
+        return _anchored_line(tmp_path, anchors, 46, **kw)
+
+    plain = line()
+    np.testing.assert_array_equal(plain.gap_flags(), gap_steps(plain.distance_along()))
+    assert plain.gap_flags()[22]  # the 0.45 m step rides in the carries' run
+    both = line(not_carries=((20, 22), (23, 25)))
+    assert not both.gap_flags()[20:25].any()
