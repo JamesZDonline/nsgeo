@@ -11,6 +11,7 @@ from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo.velocity import VelocityModel
+from nsgeo_qgis.lookup import SizeSuggestion
 from nsgeo_qgis.maptools.pick_tool import PickPointTool
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.grid_dialog import COL_A, COL_B, COL_FROM, COL_ROLE, GridDialog
@@ -2996,3 +2997,34 @@ def test_a_proposed_grid_is_a_gpr_grid_and_its_instrument_is_fixed(session):
     assert d.instrument == "gpr" and not d.instrument_combo.isEnabled()
     assert not d.velocity.isHidden()
     assert (d.size_x.value(), d.size_y.value()) == (3.5, 17.0)
+
+
+SUGGESTED = SizeSuggestion(
+    11.0, 30.0, 0.25, "longest line 29.6 m; 21 line(s) × 0.5 m = 10.5 m across"
+)
+
+
+def test_a_suggested_size_fills_the_boxes_and_says_where_it_came_from(session):
+    d = GridDialog(session, suggested=SUGGESTED, lock_instrument=True)
+    assert (d.size_x.value(), d.size_y.value(), d.spacing.value()) == (11.0, 30.0, 0.25)
+    assert d.files_hint.text() == "From the files: " + SUGGESTED.text
+    assert not d.files_hint.isHidden()
+    assert d.sizes_typed() == (False, False)  # corners fitted later still win
+    assert d.instrument == "gpr" and not d.instrument_combo.isEnabled()
+
+
+def test_without_a_suggestion_there_is_no_files_hint(session):
+    d = GridDialog(session)
+    assert d.files_hint.isHidden() and d.instrument_combo.isEnabled()
+    assert (d.size_x.value(), d.size_y.value()) == (10.0, 10.0)
+
+
+def test_corners_fitted_after_a_suggestion_win_and_the_hint_stays(session, project_crs):
+    project_crs(UTM16)
+    d = GridDialog(session, suggested=SUGGESTED, lock_instrument=True)
+    d.corners_crs.setCrs(UTM16)
+    for row, p in enumerate(SITE_CORNERS):
+        d.set_corner(row, QgsPointXY(*p), UTM16, "typed")
+    d.fit_corners()
+    assert (d.size_x.value(), d.size_y.value()) == pytest.approx((20.0, 20.0), abs=1e-3)
+    assert not d.files_hint.isHidden()

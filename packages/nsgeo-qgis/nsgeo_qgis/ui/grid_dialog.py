@@ -60,6 +60,7 @@ from nsgeo_qgis.crs_rule import (
 )
 from nsgeo_qgis.lookup import (
     CORNER_ROLES,
+    SizeSuggestion,
     compass_label,
     corner_frame,
     roles_from_ring,
@@ -167,6 +168,8 @@ class GridDialog(QDialog):
         instrument: str = "gpr",
         *,
         proposed: Grid | None = None,
+        suggested: SizeSuggestion | None = None,
+        lock_instrument: bool = False,
     ) -> None:
         super().__init__(parent)
         self.session = session
@@ -269,6 +272,12 @@ class GridDialog(QDialog):
         self.size_hint.hide()
         self.use_measured_button.hide()
         form_bottom.addRow(_label("", label_width), hint_row)
+        # Where a suggested size came from (a new grid opened from the tape files).
+        self.files_hint = QLabel("")
+        self.files_hint.setWordWrap(True)
+        self.files_hint.setStyleSheet("color: gray;")
+        self.files_hint.hide()
+        form_bottom.addRow(_label("", label_width), self.files_hint)
         form_bottom.addRow(_label("Default spacing (m)", label_width), self.spacing)
         self._velocity_label.setMinimumWidth(label_width)
         form_bottom.addRow(self._velocity_label, vel_row)
@@ -345,6 +354,21 @@ class GridDialog(QDialog):
             self._settle_crs_at_open()
             self._set_instrument(instrument)
             self.instrument_combo.currentIndexChanged.connect(self._on_instrument_changed)
+            if lock_instrument:
+                self.instrument_combo.setEnabled(False)
+            if suggested is not None:
+                # Written as the dialog's own, not typed: corners fitted later win.
+                self._sizing = True
+                try:
+                    if suggested.size_x is not None:
+                        self.size_x.setValue(suggested.size_x)
+                    if suggested.size_y is not None:
+                        self.size_y.setValue(suggested.size_y)
+                finally:
+                    self._sizing = False
+                self.spacing.setValue(suggested.spacing)
+                self.files_hint.setText("From the files: " + suggested.text)
+                self.files_hint.show()
         # What the velocity box opened with: OK compares with this, not with
         # the grid now, because the dialog is modeless (`velocity_unchanged`).
         self._opening_velocity = self.velocity.value()
