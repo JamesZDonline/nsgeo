@@ -21,9 +21,10 @@ from nsgeo.suggest import Suggestion
 from nsgeo_qgis import suggestions as suggestions_mod
 from nsgeo_qgis.session import SiteSession, source_radargram
 from nsgeo_qgis.ui import profile_dock as profile_dock_mod
+from nsgeo_qgis.ui.gps_import_dialog import lonlat_to_xy
 from nsgeo_qgis.ui.profile_dock import ProfileDock
 from nsgeo_qgis.ui.profile_view import NO_DATA_HATCH, ProfileView, TrimRow
-from nsgeo_qgis.ui.ruler import Ruler, metres_at
+from nsgeo_qgis.ui.ruler import metres_at
 from nsgeo_qgis.ui.trace_axis import TraceAxis
 from nsgeo_qgis.ui.trim_strip import StripRow, TrimStrip
 from plugin_testing import (
@@ -37,6 +38,7 @@ from plugin_testing import (
     synthetic_dzt,
     synthetic_gps_dzt,
 )
+from qgis.core import QgsCoordinateReferenceSystem
 from qgis.PyQt.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
 from qgis.PyQt.QtGui import QMouseEvent, QWheelEvent
 from qgis.PyQt.QtTest import QTest
@@ -521,7 +523,7 @@ TPM = 10.0
 CARRY = 2.1  # metres of GPS between traces 39 and 40, for one wheel step
 
 
-def _carried(tmp_path, *, even=False, name="FILE__003.DZT", spin=True):
+def _carried(tmp_path, *, even=False, name="FILE__003.DZT", spin=True, grid_id=None):
     """A GPS line carried between traces 39 and 40 (2.1 m of GPS for one wheel step), whose
     GPS barely moves over traces 10-25 (a spin: 0.05 m for 15 wheel steps). Without `spin`
     the GPS moves 0.1 m a trace there too."""
@@ -529,7 +531,7 @@ def _carried(tmp_path, *, even=False, name="FILE__003.DZT", spin=True):
     metres = {0: 0.0, 10: 1.0, 25: s - 1.4, 39: s, 40: s + CARRY, N - 1: s + CARRY + 1.9}
     track = [(t, LAT0 + m / M_PER_DEG, LON0, 4) for t, m in metres.items()]
     path = synthetic_gps_dzt(tmp_path / "raw", name, track, n_traces=N, traces_per_metre=TPM)
-    line = open_gps(path)
+    line = open_gps(path, grid_id=grid_id)
     if even:
         line = dataclasses.replace(line, placement=dataclasses.replace(line.placement, even=True))
     return line
@@ -610,12 +612,12 @@ def test_a_drag_across_a_carry_trims_only_real_traces(bare):
     assert [(x.first, x.last) for x in session.line_for_key(key).trims] == [(40, 44)]
 
 
-def _ruled(monkeypatch):
-    """Rule every line on one grid ruler, as M17c Plan B will for GPS lines (today only a
-    tape line has one), wide enough for any layout of these lines."""
-    monkeypatch.setattr(
-        ProfileDock, "_ruler_for", lambda self, line, distance: Ruler("A", "y", -1.0, 12.0)
-    )
+def _on_a_ruler(session):
+    """Add grid G, its +Y north, from a metre south-west of the made-up place: a `_carried`
+    line with `grid_id="G"` runs along its Y and is drawn on its ruler (M17c Plan B)."""
+    x, y = lonlat_to_xy(QgsCoordinateReferenceSystem(CRS))(np.array([LON0]), np.array([LAT0]))
+    session.add_grid(Grid("G", (float(x[0]) - 1.0, float(y[0]) - 1.0), 0.0, 4.0, 6.0, CRS, 0.5))
+    return "G"
 
 
 def _true_window(dock, key):
@@ -625,13 +627,13 @@ def _true_window(dock, key):
     return sorted(float(metres_at(d, u)) for u in (t.trace_lo, t.trace_hi))
 
 
-def test_toggling_trim_keeps_the_trace_window_on_a_ruled_gps_line(bare, monkeypatch):
+def test_toggling_trim_keeps_the_trace_window_on_a_ruled_gps_line(bare):
     # Fix round (F3 redo): the wheel and the true layout put the ruler's ends at different
     # traces, so a toggle must keep the line's own trace window, not re-read it in metres.
-    _ruled(monkeypatch)
     session, dock, tmp_path = bare
-    key = _open(session, _carried(tmp_path))
+    key = _open(session, _carried(tmp_path, grid_id=_on_a_ruler(session)))
     view = dock.view
+    assert view.ruler is not None
     t = view.transform
     view.transform = t.with_window(42.0, 55.0, t.time_lo, t.time_hi)  # past the spin
     _trim_on(dock, key)
@@ -640,15 +642,16 @@ def test_toggling_trim_keeps_the_trace_window_on_a_ruled_gps_line(bare, monkeypa
     assert (view.transform.trace_lo, view.transform.trace_hi) == pytest.approx((42.0, 55.0))
 
 
-def test_a_held_window_lands_on_the_same_true_metres_while_trimming(bare, monkeypatch):
+def test_a_held_window_lands_on_the_same_true_metres_while_trimming(bare):
     # The window carried from line to line on a grid is filed in true metres, whichever
     # layout is showing, so the next line opens on the same ground.
-    _ruled(monkeypatch)
     session, dock, tmp_path = bare
-    spun = _open(session, _carried(tmp_path))
-    plain_line = _carried(tmp_path, name="FILE__004.DZT", spin=False)
+    grid_id = _on_a_ruler(session)
+    spun = _open(session, _carried(tmp_path, grid_id=grid_id))
+    plain_line = _carried(tmp_path, name="FILE__004.DZT", spin=False, grid_id=grid_id)
     _trim_on(dock, spun)
     view = dock.view
+    assert view.ruler is not None
     t = view.transform
     # Past the spin and before the carry, so the same ground is real traces on both lines.
     view.transform = t.with_window(27.0, 37.0, t.time_lo, t.time_hi)

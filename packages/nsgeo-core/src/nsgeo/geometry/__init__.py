@@ -5,6 +5,7 @@ from __future__ import annotations
 from nsgeo.geometry.fit import GridFit, fit_grid_from_corners
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement, Placement
+from nsgeo.geometry.ruled import GridRun, RuledLine, grid_run, monotonic_along, wheel_on_ruler
 from nsgeo.geometry.spacing import (
     CARRY_RATIO,
     MIN_GAP_M,
@@ -43,10 +44,12 @@ __all__ = [
     "Grid",
     "GridFit",
     "GridPlacement",
+    "GridRun",
     "MIN_GAP_M",
     "MIN_VOTE_M",
     "MeasuringAxis",
     "Placement",
+    "RuledLine",
     "SQUEEZE_FACTOR",
     "SQUEEZE_MIN_TRACES",
     "ToXY",
@@ -57,11 +60,14 @@ __all__ = [
     "fit_frame",
     "fit_grid_from_corners",
     "gap_steps",
+    "grid_run",
     "main_direction",
     "measure_spacing",
     "metres_outside",
+    "monotonic_along",
     "squeezed",
     "track_from_log",
     "usual_step",
+    "wheel_on_ruler",
     "wheel_with_carries",
 ]

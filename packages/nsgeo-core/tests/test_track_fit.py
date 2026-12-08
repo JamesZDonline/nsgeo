@@ -22,7 +22,7 @@ def line(origin, bearing_deg, length, reverse, wobble, rng):
     )
 
 
-def zigzag(n_lines, spacing, bearing_deg, length=30.0, wobble=0.03, seed=0):
+def zigzag(n_lines, spacing, bearing_deg, length=30.0, wobble=0.03, seed=0, reverse_first=False):
     """Tracks walked alternately up and down at `bearing_deg`, `spacing` apart."""
     rng = np.random.default_rng(seed)
     b = math.radians(bearing_deg)
@@ -32,7 +32,7 @@ def zigzag(n_lines, spacing, bearing_deg, length=30.0, wobble=0.03, seed=0):
             np.array([100.0, 200.0]) + i * spacing * cross,
             bearing_deg,
             length,
-            i % 2 == 1,
+            (i % 2 == 1) != reverse_first,
             wobble,
             rng,
         )
@@ -51,6 +51,33 @@ def test_a_zigzag_survey_is_fitted_along_its_lines():
     grid = frame.as_grid("G", "EPSG:32632", 0.5)
     local = np.vstack([grid.to_local(t) for t in tracks])
     assert local[:, 1].min() >= -1e-9 and local[:, 1].max() <= grid.size_y + 1e-9
+
+
+def test_the_first_along_track_runs_up_the_fitted_grid():
+    # Walked toward -Y of the folded azimuth (bearing 170 folds to 350 = -10).
+    tracks = zigzag(6, 0.5, 170.0)
+    # The same tracks with the first one reversed keep today's folded azimuth and extents.
+    folded = fit_frame(zigzag(6, 0.5, 170.0, reverse_first=True), 0.5)
+    assert folded.azimuth == pytest.approx(350.0, abs=0.2)
+    frame = fit_frame(tracks, 0.5)
+    assert frame.azimuth == pytest.approx((350.0 + 180.0) % 360.0, abs=0.2)
+    assert frame.lined_up
+    grid = frame.as_grid("G", "EPSG:32632", 0.5)
+    first = grid.to_local(tracks[0])
+    assert first[-1, 1] > first[0, 1]
+    local = np.vstack([grid.to_local(t) for t in tracks])
+    assert local[:, 0].min() >= -1e-9 and local[:, 0].max() <= grid.size_x + 1e-9
+    assert local[:, 1].min() >= -1e-9 and local[:, 1].max() <= grid.size_y + 1e-9
+    assert frame.size_x == pytest.approx(folded.size_x, abs=1e-9)
+    assert frame.size_y == pytest.approx(folded.size_y, abs=1e-9)
+
+
+def test_a_first_track_already_running_up_is_unchanged():
+    tracks = zigzag(6, 0.5, 30.0)
+    frame = fit_frame(tracks, 0.5)
+    assert frame.azimuth == pytest.approx(30.0, abs=0.2)
+    first = frame.as_grid("G", "EPSG:32632", 0.5).to_local(tracks[0])
+    assert first[-1, 1] > first[0, 1]
 
 
 def test_a_wandering_outer_line_grows_the_rectangle_to_hold_every_trace():
@@ -72,7 +99,11 @@ def test_a_wandering_outer_line_grows_the_rectangle_to_hold_every_trace():
 
 def test_reversed_lines_and_a_bearing_past_90_fold_to_one_azimuth():
     assert main_direction(zigzag(6, 0.5, 170.0)) == pytest.approx(170.0, abs=0.2)
-    assert fit_frame(zigzag(6, 0.5, 170.0), 0.5).azimuth == pytest.approx(350.0, abs=0.2)
+    # The first track is walked at 170, so the grid is turned to run it up: 170, not 350.
+    assert fit_frame(zigzag(6, 0.5, 170.0), 0.5).azimuth == pytest.approx(170.0, abs=0.2)
+    assert fit_frame(zigzag(6, 0.5, 170.0, reverse_first=True), 0.5).azimuth == pytest.approx(
+        350.0, abs=0.2
+    )
 
 
 def test_one_line_has_no_spacing_and_a_typed_one_makes_it_one_spacing_wide():
