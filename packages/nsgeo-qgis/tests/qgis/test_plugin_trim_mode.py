@@ -1316,5 +1316,12 @@ def test_a_carry_outline_leaves_the_trim_outlines_to_their_clicks_and_drags(bare
         [w.row.state for w in dock.trim_strip.rows()].index("carry")
     )
     assert view.carry_outline == (39, 40)
-    _drag(view, centres[2], centres[4])
-    assert (2, 4) in [(x.first, x.last) for x in session.line_for_key(key).trims]
+    # Pressed on the hatch between traces 39 and 40, inside the outline, then dragged left.
+    t = view.transform
+    lo, hi = t.axis.drawn()
+    inside = (t.x_of_walk(float(hi[39])) + t.x_of_walk(float(lo[40]))) / 2
+    left, right = sorted((t.x_of_walk(float(lo[39])), t.x_of_walk(float(hi[40]))))
+    assert left < inside < right
+    _drag(view, inside, centres[35])
+    trims = [(x.first, x.last) for x in session.line_for_key(key).trims]
+    assert any(a <= 36 and 39 <= b <= 40 for a, b in trims), trims
