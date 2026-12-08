@@ -26,7 +26,7 @@ from typing import Any
 
 import numpy as np
 from nsgeo.geometry import Grid, GridPlacement, RuledLine, TrackPlacement
-from nsgeo.mag import MagFile, MagSetup
+from nsgeo.mag import MagFile, MagReadings, MagSetup, default_mag_stack
 from nsgeo.model import (
     Cut,
     Line,
@@ -40,7 +40,14 @@ from nsgeo.model import (
     move_trim,
     remove_trim,
 )
-from nsgeo.processing import Radargram, StepStack, retime_ns
+from nsgeo.processing import (
+    Radargram,
+    StepStack,
+    build_step,
+    default_params,
+    retime_ns,
+    step_instrument,
+)
 from nsgeo.project import ProjectError, line_key, load_site, save_site
 from nsgeo.slices import NORMALISATION_METHODS
 from nsgeo.velocity import VelocityModel, resolve_velocity
@@ -215,7 +222,11 @@ class SiteSession(QObject):
     lines_changed = pyqtSignal()
     cuts_changed = pyqtSignal()
     mag_changed = pyqtSignal()
+    # M19b: a mag grid's steps changed; carries the grid's id.
+    mag_steps_changed = pyqtSignal(str)
     line_opened = pyqtSignal(str)  # "" when no line is current
+    # M19b: what the Processing panel shows moved between a line and a mag grid.
+    processing_target_changed = pyqtSignal()
     line_loaded = pyqtSignal(str)
     trace_changed = pyqtSignal(str, int)
     selection_changed = pyqtSignal(str, int, int)  # (-1, -1) when cleared
@@ -239,6 +250,8 @@ class SiteSession(QObject):
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._site: Site | None = None
+        # A mag grid's live stack, with the file and saved steps it was built for.
+        self._mag_live: dict[str, tuple[StepStack, MagFile | None, str]] = {}
         self._json_path: Path | None = None
         self._root: Path | None = None
         self._gpkg_path: Path | None = None
@@ -255,6 +268,8 @@ class SiteSession(QObject):
         self._profiles: dict[str, list[Profile]] = {}
         self._channel: dict[str, int] = {}
         self._current_key: str | None = None
+        # M19b: the mag grid the Processing panel shows, None while it shows a line.
+        self._current_mag_grid: str | None = None
         # The working line before the current one, kept loaded so two lines
         # can be compared by switching between them (#32).
         self._previous_key: str | None = None
@@ -321,6 +336,23 @@ class SiteSession(QObject):
     @property
     def current_key(self) -> str | None:
         return self._current_key
+
+    @property
+    def current_mag_grid(self) -> str | None:
+        """The mag grid the Processing panel shows, or None while it shows a line."""
+        return self._current_mag_grid
+
+    def open_mag_grid(self, grid_id: str) -> None:
+        """Make a mag grid the Processing panel's target (the last chosen, a line
+        or a mag grid, is shown). `KeyError` unless `grid_id` is a mag grid."""
+        self._mag_grid(grid_id)
+        self._current_mag_grid = grid_id
+        self.processing_target_changed.emit()
+
+    def _leave_mag_grid(self) -> None:
+        if self._current_mag_grid is not None:
+            self._current_mag_grid = None
+            self.processing_target_changed.emit()
 
     @property
     def current_trace(self) -> int:
@@ -573,6 +605,7 @@ class SiteSession(QObject):
             return
         had_current_line = self._current_key is not None
         self._current_key = None
+        self._leave_mag_grid()
         self._previous_key = None
         self._current_trace = -1
         self._selection = (-1, -1)
@@ -593,6 +626,7 @@ class SiteSession(QObject):
         self._root = None
         self._gpkg_path = None
         self._lines_by_key = {}
+        self._mag_live.clear()
         self._ruled.clear()
         self._profiles.clear()
         self._channel.clear()
@@ -919,6 +953,10 @@ class SiteSession(QObject):
         site.grids.remove(grid)
         # A mag file is the mag grid's one "line": it goes with the grid.
         site.mag_files = [m for m in site.mag_files if m.grid_id != grid_id]
+        site.mag_stacks.pop(grid_id, None)
+        self._mag_live.pop(grid_id, None)
+        if self._current_mag_grid == grid_id:
+            self._leave_mag_grid()
         if site.mag_view.get("grid") == grid_id:
             site.mag_view = {k: v for k, v in site.mag_view.items() if k != "grid"}
         # M12: the grid's remembered slice source and its place in the
@@ -1766,6 +1804,114 @@ class SiteSession(QObject):
         self._set_dirty(True)
         self.presets_changed.emit()
 
+    # ---- mag steps (M19b) -------------------------------------------------
+    def _mag_grid(self, grid_id: str) -> Grid:
+        grid = self.grid(grid_id)  # KeyError for an unknown grid
+        if grid.instrument != "mag":
+            raise KeyError(f"grid {grid_id!r} is not a magnetometer grid")
+        return grid
+
+    def mag_steps(self, grid_id: str) -> list[dict[str, Any]]:
+        """The grid's saved steps (a copy), or the default mag stack."""
+        self._mag_grid(grid_id)
+        saved = self._require_site().mag_stacks.get(grid_id)
+        return copy.deepcopy(saved) if saved is not None else default_mag_stack()
+
+    def mag_stack_for(self, grid_id: str) -> StepStack:
+        """A `StepStack` of the grid's steps. Its source is the grid's current file's
+        readings (re-attached when the file object changed), None with no file."""
+        dicts = self.mag_steps(grid_id)
+        mag = self.mag_file_on(grid_id)
+        text = json.dumps(dicts, sort_keys=True)
+        live = self._mag_live.get(grid_id)
+        if live is not None and live[1] is mag and live[2] == text:
+            return live[0]
+        stack = StepStack.from_dicts(dicts)
+        if mag is not None:
+            stack.source = MagReadings(mag.readings(), mag.setup)  # type: ignore[assignment]
+        self._mag_live[grid_id] = (stack, mag, text)
+        return stack
+
+    def _set_mag_steps(self, grid_id: str, dicts: list[dict[str, Any]]) -> None:
+        StepStack.from_dicts(dicts)  # builds first: may raise, leaving the site untouched
+        self._require_site().mag_stacks[grid_id] = dicts
+        self._set_dirty(True)
+        self.mag_steps_changed.emit(grid_id)
+
+    def set_mag_step_enabled(self, grid_id: str, index: int, enabled: bool) -> None:
+        dicts = self.mag_steps(grid_id)
+        if dicts[index]["enabled"] == bool(enabled):
+            return  # already in the requested state
+        dicts[index]["enabled"] = bool(enabled)
+        self._set_mag_steps(grid_id, dicts)
+
+    def set_mag_step_params(self, grid_id: str, index: int, params: dict[str, Any]) -> None:
+        dicts = self.mag_steps(grid_id)
+        entry = dicts[index]
+        entry["params"] = build_step(entry["step"], **{**entry["params"], **params}).params
+        self._set_mag_steps(grid_id, dicts)
+
+    def append_mag_step(self, grid_id: str, name: str) -> None:
+        dicts = self.mag_steps(grid_id)
+        if step_instrument(name) != "mag":
+            raise ValueError(f"{name!r} is not a magnetometer step")
+        step = build_step(name, **default_params(name))
+        dicts.append({"step": name, "params": step.params, "enabled": True})
+        self._set_mag_steps(grid_id, dicts)
+
+    def remove_mag_step(self, grid_id: str, index: int) -> None:
+        dicts = self.mag_steps(grid_id)
+        del dicts[index]
+        self._set_mag_steps(grid_id, dicts)
+
+    def move_mag_step(self, grid_id: str, src: int, dst: int) -> None:
+        dicts = self.mag_steps(grid_id)
+        if not (0 <= src < len(dicts) and 0 <= dst < len(dicts)):
+            raise IndexError(f"cannot move step {src} to {dst} in a stack of {len(dicts)}")
+        if src == dst:
+            return  # moving a step onto itself changes nothing
+        dicts.insert(dst, dicts.pop(src))
+        self._set_mag_steps(grid_id, dicts)
+
+    def apply_mag_steps_to(self, source_grid: str, grid_ids: Sequence[str]) -> list[str]:
+        """Copy `source_grid`'s steps onto every other mag grid in `grid_ids`, as one
+        change. All or nothing: a grid that is not a mag grid raises `KeyError` with
+        the site untouched. Returns the grids changed."""
+        dicts = self.mag_steps(source_grid)
+        targets = [g for g in dict.fromkeys(grid_ids) if g != source_grid]
+        for grid_id in targets:
+            self._mag_grid(grid_id)
+        if not targets:
+            return []
+        site = self._require_site()
+        for grid_id in targets:
+            site.mag_stacks[grid_id] = copy.deepcopy(dicts)
+        self._set_dirty(True)
+        for grid_id in targets:
+            self.mag_steps_changed.emit(grid_id)
+        return targets
+
+    def mag_preset_names(self) -> list[str]:
+        return sorted(self._require_site().mag_presets)
+
+    def save_mag_preset(self, name: str, grid_id: str) -> None:
+        name = name.strip()
+        if not name:
+            raise ValueError("a preset needs a name")
+        self._require_site().mag_presets[name] = self.mag_steps(grid_id)
+        self._set_dirty(True)
+        self.presets_changed.emit()
+
+    def apply_mag_preset(self, name: str, grid_id: str) -> None:
+        dicts = copy.deepcopy(self._require_site().mag_presets[name])
+        self._mag_grid(grid_id)
+        self._set_mag_steps(grid_id, dicts)
+
+    def delete_mag_preset(self, name: str) -> None:
+        self._require_site().mag_presets.pop(name, None)
+        self._set_dirty(True)
+        self.presets_changed.emit()
+
     # ---- cubes --------------------------------------------------------------
     def record_cube(self, cube_id: str, record: dict[str, Any]) -> None:
         """Record a saved slice cube's recipe in `site.cubes[cube_id]`.
@@ -2054,6 +2200,7 @@ class SiteSession(QObject):
     # ---- current line, samples, cursor ------------------------------------
     def open_line(self, key: str) -> None:
         self._require_key(key)
+        self._leave_mag_grid()
         if key == self._current_key:
             # Re-selecting the line already open -- reachable in normal
             # use, not just a defensive corner case: Task 5 promotes a

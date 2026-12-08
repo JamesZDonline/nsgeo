@@ -19,6 +19,8 @@ from nsgeo.processing import (
 )
 from nsgeo.processing.base import register
 
+from tests.synthetic import gpr_steps
+
 # The help pages' titles (the drafts on nsgeo-help-pages), so a step reads
 # the same in the menu and on its page.
 TITLES = {
@@ -62,7 +64,7 @@ def test_every_step_declares_a_title_a_known_group_and_an_order(name):
 
 
 def test_titles_are_the_help_pages_wording():
-    assert {name: step_title(name) for name in available_steps()} == TITLES
+    assert {name: step_title(name) for name in gpr_steps()} == TITLES
 
 
 def test_no_two_steps_share_a_title_or_a_place_in_their_group():

@@ -144,8 +144,10 @@ release's notes list everything in it.
 - **M19b: magnetometer cleanup**, its first plan: Zero the grid, Destripe
   and Despike as steps in the Processing panel for a mag grid, added,
   repeated and reordered like a line's, saved per grid with presets, and
-  shown in the Difference view; the map and the export run them. Main merged
-  in and pull request [#302] open; the walkthrough is next.
+  shown in the Difference view; the map and the export run them. Walked
+  through on 2026-12-08 ([#302]). From the walk, a click on a mag grid in
+  nsgeo Survey no longer pulls the Mag panel in front of Processing, and
+  Whole site has no Source box.
 
 ### Next, in order
 

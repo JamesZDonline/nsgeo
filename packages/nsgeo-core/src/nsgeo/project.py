@@ -26,7 +26,13 @@ from nsgeo.mag import MagFile, MagSetup
 from nsgeo.model.cut import Cut
 from nsgeo.model.survey import Line, Site
 from nsgeo.model.trim import Trim, clip_trims
-from nsgeo.processing.base import build_step, get_step, param_problem, step_title
+from nsgeo.processing.base import (
+    build_step,
+    get_step,
+    param_problem,
+    step_instrument,
+    step_title,
+)
 from nsgeo.processing.stack import StepStack
 from nsgeo.slices.interpolate import METHODS
 from nsgeo.velocity import VelocityModel
@@ -468,7 +474,11 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
         for ln in site.lines
     )
     has_trims = any(ln.trims or ln.kept for ln in site.lines)
-    has_mag = bool(site.mag_files) or any(g.instrument == "mag" for g in site.grids)
+    has_mag = (
+        bool(site.mag_files)
+        or bool(site.mag_presets)
+        or any(g.instrument == "mag" for g in site.grids)
+    )
     # The highest feature the site holds names the version, so a build that
     # cannot read that feature refuses the file instead of dropping it.
     if anchored:
@@ -501,6 +511,10 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
         doc["mag_view"] = site.mag_view
     if site.presets:
         doc["presets"] = site.presets
+    if site.mag_stacks:
+        doc["mag_steps"] = site.mag_stacks
+    if site.mag_presets:
+        doc["mag_presets"] = site.mag_presets
     if site.cubes:
         doc["cubes"] = site.cubes
     if site.slice_sources:
@@ -729,7 +743,7 @@ _STAYS_ON = ("time_zero",)
 
 
 def _repair_steps(
-    entries: list[dict[str, Any]], where: str, notes: list[str]
+    entries: list[dict[str, Any]], where: str, notes: list[str], instrument: str = "gpr"
 ) -> list[dict[str, Any]]:
     """Saved steps whose settings the rules now refuse, made loadable.
 
@@ -738,6 +752,8 @@ def _repair_steps(
     required one, or a step that cannot be built removes the step. Each
     change adds one plain-language note. Structural faults (an entry that is
     not an object, no step name, unknown step or setting) still raise.
+    A step of the other instrument is left out with a note, so a hand-edited
+    file never runs a GPR step on magnetometer readings or the reverse.
     Returns new dicts; `entries` is untouched.
     """
     if not isinstance(entries, list):
@@ -748,6 +764,10 @@ def _repair_steps(
             raise TypeError(f"a step must be an object, got {type(entry).__name__}")
         name = entry["step"]
         cls = get_step(name)
+        if step_instrument(name) != instrument:
+            kind = "a magnetometer step" if step_instrument(name) == "mag" else "a GPR step"
+            notes.append(f"{where}: {step_title(name)} is {kind} and was left out.")
+            continue
         params = entry.get("params", {})
         if not isinstance(params, dict):
             raise TypeError(f"step {name!r}: params must be an object")
@@ -848,6 +868,25 @@ def _load_trims(
             f"the file ({line.n_traces} traces) and were dropped."
         )
     return rows
+
+
+def _load_mag_steps(
+    doc: dict[str, Any], key: str, label: str, notes: list[str], path: Path
+) -> dict[str, list[dict[str, Any]]]:
+    """`doc[key]`, an object of name -> steps, repaired for the mag instrument."""
+    raw = doc.get(key, {})
+    if not isinstance(raw, dict):
+        raise ProjectError(
+            f"{path}: {key!r} must be an object keyed by name, got {type(raw).__name__}"
+        )
+    out: dict[str, list[dict[str, Any]]] = {}
+    for name, dicts in raw.items():
+        try:
+            out[name] = _repair_steps(dicts, f"{label} {name!r}", notes, instrument="mag")
+            StepStack.from_dicts(out[name])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ProjectError(f"invalid {label.lower()} {name!r}: {exc}") from exc
+    return out
 
 
 def load_site(path: str | Path) -> Site:
@@ -989,6 +1028,9 @@ def load_site(path: str | Path) -> Site:
         except (KeyError, TypeError, ValueError) as exc:
             raise ProjectError(f"invalid preset {name!r}: {exc}") from exc
     site.presets = repaired_presets
+
+    site.mag_stacks = _load_mag_steps(doc, "mag_steps", "Mag grid", load_notes, path)
+    site.mag_presets = _load_mag_steps(doc, "mag_presets", "Mag preset", load_notes, path)
 
     cubes = doc.get("cubes", {})
     if not isinstance(cubes, dict):

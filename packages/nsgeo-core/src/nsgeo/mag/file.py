@@ -94,9 +94,19 @@ class MagFile:
     def traverses(self, grid: Grid) -> tuple[Traverse, ...]:
         return traverses(self.setup, grid, self.n_rows, self.n_readings, self.scales, self.shifts)
 
-    def local_points(self, grid: Grid) -> tuple[np.ndarray, np.ndarray]:
-        """Every finite reading as ((m, 2) grid-local metres, (m,) values), in walked order."""
-        readings = self.readings()
+    def local_points(
+        self, grid: Grid, readings: np.ndarray | None = None
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Every finite reading as ((m, 2) grid-local metres, (m,) values), in walked order.
+
+        `readings` stands in for the file's own (a processed copy, the same
+        shape); None reads the file."""
+        if readings is None:
+            readings = self.readings()
+        elif readings.shape != (self.n_rows, self.n_readings):
+            raise ValueError(
+                f"readings are {readings.shape}, but the file is {(self.n_rows, self.n_readings)}"
+            )
         per_metre = self.setup.readings_per_metre
         xy: list[np.ndarray] = []
         values: list[np.ndarray] = []

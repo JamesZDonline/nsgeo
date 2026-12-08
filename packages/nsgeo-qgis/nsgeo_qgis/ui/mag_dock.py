@@ -19,12 +19,14 @@ what goes wrong is reported through `error` and the status line, never raised.
 from __future__ import annotations
 
 import dataclasses
+import json
 import math
 from typing import Any
 
 import numpy as np
 from nsgeo.geometry import Grid
 from nsgeo.mag import MagFile, MagSetup
+from nsgeo.processing import step_title
 from nsgeo.render import colormap_names
 from qgis.gui import QgsDockWidget
 from qgis.PyQt.QtCore import Qt, QTimer, pyqtSignal
@@ -57,6 +59,8 @@ from nsgeo_qgis.ui.busy import busy_cursor
 from nsgeo_qgis.ui.finish_panel import FinishPanel
 
 DEFAULT_PALETTE = "grey_black_high"
+_EXPORT_TIP = "Write the map shown as a GeoTIFF, in nT"
+_EXPORT_TIP_DIFFERENCE = "Turn Difference off to export the map."
 _IMPORT_FIRST = "Import a magnetometer file to see it here."
 #: The Cell spin's floor when no file is shown: the author's 8 readings per metre.
 _DEFAULT_FLOOR = 0.125
@@ -74,18 +78,23 @@ def draw_mag_layer(dock: MagDock, layer: SliceLayer) -> None:
         shown.lattice.crs,
         limit=shown.limit,
         centre=shown.centre(),
-        colormap_name=dock.palette(),
+        colormap_name=DEFAULT_PALETTE if shown.zero_centred else dock.palette(),
         unipolar=False,
         subtitle=dock.subtitle(),
         name=MAG_LAYER_NAME,
-        own=dock.own_colours_on(),
-        own_style=dock.own_style(),
+        # A difference is always grey and centred on 0: never in the user's own
+        # colours, so it cannot refit or overwrite what they saved.
+        own=dock.own_colours_on() and not shown.zero_centred,
+        own_style=None if shown.zero_centred else dock.own_style(),
     )
 
 
 class MagDock(QgsDockWidget):
     #: `current_map()` / `subtitle()` / `palette()` are worth reading again.
     map_changed = pyqtSignal()
+    #: The author picked a grid in This grid (never `show_grid`): the Processing
+    #: panel follows it (M19b).
+    grid_chosen = pyqtSignal(str)
     #: Open the mag layer's Symbology page (the plugin has `iface`).
     symbology_requested = pyqtSignal()
     #: Change setup… for the file shown (its grid id; the plugin owns the dialog).
@@ -104,11 +113,17 @@ class MagDock(QgsDockWidget):
         self.engine = MagEngine()
         self._scope = "grid"
         self._map: MagMosaic | None = None
-        #: What the map was last made from, `(grid id, grid key, file)` for each
-        #: grid drawn; compared with the session while the panel is closed.
-        self._drawn: list[tuple[str, tuple[Any, ...], MagFile]] = []
+        #: What the map was last made from, `(grid id, grid key, file, steps)` for
+        #: each grid drawn; compared with the session while the panel is closed.
+        self._drawn: list[tuple[str, tuple[Any, ...], MagFile, str]] = []
         self._status = _IMPORT_FIRST
         self._subtitle = ""
+        #: `(grid id, step index)` while Difference draws one step's before - after
+        #: on the layer; never remembered, so turning it off restores the view.
+        self._difference: tuple[str, int] | None = None
+        #: The step names of the differenced grid when Difference was turned on: a
+        #: change that alters them makes the selected row a different step.
+        self._difference_names: list[str] = []
         #: True while the widgets are being set from the session or the grid
         #: list: nothing is remembered or redrawn then.
         self._seeding = False
@@ -129,10 +144,10 @@ class MagDock(QgsDockWidget):
         self.grid_scope_button.setChecked(True)
         outer.addLayout(scope_row)
 
-        source = QGroupBox("Source")
+        source = self.source_group = QGroupBox("Source")  # This grid only: `_sync_source`
         source_form = QFormLayout(source)
         self.grid_combo = QComboBox()
-        self.grid_combo.setToolTip("Magnetometer grids only. Whole site ignores this choice.")
+        self.grid_combo.setToolTip("Magnetometer grids only.")
         self.file_label = QLabel("")
         self.missing_label = QLabel("")
         source_form.addRow("Grid", self.grid_combo)
@@ -183,7 +198,7 @@ class MagDock(QgsDockWidget):
         outer.addWidget(display)
 
         self.export_button = QPushButton("Export GeoTIFF…")
-        self.export_button.setToolTip("Write the map shown as a GeoTIFF, in nT")
+        self.export_button.setToolTip(_EXPORT_TIP)
         self.export_button.setEnabled(False)
         outer.addWidget(self.export_button)
 
@@ -215,8 +230,10 @@ class MagDock(QgsDockWidget):
         self.export_button.clicked.connect(self._on_export_clicked)
         session.site_opened.connect(self._on_site_opened)
         session.site_closed.connect(self._on_site_closed)
+        session.processing_target_changed.connect(self._on_target_changed)
         session.grids_changed.connect(self._on_sources_changed)
         session.mag_changed.connect(self._on_sources_changed)
+        session.mag_steps_changed.connect(self._on_steps_changed)
         if session.is_open:
             self._on_site_opened()
         else:
@@ -272,7 +289,7 @@ class MagDock(QgsDockWidget):
             button.setChecked(True)
         finally:
             self._seeding = False
-        self._sync_cell_floor()
+        self._sync_source()
         self._remember()
         self.refresh()
 
@@ -313,8 +330,9 @@ class MagDock(QgsDockWidget):
             self._set_map(None, message, "")
             self.error.emit(message)
 
-    def _items(self) -> tuple[list[tuple[MagFile, Grid]], str]:
-        """The `(file, grid)` pairs to draw, and the status when there are none."""
+    def _items(self) -> tuple[list[tuple[MagFile, Grid, str]], str]:
+        """The `(file, grid, steps)` triples to draw, and the status when there are none.
+        `steps` is the grid's saved steps as canonical JSON, for the engine's cache."""
         session = self.session
         grids = {g.id: g for g in session.mag_grids()}
         if self._scope == "grid":
@@ -324,19 +342,25 @@ class MagDock(QgsDockWidget):
             mag = session.mag_file_on(grid_id)
             if mag is None:
                 return [], f"Grid {grid_id} has no magnetometer file yet."
-            return [(mag, grids[grid_id])], ""
+            return [(mag, grids[grid_id], self._steps_of(grid_id))], ""
         items = []
         for grid in session.mag_grids():
             mag = session.mag_file_on(grid.id)
             if mag is not None:
-                items.append((mag, grid))
+                items.append((mag, grid, self._steps_of(grid.id)))
         return items, ("" if items else _IMPORT_FIRST)
 
+    def _steps_of(self, grid_id: str) -> str:
+        return json.dumps(self.session.mag_steps(grid_id), sort_keys=True)
+
     def _compute(self) -> None:
+        if self._difference is not None:
+            self._compute_difference(*self._difference)
+            return
         items, status = self._items()
         shown = self.engine.mosaic(items, self.settings()) if items else None
         self._drawn = (
-            [(g.id, _grid_key(g), m) for m, g in items if g.id in shown.grids]
+            [(g.id, _grid_key(g), m, s) for m, g, s in items if g.id in shown.grids]
             if shown is not None
             else []
         )
@@ -355,15 +379,74 @@ class MagDock(QgsDockWidget):
             )
         self._set_map(shown, status, subtitle)
 
+    def _compute_difference(self, grid_id: str, index: int) -> None:
+        """Draw `grid_id` alone, step `index`'s before minus after, whatever the scope."""
+        session = self.session
+        grids = {g.id: g for g in session.mag_grids()}
+        mag = session.mag_file_on(grid_id)
+        steps = session.mag_steps(grid_id)
+        if grid_id not in grids or mag is None or not 0 <= index < len(steps):
+            self._difference = None
+            self._compute()
+            return
+        shown = self.engine.mosaic(
+            [(mag, grids[grid_id], self._steps_of(grid_id))], self.settings(), difference=index
+        )
+        self._drawn = (
+            [(grid_id, _grid_key(grids[grid_id]), mag, self._steps_of(grid_id))]
+            if shown is not None
+            else []
+        )
+        step = steps[index]
+        status = f"Difference: {step_title(step['step'])} on grid {grid_id} (before \u2212 after)."
+        if not step.get("enabled", True):
+            status += " The step is off."
+        self._set_map(shown, status, f"{grid_id} · difference")
+
+    def set_difference(self, grid_id: str | None, index: int) -> None:
+        """Draw `grid_id` alone as step `index`'s before minus after, on a grey ramp
+        centred on 0, whatever the scope; `(None, -1)` restores the panel's own view.
+        Not remembered. A slot: never raises."""
+        try:
+            if grid_id is None or index < 0:
+                if self._difference is None:
+                    return
+                self._difference = None
+            else:
+                self._difference = (grid_id, index)
+                self._difference_names = self._step_names(grid_id)
+            if self.session.is_open:
+                self.refresh(closed_ok=True)
+        except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
+            self._difference = None
+            self.error.emit(f"could not show the difference: {exc}")
+
+    def difference_on(self) -> bool:
+        return self._difference is not None
+
+    def _step_names(self, grid_id: str) -> list[str]:
+        return [str(d["step"]) for d in self.session.mag_steps(grid_id)]
+
+    def follow_difference(self, index: int) -> None:
+        """`MagStepsPage.difference_toggled`: the row on the grid the Processing
+        panel shows, or -1 for off. A slot: never raises."""
+        self.set_difference(self.session.current_mag_grid if index >= 0 else None, index)
+
+    def _on_target_changed(self) -> None:
+        """A line or grid switch ends Difference: the map goes back to the panel's view."""
+        self.set_difference(None, -1)
+
     def _drawn_changed(self) -> bool:
         """Whether a grid the layer shows was moved, resized or removed, or its
-        file replaced or removed, since the map was made."""
+        file replaced or removed, or its steps changed, since the map was made."""
         grids = {g.id: g for g in self.session.mag_grids()}
-        for grid_id, key, mag in self._drawn:
+        for grid_id, key, mag, steps in self._drawn:
             grid = grids.get(grid_id)
             if grid is None or _grid_key(grid) != key:
                 return True
             if self.session.mag_file_on(grid_id) is not mag:
+                return True
+            if self._steps_of(grid_id) != steps:
                 return True
         return False
 
@@ -373,7 +456,9 @@ class MagDock(QgsDockWidget):
             self._drawn = []
         self._status = status
         self._subtitle = subtitle
-        self.export_button.setEnabled(shown is not None)
+        diff = self._difference is not None
+        self.export_button.setEnabled(shown is not None and not diff)
+        self.export_button.setToolTip(_EXPORT_TIP_DIFFERENCE if diff else _EXPORT_TIP)
         self.status_label.setText(status)
         self.map_changed.emit()
 
@@ -441,7 +526,10 @@ class MagDock(QgsDockWidget):
         self._sync_source()
 
     def _sync_source(self) -> None:
-        """The File and Missing rows, and the Interpolation panel's spacing."""
+        """The Source box, and the Interpolation panel's spacing. The box shows in
+        This grid only: Whole site draws every grid, and nsgeo Survey shows each
+        file, its missing readings and Change setup… (M19b walkthrough X1)."""
+        self.source_group.setVisible(self._scope == "grid")
         mag = None
         grid_id = self.grid_combo.currentData()
         if self.session.is_open and grid_id is not None:
@@ -450,21 +538,32 @@ class MagDock(QgsDockWidget):
         if mag is None:
             self.file_label.setText("none")
             self.missing_label.setText("")
-            spacing = (
-                (self.session.mag_setup() or MagSetup()).spacing_m if self.session.is_open else None
-            )
-            self.finish_panel.set_spacing(spacing)
-            self._sync_cell_floor()
-            return
-        self.file_label.setText(mag.path.name)
-        try:
-            missing = int(np.isnan(mag.readings()).sum())
-        except Exception as exc:  # noqa: BLE001 -- the count is a courtesy
-            _log(f"could not count missing readings in {mag.path.name}: {exc}")
-            missing = 0
-        self.missing_label.setText(str(missing) if missing else "none")
-        self.finish_panel.set_spacing(mag.setup.spacing_m)
+        else:
+            self.file_label.setText(mag.path.name)
+            try:
+                missing = int(np.isnan(mag.readings()).sum())
+            except Exception as exc:  # noqa: BLE001 -- the count is a courtesy
+                _log(f"could not count missing readings in {mag.path.name}: {exc}")
+                missing = 0
+            self.missing_label.setText(str(missing) if missing else "none")
+        self.finish_panel.set_spacing(self._spacing(mag))
         self._sync_cell_floor()
+
+    def _spacing(self, chosen: MagFile | None) -> float | None:
+        """The line spacing the max distance's metres use. This grid: the chosen
+        grid's file's. Whole site: the one every file shown shares, else None (no one
+        number of metres is true). With no file, the site's setup."""
+        if not self.session.is_open:
+            return None
+        if self._scope == "site":
+            spacings = {mag.setup.spacing_m for mag, _grid, _steps in self._items()[0]}
+            if len(spacings) > 1:
+                return None
+            if spacings:
+                return spacings.pop()
+        elif chosen is not None:
+            return chosen.setup.spacing_m
+        return (self.session.mag_setup() or MagSetup()).spacing_m
 
     def _on_setup_clicked(self, *_: Any) -> None:
         try:
@@ -488,7 +587,7 @@ class MagDock(QgsDockWidget):
         rates = []
         if self.session.is_open:
             items, _ = self._items()
-            rates = [m.setup.readings_per_metre for m, _g in items]
+            rates = [m.setup.readings_per_metre for m, _g, _s in items]
         floor = math.ceil(1000.0 / max(rates) - 1e-9) / 1000.0 if rates else _DEFAULT_FLOOR
         floor = min(floor, self.cell_spin.maximum())
         before = self.cell_spin.value()
@@ -511,6 +610,7 @@ class MagDock(QgsDockWidget):
 
     def _on_site_closed(self) -> None:
         try:
+            self._difference = None
             self.engine.clear()
             self._fill_grids()
             self._sync_colours()
@@ -528,6 +628,26 @@ class MagDock(QgsDockWidget):
             elif self._map is not None and self._drawn_changed():
                 # Closed, with a map on the canvas that no longer matches the
                 # session: redraw it, or clear it when nothing is left.
+                self.refresh(closed_ok=True)
+        except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
+            self.error.emit(f"could not update the Mag panel: {exc}")
+
+    def _on_steps_changed(self, grid_id: str) -> None:
+        """`mag_steps_changed`: redraw when the grid is on the map; while closed, with
+        a map on the canvas, redraw it only if the change touches a drawn grid."""
+        try:
+            if self._difference is not None:
+                grid, _index = self._difference
+                if grid_id != grid:
+                    return  # another grid's steps: the difference on the map is unaffected
+                if self._step_names(grid) != self._difference_names:
+                    # A step was added, removed or moved: the selected row is another
+                    # step. Back to the panel's view (the plugin unticks the page's button).
+                    self._difference = None
+                self.refresh(closed_ok=True)  # an edit or a toggle: redraw and stay on
+            elif self.isVisible():
+                self.refresh()
+            elif self._map is not None and self._drawn_changed():
                 self.refresh(closed_ok=True)
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             self.error.emit(f"could not update the Mag panel: {exc}")
@@ -554,6 +674,9 @@ class MagDock(QgsDockWidget):
             self._sync_source()
             self._remember()
             self.refresh()
+            grid_id = self.grid_combo.currentData()
+            if grid_id:
+                self.grid_chosen.emit(str(grid_id))
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             self.error.emit(f"could not change the mag grid: {exc}")
 
