@@ -365,7 +365,9 @@ note beside the switch says how many.
 **New GPR grid…**, next to **Add files…**, opens the grid window sized from the
 ticked files, with a "From the files: …" line saying where the numbers came
 from. Corners you pick or fit win over that size. Click OK and the new grid
-becomes the page's target, even with files already in the table.
+becomes the page's target, even with files already in the table. Add data steps
+aside while the grid window is open and comes back when it closes, with its files
+kept.
 
 1. Choose the **Target grid**, and say which way **Lines run along** (the grid's
    Y or X axis).

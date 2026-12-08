@@ -3280,6 +3280,7 @@ class NsgeoPlugin:
         suggested: SizeSuggestion | None = None,
         lock_instrument: bool = False,
         on_added: Callable[[str], None] | None = None,
+        on_closed: Callable[[], None] | None = None,
     ) -> None:
         # A slot of the toolbar's Add grid and the Survey panel's add and edit
         # grid requests: guarded, so a failure reaches the message bar and
@@ -3293,6 +3294,7 @@ class NsgeoPlugin:
                 suggested=suggested,
                 lock_instrument=lock_instrument,
                 on_added=on_added,
+                on_closed=on_closed,
             )
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not open the grid dialog: {exc}", Qgis.MessageLevel.Critical)
@@ -3307,6 +3309,7 @@ class NsgeoPlugin:
         suggested: SizeSuggestion | None,
         lock_instrument: bool,
         on_added: Callable[[str], None] | None,
+        on_closed: Callable[[], None] | None,
     ) -> None:
         # Fix round 4, Finding 1 (critical): GridDialog must be
         # modeless. QDialog.exec()'s application-modal event loop
@@ -3484,6 +3487,16 @@ class NsgeoPlugin:
                     dialog.deleteLater()
                     self._grid_dialog = None
                     self._grid_dialog_owner = None
+                    run_on_closed()
+
+        def run_on_closed() -> None:
+            # Whoever asked for this dialog hears it is gone, after on_added.
+            if on_closed is None:
+                return
+            try:
+                on_closed()
+            except Exception as exc:  # noqa: BLE001 -- see the module docstring
+                self.message(f"could not restore the window: {exc}", Qgis.MessageLevel.Warning)
 
         def clear_if_current() -> None:
             # Fix round 5, Finding 6: `finished` above is the only path
@@ -3505,6 +3518,7 @@ class NsgeoPlugin:
             if self._grid_dialog is dialog:
                 self._grid_dialog = None
                 self._grid_dialog_owner = None
+                run_on_closed()
             # The overlay's canvas item belongs to the canvas, not the
             # dialog, so a dialog destroyed without finished() must still
             # give it back (dispose() is idempotent). Held by a local
@@ -3855,11 +3869,26 @@ class NsgeoPlugin:
                 suggested=d.size_suggestion(),
                 lock_instrument=True,
                 on_added=lambda gid, d=d: self._adopt_new_grid(d, gid),
+                on_closed=lambda d=d: self._reshow_add_data(d),
             )
             if open_one is None and self._grid_dialog is not None:
                 self._grid_dialog_owner = d
+                # Owner's decision: Add data steps aside while its grid dialog
+                # is open (hide, not close: it keeps its files and preview).
+                d.hide()
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             self.message(f"could not open the grid dialog: {exc}", Qgis.MessageLevel.Warning)
+
+    def _reshow_add_data(self, dialog: AddDataDialog) -> None:
+        """Bring Add data back once its grid dialog is gone, however it ended,
+        and only while it is still the open Add data dialog. A slot."""
+        try:
+            if self._add_data_dialog is dialog:
+                dialog.show()
+                dialog.raise_()
+                dialog.activateWindow()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            self.message(f"could not show Add data again: {exc}", Qgis.MessageLevel.Warning)
 
     def _adopt_new_grid(self, dialog: AddDataDialog, grid_id: str) -> None:
         """Select the grid just made on the dialog that asked for it, and only

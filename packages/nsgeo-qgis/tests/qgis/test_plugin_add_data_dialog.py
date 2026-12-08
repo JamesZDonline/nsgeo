@@ -464,8 +464,28 @@ def test_new_gpr_grid_is_refused_while_another_grid_dialog_is_open(plugin, tmp_p
     plugin._add_data_dialog.grid_page.new_grid_button.click()
     assert plugin._grid_dialog is other and shown == ["Close the open grid dialog first."]
     assert other.isVisible()
+    assert plugin._add_data_dialog.isVisible()
     other.reject()
     plugin._add_data_dialog.reject()
+
+
+def test_new_gpr_grid_hides_add_data_until_its_grid_dialog_closes(plugin, tmp_path):
+    (tmp_path / "site").mkdir()
+    plugin.session.new_site(tmp_path / "site")
+    plugin.open_add_data_dialog(None, GRID)
+    d = plugin._add_data_dialog
+    d.grid_page.new_grid_button.click()
+    g = plugin._grid_dialog
+    assert d.isHidden() and g.isVisible()
+    g.id_edit.setText("G2")
+    g.accept()
+    assert d.isVisible() and d.grid_page.grid_combo.currentData() == "G2"
+    d.grid_page.new_grid_button.click()
+    g = plugin._grid_dialog
+    assert d.isHidden()
+    g.reject()
+    assert d.isVisible() and d.grid_page.grid_combo.currentData() == "G2"
+    d.reject()
 
 
 def test_a_second_new_gpr_grid_click_raises_its_own_dialog_without_a_message(plugin, tmp_path):
