@@ -24,8 +24,8 @@ from nsgeo.slices import (
     window_times_ns,
 )
 from nsgeo.velocity import VelocityModel
+from nsgeo_qgis import fill_jobs, slices_engine, stretch_jobs
 from nsgeo_qgis import site_engine as site_engine_module
-from nsgeo_qgis import slices_engine
 from nsgeo_qgis.export_task import running_export
 from nsgeo_qgis.line_edit import LineEdit
 from nsgeo_qgis.slice_layer import LAYER_NAME, SITE_LAYER_NAME
@@ -36,6 +36,7 @@ from nsgeo_qgis.slices_plan import (
     PREVIEW_INDICATOR,
     REFINE_REST_MS,
     REFINING_GRIDS_INDICATOR,
+    STRETCH_WORKING_INDICATOR,
     SliceFinish,
     default_cell,
     format_bytes,
@@ -57,6 +58,7 @@ from plugin_testing import (
     wait_for_export,
     wait_for_site,
 )
+from qgis.core import QgsProject, QgsRasterLayer
 from qgis.PyQt.QtCore import QCoreApplication, QEvent, Qt
 from qgis.PyQt.QtTest import QTest
 from qgis.PyQt.QtWidgets import QMessageBox
@@ -85,6 +87,12 @@ def _close(plugin, answer_modal):
         dock.site_engine.wait_until_idle(20_000)
         dock.engine.wait_for_preparation(20_000)
     plugin.unload()
+    # unload() leaves the user's layers, and an export's GeoTIFF is one (#270).
+    # Only rasters: a site layer left behind is still the guard's to report.
+    project = QgsProject.instance()
+    project.removeMapLayers(
+        [i for i, layer in project.mapLayers().items() if isinstance(layer, QgsRasterLayer)]
+    )
     # The export dialog is deleted later; see test_plugin_export_dialog's `make`.
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
@@ -138,6 +146,12 @@ def whole_site(plugin):
     return dock
 
 
+def whole_site_shared(plugin):
+    """Whole site on the shared stretch, which the panel no longer starts on (#236)."""
+    plugin.slices_dock.stretch_combo.setCurrentIndex(0)
+    return whole_site(plugin)
+
+
 def export_via_dialog(plugin, drive_dialog, target, **options):
     """Press Export, answer the export dialog as a user would, wait for the task."""
     shown = drive_export_dialog(drive_dialog, path=target, **options)
@@ -185,6 +199,7 @@ def test_the_scope_switch_swaps_the_source_controls(plugin):
     assert not dock.save_button.isHidden()
     assert dock.export_button.text() == "Export GeoTIFF…"
     assert dock.stretch_combo.itemText(0) == "shared across the cube"
+    assert dock.stretch_combo.currentText() == "this slice"  # the default (#236)
 
     whole_site(plugin)
     assert dock.site_scope_button.isChecked() and not dock.grid_scope_button.isChecked()
@@ -194,7 +209,7 @@ def test_the_scope_switch_swaps_the_source_controls(plugin):
     assert dock.save_button.isHidden()
     assert dock.export_button.text() == "Export site GeoTIFF…"
     assert dock.stretch_combo.itemText(0) == "shared across the site"
-    assert dock.stretch_combo.currentIndex() == 0
+    assert dock.stretch_combo.currentIndex() == 1  # "this slice", the default (#236)
     table = dock.site_panel.table
     headers = [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())]
     assert headers == ["✓", "Grid", "Preset", "Lines", "State"]
@@ -1008,8 +1023,8 @@ def test_the_readout_names_each_grids_depth_and_any_absent_grid(site3_factory, o
     site = site3_factory(samples={"C": 128})  # C records a quarter of the time
     v_a = VelocityModel(layers=((0.0, 0.10),))
     v_b = VelocityModel(layers=((0.0, 0.06),))
-    site.session.set_grid_velocity("A", v_a)
-    site.session.set_grid_velocity("B", v_b)
+    site.session.apply_grid_velocity("A", v_a, None)
+    site.session.apply_grid_velocity("B", v_b, None)
     site.session.save()
     plugin = open_plugin(site)
     dock = whole_site(plugin)
@@ -1042,10 +1057,10 @@ def test_the_readout_names_each_grids_depth_and_any_absent_grid(site3_factory, o
 def test_whole_site_uses_each_grids_velocity(plugin, message_log):
     session = plugin.session
     v_a = VelocityModel.constant(0.09)
-    session.set_grid_velocity("A", v_a)
+    session.apply_grid_velocity("A", v_a, None)
     # the hazard: every line, first of each grid included, overrides
     for key in session.keys():  # noqa: SIM118 -- SiteSession.keys(), not a dict
-        session.set_line_velocity(key, VelocityModel.constant(0.12))
+        session.apply_line_velocity(key, VelocityModel.constant(0.12), None)
     dock = whole_site(plugin)
     velocities = dock.site_velocities()
     assert velocities["A"] == v_a == session.grid_depth_velocity("A")
@@ -1072,7 +1087,7 @@ def test_the_profile_band_follows_the_site_window(plugin):
 def test_the_shared_stretch_is_measured_once_not_on_every_slider_move(plugin, monkeypatch):
     """Task 3 measured `shared_limit` at ~3 s on a large streaming site: it
     is cached by what it measures over, never by the slider."""
-    dock = whole_site(plugin)
+    dock = whole_site_shared(plugin)
     site = dock.site_engine
     real = site.stretch_job
     calls: list[str] = []
@@ -1103,7 +1118,7 @@ def test_a_velocity_edit_keeps_the_site_stretch_and_a_spacing_edit_re_measures_i
     """Final review I2: the cached stretch goes only on a change to the
     values drawn. A velocity edit relabels depths; a spacing edit changes
     each grid's max distance in metres and the seams."""
-    dock = whole_site(plugin)
+    dock = whole_site_shared(plugin)
     session = plugin.session
     site = dock.site_engine
     real = site.stretch_job
@@ -1115,7 +1130,7 @@ def test_a_velocity_edit_keeps_the_site_stretch_and_a_spacing_edit_re_measures_i
 
     monkeypatch.setattr(site, "stretch_job", counted)
     assert dock.stretch_combo.currentIndex() == 0  # shared across the site
-    session.set_grid_velocity("B", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("B", VelocityModel.constant(0.09), None)
     _events()
     drawn(dock)
     assert calls == [], "a velocity edit re-measured the stretch"
@@ -2749,7 +2764,7 @@ def test_a_site_refine_for_a_window_left_behind_never_draws(plugin, monkeypatch)
     move may be A's."""
     dock = _site_minimum_curvature(plugin, 500.0)
     site, scope = dock.site_engine, dock._site
-    gate, finished_late = threading.Event(), threading.Event()
+    gate, started, finished_late = threading.Event(), threading.Event(), threading.Event()
     late: list = []
     real = site.pending_solves
 
@@ -2761,6 +2776,7 @@ def test_a_site_refine_for_a_window_left_behind_never_draws(plugin, monkeypatch)
             run = job.run
 
             def run_late(should_stop):
+                started.set()
                 try:
                     gate.wait(10)
                     run(lambda: False)  # deaf to the cancel
@@ -2776,7 +2792,11 @@ def test_a_site_refine_for_a_window_left_behind_never_draws(plugin, monkeypatch)
     a_top, a_thickness = scope.drawn_at
     drawn: list = []
     try:
-        _pump_until(lambda: dock.refiner.busy)  # A rested and its first solve began
+        # A rested and the worker is inside its first solve. Not
+        # `refiner.busy`: that is set as the list is queued, and a worker slow
+        # to pick it up would see the move to B's cancel first and skip A's
+        # job, which never then runs.
+        _pump_until(started.is_set)
         dock.slice_changed.connect(lambda: drawn.append(dock.current_site_slice()))
         dock.slice_slider.setValue(40)
         _events()
@@ -2906,6 +2926,8 @@ def test_a_site_tick_hashes_each_grids_slice_once(plugin, monkeypatch, solved):
 
     monkeypatch.setattr(slices_engine, "solve_key", counting)
     monkeypatch.setattr(site_engine_module, "solve_key", counting)
+    # The stretch job hashes too (on its worker), since #236 through its own name.
+    monkeypatch.setattr(stretch_jobs, "solve_key", counting)
     real = site.slice_at
     ticks: list[int] = []
 
@@ -2967,13 +2989,13 @@ def test_a_max_distance_edit_cancels_the_site_list_before_rebuilding(plugin, mon
     gate = threading.Event()
     _held_first_list(site, gate, monkeypatch)
     building: list[bool] = []
-    real_fill = slices_engine.plan_fill
+    real_fill = fill_jobs.plan_fill
 
     def watching(*args, **kwargs):
         building.append(dock.refiner.busy)
         return real_fill(*args, **kwargs)
 
-    monkeypatch.setattr(slices_engine, "plan_fill", watching)
+    monkeypatch.setattr(fill_jobs, "plan_fill", watching)
     try:
         dock.slice_slider.setValue(30)
         _events()
@@ -3007,13 +3029,13 @@ def test_a_site_rest_during_a_finish_edits_pause_builds_nothing(plugin, monkeypa
     scope = dock._site
     starts = _starts(dock, monkeypatch)
     building: list[int] = []
-    real_fill = slices_engine.plan_fill
+    real_fill = fill_jobs.plan_fill
 
     def watching(*args, **kwargs):
         building.append(1)
         return real_fill(*args, **kwargs)
 
-    monkeypatch.setattr(slices_engine, "plan_fill", watching)
+    monkeypatch.setattr(fill_jobs, "plan_fill", watching)
     dock.slice_slider.setValue(30)
     _events()
     drawn(dock)
@@ -3097,12 +3119,136 @@ def test_a_grid_leaving_the_site_cancels_a_stretch_list(plugin, monkeypatch):
     assert list(site.ready_grids) == ["A", "B"]
 
 
+def _site_limit_settled(dock) -> float:
+    """The site's display limit once the fills and the stretch it asks for have landed."""
+    dock.display_limit()
+    _pump_until(lambda: not dock.fill_flow.working and not dock.fill_flow.stretching, 60.0)
+    _events()
+    return dock.display_limit()
+
+
+class _FailingStretch:
+    """A stretch job that fails on the worker, as one out of memory would."""
+
+    fraction, final, limit = 0.0, False, None
+
+    def run(self, should_stop):
+        raise RuntimeError("out of memory")
+
+
+def _site_draws(dock) -> list[tuple[float, np.ndarray]]:
+    """Each draw the map is told of: the limit and the slice it draws."""
+    drawn: list[tuple[float, np.ndarray]] = []
+    dock.slice_changed.connect(
+        lambda: drawn.append((dock.display_limit(), np.array(dock._site.slice.array)))
+    )
+    return drawn
+
+
+def _thicker(dock) -> None:
+    dock.thickness_spin.setValue(dock.thickness_spin.value() + 6 * dock.dz_spin.value())
+
+
+def _rescaled_and_waiting(dock) -> None:
+    """A thickness change, its tick and its fills run: the stretch is measured."""
+    _thicker(dock)
+    _pump_until(
+        lambda: (
+            not dock._site.tick.isActive()
+            and not dock.fill_flow.working
+            and (dock.fill_flow.stretching or dock._site.stretch_awaited is None)
+        ),
+        60.0,
+    )
+
+
+def test_a_rescaling_change_keeps_the_site_picture_until_the_shared_stretch_lands(plugin):
+    """#236, the owner's choice (B) on Whole site, replacing ruling (b)'s
+    per-slice step: on the shared stretch, a thickness change rescales the
+    values, so the picture stays (and the stretch is said to be worked out)
+    until the new shared stretch lands, then is drawn once, with it."""
+    dock = whole_site_shared(plugin)
+    scope = dock._site
+    old_shared = _site_limit_settled(dock)
+    before = np.array(scope.slice.array)
+    drawn = _site_draws(dock)
+    _rescaled_and_waiting(dock)
+    assert dock.fill_flow.stretching, "the fixture's stretch lands before it is looked at"
+    assert drawn == [], "drew before the shared stretch landed"
+    assert np.array_equal(scope.slice.array, before, equal_nan=True)
+    assert STRETCH_WORKING_INDICATOR in dock.refine_label.text()
+    new_shared = _site_limit_settled(dock)
+    assert new_shared != pytest.approx(old_shared), "the fixture must move the limit"
+    assert len(drawn) == 1, "one colour change, when the stretch lands"
+    limit, values = drawn[0]
+    assert limit == pytest.approx(new_shared)
+    assert not np.array_equal(values, before, equal_nan=True), "the new thickness drawn"
+
+
+def test_a_failed_site_stretch_draws_the_slice_on_its_own_limit(plugin, monkeypatch):
+    """Choice (B) never leaves the site's picture stuck: when the stretch it
+    waits for fails, the slice is drawn on its own limit, the error said once."""
+    from nsgeo.slices import limit_over_slices
+
+    dock = whole_site_shared(plugin)
+    scope = dock._site
+    _site_limit_settled(dock)
+    errors: list[str] = []
+    dock.error.connect(errors.append)
+    monkeypatch.setattr(scope, "_stretch_job", lambda *a, **k: _FailingStretch())
+    drawn = _site_draws(dock)
+    _thicker(dock)
+    _pump_until(lambda: bool(drawn), 60.0)
+    _events()
+    clip = UnipolarClip() if scope.unipolar() else PercentileClip()
+    limit, values = drawn[0]
+    assert limit == pytest.approx(limit_over_slices((values,), clip))
+    assert len(drawn) == 1
+    assert len([e for e in errors if "colour stretch" in e]) == 1, errors
+    assert not dock.fill_flow.stretching
+
+
+def test_a_cancelled_site_stretch_draws_the_slice_on_its_own_limit(plugin):
+    """Cancel while the site's stretch is worked out after a rescaling change:
+    the slice is drawn on its own limit rather than left at the old settings."""
+    from nsgeo.slices import limit_over_slices
+
+    dock = whole_site_shared(plugin)
+    scope = dock._site
+    _site_limit_settled(dock)
+    drawn = _site_draws(dock)
+    _rescaled_and_waiting(dock)
+    assert dock.fill_flow.stretching and drawn == []
+    dock.fill_flow.cancel()
+    _events()
+    assert len(drawn) == 1, "the picture stayed stuck"
+    clip = UnipolarClip() if scope.unipolar() else PercentileClip()
+    limit, values = drawn[0]
+    assert limit == pytest.approx(limit_over_slices((values,), clip))
+
+
+def test_a_site_cell_change_keeps_the_shared_limit_until_the_new_one_lands(plugin):
+    """The other side of ruling (b): a cell change lays the same values out on
+    another lattice, so the last shared limit stands until the new one lands."""
+    dock = plugin.slices_dock
+    dock.stretch_combo.setCurrentIndex(0)  # shared across the site
+    dock = whole_site(plugin)
+    old_shared = _site_limit_settled(dock)
+    drawn: list[float] = []
+    dock.slice_changed.connect(lambda: drawn.append(dock.display_limit()))
+    dock.cell_spin.setValue(dock.cell_spin.value() * 2)
+    dock.flush_debounce()
+    _pump_until(lambda: bool(drawn), 60.0)
+    assert drawn[0] == pytest.approx(old_shared)
+    _site_limit_settled(dock)
+
+
 def test_the_site_stretch_with_minimum_curvature_uses_twelve_windows(plugin, monkeypatch):
     """Plan call 7 and Ruling R3: minimum curvature's site stretch finishes
     at most the twelve `limit_windows` per grid. Until each grid's window of
     each is solved it is provisional, the same measurement over their kriging
     previews, and the slice is redrawn with the final one once they are."""
-    dock = whole_site(plugin)
+    dock = whole_site_shared(plugin)
     site, scope = dock.site_engine, dock._site
     dock.thickness_spin.setValue(2.0)
     settle(dock)
@@ -4069,6 +4215,441 @@ def test_the_symbology_button_opens_the_slice_layers_symbology_page(plugin, fake
     _own(dock)
     dock.symbology_button.click()
     assert fake_iface.layer_properties == [(plugin.slice_layer.layer, "mOptsPage_Style")]
+
+
+# ---- #183: move the ramp's stops and watch the slice recolour ------------------------------
+
+
+def _stops(plugin):
+    from nsgeo_qgis.own_colours import source_ramp
+
+    return [round(stop.offset, 3) for stop in source_ramp(plugin.slice_layer.layer).stops()]
+
+
+def _with_white_at(dialog, position):
+    """What dragging a single middle stop to `position` leaves in the dialog."""
+    from qgis.core import QgsGradientStop
+    from qgis.PyQt.QtGui import QColor
+
+    ramp = dialog.ramp()
+    ramp.setStops([QgsGradientStop(position, QColor(255, 255, 0))])
+    dialog.setRamp(ramp)
+
+
+def _open_ramp(plugin):
+    dock = plugin.slices_dock
+    _own(dock)
+    dock.ramp_button.click()
+    dialog = plugin._live_ramp.dialog
+    assert dialog is not None and dialog.isVisible()
+    assert not dialog.isModal(), "the map has to keep drawing while the dialog is open"
+    return dialog
+
+
+def test_fewer_stops_refits_the_ramp_on_the_slice_and_cancel_still_undoes_it(plugin):
+    from qgis.core import QgsStyle
+
+    dialog = _open_ramp(plugin)
+    before = _stops(plugin)
+    live = plugin._live_ramp
+    assert live.stops_spin.value() == 7 and live.fewer_button.isVisible()
+    dialog.setRamp(QgsStyle.defaultStyle().colorRamp("Turbo"))
+    assert len(_stops(plugin)) > 200
+    live.stops_spin.setValue(6)
+    live.fewer_button.click()
+    assert len(dialog.ramp().stops()) == 4
+    assert len(_stops(plugin)) == 4, "on the slice at once"
+    dialog.reject()
+    _events()
+    assert _stops(plugin) == before
+
+
+def _ramp_on_slice(plugin, ramp):
+    from nsgeo_qgis.own_colours import set_ramp
+
+    _own(plugin.slices_dock)
+    assert set_ramp(plugin.slice_layer.layer, ramp)
+
+
+def test_ramp_opens_a_dense_ramp_with_fewer_stops_and_says_so(plugin):
+    """#294: a ramp of more than 20 stops opens cut to the Fewer stops box's 7."""
+    from qgis.core import QgsStyle
+
+    turbo = QgsStyle.defaultStyle().colorRamp("Turbo")
+    total = len(turbo.stops()) + 2
+    _ramp_on_slice(plugin, turbo)
+    dialog = _open_ramp(plugin)
+    live = plugin._live_ramp
+    assert len(dialog.ramp().stops()) == 5, "seven stops, the two ends included"
+    assert len(_stops(plugin)) == 5, "on the slice at once"
+    assert live.fewer_note.isVisible()
+    assert live.fewer_note.text() == (
+        f"The ramp's {total} stops were redrawn as 7. Cancel puts them back."
+    )
+
+
+def test_ramp_clicked_again_raises_the_open_dialog_as_it_is(plugin, monkeypatch):
+    """#294: Fewer stops runs only as the dialog opens, and a second click
+    keeps the scope the open dialog was made for."""
+    from qgis.core import QgsStyle
+
+    _ramp_on_slice(plugin, QgsStyle.defaultStyle().colorRamp("Turbo"))
+    dialog = _open_ramp(plugin)
+    live = plugin._live_ramp
+    note = live.fewer_note.text()
+    scope = plugin._live_ramp_scope
+    _with_white_at(dialog, 0.5)
+    monkeypatch.setattr(plugin.slices_dock, "scope", lambda: "elsewhere")
+    plugin.slices_dock.ramp_button.click()
+    assert live.dialog is dialog
+    assert _stops(plugin) == [0.5], "not cut again"
+    assert live.fewer_note.text() == note
+    assert plugin._live_ramp_scope == scope
+
+
+def test_cancel_puts_back_the_dense_ramp_ramp_opened_with(plugin):
+    """#294: the automatic Fewer stops is undone by Cancel like any other change."""
+    from qgis.core import QgsStyle
+
+    _ramp_on_slice(plugin, QgsStyle.defaultStyle().colorRamp("Turbo"))
+    before = _stops(plugin)
+    assert len(before) > 200
+    dialog = _open_ramp(plugin)
+    assert len(_stops(plugin)) == 5
+    dialog.reject()
+    _events()
+    assert _stops(plugin) == before
+
+
+def test_ramp_leaves_a_ramp_of_twenty_stops_or_a_discrete_one_as_it_is(plugin):
+    """#294: 20 stops is not too many; a discrete ramp would change its classes."""
+    from qgis.core import QgsGradientColorRamp, QgsGradientStop
+    from qgis.PyQt.QtGui import QColor
+
+    for total, discrete in ((20, False), (40, True)):
+        inner = [
+            QgsGradientStop(i / (total - 1), QColor(200, 20 * (i % 10), 40))
+            for i in range(1, total - 1)
+        ]
+        _ramp_on_slice(
+            plugin, QgsGradientColorRamp(QColor(0, 0, 0), QColor(255, 255, 255), discrete, inner)
+        )
+        before = _stops(plugin)
+        dialog = _open_ramp(plugin)
+        assert len(dialog.ramp().stops()) == total - 2
+        assert _stops(plugin) == before
+        assert not plugin._live_ramp.fewer_note.isVisible()
+        dialog.accept()
+        _events()
+
+
+def test_moving_a_stop_recolours_the_slice_at_once_and_is_remembered(plugin):
+    from nsgeo_qgis.own_colours import style_range, style_text
+
+    dialog = _open_ramp(plugin)
+    lo, hi = style_range(plugin.slice_layer.layer)
+    assert dialog.windowTitle() == f"Slice colours · 0 is {lo:.3g}, 1 is {hi:.3g}"
+    _with_white_at(dialog, 0.8)
+    assert _stops(plugin) == [0.8], "on the slice before OK"
+    assert style_range(plugin.slice_layer.layer) == pytest.approx((lo, hi))
+    assert plugin.session.slice_colours("grid")["style"] == style_text(plugin.slice_layer.layer)
+    dialog.accept()
+    _events()
+    assert plugin._live_ramp.dialog is None
+    assert _stops(plugin) == [0.8]
+
+
+def test_cancel_puts_the_ramp_back(plugin):
+    from nsgeo_qgis.own_colours import style_text
+
+    dialog = _open_ramp(plugin)
+    before = _stops(plugin)
+    _with_white_at(dialog, 0.2)
+    dialog.reject()
+    _events()
+    assert plugin._live_ramp.dialog is None
+    assert _stops(plugin) == before
+    assert plugin.session.slice_colours("grid")["style"] == style_text(plugin.slice_layer.layer)
+
+
+def test_the_moved_stops_stay_as_the_depth_slider_moves_and_the_title_follows(plugin):
+    from qgis.core import QgsRasterMinMaxOrigin
+
+    dock = plugin.slices_dock
+    dialog = _open_ramp(plugin)
+    layer = plugin.slice_layer.layer
+    shown = layer.renderer()
+    renderer = shown.clone()
+    renderer.setClassificationMin(shown.classificationMin())
+    renderer.setClassificationMax(shown.classificationMax())
+    origin = renderer.minMaxOrigin()
+    origin.setLimits(QgsRasterMinMaxOrigin.Limits.MinimumMaximum)
+    origin.setStatAccuracy(QgsRasterMinMaxOrigin.StatAccuracy.Exact)
+    renderer.setMinMaxOrigin(origin)
+    layer.setRenderer(renderer)
+    _with_white_at(dialog, 0.3)
+    titles = []
+    for step in (3, 9):
+        dock.slice_slider.setValue(step)
+        _events()
+        assert _stops(plugin) == [0.3]
+        lo, hi = _range(plugin)
+        assert dialog.windowTitle() == f"Slice colours · 0 is {lo:.3g}, 1 is {hi:.3g}"
+        titles.append(dialog.windowTitle())
+    assert titles[0] != titles[1]
+    _with_white_at(dialog, 0.6)
+    assert _stops(plugin) == [0.6], "still live on the new slice"
+    dialog.accept()
+
+
+@pytest.mark.parametrize("leave", ["plugin colours", "coverage"])
+def test_leaving_the_users_colours_closes_the_ramp_keeping_its_edits(plugin, leave):
+    dock = plugin.slices_dock
+    dialog = _open_ramp(plugin)
+    _with_white_at(dialog, 0.7)
+    if leave == "coverage":
+        dock.coverage_check.setChecked(True)
+    else:
+        dock.colours_combo.setCurrentIndex(0)
+    _events()
+    assert plugin._live_ramp.dialog is None
+    if leave == "coverage":
+        dock.coverage_check.setChecked(False)
+    else:
+        _own(dock)
+    _events()
+    assert _stops(plugin) == [0.7]
+
+
+def test_switching_scope_closes_the_ramp_so_it_cannot_edit_the_other_scopes_style(plugin):
+    dock = plugin.slices_dock
+    whole_site(plugin)
+    _own(dock)  # both scopes in their own colours: only the scope differs
+    dock.grid_scope_button.click()
+    assert dock.engine.wait_for_preparation(20_000)
+    _events()
+    dialog = _open_ramp(plugin)
+    _with_white_at(dialog, 0.7)
+    whole_site(plugin)
+    assert dock.own_colours_on()
+    assert plugin._live_ramp.dialog is None
+    assert _stops(plugin) != [0.7], "Whole site's style was not edited"
+    dock.grid_scope_button.click()
+    assert dock.engine.wait_for_preparation(20_000)
+    _events()
+    assert _stops(plugin) == [0.7], "This grid kept its edit"
+
+
+def test_a_style_with_no_gradient_ramp_says_where_to_choose_one(plugin, monkeypatch):
+    from qgis.core import QgsSingleBandGrayRenderer
+
+    dock = plugin.slices_dock
+    said = []
+    monkeypatch.setattr(plugin, "message", lambda text, *a, **k: said.append(text))
+    _own(dock)
+    layer = plugin.slice_layer.layer
+    layer.setRenderer(QgsSingleBandGrayRenderer(layer.dataProvider(), 1))
+    dock.ramp_button.click()
+    assert plugin._live_ramp.dialog is None
+    assert len(said) == 1 and "Singleband pseudocolor" in said[0]
+
+
+# ---- #239, #240: the slice's histogram and live Min and Max in Ramp… ----------------------
+
+
+def _rule(plugin, limits, **cut):
+    """As if the user picked a computed min/max on the Symbology page, Exact."""
+    from qgis.core import QgsRasterMinMaxOrigin
+
+    layer = plugin.slice_layer.layer
+    shown = layer.renderer()
+    renderer = shown.clone()
+    renderer.setClassificationMin(shown.classificationMin())
+    renderer.setClassificationMax(shown.classificationMax())
+    origin = renderer.minMaxOrigin()
+    origin.setLimits(getattr(QgsRasterMinMaxOrigin.Limits, limits))
+    origin.setStatAccuracy(QgsRasterMinMaxOrigin.StatAccuracy.Exact)
+    if cut:
+        origin.setCumulativeCutLower(cut["lower"])
+        origin.setCumulativeCutUpper(cut["upper"])
+    renderer.setMinMaxOrigin(origin)
+    layer.setRenderer(renderer)
+    plugin.slice_layer.refit_own()
+    _events()
+
+
+def _limits(plugin):
+    return plugin.slice_layer.layer.renderer().minMaxOrigin().limits()
+
+
+def _cut_of_what_is_shown(plugin):
+    from nsgeo.render import display_range
+
+    return display_range(plugin.slice_layer.shown_array(), "cumulative_cut", lower=0.02, upper=0.98)
+
+
+def test_the_ramp_shows_the_slices_histogram_over_its_range(plugin):
+    from qgis.PyQt.QtWidgets import QWidget
+
+    dialog = _open_ramp(plugin)
+    _events()
+    live = plugin._live_ramp
+    lo, hi = _range(plugin)
+    span = hi - lo
+    assert live.min_box.value() == pytest.approx(lo, abs=span * 1e-3)
+    assert live.max_box.value() == pytest.approx(hi, abs=span * 1e-3)
+    assert live.max_box.singleStep() == pytest.approx(span / 100, rel=1e-3)
+    shown = live.histogram.histogram()
+    assert shown is not None and shown.counts.sum() > 0
+    assert live.log_check.isChecked(), "log counts to start"
+    assert live.rule_label.text() == "Range: typed, the same at every depth"
+    assert not live.follow_button.isVisible(), "nothing computed to go back to"
+    editor = dialog.findChild(QWidget, "mStopEditor")
+    assert live.histogram.width() == editor.width()
+    assert live.histogram.geometry().left() == editor.geometry().left()
+    assert live.histogram.geometry().bottom() < editor.geometry().top(), "directly above it"
+
+
+def test_changing_max_recolours_at_once_and_switches_to_typed_numbers(plugin):
+    from nsgeo_qgis.own_colours import LIMIT_TYPED, style_text
+
+    dock = plugin.slices_dock
+    _own(dock)
+    _rule(plugin, "CumulativeCut", lower=0.02, upper=0.98)
+    _open_ramp(plugin)
+    live = plugin._live_ramp
+    assert live.rule_label.text() == "Range: cumulative cut 2–98 %, worked out again for each depth"
+    assert not live.follow_button.isVisible()
+    lo, hi = _range(plugin)
+    live.max_box.setValue(hi / 2)
+    typed = live.max_box.value()  # as the box shows it, to its decimals
+    assert typed == pytest.approx(hi / 2, abs=(hi - lo) * 1e-3)
+    assert _range(plugin) == pytest.approx((lo, typed), rel=1e-6), "on the slice before OK"
+    assert _limits(plugin) == LIMIT_TYPED
+    assert live.rule_label.text() == "Range: typed, the same at every depth"
+    assert live.follow_button.isVisible()
+    assert live.histogram.histogram() is not None
+    assert plugin.session.slice_colours("grid")["style"] == style_text(plugin.slice_layer.layer)
+
+
+def test_a_reversed_range_is_refused(plugin):
+    _open_ramp(plugin)
+    live = plugin._live_ramp
+    before = _range(plugin)
+    live.min_box.setValue(before[1] + 1.0)
+    assert _range(plugin) == before
+    assert live.min_box.value() == pytest.approx(before[0], abs=(before[1] - before[0]) * 1e-3)
+    live.max_box.setValue(before[0])
+    assert _range(plugin) == before
+
+
+def test_follow_each_depth_again_puts_the_rule_back(plugin):
+    from nsgeo_qgis.own_colours import LIMIT_CUT
+
+    dock = plugin.slices_dock
+    _own(dock)
+    _rule(plugin, "CumulativeCut", lower=0.02, upper=0.98)
+    _open_ramp(plugin)
+    live = plugin._live_ramp
+    live.max_box.setValue(_range(plugin)[1] / 2)
+    live.follow_button.click()
+    _events()
+    assert _limits(plugin) == LIMIT_CUT
+    assert _range(plugin) == pytest.approx(_cut_of_what_is_shown(plugin), rel=1e-6)
+    assert not live.follow_button.isVisible()
+    assert live.rule_label.text() == "Range: cumulative cut 2–98 %, worked out again for each depth"
+
+
+def test_the_histogram_and_boxes_follow_the_depth_under_a_computed_rule(plugin):
+    from nsgeo_qgis.own_colours import LIMIT_MIN_MAX
+
+    dock = plugin.slices_dock
+    _own(dock)
+    _rule(plugin, "MinimumMaximum")
+    _open_ramp(plugin)
+    live = plugin._live_ramp
+    counts = []
+    for step in (3, 9):
+        dock.slice_slider.setValue(step)
+        _events()
+        lo, hi = _range(plugin)
+        assert live.min_box.value() == pytest.approx(lo, abs=(hi - lo) * 1e-3)
+        assert live.max_box.value() == pytest.approx(hi, abs=(hi - lo) * 1e-3)
+        counts.append(live.histogram.histogram().counts.tolist())
+    assert counts[0] != counts[1]
+    assert _limits(plugin) == LIMIT_MIN_MAX, "setting the boxes did not type the range"
+
+
+def test_cancel_puts_back_the_ramp_the_range_and_its_rule(plugin):
+    from nsgeo_qgis.own_colours import LIMIT_CUT
+
+    dock = plugin.slices_dock
+    _own(dock)
+    _rule(plugin, "CumulativeCut", lower=0.02, upper=0.98)
+    dialog = _open_ramp(plugin)
+    stops = _stops(plugin)
+    _with_white_at(dialog, 0.2)
+    plugin._live_ramp.max_box.setValue(_range(plugin)[1] / 2)
+    dock.slice_slider.setValue(9)
+    _events()
+    dialog.reject()
+    _events()
+    assert plugin._live_ramp.dialog is None
+    assert _stops(plugin) == stops
+    assert _limits(plugin) == LIMIT_CUT
+    assert _range(plugin) == pytest.approx(_cut_of_what_is_shown(plugin), rel=1e-6), "this depth's"
+
+
+def test_cancel_puts_back_a_typed_range(plugin):
+    from nsgeo_qgis.own_colours import LIMIT_TYPED, style_text
+
+    dialog = _open_ramp(plugin)
+    before = _range(plugin)
+    plugin._live_ramp.min_box.setValue(before[0] + (before[1] - before[0]) / 4)
+    assert _range(plugin) != before
+    dialog.reject()
+    _events()
+    assert _range(plugin) == pytest.approx(before)
+    assert _limits(plugin) == LIMIT_TYPED
+    assert plugin.session.slice_colours("grid")["style"] == style_text(plugin.slice_layer.layer)
+
+
+def test_the_slice_is_counted_only_when_the_histogram_changes(plugin, monkeypatch):
+    """Dragging a stop leaves the range and the slice as they are: no count.
+    A new depth under a computed rule moves both: one count, not two."""
+    from nsgeo_qgis.ui import ramp_histogram
+
+    counted = []
+    real = ramp_histogram.range_histogram
+
+    def counting(*args, **kwargs):
+        counted.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ramp_histogram, "range_histogram", counting)
+    dock = plugin.slices_dock
+    _own(dock)
+    _rule(plugin, "MinimumMaximum")
+    dialog = _open_ramp(plugin)
+    counted.clear()
+    for position in (0.3, 0.4, 0.5):
+        _with_white_at(dialog, position)
+    assert counted == [], "moving a stop changes neither the slice nor the range"
+    dock.slice_slider.setValue(5)
+    _events()
+    assert counted == [1]
+
+
+def test_log_counts_is_kept_for_the_session(plugin):
+    dialog = _open_ramp(plugin)
+    live = plugin._live_ramp
+    live.log_check.setChecked(False)
+    dialog.accept()
+    _events()
+    plugin.slices_dock.ramp_button.click()
+    assert not plugin._live_ramp.log_check.isChecked()
+    plugin._live_ramp.dialog.accept()
+    _events()
 
 
 def test_each_scope_keeps_its_own_colours(plugin):

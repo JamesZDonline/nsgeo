@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 
+import nsgeo.model.survey as survey_module
 import nsgeo_qgis.destagger_job as job_module
 import numpy as np
 from nsgeo.destagger import (
@@ -15,6 +16,7 @@ from nsgeo.destagger import (
 from nsgeo.destagger.measure import ONE_WAY
 from nsgeo.geometry import GridPlacement
 from nsgeo.io.dzt import read_header, read_samples
+from nsgeo.model.survey import clear_profile_cache
 from nsgeo_qgis.destagger_job import JobLine, MeasureJob, box_value, measure_summary
 from plugin_testing import synthetic_dzt
 
@@ -32,13 +34,14 @@ def _job_lines(tmp_path, n=4, **kw):
 
 def _count_reads(monkeypatch):
     calls: list = []
-    real = job_module.read_samples
+    clear_profile_cache()  # the job reads through the gate, which reads through the model's cache
+    real = survey_module.read_samples
 
     def counting(path, header=None):
         calls.append(path)
         return real(path, header)
 
-    monkeypatch.setattr(job_module, "read_samples", counting)
+    monkeypatch.setattr(survey_module, "read_samples", counting)
     return calls
 
 

@@ -451,3 +451,29 @@ def test_difference_and_no_source_stay_plain_value_errors():
     with pytest.raises(ValueError) as caught:
         StepStack().result()
     assert not isinstance(caught.value, StepRefused)
+
+
+def test_held_records_are_the_source_every_remembered_result_and_bypass_results():
+    """#32: what a stack keeps in memory, for the session's byte budget to count."""
+    st = stack_of(("dewow", {"window_ns": 4.0}), ("background_mean", {}))
+    assert st.held_records() == [st.source]
+    st.result()
+    bypass = st.result_bypassing(0)
+    held = st.held_records()
+    assert held[0] is st.source
+    assert st.intermediate(0) in held and st.intermediate(1) in held
+    assert bypass in held
+    assert len(held) == len({id(r) for r in held})  # a pass-through record is not listed twice
+
+
+def test_held_records_of_a_stack_with_no_source_is_empty():
+    st = StepStack()
+    st.append(build_step("dewow", window_ns=4.0))
+    assert st.held_records() == []
+
+
+def test_a_disabled_step_passes_its_input_through_and_is_held_once():
+    st = stack_of(("dewow", {"window_ns": 4.0}))
+    st.set_enabled(0, False)
+    st.result()
+    assert st.held_records() == [st.source]

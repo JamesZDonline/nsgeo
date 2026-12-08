@@ -8,12 +8,25 @@ Signal/slot hazard: an exception raised inside a slot connected via
 `connect()` never reaches whatever emitted the signal -- PyQt prints the
 traceback to stderr and `emit()` returns as if the slot had succeeded. A
 `QAction.triggered` slot (every toolbar action here) and a dock's request
-signal are no exception. Every slot below that does real work -- the file
-actions above all -- guards its own body and reports failure through
-`message()` (which itself never raises: see its docstring) rather than let
-a real-world failure (a full disk, a permissions error, a corrupt survey
-file) disappear into stderr while the user is left thinking nothing
-happened, or worse, that it succeeded.
+signal are no exception. Every slot below that does real work guards its
+own body with a broad `except Exception`, rather than let a real-world
+failure (a full disk, a permissions error, a corrupt survey file) disappear
+into stderr while the user is left thinking nothing happened, or worse,
+that it succeeded. Where the failure goes depends on who started the slot:
+
+- A slot the user triggers -- a toolbar or menu action, a dock's request,
+  a dialog's OK or close, the file actions above all -- reports through
+  `message()` (which itself never raises: see its docstring), on the
+  message bar where the user is looking.
+- A background slot the user did not trigger -- `site_closed`,
+  `QgsProject.layersAdded`, a timer, an export's `on_done` and the like --
+  logs to the QGIS log only (`QgsMessageLog`, or `_log`): a message bar
+  popping up for work nobody asked for, or for a layer that is not even
+  nsgeo's, would be noise.
+
+A slot that does no real work (it only clears a tracker, calls
+`deleteLater()`, or hands straight on to a guarded method) needs no guard
+of its own.
 
 Modal-dialog hazard: QDialog.exec()'s event loop is application-modal --
 it terminates the instant the dialog is hidden, from *any* cause, not only
@@ -50,6 +63,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import math
 import os
 import sys
 from collections.abc import Callable, Sequence
@@ -106,6 +120,7 @@ from nsgeo_qgis.layers import SiteLayers
 from nsgeo_qgis.loader import LineLoader
 from nsgeo_qgis.log import log as _log
 from nsgeo_qgis.lookup import CORNER_ROLES, identity_curve
+from nsgeo_qgis.mag_export import is_mag_export, write_mag_geotiff
 from nsgeo_qgis.map_link import MapLink, crs_transform
 from nsgeo_qgis.maptools.cut_tool import CutTool
 from nsgeo_qgis.maptools.pick_tool import PickPointTool
@@ -125,6 +140,7 @@ from nsgeo_qgis.site_export import (
     band_window_ns,
     site_export_job,
 )
+from nsgeo_qgis.site_zoom import zoom_to_site
 from nsgeo_qgis.slice_export import (
     GeoTiffSliceWriter,
     apply_temporal_properties,
@@ -136,7 +152,13 @@ from nsgeo_qgis.slice_export import (
     save_cube_npz,
     window_ns,
 )
-from nsgeo_qgis.slice_layer import SITE_LAYER_NAME, SliceLayer, apply_smooth_resampling
+from nsgeo_qgis.slice_layer import (
+    SITE_LAYER_NAME,
+    SliceLayer,
+    apply_smooth_resampling,
+    insert_above,
+    insert_below,
+)
 from nsgeo_qgis.slices_plan import name_list, smallest_safe_cell
 from nsgeo_qgis.surface_layers import SurfaceLayers
 from nsgeo_qgis.surface_plan import (
@@ -152,11 +174,17 @@ from nsgeo_qgis.surface_plan import (
 )
 from nsgeo_qgis.surfaces import Surfaces
 from nsgeo_qgis.ui.add_data_dialog import AddDataDialog, opening_mode
+from nsgeo_qgis.ui.busy import busy_cursor
 from nsgeo_qgis.ui.edit_lines_dialog import EditLinesDialog
 from nsgeo_qgis.ui.export_dialog import ExportDialog
-from nsgeo_qgis.ui.finish_panel import busy_cursor
+from nsgeo_qgis.ui.fit_review import FitReview
 from nsgeo_qgis.ui.grid_dialog import DEFAULT_SPACING, GridDialog
+from nsgeo_qgis.ui.input_gate import InputGate
 from nsgeo_qgis.ui.line_choice_dialog import LineChoiceDialog
+from nsgeo_qgis.ui.live_ramp import LiveRamp
+from nsgeo_qgis.ui.mag_dock import MagDock, draw_mag_layer
+from nsgeo_qgis.ui.mag_import_dialog import MagImportDialog
+from nsgeo_qgis.ui.mag_setup_dialog import MagSetupDialog
 from nsgeo_qgis.ui.new_surface_dialog import NewSurfaceDialog
 from nsgeo_qgis.ui.paraview_dialog import ParaViewExportDialog
 from nsgeo_qgis.ui.processing_dock import ProcessingDock
@@ -168,7 +196,10 @@ from nsgeo_qgis.ui.survey_dock import SurveyDock
 from nsgeo_qgis.ui.velocity_dialog import VelocityDialog
 
 MENU = "&nsgeo"
-ADD_DATA_TIP = "Add survey data to the site: GPR lines placed by a grid's tapes or by GPS."
+ADD_DATA_TIP = (
+    "Add survey data to the site: GPR lines placed by a grid's tapes or by GPS, "
+    "or magnetometer grid files."
+)
 ANALYSIS_3D_TIP = "3-D tools: a surface from picks, the 3D view, and the export for ParaView."
 SURFACE_TIP = "Make a surface from the picks selected on the map (the picks layer current)."
 PARAVIEW_TIP = (
@@ -180,6 +211,10 @@ VELOCITY_TIP = (
     "or drag a box around it to trace it. Right-click a point to remove it. "
     "Ctrl+click (Cmd+click on a Mac) works with this off."
 )
+PICK_TIP = "Pick mode: click the profile to author a pick. Shift+click works with this off."
+#: Pick's and Velocity's tooltip while Spectrum is on (#34): both are times, and the
+#: spectrum's vertical axis is frequency.
+SPECTRUM_PICK_TIP = "Picks and velocity fits are made in the time view: turn Spectrum off."
 VELOCITY_ON_CUT_TIP = (
     "Velocity fitting needs a recorded line: a cut at a slant widens hyperbolas "
     "and would give a wrong velocity."
@@ -187,6 +222,12 @@ VELOCITY_ON_CUT_TIP = (
 
 OUTSIDE_TEXT = "Start a cut inside a grid."
 TOO_FEW_TEXT = "A cut needs two different points."
+CUT_REFUSED_TEXT = "The cut could not be added: {reason}"
+CUT_OPEN_FAILED_TEXT = "{name} was added but could not be opened: {reason}"
+NO_GRID_REACHABLE_TEXT = (
+    "The map's coordinate system cannot be transformed to any grid's, so a cut cannot be "
+    "placed. Check the project's coordinate system."
+)
 CUT_HINT_TEXT = (
     "Cut: click to add points; right-click or Enter to finish; "
     "Backspace removes the last point; Esc cancels."
@@ -296,6 +337,7 @@ class NsgeoPlugin:
         self.profile_dock: ProfileDock | None = None
         self.processing_dock: ProcessingDock | None = None
         self.slices_dock: SlicesDock | None = None
+        self.mag_dock: MagDock | None = None
         self.surfaces_dock: SurfacesDock | None = None
         #: The site's surfaces, and their layers on the map (M16 B); made in `initGui` beside
         #: `layers`, which they read, and disposed before it detaches.
@@ -308,15 +350,27 @@ class NsgeoPlugin:
         self._want_tabify = False
         self._want_tabify_surfaces = False
         self.slice_layer: SliceLayer | None = None
+        #: M19a: the magnetometer map, a second layer beside the slice.
+        self.mag_layer: SliceLayer | None = None
+        #: #183: QGIS's Select Color Ramp kept open and live on the slice.
+        self._live_ramp: LiveRamp | None = None
+        #: The scope the live ramp was opened in: it edits that scope's style.
+        self._live_ramp_scope: str | None = None
         self.depth_scroll: CanvasDepthScroll | None = None
+        #: #205: True from an explicit New site or Open site... that had
+        #: nothing to show, until the first grid or GPS line arrives; the map
+        #: is moved onto the site then. A project read never sets it.
+        self._zoom_pending = False
         self.act_new: QAction | None = None
         self.act_open: QAction | None = None
         self.act_save: QAction | None = None
         self.act_add_grid: QAction | None = None
         #: The toolbar's Add data button (its own action for it), and the
-        #: menu entry GPR… it drops down. See `_build_add_data_button`.
+        #: menu entries GPR… and Magnetometer… it drops down. See
+        #: `_build_add_data_button`.
         self.act_add_data: QAction | None = None
         self.act_add_gpr: QAction | None = None
+        self.act_add_mag: QAction | None = None
         self.add_data_menu: QMenu | None = None
         self.act_pick: QAction | None = None
         self.act_velocity: QAction | None = None
@@ -342,8 +396,11 @@ class NsgeoPlugin:
         #: Only one pick runs at a time (see `_arm_pick`).
         self._pick_message: QgsMessageBarItem | None = None
         self._add_data_dialog: AddDataDialog | None = None
+        self._mag_import_dialog: MagImportDialog | None = None
         self._edit_lines_dialogs: dict[str, EditLinesDialog] = {}
         self._line_choice_dialog: LineChoiceDialog | None = None
+        #: The open Set velocity… / Set velocity override… dialog (#185).
+        self._velocity_dialog: VelocityDialog | None = None
         # What the gain strip was last given, kept in lockstep with what it
         # actually displays -- the same shape ProcessingDock keeps
         # `_shown`/`_shown_step` in for the parameter form. `_gain_owner`
@@ -410,9 +467,7 @@ class NsgeoPlugin:
         self.toolbar.addSeparator()
         self.act_pick = self._toolbar_action("Pick", self._toggle_pick_mode)
         self.act_pick.setCheckable(True)
-        self.act_pick.setToolTip(
-            "Pick mode: click the profile to author a pick. Shift+click works with this off."
-        )
+        self.act_pick.setToolTip(PICK_TIP)
         self.act_velocity = self._toolbar_action("Velocity", self._toggle_velocity_fit_mode)
         self.act_velocity.setCheckable(True)
         self.act_velocity.setToolTip(VELOCITY_TIP)
@@ -432,6 +487,8 @@ class NsgeoPlugin:
         self.survey_dock.edit_grid_requested.connect(self.open_grid_dialog)
         self.survey_dock.import_requested.connect(self._add_data_from_survey)
         self.survey_dock.grid_velocity_requested.connect(self.open_grid_velocity_dialog)
+        self.survey_dock.mag_import_requested.connect(self.open_mag_import_dialog)
+        self.survey_dock.mag_setup_requested.connect(self.open_mag_setup_dialog)
         self.survey_dock.line_velocity_requested.connect(self.open_velocity_dialog)
         self.survey_dock.edit_lines_requested.connect(self.open_edit_lines_dialog)
         self.survey_dock.move_lines_requested.connect(self.move_lines)
@@ -448,7 +505,14 @@ class NsgeoPlugin:
         self.profile_dock = ProfileDock(self.session, main)
         self.profile_dock.error.connect(lambda msg: self.message(msg, Qgis.MessageLevel.Warning))
         self.profile_dock.pick_requested.connect(self._on_pick_requested)
+        self.profile_dock.pick_delete_requested.connect(self._on_pick_delete_requested)
+        self.profile_dock.pick_undo_requested.connect(self._on_pick_undo_requested)
         self.profile_dock.velocity_mode_requested.connect(self._on_velocity_mode_requested)
+        self.profile_dock.trim_mode_changed.connect(self._on_trim_mode_changed)
+        self.profile_dock.spectrum_mode_changed.connect(self._on_spectrum_mode_changed)
+        # Badges on the Survey panel and circles on the map follow Trim traces (#241).
+        self.survey_dock.follow_trim(self.profile_dock)
+        self.layers.follow_trim(self.profile_dock)
         self.iface.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.profile_dock)
         self.docks.append(self.profile_dock)
 
@@ -505,6 +569,7 @@ class NsgeoPlugin:
         self.surfaces_dock.new_requested.connect(self.new_surface)
         self.surfaces_dock.build_requested.connect(self.build_surfaces)
         self.surfaces_dock.select_picks_requested.connect(self._select_picks)
+        self.surfaces_dock.cut_pick_requested.connect(self.profile_dock.aim_at_cut_distance)
         self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.surfaces_dock)
         self._want_tabify_surfaces = not QgsSettings().value(
             _SURFACES_TABIFIED_KEY, False, type=bool
@@ -528,6 +593,15 @@ class NsgeoPlugin:
             QTimer.singleShot(0, self._tabify_slices_dock)
         self.docks.append(self.slices_dock)
         self.docks.append(self.surfaces_dock)
+
+        # M19a: the Mag panel. Hidden at start-up (plan call P14); an import
+        # shows it, and the Panels menu opens it.
+        self.mag_dock = MagDock(self.session, main)
+        self.mag_dock.error.connect(lambda msg: self.message(msg, Qgis.MessageLevel.Warning))
+        self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.mag_dock)
+        self.docks.append(self.mag_dock)
+        self.mag_dock.hide()
+        self.survey_dock.mag_grid_selected.connect(self.show_mag_panel)
         self._build_panels_menu()
 
         # The active slice on the map: owned here (not by the dock) for
@@ -540,6 +614,23 @@ class NsgeoPlugin:
         self.slice_layer.own_style_changed.connect(self._on_own_style_changed)
         self.slice_layer.extent_in = self._canvas_extent_in
         self.slices_dock.symbology_requested.connect(self._open_slice_symbology)
+        self.mag_layer = SliceLayer(self.layers)
+        self.mag_layer.own_style_changed.connect(self._on_mag_own_style_changed)
+        self.mag_layer.extent_in = self._canvas_extent_in
+        # The mag raster is opaque: the GPR slice always draws directly over it.
+        self.slice_layer.above = self.mag_layer
+        self.mag_dock.symbology_requested.connect(self._open_mag_symbology)
+        self.mag_dock.setup_requested.connect(self.open_mag_setup_dialog)
+        self.mag_dock.export_requested.connect(self._export_mag)
+        self.mag_dock.map_changed.connect(self._on_mag_map_changed)
+        self.session.site_closed.connect(self._clear_mag_layer)
+        self._live_ramp = LiveRamp(
+            self._own_slice_layer,
+            self.iface.mainWindow(),
+            values=self._shown_slice,
+            refit=self._refit_own_slice,
+        )
+        self.slices_dock.ramp_requested.connect(self._open_live_ramp)
         self.cut_sections = CutSections(self.session, self.slices_dock)
         self.profile_dock.set_cut_sections(self.cut_sections)
         self.map_link.set_sections(self.cut_sections)
@@ -553,8 +644,12 @@ class NsgeoPlugin:
         self.processing_dock.step_selected.connect(self.profile_dock.set_selected_step)
         self.processing_dock.difference_toggled.connect(self.profile_dock.set_difference_index)
         self.profile_dock.difference_cleared.connect(
-            lambda: self.processing_dock.diff_button.setChecked(False)
+            lambda: self.processing_dock.diff_action.setChecked(False)
         )
+        # Spectrum (#34) is turned on and off from the View menu; the Profile panel's axis
+        # menu can turn it off too, which clears the item.
+        self.processing_dock.spectrum_toggled.connect(self.profile_dock.set_spectrum_mode)
+        self.profile_dock.spectrum_off_requested.connect(self._on_spectrum_off_requested)
         self.profile_dock.gain_points_changed.connect(self._on_gain_points)
         self.profile_dock.gain_reset_requested.connect(self._on_gain_reset)
         # ProfileDock re-renders on line_loaded, but ProcessingDock does not
@@ -597,6 +692,12 @@ class NsgeoPlugin:
         self.session.site_closed.connect(self._sync_cut_mode)
         self.iface.mapCanvas().mapToolSet.connect(self._on_map_tool_set)
 
+        # #205: a New site or Open site... with nothing to show yet moves the
+        # map once its first grid or GPS line is added.
+        self.session.grids_changed.connect(self._zoom_if_pending)
+        self.session.lines_changed.connect(self._zoom_if_pending)
+        self.session.site_closed.connect(self._drop_pending_zoom)
+
     def _tabify_slices_dock(self) -> None:
         """Tab Slices onto Processing, once, after QGIS has restored its
         own layout.
@@ -634,11 +735,14 @@ class NsgeoPlugin:
 
     def _build_add_data_button(self) -> None:
         """The toolbar's Add data button, after Add grid…: an instant-popup menu
-        (the Panels button's pattern) holding GPR…, with room for the
-        magnetometer's entry (M19a) beside it."""
+        (the Panels button's pattern) naming each instrument, GPR… and
+        Magnetometer… (M17b decision 14, M19a)."""
         menu = QMenu(self.iface.mainWindow())
         self.act_add_gpr = menu.addAction("GPR…")
         self.act_add_gpr.triggered.connect(self._add_data_from_toolbar)
+        self.act_add_mag = menu.addAction("Magnetometer…")
+        self.act_add_mag.setToolTip("Bartington Grad601 grid files, onto magnetometer grids.")
+        self.act_add_mag.triggered.connect(self._add_mag_from_toolbar)
         self.act_add_data = self._toolbar_menu_button("Add data", ADD_DATA_TIP, menu)
         self.add_data_menu = menu
 
@@ -700,6 +804,7 @@ class NsgeoPlugin:
             ("Processing", self.processing_dock),
             ("Slices", self.slices_dock),
             ("Surfaces", self.surfaces_dock),
+            ("Mag", self.mag_dock),
         )
         for text, dock in named:
             entry = menu.addAction(text)
@@ -834,6 +939,8 @@ class NsgeoPlugin:
         # session this method is about to tear down.
         if self._add_data_dialog is not None:
             self._add_data_dialog.reject()
+        if self._mag_import_dialog is not None:
+            self._mag_import_dialog.reject()
         # Same reasoning again: Edit lines tables are modeless too, one per
         # grid, and reject() (not close()) runs each one's finished-signal
         # cleanup instead of leaving it dangling with a reference to a
@@ -846,6 +953,14 @@ class NsgeoPlugin:
         # a reference to a session this method is about to tear down.
         if self._line_choice_dialog is not None:
             self._line_choice_dialog.reject()
+        # And a velocity dialog: reject() lifts its input gate and ends its
+        # fit review while the session and the Profile panel still exist.
+        if self._velocity_dialog is not None:
+            self._velocity_dialog.reject()
+        # #183: the live ramp too, while the slice layer it edits still exists.
+        if self._live_ramp is not None:
+            self._live_ramp.cancel()
+            self._live_ramp = None
         # QGIS cannot be told "no" here -- the plugin is unloading
         # regardless of what save_with_prompt() returns -- so there is no
         # Cancel option: offering one would be a button that cannot do
@@ -901,6 +1016,9 @@ class NsgeoPlugin:
         if self.depth_scroll is not None:
             self.depth_scroll.dispose()
             self.depth_scroll = None
+        if self.profile_dock is not None:
+            # The trim suggestions' worker, joined before the dock that owns it goes.
+            self.profile_dock.close_suggestions()
         for dock in self.docks:
             self.iface.removeDockWidget(dock)
             dock.deleteLater()
@@ -912,6 +1030,7 @@ class NsgeoPlugin:
         self._gain_step = None
         self.processing_dock = None
         self.slices_dock = None
+        self.mag_dock = None
         self.surfaces_dock = None
         for action in self.menu_actions:
             self.iface.removePluginMenu(MENU, action)
@@ -926,9 +1045,10 @@ class NsgeoPlugin:
         self.act_add_grid = None
         self.act_add_data = None
         self.act_add_gpr = None
+        self.act_add_mag = None
         if self.add_data_menu is not None:
             # Parented to the main window, which outlives this plugin; its
-            # GPR… entry is its child and goes with it.
+            # GPR… and Magnetometer… entries are its children and go with it.
             self.add_data_menu.deleteLater()
             self.add_data_menu = None
         self.act_pick = None
@@ -968,6 +1088,9 @@ class NsgeoPlugin:
             # is orphaned by this plugin unloading around it.
             self.slice_layer.dispose()
             self.slice_layer = None
+        if self.mag_layer is not None:
+            self.mag_layer.dispose()
+            self.mag_layer = None
         if self.surface_layers is not None:
             # Before layers.detach(): its group lives inside the site's, which detach removes.
             self.surface_layers.dispose()
@@ -977,13 +1100,13 @@ class NsgeoPlugin:
             self.layers.detach()
             self.layers = None
         # Not cancelled: a QgsTask has no way to interrupt a blocking disk
-        # read partway through, and LineLoader keeps every submitted task
-        # referenced (its own `_pending`) until it actually finishes, so
-        # dropping this plugin's reference here does not abandon an
-        # in-flight load -- it completes and reports through the same
-        # finished() path as always, just with the site-identity check
-        # there almost certainly finding a different (or no) site open by
-        # then and declining to write anywhere (see loader.py).
+        # read partway through. Dropping this reference CAN abandon a load
+        # still in flight (#19): it is the loader's last strong reference,
+        # so its `_pending` keep-alive lasts only until the cyclic collector
+        # frees loader and task together, and the load then never reports.
+        # That is harmless: the only session it could write to is one the
+        # plugin stops holding on the next line, so nothing reads it any
+        # more. loader.py's module docstring has the argument.
         self.loader = None
         self.session = None
 
@@ -1033,9 +1156,12 @@ class NsgeoPlugin:
             # a checked-but-disabled action leaves the view in pick mode
             # with no control left to switch it back.
             has_line = is_open and self.session.current_key is not None
+            # Spectrum (#34) draws frequency, not time: no pick or fit point means anything.
+            spectrum = self.profile_dock is not None and self.profile_dock.spectrum_active
             if self.act_pick is not None:
-                self.act_pick.setEnabled(has_line)
-                if not has_line and self.act_pick.isChecked():
+                self.act_pick.setEnabled(has_line and not spectrum)
+                self.act_pick.setToolTip(SPECTRUM_PICK_TIP if spectrum else PICK_TIP)
+                if (not has_line or spectrum) and self.act_pick.isChecked():
                     self.act_pick.setChecked(False)
                     self._toggle_pick_mode(False)
             # Cut needs a site, not a line: it draws a new one (cut spec §4.1).
@@ -1047,11 +1173,15 @@ class NsgeoPlugin:
             # A fit needs a recorded line: a cut at a slant widens hyperbolas (cut spec §4.3).
             can_fit = has_line and not is_cut_key(self.session.current_key or "")
             if self.act_velocity is not None:
-                self.act_velocity.setEnabled(can_fit)
+                self.act_velocity.setEnabled(can_fit and not spectrum)
                 self.act_velocity.setToolTip(
-                    VELOCITY_ON_CUT_TIP if has_line and not can_fit else VELOCITY_TIP
+                    SPECTRUM_PICK_TIP
+                    if spectrum
+                    else VELOCITY_ON_CUT_TIP
+                    if has_line and not can_fit
+                    else VELOCITY_TIP
                 )
-                if not can_fit and self.act_velocity.isChecked():
+                if (not can_fit or spectrum) and self.act_velocity.isChecked():
                     self.act_velocity.setChecked(False)
                     self._toggle_velocity_fit_mode(False)
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
@@ -1348,6 +1478,8 @@ class NsgeoPlugin:
                 dock.show_own_legend(own_colours.legend_text(layer.layer))
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not draw the slice: {exc}", Qgis.MessageLevel.Warning)
+        finally:
+            self._follow_live_ramp()
 
     def _on_own_style_changed(self, text: str) -> None:
         """`SliceLayer.own_style_changed`: remember the style for the scope on
@@ -1359,6 +1491,7 @@ class NsgeoPlugin:
                 return
             dock.set_own_style(text)
             dock.show_own_legend(own_colours.legend_text(layer.layer))
+            self._follow_live_ramp()
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             self.message(f"could not remember the slice colours: {exc}", Qgis.MessageLevel.Warning)
 
@@ -1378,6 +1511,128 @@ class NsgeoPlugin:
             self.message(
                 f"could not open the slice's Symbology page: {exc}", Qgis.MessageLevel.Warning
             )
+
+    def _on_mag_map_changed(self) -> None:
+        """`MagDock.map_changed`: draw the dock's map on the Mag layer, or clear
+        the layer when there is none (M19a). A slot: never raises."""
+        try:
+            dock, layer = self.mag_dock, self.mag_layer
+            if dock is None or layer is None:
+                return
+            draw_mag_layer(dock, layer)
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            self.message(f"could not draw the mag map: {exc}", Qgis.MessageLevel.Warning)
+
+    def _clear_mag_layer(self) -> None:
+        """`site_closed`: no mag map is left on the canvas. A slot."""
+        try:
+            if self.mag_layer is not None:
+                self.mag_layer.clear()
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not clear the mag map: {exc}", Qgis.MessageLevel.Warning)
+
+    def _on_mag_own_style_changed(self, text: str) -> None:
+        """`SliceLayer.own_style_changed` on the Mag layer: remember the style
+        (one choice for both mag scopes). A slot."""
+        try:
+            if self.mag_dock is not None:
+                self.mag_dock.set_own_style(text)
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not remember the mag colours: {exc}", Qgis.MessageLevel.Warning)
+
+    def _open_mag_symbology(self) -> None:
+        """`MagDock.symbology_requested`: the Mag layer's Symbology page. A slot."""
+        try:
+            layer = self.mag_layer.layer if self.mag_layer is not None else None
+            if layer is None or sip.isdeleted(layer):
+                self.message(
+                    "show a mag map first: the Symbology page belongs to the Mag layer.",
+                    Qgis.MessageLevel.Warning,
+                )
+                return
+            self.iface.showLayerProperties(layer, own_colours.SYMBOLOGY_PAGE)
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(
+                f"could not open the Mag layer's Symbology page: {exc}", Qgis.MessageLevel.Warning
+            )
+
+    def show_mag_panel(self, grid_id: str) -> None:
+        """Open the Mag panel, in front, on `grid_id` (an import calls this)."""
+        try:
+            dock = self.mag_dock
+            if dock is None:
+                return
+            dock.show_grid(grid_id)
+            dock.setUserVisible(True)
+            dock.raise_()
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not show the Mag panel: {exc}", Qgis.MessageLevel.Warning)
+
+    def _own_slice_layer(self) -> QgsRasterLayer | None:
+        """The slice layer while it wears the user's own colours, else None:
+        what the live ramp edits (#183)."""
+        layer = self.slice_layer
+        if layer is None or not layer.shows_own_colours():
+            return None
+        return layer.layer
+
+    def _shown_slice(self) -> np.ndarray | None:
+        """The slice the slice layer shows, for the live ramp's histogram (#239)."""
+        layer = self.slice_layer
+        return layer.shown_array() if layer is not None else None
+
+    def _refit_own_slice(self) -> bool:
+        """Work the slice style's computed range out again (#240)."""
+        layer = self.slice_layer
+        return layer.refit_own() if layer is not None else False
+
+    def _open_live_ramp(self) -> None:
+        """`SlicesDock.ramp_requested`: QGIS's Select Color Ramp, kept open
+        and live on the slice (#183). A slot: never raises."""
+        try:
+            dock = self.slices_dock
+            if self._live_ramp is None or dock is None:
+                return
+            if self._own_slice_layer() is None:
+                self.message(
+                    "show a slice in your own colours first: the ramp belongs to the slice layer.",
+                    Qgis.MessageLevel.Warning,
+                )
+                return
+            # Before open() builds a dialog: a dense ramp is cut down as it
+            # opens (#294), and the recolour that follows must find the dialog
+            # in this scope. One already open keeps the scope it was made for.
+            if self._live_ramp.dialog is None:
+                self._live_ramp_scope = dock.scope()
+            if not self._live_ramp.open():
+                self.message(
+                    "Ramp… edits a gradient colour ramp. On the Symbology page, choose "
+                    "Singleband pseudocolor with a gradient ramp first.",
+                    Qgis.MessageLevel.Warning,
+                )
+                return
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not open the colour ramp: {exc}", Qgis.MessageLevel.Warning)
+
+    def _follow_live_ramp(self) -> None:
+        """Keep an open live ramp in step with the slice on screen (#183):
+        retitled for the slice's range, or closed keeping its edits once the
+        slice no longer wears this scope's own colours. Never raises."""
+        try:
+            ramp, dock = self._live_ramp, self.slices_dock
+            if ramp is None or ramp.dialog is None or dock is None:
+                return
+            if (
+                not dock.own_colours_on()
+                or dock.coverage_check.isChecked()
+                or dock.scope() != self._live_ramp_scope
+                or self._own_slice_layer() is None
+            ):
+                ramp.keep_and_close()
+            else:
+                ramp.follow()
+        except Exception as exc:  # noqa: BLE001 -- reached from slots
+            self.message(f"could not update the colour ramp: {exc}", Qgis.MessageLevel.Warning)
 
     def _canvas_extent_in(self, crs: QgsCoordinateReferenceSystem) -> tuple[float, ...] | None:
         """The map view as (xmin, ymin, xmax, ymax) in `crs`, for a slice style
@@ -1410,7 +1665,7 @@ class NsgeoPlugin:
 
         The cube id is `<grid_id>__<name>`, `name` being the stem of the
         file numpy ACTUALLY wrote (Important 1, same fix round) --
-        `Path(npz_path).stem`, not `Path(path).stem`. `store.npz_path`'s
+        `written.stem`, not `Path(path).stem`. `store.npz_path`'s
         own docstring names exactly this hazard: a user-typed name with a
         dot that is not an extension (a version tag, e.g. "cube.v1")
         keeps that dot in the file numpy writes ("cube.v1.npz") but the
@@ -1444,7 +1699,7 @@ class NsgeoPlugin:
                 return
             root = self.session.root
             line_key(Path(path), root)  # raises ProjectError early; see the docstring above
-            npz_path = save_cube_npz(engine, Path(path))
+            written = save_cube_npz(engine, Path(path))
             # Task 7: `dock.view_settings()`, not a second, independent
             # construction of the same six values -- the dock is the one
             # place they are actually held, and it is also `restore_cube`'s
@@ -1455,11 +1710,11 @@ class NsgeoPlugin:
                 engine.frame,
                 engine.z,
                 dock.view_settings(),
-                npz_path,
+                written,
                 line_keys=engine.provenance().line_keys,
                 time_base=time_base_of(engine.provenance().steps),
             )
-            cube_id = f"{engine.choice.grid_id}__{npz_path.stem}"
+            cube_id = f"{engine.choice.grid_id}__{written.stem}"
             self.session.record_cube(cube_id, record)
             # Task 7: the new record is a candidate `cube_combo` selection
             # the instant it exists, and `refresh_cube_combo` is the same
@@ -1930,6 +2185,93 @@ class NsgeoPlugin:
             coverage=coverage,
         )
 
+    def _export_mag(self) -> None:
+        """`MagDock.export_requested`: write the map the panel shows as a GeoTIFF and
+        add it above the Mag layer, styled as the panel is. On the GUI thread under
+        the busy cursor: one band. A slot: never raises."""
+        try:
+            assert self.session is not None
+            dock = self.mag_dock
+            if not self.session.is_open or dock is None:
+                return
+            try:
+                mosaic = dock.export_map()
+            except ValueError as exc:
+                self.message(str(exc), Qgis.MessageLevel.Warning)
+                return
+            if mosaic is None:
+                return
+            name = (
+                f"mag-{dock.grid_combo.currentData()}.tif"
+                if dock.scope() == "grid"
+                else "mag-site.tif"
+            )
+            chosen, _ = QFileDialog.getSaveFileName(
+                self.iface.mainWindow(),
+                "Export the mag map",
+                str(self.session.root / name),
+                "GeoTIFF (*.tif)",
+            )
+            if not chosen:
+                return
+            path = Path(chosen)
+            if path.suffix.lower() not in (".tif", ".tiff"):
+                path = path.with_suffix(".tif")
+            project = self.layers.project
+            shown = [
+                layer
+                for layer in project.mapLayers().values()
+                if _norm_path(layer.source().split("|")[0]) == _norm_path(path)
+            ]
+            if shown:
+                answer = QMessageBox.question(
+                    self.iface.mainWindow(),
+                    "Replace export",
+                    f"{path.name} is shown in the project. Replace it and its layer?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+            own = None
+            if dock.own_colours_on():
+                own = self.mag_layer.own_style_now() if self.mag_layer is not None else None
+                own = own if own is not None else dock.own_style()
+            spacings = []
+            for grid_id in mosaic.grids:
+                mag = self.session.mag_file_on(grid_id)
+                if mag is None:
+                    raise ValueError(f"grid {grid_id} no longer has a magnetometer file")
+                spacings.append(mag.setup.spacing_m)
+            # Nothing below can fail before the write; the old layer goes right
+            # before it (Windows refuses to overwrite a file a layer holds open).
+            for layer in shown:
+                project.removeMapLayer(layer.id())
+            try:
+                with busy_cursor():
+                    write_mag_geotiff(path, mosaic, dock.settings(), spacings=spacings)
+            except Exception as exc:  # noqa: BLE001 -- reported below, the file is partial
+                path.unlink(missing_ok=True)
+                self.message(f"Could not export the mag map: {exc}", Qgis.MessageLevel.Critical)
+                return
+            notes: list[str] = []
+            problem = self._add_export_layer(
+                path,
+                limit=mosaic.limit(),
+                palette=dock.palette(),
+                unipolar=False,
+                temporal=None,
+                notes=notes,
+                own_style=own,
+                centre=mosaic.centre(),
+            )
+            if problem is not None:
+                self.message(f"Could not export the mag map: {problem}", Qgis.MessageLevel.Warning)
+                return
+            self.message(" ".join([f"Exported {path.name}.", *notes]))
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"Could not export the mag map: {exc}", Qgis.MessageLevel.Critical)
+
     def _export_own_style(self, dock: SlicesDock) -> str | None:
         """The user's own colours for an export's style file (#180), or None
         for the plugin's: as the slice shows them now (this slice's computed
@@ -2326,6 +2668,7 @@ class NsgeoPlugin:
         temporal: Callable[[Any], None] | None,
         notes: list[str] | None = None,
         own_style: str | None = None,
+        centre: float = 0.0,
     ) -> str | None:
         """Style file, then the layer, then its temporal properties; None when it worked.
 
@@ -2337,7 +2680,12 @@ class NsgeoPlugin:
         """
         try:
             write_style(
-                path, limit=limit, colormap_name=palette, unipolar=unipolar, own_style=own_style
+                path,
+                limit=limit,
+                colormap_name=palette,
+                unipolar=unipolar,
+                own_style=own_style,
+                centre=centre,
             )
         except Exception as exc:  # noqa: BLE001 -- the file is good; QGIS just draws it plainly
             QgsMessageLog.logMessage(
@@ -2455,6 +2803,36 @@ class NsgeoPlugin:
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not change the pick mode: {exc}", Qgis.MessageLevel.Warning)
 
+    def _on_trim_mode_changed(self, on: bool) -> None:
+        """Trim traces, Pick and Velocity are exclusive (spec C10): Trim traces on turns the
+        other two off. The dock turns Trim traces off itself when either comes on."""
+        try:
+            if not on:
+                return
+            if self.act_pick is not None and self.act_pick.isChecked():
+                self.act_pick.setChecked(False)
+                self._toggle_pick_mode(False)
+            if self.act_velocity is not None and self.act_velocity.isChecked():
+                self.act_velocity.setChecked(False)
+                self._toggle_velocity_fit_mode(False)
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            self.message(f"could not change the trim mode: {exc}", Qgis.MessageLevel.Warning)
+
+    def _on_spectrum_mode_changed(self, _on: bool) -> None:
+        """Spectrum on turns Pick and Velocity off and greys them; off gives them back.
+        `_update_enabled` reads the dock's state, so a line switch keeps them greyed."""
+        try:
+            self._update_enabled()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not follow the Spectrum view: {exc}")
+
+    def _on_spectrum_off_requested(self) -> None:
+        """The Profile panel's Back to time view: clear the View menu's Spectrum item."""
+        try:
+            self.processing_dock.spectrum_action.setChecked(False)
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not clear the View menu's Spectrum item: {exc}")
+
     def _on_velocity_mode_requested(self) -> None:
         """Ctrl/Cmd+click on the profile with velocity mode off: switch it on
         when it can be, so the same click goes on to place the dot or box."""
@@ -2536,10 +2914,12 @@ class NsgeoPlugin:
     def _on_cut_failed(self, reason: str) -> None:
         self.message(f"drawing a cut failed: {reason}", Qgis.MessageLevel.Critical)
 
-    def _cut_grid_and_vertices(self, points: Sequence[QgsPointXY]) -> tuple[str, list[Any]] | None:
+    def _cut_grid_and_vertices(self, points: Sequence[QgsPointXY]) -> tuple[str, list[Any]] | str:
         """The grid the FIRST point is inside (the first in survey order when
-        several are), and all the points as that grid's metres; None when the
-        first point is in no grid (cut spec call 6).
+        several are), and all the points as that grid's metres; else the reason
+        there is none to show: `OUTSIDE_TEXT` when the first point is in no grid
+        (cut spec call 6), `NO_GRID_REACHABLE_TEXT` when no grid's CRS can be
+        reached from the canvas at all, so nothing could be inside (#171 §4).
 
         Only the first point chooses the grid; the rest are transformed after,
         so a later point that will not transform cannot pass over the grid the
@@ -2551,7 +2931,8 @@ class NsgeoPlugin:
         assert site is not None
         canvas_crs = self.iface.mapCanvas().mapSettings().destinationCrs()
         first = points[0]
-        for grid in site.grids:
+        reached = False
+        for grid in self.session.gpr_grids():
             try:
                 transform = crs_transform(
                     canvas_crs, QgsCoordinateReferenceSystem(grid.crs), self.layers.project
@@ -2559,6 +2940,7 @@ class NsgeoPlugin:
                 head = transform.transform(first) if transform else first
             except (RuntimeError, QgsCsException):
                 continue  # this grid's CRS cannot be reached from the click: it is not in this grid
+            reached = True
             x, y = grid.to_local(np.array([[head.x(), head.y()]], dtype=float))[0]
             if not (0.0 <= x <= grid.size_x and 0.0 <= y <= grid.size_y):
                 continue
@@ -2570,7 +2952,7 @@ class NsgeoPlugin:
                 ) from exc
             world = np.array([(q.x(), q.y()) for q in mapped], dtype=float)
             return grid.id, [(float(a), float(b)) for a, b in grid.to_local(world)]
-        return None
+        return OUTSIDE_TEXT if reached or not self.session.gpr_grids() else NO_GRID_REACHABLE_TEXT
 
     def _on_cut_drawn(self, points: list[QgsPointXY]) -> None:
         """A finished path: add the cut to the first grid its first point is
@@ -2579,18 +2961,31 @@ class NsgeoPlugin:
             if self.session is None or not self.session.is_open:
                 return
             found = self._cut_grid_and_vertices(points)
-            if found is None:
-                self.message(OUTSIDE_TEXT, Qgis.MessageLevel.Warning)
+            if isinstance(found, str):
+                self.message(found, Qgis.MessageLevel.Warning)
                 return
             grid_id, vertices = found
             try:
                 key = self.session.add_cut(grid_id, vertices)
-            except ValueError:
-                self.message(TOO_FEW_TEXT, Qgis.MessageLevel.Warning)
+            except ValueError as exc:
+                # `Cut.new` refuses a non-finite vertex with a ValueError too (#171 §4).
+                finite = all(math.isfinite(c) for vertex in vertices for c in vertex)
+                text = TOO_FEW_TEXT if finite else CUT_REFUSED_TEXT.format(reason=exc)
+                self.message(text, Qgis.MessageLevel.Warning)
                 return
-            self.session.open_line(key)
         except Exception as exc:  # noqa: BLE001 -- a signal slot: see the module docstring
             self.message(f"could not add the cut: {exc}", Qgis.MessageLevel.Critical)
+            return
+        try:
+            self.session.open_line(key)
+        except Exception as exc:  # noqa: BLE001 -- the cut is in the survey: say so (#171 §4)
+            try:
+                name = self.session.cut_for_key(key).name
+            except KeyError:
+                name = key
+            self.message(
+                CUT_OPEN_FAILED_TEXT.format(name=name, reason=exc), Qgis.MessageLevel.Critical
+            )
 
     # ---- the current layer (plan call 10) -----------------------------------
     def _on_current_layer_changed(self, layer: Any) -> None:
@@ -2644,6 +3039,30 @@ class NsgeoPlugin:
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not author the pick: {exc}", Qgis.MessageLevel.Critical)
 
+    def _on_pick_delete_requested(self, key: str, fid: int) -> None:
+        """Relay a pick to delete from the profile to the session (#36), and say what
+        happened on the message bar: what went and how to get it back, or why not.
+        Guarded for the reason `_on_pick_requested` gives."""
+        try:
+            if self.session is None:
+                return
+            text = self.session.delete_pick(key, fid)
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            self.message(f"could not delete the pick: {exc}", Qgis.MessageLevel.Warning)
+            return
+        self.message(text, Qgis.MessageLevel.Info)
+
+    def _on_pick_undo_requested(self) -> None:
+        """Ctrl+Z on the profile: undo the newest pick action and say what it did (#36)."""
+        try:
+            if self.session is None:
+                return
+            text = self.session.undo_pick()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            self.message(f"could not undo: {exc}", Qgis.MessageLevel.Warning)
+            return
+        self.message(text, Qgis.MessageLevel.Info)
+
     def _add_cut_pick(self, key: str, column: int, time_ns: float) -> None:
         """A pick on the open cut: its distance and provenance come from the
         section on screen (cut spec §4.5). No section means no column to
@@ -2654,9 +3073,13 @@ class NsgeoPlugin:
             raise RuntimeError("the profile shows no section for this cut, so there is no column")
         distances = section.columns.distance_m
         index = max(0, min(int(column), distances.size - 1))
-        self.session.add_cut_pick(
-            key, index, float(distances[index]), time_ns, section.provenance_json
+        sections = self.cut_sections
+        provenance = (
+            section.provenance_json
+            if sections is None
+            else sections.pick_provenance(section, time_ns)
         )
+        self.session.add_cut_pick(key, index, float(distances[index]), time_ns, provenance)
 
     def message(
         self, text: str, level: Any = None, title: str = "nsgeo", duration: int = 6
@@ -2675,7 +3098,12 @@ class NsgeoPlugin:
             pass
 
     def show_about(self) -> None:
-        self.message(f"plugin {plugin_version()} · core {nsgeo.__version__} · {build_label()}")
+        try:
+            text = f"plugin {plugin_version()} · core {nsgeo.__version__} · {build_label()}"
+        except Exception as exc:  # noqa: BLE001 -- a QAction.triggered slot
+            self.message(f"could not read the version: {exc}", Qgis.MessageLevel.Warning)
+            return
+        self.message(text)
 
     # ---- site files -------------------------------------------------------
     def new_site(self) -> None:
@@ -2696,6 +3124,8 @@ class NsgeoPlugin:
             # either way; this is the only chance to tell the user why
             # nothing happened.
             self.message(f"could not create the new site: {exc}", Qgis.MessageLevel.Critical)
+            return
+        self._zoom_pending = True  # nothing to show until a grid is added
 
     def open_site(self) -> None:
         assert self.session is not None
@@ -2719,6 +3149,7 @@ class NsgeoPlugin:
             # load_site() fully succeeds).
             self.message(f"could not open {path}: {exc}", Qgis.MessageLevel.Critical)
             return
+        self._zoom_pending = not self._zoom_to_site()
         notes = self.session.site.load_notes
         if notes:
             # The repair reaches the file at the next save; nothing is dirty.
@@ -2733,6 +3164,33 @@ class NsgeoPlugin:
                 "They were turned off, reset or removed; the nsgeo log says what changed."
             )
             self.message(summary, Qgis.MessageLevel.Warning)
+
+    def _zoom_to_site(self) -> bool:
+        """Move the map onto the open site (#205). True when it moved, False
+        when the site has no grid or GPS line to show. Only an explicit New
+        site or Open site... calls this: a QGIS project that restores a site
+        keeps the view it was saved with (#78). A failure is reported, not
+        raised, and counts as moved, so it is not tried again on every edit."""
+        assert self.session is not None and self.session.site is not None
+        try:
+            return zoom_to_site(
+                self.iface.mapCanvas(),
+                self.session.site,
+                QgsProject.instance().transformContext(),
+            )
+        except Exception as exc:  # noqa: BLE001 -- reached from slots: Open site...,
+            # New site's first grid, and grids_changed/lines_changed, which here
+            # always follow an edit the user just made, so the bar is the place.
+            self.message(f"could not move the map to the site: {exc}", Qgis.MessageLevel.Warning)
+            return True
+
+    def _zoom_if_pending(self) -> None:
+        if not self._zoom_pending or self.session is None or self.session.site is None:
+            return
+        self._zoom_pending = not self._zoom_to_site()
+
+    def _drop_pending_zoom(self) -> None:
+        self._zoom_pending = False
 
     def save_with_prompt(self, *, ask_first: bool = False, allow_cancel: bool = True) -> bool:
         """Save the site. Returns True when the caller may proceed (saved,
@@ -2750,6 +3208,17 @@ class NsgeoPlugin:
         that cannot do what it says must not be offered. new_site() and
         open_site() can genuinely abort their own action, so they keep
         the default of True.
+
+        Without Cancel, that prompt cannot be dismissed either (#24): Qt
+        makes a RejectRole or NoRole button the escape button, Save |
+        Discard has neither, so Esc and the window close button do
+        nothing and the prompt must be answered. That is deliberate, not
+        an accident of Qt's auto-detection: an Esc that meant Discard
+        would throw away the site on a reflex keypress, and one that
+        meant Save would write without being asked. With Cancel in the
+        set, Qt makes Cancel the escape button, so dismissing the New or
+        Open prompt cancels that action.
+        test_only_the_unload_prompt_cannot_be_dismissed pins both.
         """
         assert self.session is not None
         if not self.session.is_open:
@@ -2764,6 +3233,9 @@ class NsgeoPlugin:
                 "Save the site before continuing?",
                 buttons,
             )
+            # `allow_cancel` is redundant here (Cancel is only in the button
+            # set when it is True, so it cannot be the answer otherwise); kept
+            # so the condition reads as the rule it enforces (#25).
             if allow_cancel and answer == QMessageBox.StandardButton.Cancel:
                 return False
             if answer == QMessageBox.StandardButton.Discard:
@@ -2799,8 +3271,27 @@ class NsgeoPlugin:
         self,
         grid_id: str | None,
         *,
+        instrument: str = "gpr",
         proposed: Grid | None = None,
         move_keys: Sequence[str] = (),
+    ) -> None:
+        # A slot of the toolbar's Add grid and the Survey panel's add and edit
+        # grid requests: guarded, so a failure reaches the message bar and
+        # never the swallowing signal (#15).
+        try:
+            self._open_grid_dialog(
+                grid_id, instrument=instrument, proposed=proposed, move_keys=move_keys
+            )
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            self.message(f"could not open the grid dialog: {exc}", Qgis.MessageLevel.Critical)
+
+    def _open_grid_dialog(
+        self,
+        grid_id: str | None,
+        *,
+        instrument: str,
+        proposed: Grid | None,
+        move_keys: Sequence[str],
     ) -> None:
         # Fix round 4, Finding 1 (critical): GridDialog must be
         # modeless. QDialog.exec()'s application-modal event loop
@@ -2857,6 +3348,7 @@ class NsgeoPlugin:
             grid=grid,
             parent=self.iface.mainWindow(),
             canvas=self.iface.mapCanvas(),
+            instrument=instrument,
             proposed=proposed,
         )
         # Fix round 5, Finding 2: modeless means the toolbar stays
@@ -2920,43 +3412,52 @@ class NsgeoPlugin:
                                     )
                         except (ValueError, KeyError) as exc:
                             self.message(str(exc), Qgis.MessageLevel.Critical)
+            except Exception as exc:  # noqa: BLE001 -- see the module docstring
+                self.message(f"could not save the grid: {exc}", Qgis.MessageLevel.Critical)
             finally:
-                # Fix round 2, Finding 4 (still applies to a modeless
-                # dialog): finished() can fire while a map pick is still
-                # in progress -- the map tool active, with neither a
-                # click nor the tool's cancelled signal ever having fired
-                # to release it. Left alone, that tool would later call
-                # back into the pick's ending (a click, a switch to
-                # another tool) against a `dialog` about to be deleted,
-                # raising RuntimeError out of a signal-connected slot.
-                canvas = self.iface.mapCanvas()
-                tool = canvas.mapTool()
-                if isinstance(tool, PickPointTool):
-                    # unsetMapTool() -> deactivate() -> cancelled -> the
-                    # pick's end() would otherwise re-show `dialog` --
-                    # already finished here, and about to be
-                    # deleteLater()'d below regardless -- for one
-                    # event-loop turn before its own deletion actually
-                    # runs (round 3, Finding 3). blockSignals() lets
-                    # deactivate()'s own cleanup (clearing the snap
-                    # marker) run without re-triggering that.
-                    tool.blockSignals(True)
-                    canvas.unsetMapTool(tool)
-                    # blockSignals() above is exactly why this cannot
-                    # lean on the pick's own ending for the disposal or
-                    # the message: those are suppressed here on purpose.
-                    _finish_with_pick_tool(tool)
-                self._pop_pick_message()
-                # Fix round 1, Finding 3: `dialog` is parented to the
-                # main window and nothing else ever deleted it, so
-                # every grid dialog opened stayed alive (with its full
-                # widget tree) for the life of the QGIS session --
-                # harmless for one dialog, but a segfault at
-                # interpreter shutdown once enough of them pile up
-                # alongside a QgsMapCanvas and the canvas items a map
-                # tool left in its scene (verified with gdb).
-                dialog.deleteLater()
-                self._grid_dialog = None
+                try:
+                    # Fix round 2, Finding 4 (still applies to a modeless
+                    # dialog): finished() can fire while a map pick is still
+                    # in progress -- the map tool active, with neither a
+                    # click nor the tool's cancelled signal ever having fired
+                    # to release it. Left alone, that tool would later call
+                    # back into the pick's ending (a click, a switch to
+                    # another tool) against a `dialog` about to be deleted,
+                    # raising RuntimeError out of a signal-connected slot.
+                    canvas = self.iface.mapCanvas()
+                    tool = canvas.mapTool()
+                    if isinstance(tool, PickPointTool):
+                        # unsetMapTool() -> deactivate() -> cancelled -> the
+                        # pick's end() would otherwise re-show `dialog` --
+                        # already finished here, and about to be
+                        # deleteLater()'d below regardless -- for one
+                        # event-loop turn before its own deletion actually
+                        # runs (round 3, Finding 3). blockSignals() lets
+                        # deactivate()'s own cleanup (clearing the snap
+                        # marker) run without re-triggering that.
+                        tool.blockSignals(True)
+                        canvas.unsetMapTool(tool)
+                        # blockSignals() above is exactly why this cannot
+                        # lean on the pick's own ending for the disposal or
+                        # the message: those are suppressed here on purpose.
+                        _finish_with_pick_tool(tool)
+                    self._pop_pick_message()
+                except Exception as exc:  # noqa: BLE001 -- see the module docstring
+                    self.message(
+                        f"could not close the grid dialog cleanly: {exc}",
+                        Qgis.MessageLevel.Warning,
+                    )
+                finally:
+                    # Fix round 1, Finding 3: `dialog` is parented to the
+                    # main window and nothing else ever deleted it, so
+                    # every grid dialog opened stayed alive (with its full
+                    # widget tree) for the life of the QGIS session --
+                    # harmless for one dialog, but a segfault at
+                    # interpreter shutdown once enough of them pile up
+                    # alongside a QgsMapCanvas and the canvas items a map
+                    # tool left in its scene (verified with gdb).
+                    dialog.deleteLater()
+                    self._grid_dialog = None
 
         def clear_if_current() -> None:
             # Fix round 5, Finding 6: `finished` above is the only path
@@ -2982,7 +3483,13 @@ class NsgeoPlugin:
             # give it back (dispose() is idempotent). Held by a local
             # reference: `dialog` is already gone here.
             if overlay is not None:
-                overlay.dispose()
+                try:
+                    overlay.dispose()
+                except Exception as exc:  # noqa: BLE001 -- a slot on destroyed
+                    self.message(
+                        f"could not take the grid outline off the map: {exc}",
+                        Qgis.MessageLevel.Warning,
+                    )
 
         overlay = dialog.overlay
         dialog.finished.connect(finished)
@@ -3196,14 +3703,19 @@ class NsgeoPlugin:
             bar.popWidget(item)
 
     def _add_exported_layer(self, layer: Any) -> None:
-        """Show an exported GeoTIFF in the site's group, below its tables.
-        With the group deleted by the user, on top of the Layers panel
-        instead: never in the project with no place in the panel (#68)."""
+        """Show an exported GeoTIFF in the site's group: a GPR export directly above
+        the Mag layer, a mag export directly below it (the Mag panel's changes stay
+        visible), else below the tables; the live slice stays above both. With the group deleted
+        by the user, on top of the Layers panel instead: never in the project
+        with no place in the panel (#68)."""
         apply_smooth_resampling(layer)
         self.layers.project.addMapLayer(layer, False)
         group = self.layers.group
         if group is not None:
-            group.addLayer(layer)
+            anchor = self.mag_layer.layer if self.mag_layer is not None else None
+            # A mag export (read from the file) goes under the Mag layer, on every path.
+            place = insert_below if is_mag_export(layer.source().split("|")[0]) else insert_above
+            place(group, layer, anchor)
         else:
             self.layers.project.layerTreeRoot().insertLayer(0, layer)
 
@@ -3218,6 +3730,100 @@ class NsgeoPlugin:
             )
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not open Add data: {exc}", Qgis.MessageLevel.Warning)
+
+    def _add_mag_from_toolbar(self, *_: Any) -> None:
+        # Add data ▸ Magnetometer…: into the mag grid the Survey panel points
+        # at; None falls back to the first free one.
+        try:
+            dock = self.survey_dock
+            self.open_mag_import_dialog(dock.target_mag_grid_id() if dock is not None else None)
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(
+                f"could not open the magnetometer import: {exc}", Qgis.MessageLevel.Warning
+            )
+
+    def open_mag_import_dialog(self, grid_id: str | None) -> None:
+        """Modeless and single-instance, as `open_add_data_dialog` is. A slot."""
+        try:
+            self._open_mag_import_dialog(grid_id)
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(
+                f"could not open the magnetometer import: {exc}", Qgis.MessageLevel.Warning
+            )
+
+    def _open_mag_import_dialog(self, grid_id: str | None) -> None:
+        assert self.session is not None
+        if not self.session.is_open:
+            return
+        if self._mag_import_dialog is not None:
+            self._mag_import_dialog.retarget(grid_id)
+            self._mag_import_dialog.show()
+            self._mag_import_dialog.raise_()
+            self._mag_import_dialog.activateWindow()
+            return
+        dialog = MagImportDialog(self.session, grid_id=grid_id, parent=self.iface.mainWindow())
+
+        def finished(_result: int) -> None:
+            dialog.deleteLater()
+            self._mag_import_dialog = None
+
+        def clear_if_current() -> None:
+            if self._mag_import_dialog is dialog:
+                self._mag_import_dialog = None
+
+        dialog.finished.connect(finished)
+        dialog.destroyed.connect(clear_if_current)
+        dialog.imported.connect(self._on_mag_imported)
+        dialog.new_grid_requested.connect(self._new_mag_grid)
+        self._mag_import_dialog = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def open_mag_setup_dialog(self, grid_id: str) -> None:
+        """Change setup… for a mag grid's file: modal, one decision. A slot."""
+        try:
+            assert self.session is not None
+            if not self.session.is_open or self.session.mag_file_on(grid_id) is None:
+                return
+            dialog = MagSetupDialog(self.session, grid_id, parent=self.iface.mainWindow())
+            try:
+                accepted = dialog.exec() == QDialog.DialogCode.Accepted
+                if accepted and dialog.changed_grids:
+                    if dialog.every_file:
+                        self.message(
+                            f"Setup changed for {len(dialog.changed_grids)} magnetometer files."
+                        )
+                    else:
+                        name = self.session.mag_file_on(grid_id)
+                        self.message(f"{name.path.name if name else grid_id}: setup changed.")
+            finally:
+                dialog.deleteLater()
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not change the setup: {exc}", Qgis.MessageLevel.Warning)
+
+    def _new_mag_grid(self) -> None:
+        """The import dialog's New mag grid…: the grid dialog as a magnetometer. A slot."""
+        try:
+            self.open_grid_dialog(None, instrument="mag")
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not open the grid dialog: {exc}", Qgis.MessageLevel.Warning)
+
+    def _on_mag_imported(self, done: list) -> None:
+        """After an import: one message naming every file, kept until the user
+        closes it (they are easy to miss otherwise), then the Mag panel on the
+        first grid. A slot."""
+        try:
+            assert self.session is not None
+            lines = [
+                f"{self.session.mag_for_key(key).path.name}: {summary}"
+                for key, _grid_id, summary in done
+            ]
+            if done:
+                self.message(" ".join(lines), duration=0)
+                self.show_mag_panel(done[0][1])
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not report the import: {exc}", Qgis.MessageLevel.Warning)
 
     def _add_data_from_survey(self, grid_id: str) -> None:
         # A slot (the Survey panel's import_requested): that grid, in the mode
@@ -3278,8 +3884,12 @@ class NsgeoPlugin:
             # already did the session write (and its own identity re-checks).
             try:
                 dialog.dispose_overlay()  # the preview leaves the map, however it closed
-                dialog.deleteLater()
+            except Exception as exc:  # noqa: BLE001 -- see the module docstring
+                self.message(
+                    f"could not take the preview off the map: {exc}", Qgis.MessageLevel.Warning
+                )
             finally:
+                dialog.deleteLater()
                 self._add_data_dialog = None
 
         def clear_if_current() -> None:
@@ -3293,7 +3903,13 @@ class NsgeoPlugin:
             # destroyed without finished() still gives it back (idempotent,
             # held by a local reference since `dialog` is gone).
             if overlay is not None:
-                overlay.dispose()
+                try:
+                    overlay.dispose()
+                except Exception as exc:  # noqa: BLE001 -- a slot on destroyed
+                    self.message(
+                        f"could not take the preview off the map: {exc}",
+                        Qgis.MessageLevel.Warning,
+                    )
 
         overlay = dialog.overlay
         dialog.imported.connect(imported)
@@ -3346,6 +3962,11 @@ class NsgeoPlugin:
                         if dialog.outcome.skipped
                         else Qgis.MessageLevel.Info,
                     )
+            except Exception as exc:  # noqa: BLE001 -- see the module docstring
+                self.message(
+                    f"Edit lines · {grid_id}: could not report the edit: {exc}",
+                    Qgis.MessageLevel.Warning,
+                )
             finally:
                 dialog.deleteLater()
                 if self._edit_lines_dialogs.get(grid_id) is dialog:
@@ -3519,8 +4140,8 @@ class NsgeoPlugin:
 
     def open_velocity_dialog(self, key: str) -> None:
         """Set or clear the line's velocity override, from a typed number or a
-        saved fit. Modal: it is a short question about one line, and the answer
-        is applied the moment it closes.
+        saved fit. The answer is applied the moment it closes; while it is open
+        only the Profile panel's pan and zoom work (`_run_velocity_dialog`).
 
         The line's velocity source says which fits produced the override, so
         every route here keeps it true (grid velocity spec §7.2): applying a
@@ -3549,7 +4170,7 @@ class NsgeoPlugin:
         """Set or clear a grid's velocity, from a typed number, one fit on its
         lines, or the average of the fits ticked (grid velocity spec §4). The
         Survey panel's grid Set velocity... opens this; Edit grid stays on its
-        own menu item. Modal, like the line's dialog.
+        own menu item. Opened as the line's dialog is (`_run_velocity_dialog`).
 
         The grid's velocity source records the fits behind the number, as
         `open_velocity_dialog` does for a line. Line overrides are left alone."""
@@ -3572,26 +4193,73 @@ class NsgeoPlugin:
 
     def _run_velocity_dialog(self, dialog: VelocityDialog, apply: Callable[[], None]) -> None:
         """Show a velocity dialog, `apply` its answer if accepted, and dispose
-        of it. The selected fit is lit on the profile while the dialog is open,
-        so its row can be matched to its curve; the profile lights it only when
-        its line is the one shown."""
-        dock = self.profile_dock
+        of it. While it is open the selected fit is shown on the profile
+        (`FitReview`, #185): its line, as a preview when it is not the working
+        line, with the fit's curve lit and the view framed on it. Closing the
+        dialog, however it closes, puts the working line back as it was.
 
-        def light(ref: tuple[str, str] | None) -> None:
-            if dock is not None:
-                dock.highlight_saved_fit(*(ref if ref is not None else ("", None)))
+        Modeless, as every dialog here (the module docstring's modal-dialog
+        note), so that the Profile panel can still pan and zoom: an `exec()`
+        would block its input with the rest of QGIS. The rest of QGIS stays
+        blocked all the same (`InputGate`), and the panel's view takes no
+        gesture but pan and zoom (`ProfileDock.begin_review`), so no line is
+        opened, picked, traced or trimmed until the dialog closes. Only one at
+        a time: another request raises the open one. The site closing cancels
+        it."""
+        if self._velocity_dialog is not None:
+            dialog.deleteLater()
+            self._velocity_dialog.raise_()
+            self._velocity_dialog.activateWindow()
+            return
+        dock = self.profile_dock
+        review = FitReview(self.session, dock)
+        gate = InputGate(
+            dialog, dock.navigation_widgets() if dock is not None else [], self.iface.mainWindow()
+        )
+
+        def finished(result: int) -> None:
+            try:
+                gate.remove()
+                with contextlib.suppress(TypeError, RuntimeError):
+                    self.session.site_closed.disconnect(dialog.reject)
+                if result == QDialog.DialogCode.Accepted:
+                    review.close()  # before the velocity changes what the working line shows
+                    apply()
+            except Exception as exc:  # noqa: BLE001 -- a slot on finished
+                self.message(f"could not set the velocity: {exc}", Qgis.MessageLevel.Critical)
+            finally:
+                review.close()
+                review.deleteLater()
+                dialog.deleteLater()
+                if self._velocity_dialog is dialog:
+                    self._velocity_dialog = None
+
+        def clear_if_current() -> None:
+            # As open_line_choice_dialog's: compare identity only.
+            if self._velocity_dialog is dialog:
+                self._velocity_dialog = None
 
         try:
-            dialog.fit_highlighted.connect(light)
-            light(dialog.highlighted_ref())
-            if dialog.exec() != QDialog.DialogCode.Accepted:
-                return
-            apply()
+            dialog.fit_highlighted.connect(review.show)
+            dialog.finished.connect(finished)
+            dialog.destroyed.connect(clear_if_current)
+            # The gate blocks every way to close the site from QGIS's own
+            # windows, but not a native menu bar (macOS): a site closed under
+            # the dialog cancels it.
+            self.session.site_closed.connect(dialog.reject)
+            self._velocity_dialog = dialog
+            review.show(dialog.highlighted_ref(), at_once=True)
+            gate.install()
+            dialog.show()
+            dialog.raise_()
+            dialog.activateWindow()
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            self.message(f"could not set the velocity: {exc}", Qgis.MessageLevel.Critical)
-        finally:
-            light(None)
+            self.message(f"could not open the velocity dialog: {exc}", Qgis.MessageLevel.Critical)
+            gate.remove()
+            review.close()
+            review.deleteLater()
             dialog.deleteLater()
+            self._velocity_dialog = None
 
     def open_line_choice_dialog(self) -> None:
         """Spec 9.1's one dialog. Modeless, like every dialog here.

@@ -28,25 +28,41 @@ def test_a_cut_pick_lands_where_the_line_pick_under_it_lands(built_site):
     # A cut drawn along line 0 (x = 0.5): a cut pick at the same place and moment as a line pick
     # is placed at the same depth and, within half a cell, the same spot.
     ...
-    a, b = place_picks([(line_key, line_pick), (cut_key, cut_pick)], got.lines, got.prov,
-                       got.frame, got.velocity, cuts={cut_key: cut}, grid=session.grid(GRID))
+    a, b = place_picks(
+        [(line_key, line_pick), (cut_key, cut_pick)],
+        got.lines,
+        got.prov,
+        got.frame,
+        got.velocity,
+        cuts={cut_key: cut},
+        grid=session.grid(GRID),
+    )
     assert b.depth_m == pytest.approx(a.depth_m)
     assert math.hypot(b.x_m - a.x_m, b.y_m - a.y_m) <= got.frame.cell / 2
 
-def test_a_surface_builds_from_line_and_cut_picks_together(built_site): ...
+
+def test_a_surface_builds_from_line_and_cut_picks_together(built_site):
+    ...
     # three line picks + two cut picks -> check() accepts; build -> fit counts five picks
 
-def test_a_cut_pick_on_another_clock_is_reported_not_placed(built_site): ...
+
+def test_a_cut_pick_on_another_clock_is_reported_not_placed(built_site):
+    ...
     # preset STEPS_ZERO, cut pick with time_base "radar" -> place_picks gives None; the build's
     # skipped list names WHY_OTHER_CLOCK for it; the other picks build
 
-def test_a_deleted_cut_marks_its_surfaces_stale_and_is_reported(built_site): ...
+
+def test_a_deleted_cut_marks_its_surfaces_stale_and_is_reported(built_site):
+    ...
     # build with a cut pick; session.delete_cut(cut_key) (the M15 delete) -> state(...).stale
     # contains "source"; rebuild -> skipped reason WHY_NO_CUT; no raise
 
+
 def test_a_cut_pick_outside_the_frame_is_reported_on_a_hole(built_site): ...
 
-def test_a_cut_picks_distance_not_its_column_is_its_identity(built_site): ...
+
+def test_a_cut_picks_distance_not_its_column_is_its_identity(built_site):
+    ...
     # changing only the stored column (trace) of a cut pick leaves the surface fresh; moving its
     # distance_m marks it stale ("picks")
 ```

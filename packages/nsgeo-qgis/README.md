@@ -42,6 +42,14 @@ its depth and velocity follow the line's current velocity. A pick dragged on
 the map goes back onto its line when the layer's edits are saved. To move a
 pick along its line, delete it and pick again.
 
+A pick can be deleted on the profile: right-click it with **Pick** on, or
+Shift+right-click it with **Pick** off. The pick that would be deleted is
+outlined first. Ctrl+Z on the profile undoes the picks made and deleted there
+since the site was opened, newest first. A deleted pick comes back with all its
+attributes, including its note and its surfaces. A pick with unsaved edits in the
+picks layer has to be saved or discarded on the map before it can be deleted
+from the profile.
+
 Picks go on the **working line** — the one the processing dock is bound to —
 never on a line you are only previewing by hovering the map. Shift+clicking a
 preview says so rather than doing nothing. Select the line on the map first if
@@ -135,7 +143,12 @@ The zip holds one folder, `nsgeo_qgis/`, with the core vendored at
 shows as `build <12 hex>`; a development checkout shows `development checkout`
 instead. The zip is built from tracked files only. The build refuses a dirty
 tree unless given `--allow-dirty`, and refuses any file type outside its
-allowlist.
+allowlist. A build with uncommitted changes records `<sha>+dirty`, which About
+shows as `build <12 hex>+dirty`, and `--tag` refuses `--allow-dirty`.
+
+Releases are built on Linux CI. The build copies files from the working tree as
+they are, so a hand build on Windows with git's `core.autocrlf` on can ship
+files with CRLF line endings, which a CI build would not.
 
 To check a zip in real QGIS, install it into a fresh profile and start QGIS under
 xvfb with the smoke probe:

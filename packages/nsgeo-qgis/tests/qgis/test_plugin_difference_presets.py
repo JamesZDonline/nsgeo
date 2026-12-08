@@ -49,13 +49,13 @@ def test_difference_view_shows_what_a_step_removed(plugin):
     pd.add_step("dewow")
     pd.add_step("background_mean")
     pd.list.setCurrentRow(1)
-    pd.diff_button.setChecked(True)
+    pd.diff_action.setChecked(True)
     assert "Background removal (mean)" in prd.difference_label.text()
     diff = prd.current_radargram()
     result = s.stack_for(key).result()
     assert diff is not result
     np.testing.assert_allclose(diff.data, s.stack_for(key).intermediate(0).data - result.data)
-    pd.diff_button.setChecked(False)
+    pd.diff_action.setChecked(False)
     assert prd.difference_label.text() == ""
 
 
@@ -66,9 +66,9 @@ def test_difference_view_declines_sample_count_changing_steps(plugin):
     pd.list.setCurrentRow(0)
     messages = []
     prd.error.connect(messages.append)
-    pd.diff_button.setChecked(True)
+    pd.diff_action.setChecked(True)
     assert messages and "sample count" in messages[0]
-    assert not pd.diff_button.isChecked()
+    assert not pd.diff_action.isChecked()
     assert prd.difference_label.text() == ""
 
 
@@ -80,7 +80,7 @@ def test_a_drag_reorder_reaims_the_difference_view(plugin):
     for name in ("dewow", "background_mean", "gain_agc"):
         pd.add_step(name)
     pd.list.setCurrentRow(1)
-    pd.diff_button.setChecked(True)
+    pd.diff_action.setChecked(True)
     pd.list.model().moveRow(QModelIndex(), 1, QModelIndex(), 3)
     assert pd.list.currentRow() == 2
     assert prd.difference_label.text() == "Difference: Background removal (mean)"
@@ -97,9 +97,9 @@ def test_selecting_time_zero_with_difference_on_shows_the_result(plugin):
     s.append_step(key, build_step("time_zero", mode="sample", sample=40))
     pd.add_step("dewow")
     pd.list.setCurrentRow(1)
-    pd.diff_button.setChecked(True)
+    pd.diff_action.setChecked(True)
     pd.list.setCurrentRow(0)
-    assert not pd.diff_button.isChecked()
+    assert not pd.diff_action.isChecked()
     assert prd.difference_label.text() == ""
     np.testing.assert_array_equal(prd.image.rg.data, s.stack_for(key).result_bypassing(0).data)
 
@@ -111,9 +111,9 @@ def test_selecting_time_zero_in_first_break_mode_with_difference_on_shows_the_re
     s.append_step(key, build_step("time_zero", mode="first_break"))
     pd.add_step("dewow")
     pd.list.setCurrentRow(1)
-    pd.diff_button.setChecked(True)
+    pd.diff_action.setChecked(True)
     pd.list.setCurrentRow(0)
-    assert not pd.diff_button.isChecked()
+    assert not pd.diff_action.isChecked()
     assert prd.difference_label.text() == ""
     np.testing.assert_array_equal(prd.image.rg.data, s.stack_for(key).result().data)
 
@@ -129,12 +129,12 @@ def test_selecting_time_zero_before_a_migration_declines_the_difference_and_draw
     s.append_step(key, build_step("time_zero", mode="sample", sample=40))
     s.append_step(key, build_step("migrate_fk", velocity_m_ns=0.1))
     pd.list.setCurrentRow(1)
-    pd.diff_button.setChecked(True)
+    pd.diff_action.setChecked(True)
     errors = []
     prd.error.connect(errors.append)
     pd.list.setCurrentRow(0)
     assert len(errors) == 1
-    assert not pd.diff_button.isChecked()
+    assert not pd.diff_action.isChecked()
     np.testing.assert_array_equal(prd.image.rg.data, s.stack_for(key).source.data)
     # the row line is up on the input it was declined onto
     assert prd.view.cutoff_ns is not None
@@ -148,9 +148,9 @@ def test_closing_the_site_with_difference_on_unchecks_it(plugin):
     pd, prd = plugin.processing_dock, plugin.profile_dock
     pd.add_step("dewow")
     pd.list.setCurrentRow(0)
-    pd.diff_button.setChecked(True)
+    pd.diff_action.setChecked(True)
     s.close_site()
-    assert not pd.diff_button.isChecked()
+    assert not pd.diff_action.isChecked()
     assert prd.difference_label.text() == ""
 
 
@@ -300,26 +300,26 @@ def test_applying_a_preset_updates_the_form_and_gain_strip_for_the_selected_row(
 
 
 def test_difference_view_clears_when_switching_lines(plugin):
-    """`_difference_index` lives on ProfileDock, `diff_button`'s checked
+    """`_difference_index` lives on ProfileDock, `diff_action`'s checked
     state lives on ProcessingDock, and the two are kept in sync only by
     the signals each side emits -- the same "a view caches session state
     and lets it drift" shape as Task 17's parameter form and Task 18's
     gain strip. Opening a different line always resets the difference
     view (the old step index means nothing on a different stack), but
-    left unchecked, `diff_button` would carry on claiming a mode that was
+    left unchecked, `diff_action` would carry on claiming a mode that was
     already off underneath it."""
     plugin, s, key = plugin
     pd, prd = plugin.processing_dock, plugin.profile_dock
     pd.add_step("dewow")
     pd.add_step("background_mean")
     pd.list.setCurrentRow(1)
-    pd.diff_button.setChecked(True)
+    pd.diff_action.setChecked(True)
     assert prd.difference_label.text() != ""
 
     other = s.keys()[1]
     s.open_line(other)
 
-    assert not pd.diff_button.isChecked()
+    assert not pd.diff_action.isChecked()
     assert prd.difference_label.text() == ""
 
 
@@ -339,7 +339,7 @@ def test_difference_view_recovers_when_the_differenced_step_disappears(plugin):
     pd.add_step("dewow")
     pd.add_step("background_mean")
     pd.list.setCurrentRow(1)
-    pd.diff_button.setChecked(True)
+    pd.diff_action.setChecked(True)
     assert prd.difference_label.text() != ""
 
     messages = []
@@ -347,7 +347,7 @@ def test_difference_view_recovers_when_the_differenced_step_disappears(plugin):
     s.remove_step(key, 1)  # the differenced step itself is gone
 
     assert messages and "no longer exists" in messages[0]
-    assert not pd.diff_button.isChecked()
+    assert not pd.diff_action.isChecked()
     assert prd.difference_label.text() == ""
 
 
@@ -356,9 +356,9 @@ def test_diff_button_is_disabled_with_no_line_open(plugin):
     pd = plugin.processing_dock
     pd.add_step("dewow")  # a selected row: see the sibling test below for
     # why an empty, nothing-selected list is not this test's concern
-    assert pd.diff_button.isEnabled()
+    assert pd.diff_action.isEnabled()
     s.close_site()
-    assert not pd.diff_button.isEnabled()
+    assert not pd.diff_action.isEnabled()
 
 
 def test_diff_button_disabled_and_self_corrects_with_nothing_selected(plugin):
@@ -368,11 +368,11 @@ def test_diff_button_disabled_and_self_corrects_with_nothing_selected(plugin):
     already -1) -- the same payload for two different-looking button
     states. `_open`'s `was_diff` guard is keyed on the *index*, not the
     button, so it missed the second case: switching lines with
-    `diff_button` checked but no row selected left it checked (and armed
+    `diff_action` checked but no row selected left it checked (and armed
     against whatever row got selected on the next line), unlike checking
     it WITH a row selected, which correctly clears on a line switch
     (`test_difference_view_clears_when_switching_lines` above). Picks one
-    rule: `diff_button` cannot be usefully checked with nothing selected
+    rule: `diff_action` cannot be usefully checked with nothing selected
     at all -- disabled while `list.currentRow() < 0` (so an ordinary
     click can't reach the inconsistent state), and self-corrected back
     off if some other path still manages to check it anyway (disabling a
@@ -380,21 +380,21 @@ def test_diff_button_disabled_and_self_corrects_with_nothing_selected(plugin):
     plugin, s, key = plugin
     pd = plugin.processing_dock
     assert pd.list.currentRow() == -1
-    assert not pd.diff_button.isEnabled()
+    assert not pd.diff_action.isEnabled()
 
-    pd.diff_button.setChecked(True)  # forced despite being disabled
-    assert not pd.diff_button.isChecked()  # self-corrected back off
+    pd.diff_action.setChecked(True)  # forced despite being disabled
+    assert not pd.diff_action.isChecked()  # self-corrected back off
 
     other = s.keys()[1]
     s.open_line(other)
-    assert not pd.diff_button.isChecked()  # never armed on the new line
+    assert not pd.diff_action.isChecked()  # never armed on the new line
 
 
 def test_closing_the_site_while_differencing_logs_nothing(plugin, message_log):
     """Closing the site (or switching lines) while the difference view is
     on re-enters `set_difference_index` synchronously: `_open`/`_clear`
     both already set `_difference_index = -1` themselves before emitting
-    `difference_cleared`, which unchecks `diff_button`, which re-emits
+    `difference_cleared`, which unchecks `diff_action`, which re-emits
     `difference_toggled(-1)` right back into `set_difference_index`. That
     re-entrant call always carries the index unchanged (both callers set
     it first), so it is always a no-op -- but on `close_site`, the
@@ -408,7 +408,7 @@ def test_closing_the_site_while_differencing_logs_nothing(plugin, message_log):
     pd.add_step("dewow")
     pd.add_step("background_mean")
     pd.list.setCurrentRow(1)
-    pd.diff_button.setChecked(True)
+    pd.diff_action.setChecked(True)
     assert prd.difference_label.text() != ""
 
     s.close_site()
@@ -441,7 +441,7 @@ def _stack_with_dewow_differenced(plugin):
     pd.add_step("dewow")
     pd.add_step("background_mean")
     pd.list.setCurrentRow(1)
-    pd.diff_button.setChecked(True)
+    pd.diff_action.setChecked(True)
     assert prd.difference_label.text() == "Difference: Dewow"
     errors: list[str] = []
     prd.error.connect(errors.append)
@@ -450,7 +450,7 @@ def _stack_with_dewow_differenced(plugin):
 
 def _assert_follows_dewow(s, key, pd, prd, errors):
     assert errors == []
-    assert pd.diff_button.isChecked()
+    assert pd.diff_action.isChecked()
     assert prd.difference_label.text() == "Difference: Dewow"
     np.testing.assert_allclose(prd.current_radargram().data, s.stack_for(key).difference(0).data)
 

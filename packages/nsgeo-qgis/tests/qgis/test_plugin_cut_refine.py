@@ -21,18 +21,24 @@ from nsgeo.slices import (
     window_times_ns,
 )
 from nsgeo.slices.section import curvature_margin_cells
-from nsgeo_qgis import cut_sections as cut_sections_module
+from nsgeo.velocity import VelocityModel
+from nsgeo_qgis import cut_solve as cut_solve_module
 from nsgeo_qgis.cut_sections import (
     CUT_REDRAW_MS,
     CUT_SOLVE_REST_MS,
     CUT_THREAD_NAME_PREFIX,
+    MODE_LINES,
     CutLevelJob,
 )
 from nsgeo_qgis.refine import Refiner
+from nsgeo_qgis.ui.profile_dock import KRIGING_PREVIEW_STOPPED
 from plugin_testing import spin_until
 from qgis.PyQt.QtCore import QCoreApplication
 from test_plugin_cut_sections import H, shown, site  # noqa: F401 -- fixtures
 from test_plugin_profile_cut import profile  # noqa: F401 -- fixture
+
+# Cube cuts: these read the slice cube, not the default lines (#215).
+pytestmark = pytest.mark.usefixtures("slice_cuts")
 
 KRIGING_TITLE = "nsgeo Profile · cut: Cut 1 · A · 4.0 m · Kriging preview · minimum curvature"
 
@@ -47,13 +53,15 @@ def _to_min_curvature(dock):
 @pytest.fixture
 def ran(monkeypatch):
     """Every job the cut worker runs, on a short rest and with a pause per job."""
-    monkeypatch.setattr(cut_sections_module, "CUT_SOLVE_REST_MS", 20)
-    log = SimpleNamespace(levels=[], threads=[], running=0, pause=0.0)
+    monkeypatch.setattr(cut_solve_module, "CUT_SOLVE_REST_MS", 20)
+    log = SimpleNamespace(levels=[], threads=[], running=0, pause=0.0, gate=None)
     real = CutLevelJob.run
 
     def run(self, should_stop):
         log.running += 1
         try:
+            if log.gate is not None:
+                log.gate.wait(10)  # a test holding the solve where it is
             log.levels.append(self.level)
             log.threads.append(threading.current_thread().name)
             time.sleep(log.pause)
@@ -62,7 +70,9 @@ def ran(monkeypatch):
             log.running -= 1
 
     monkeypatch.setattr(CutLevelJob, "run", run)
-    return log
+    yield log
+    if log.gate is not None:
+        log.gate.set()  # never leave the worker waiting past the test
 
 
 @pytest.fixture
@@ -206,7 +216,7 @@ def test_a_settings_change_discards_the_solve(working):
 
 
 def test_a_pick_while_kriging_stands_in_records_kriging(site, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(cut_sections_module, "CUT_SOLVE_REST_MS", 60_000)  # never within the test
+    monkeypatch.setattr(cut_solve_module, "CUT_SOLVE_REST_MS", 60_000)  # never within the test
     plugin = site
     _to_min_curvature(plugin.slices_dock)
     key = plugin.session.add_cut("A", H)
@@ -216,6 +226,59 @@ def test_a_pick_while_kriging_stands_in_records_kriging(site, monkeypatch):  # n
     row = list(plugin.layers.layers["picks"].getFeatures())[-1]
     doc = json.loads(row["stack_json"])
     assert doc["finish"]["method"] == "kriging" and doc["standing_in_for"] == "min_curvature"
+
+
+def test_a_pick_mid_solve_records_what_its_own_depth_shows(site, ran):  # noqa: F811
+    """A depth already solved is minimum curvature, one still owed is kriging (#171 §3)."""
+    plugin = site
+    ran.pause = 0.05
+    _to_min_curvature(plugin.slices_dock)
+    key = plugin.session.add_cut("A", H)
+    plugin.session.open_line(key)
+    sections = plugin.cut_sections
+    assert spin_until(lambda: len(sections._cache[key].levels) >= 3)
+    entry = sections._cache[key]
+    z = entry.section.z
+    solved = min(entry.levels)
+    # The one farthest from the band's centre is solved last.
+    centre = sections._centre_level(z)
+    owed = max((k for k in range(z.nz) if k not in entry.levels), key=lambda k: abs(k - centre))
+    plugin._on_pick_requested(key, 5, z.t0_ns + solved * z.dz_ns)
+    plugin._on_pick_requested(key, 5, z.t0_ns + owed * z.dz_ns)
+    assert owed not in entry.levels and _held(sections, key).standing_in  # still mid-solve
+    rows = list(plugin.layers.layers["picks"].getFeatures())[-2:]
+    on_solved, on_owed = (json.loads(row["stack_json"]) for row in rows)
+    assert on_solved["finish"]["method"] == "min_curvature"
+    assert "standing_in_for" not in on_solved
+    assert on_owed["finish"]["method"] == "kriging"
+    assert on_owed["standing_in_for"] == "min_curvature"
+
+
+def test_a_mid_solve_pick_takes_the_row_the_profile_draws_under_the_click(site, ran):  # noqa: F811
+    """Row k spans t0 + k*dz to t0 + (k + 1)*dz on the profile (`sample_index_at` floors),
+    so a click in its lower half is still row k, at either edge of the solved band."""
+    plugin = site
+    ran.pause = 0.05
+    _to_min_curvature(plugin.slices_dock)
+    key = plugin.session.add_cut("A", H)
+    plugin.session.open_line(key)
+    sections = plugin.cut_sections
+    assert spin_until(lambda: len(sections._cache[key].levels) >= 3)
+    ran.gate = threading.Event()  # the band stays where it is while the picks are made
+    entry = sections._cache[key]
+    z = entry.section.z
+    levels = entry.levels
+    edge_solved = max(levels)  # solved, the row below it not yet
+    edge_owed = min(levels) - 1  # not solved, the row below it solved
+    assert edge_solved + 1 not in levels and edge_owed not in levels and edge_owed >= 0
+    plugin._on_pick_requested(key, 5, z.t0_ns + (edge_solved + 0.6) * z.dz_ns)
+    plugin._on_pick_requested(key, 5, z.t0_ns + (edge_owed + 0.6) * z.dz_ns)
+    on_solved, on_owed = (
+        json.loads(row["stack_json"])
+        for row in list(plugin.layers.layers["picks"].getFeatures())[-2:]
+    )
+    assert on_solved["finish"]["method"] == "min_curvature"
+    assert on_owed["finish"]["method"] == "kriging"
 
 
 def test_the_slices_own_refine_lands_while_a_cut_is_solving(working):
@@ -247,7 +310,7 @@ def test_deleting_the_working_cut_mid_solve_stops_the_worker(working, message_lo
     assert spin_until(lambda: len(ran.levels) >= 3)
     session.remove_cut(key)
     # The next cut must not arm a solve of its own while this is checked.
-    monkeypatch.setattr(cut_sections_module, "CUT_SOLVE_REST_MS", 600_000)
+    monkeypatch.setattr(cut_solve_module, "CUT_SOLVE_REST_MS", 600_000)
     assert spin_until(lambda: ran.running == 0)
     count = len(ran.levels)
     other = session.add_cut("A", [(1.0, 2.0), (5.0, 2.0)])
@@ -340,6 +403,46 @@ def test_a_palette_change_after_the_solve_keeps_it(working):
     assert pd.windowTitle().endswith("Minimum curvature")
 
 
+@pytest.mark.parametrize("resident", [True, False])
+def test_a_grid_velocity_change_keeps_a_finished_solve(working, resident):
+    """A velocity edit moves only the depth labels and the provenance, never the rows: the
+    solved section stays and is relabelled, and nothing is solved again (#171 §1)."""
+    pd, dock, session, sections, key, ran = working
+    dock.engine.set_always_resident(resident)
+    assert spin_until(lambda: _done(sections, key))
+    jobs = len(ran.levels)
+    before = _held(sections, key)
+    changed = []
+    sections.section_changed.connect(changed.append)
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
+    QCoreApplication.processEvents()
+    time.sleep(0.1)
+    QCoreApplication.processEvents()
+    after = sections.section(key, build_cube=True)
+    assert after.values is before.values and not after.standing_in
+    assert after.method == "min_curvature"
+    doc = json.loads(after.provenance_json)
+    assert doc["cube"]["velocity"] == VelocityModel.constant(0.09).to_dict()
+    assert doc["finish"]["method"] == "min_curvature"
+    assert changed.count(key) >= 1  # the profile is told to redraw the new labels
+    time.sleep(0.1)
+    QCoreApplication.processEvents()
+    assert len(ran.levels) == jobs  # nothing solved again
+    assert pd.windowTitle().endswith("Minimum curvature")
+
+
+def test_a_grid_velocity_change_mid_solve_keeps_solving(working):
+    pd, dock, session, sections, key, ran = working
+    ran.pause = 0.02
+    assert spin_until(lambda: len(ran.levels) >= 3)
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
+    ran.pause = 0.0
+    assert spin_until(lambda: _done(sections, key))
+    assert sorted(ran.levels) == list(range(len(ran.levels)))  # no depth solved twice
+    doc = json.loads(_held(sections, key).provenance_json)
+    assert doc["cube"]["velocity"] == VelocityModel.constant(0.09).to_dict()
+
+
 def test_a_rename_mid_solve_keeps_solving_and_shows_the_new_name(working):
     pd, dock, session, sections, key, ran = working
     ran.pause = 0.02
@@ -365,9 +468,35 @@ def test_a_mid_solve_title_counts_the_depths_solved(working):
         return int(pd.windowTitle().split(marker)[1].split(" ")[0]) > 0
 
     assert spin_until(counted)
-    done, total = _held(sections, key).solved
-    assert 0 < done < total == nz
-    assert f"{marker}" in pd.windowTitle() and f" of {nz} depths" in pd.windowTitle()
+    # Held where it is, so the solve cannot finish between the spin and the read below
+    # (#171 §7). At most the one job already past the gate still lands.
+    ran.gate = threading.Event()
+    try:
+        done, total = _held(sections, key).solved
+        assert 0 < done < total == nz
+        assert f"{marker}" in pd.windowTitle() and f" of {nz} depths" in pd.windowTitle()
+    finally:
+        ran.gate.set()
+
+
+def test_a_landing_solve_redraws_at_most_every_cut_redraw_ms(working):
+    """Rows land far faster than the profile is told: at most one `section_changed` per
+    `CUT_REDRAW_MS` while solving, then the one the finish sends (#171 §7)."""
+    pd, dock, session, sections, key, ran = working
+    ran.pause = 0.005
+    stamps = []
+    sections.section_changed.connect(
+        lambda k: stamps.append((time.monotonic(), _held(sections, k).standing_in))
+    )
+    started = time.monotonic()
+    assert spin_until(lambda: _done(sections, key), timeout_ms=60_000)
+    elapsed = time.monotonic() - started
+    mid = [t for t, standing_in in stamps if standing_in]
+    assert stamps[-1][1] is False  # the finish
+    assert len(ran.levels) > len(mid) + 1  # fewer redraws than rows landed
+    assert len(mid) <= elapsed / (CUT_REDRAW_MS / 1000.0) + 1
+    gaps = np.diff(mid)
+    assert (gaps >= 0.9 * CUT_REDRAW_MS / 1000.0).all(), gaps
 
 
 def test_a_redraw_during_the_solve_keeps_the_zoom_the_cursor_and_the_selection(working):
@@ -409,6 +538,119 @@ def test_a_cancelled_solve_leaves_the_true_count_for_the_reopened_cut(working):
     assert pd.windowTitle().endswith(f"minimum curvature {got.solved[0]} of {got.solved[1]} depths")
 
 
+def _fail_after(ran, monkeypatch, landed):
+    """The solve's job after `landed` landed depths raises, once."""
+    real = CutLevelJob.run  # the `ran` fixture's wrapper
+    state = {"failed": False}
+
+    def run(self, should_stop):
+        if not state["failed"] and len(ran.levels) >= landed:
+            state["failed"] = True
+            raise RuntimeError("a depth would not solve")
+        return real(self, should_stop)
+
+    monkeypatch.setattr(CutLevelJob, "run", run)
+    return state
+
+
+def _failed_midway(working, monkeypatch):
+    pd, dock, session, sections, key, ran = working
+    ran.pause = 0.01
+    state = _fail_after(ran, monkeypatch, 5)
+    assert spin_until(lambda: state["failed"] and ran.running == 0)
+    assert spin_until(lambda: sections._working is None)
+    landed = len(_entry(sections, key).levels)
+    nz = _held(sections, key).z.nz
+    assert 0 < landed < nz
+    return landed, nz
+
+
+def test_a_failed_solve_shows_the_true_count_and_that_it_stopped(working, monkeypatch, message_log):
+    """#171 §5, `_cancel`: a failure mid-solve tells the profile, whose title then counts
+    the depths that really landed and says the solve stopped, since nothing retries it
+    until the cut is reopened. Before, it kept the last throttled count."""
+    pd, _, _, _, _, _ = working
+    landed, nz = _failed_midway(working, monkeypatch)
+    assert [m for m in message_log if "minimum curvature failed" in m]
+    assert pd.windowTitle().endswith(KRIGING_PREVIEW_STOPPED.format(done=landed, total=nz)), (
+        pd.windowTitle()
+    )
+
+
+def test_a_failed_solve_is_not_retried_by_a_redraw(working, monkeypatch):
+    """The redraw that tells the profile, and any later one (a slider tick, a palette
+    change), does not arm the failed solve again: before, every redraw of the cut
+    restarted it, a retry loop when the failure is lasting (#171 §5)."""
+    _, _, _, sections, key, ran = working
+    landed, _ = _failed_midway(working, monkeypatch)
+    for _ in range(3):
+        sections.section(key, build_cube=True)
+        QCoreApplication.processEvents()
+        time.sleep(3 * cut_solve_module.CUT_SOLVE_REST_MS / 1000.0)
+        QCoreApplication.processEvents()
+    assert sections._working is None, "a redraw re-armed the failed solve"
+    assert len(ran.levels) == landed
+
+
+def test_a_failed_solve_is_tried_again_when_the_cut_is_reopened(working, monkeypatch):
+    pd, dock, session, sections, key, ran = working
+    dock.engine.set_always_resident(True)  # opening a line keeps the cube and the rows
+    ran.pause = 0.005
+    state = _fail_after(ran, monkeypatch, 3)
+    assert spin_until(lambda: state["failed"] and sections._working is None)
+    line = session.keys()[0]
+    session.set_profiles(line, session.line_for_key(line).load())
+    session.open_line(line)
+    session.open_line(key)
+    assert spin_until(lambda: sections._working == key)
+    assert "stopped" not in pd.windowTitle(), "a retried solve still says it stopped"
+    assert spin_until(lambda: _done(sections, key), timeout_ms=60_000)
+
+
+def test_a_failed_solve_is_tried_again_when_its_inputs_change(working, monkeypatch):
+    pd, dock, session, sections, key, ran = working
+    ran.pause = 0.005
+    state = _fail_after(ran, monkeypatch, 3)
+    assert spin_until(lambda: state["failed"] and sections._working is None)
+    dock.grid_finish.set_value(dataclasses.replace(dock.grid_finish.value(), smooth_x_m=0.5))
+    dock.refresh_slice()
+    assert spin_until(lambda: _done(sections, key), timeout_ms=60_000)
+
+
+def test_a_failed_stamp_left_and_come_back_to_is_solved(working, monkeypatch):
+    """A failure blocks only its own section until something changes: a solve armed for
+    another section forgets it, so going back to the failed inputs solves again."""
+    pd, dock, session, sections, key, ran = working
+    dock.engine.set_always_resident(True)
+    ran.pause = 0.005
+    state = _fail_after(ran, monkeypatch, 3)
+    assert spin_until(lambda: state["failed"] and sections._working is None)
+    finish = dock.grid_finish.value()
+    dock.grid_finish.set_value(dataclasses.replace(finish, smooth_x_m=0.5))
+    dock.refresh_slice()
+    assert spin_until(lambda: sections._working == key)
+    dock.grid_finish.set_value(finish)
+    dock.refresh_slice()
+    assert spin_until(lambda: _done(sections, key), timeout_ms=60_000)
+
+
+def test_cancelling_another_cuts_solve_tells_nobody(working):
+    """Only the cut still on screen is told: a solve stopped because another item opened
+    sends no `section_changed` for the cut left behind."""
+    pd, dock, session, sections, key, ran = working
+    dock.engine.set_always_resident(True)
+    ran.pause = 0.01
+    assert spin_until(lambda: len(_entry(sections, key).levels) >= 3)
+    told = []
+    sections.section_changed.connect(told.append)
+    line = session.keys()[0]
+    session.set_profiles(line, session.line_for_key(line).load())
+    session.open_line(line)
+    assert spin_until(lambda: ran.running == 0)
+    QCoreApplication.processEvents()
+    assert key not in told
+
+
 def _entry(sections, key):
     return sections._cache[key]
 
@@ -417,8 +659,8 @@ def _spy_paths(monkeypatch):
     """Which solver each depth went through."""
     calls = SimpleNamespace(crops=0, whole=0)
     crops, whole = (
-        cut_sections_module.solve_section_level,
-        cut_sections_module.solve_section_level_whole,
+        cut_solve_module.solve_section_level,
+        cut_solve_module.solve_section_level_whole,
     )
 
     def on_crops(*a, **k):
@@ -429,8 +671,8 @@ def _spy_paths(monkeypatch):
         calls.whole += 1
         return whole(*a, **k)
 
-    monkeypatch.setattr(cut_sections_module, "solve_section_level", on_crops)
-    monkeypatch.setattr(cut_sections_module, "solve_section_level_whole", on_whole)
+    monkeypatch.setattr(cut_solve_module, "solve_section_level", on_crops)
+    monkeypatch.setattr(cut_solve_module, "solve_section_level_whole", on_whole)
     return calls
 
 
@@ -526,3 +768,20 @@ def test_a_window_change_that_keeps_the_centre_does_not_restart_the_solve(workin
     assert spin_until(lambda: bool(starts))
     ran.pause = 0.0
     assert spin_until(lambda: _done(sections, key))
+
+
+def test_choosing_lines_mid_solve_stops_the_solve(working):
+    """Lines mode needs no solve: switching to it stops the one under way (#215)."""
+    pd, dock, session, sections, key, ran = working
+    ran.pause = 0.03
+    assert spin_until(lambda: len(ran.levels) >= 3)
+    pd.cut_mode_combo.setCurrentIndex(pd.cut_mode_combo.findData(MODE_LINES))
+    assert sections.mode == MODE_LINES
+    assert spin_until(lambda: ran.running == 0)
+    count = len(ran.levels)
+    QCoreApplication.processEvents()
+    time.sleep(0.1)
+    QCoreApplication.processEvents()
+    assert len(ran.levels) == count and sections._working is None
+    sections.section(key, build_cube=True)  # H runs past the lines' ends: a message
+    assert sections._working is None and not sections._refiner.busy

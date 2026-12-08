@@ -379,13 +379,11 @@ def test_a_plan_stops_mid_coarsening(monkeypatch):
 def test_the_hierarchy_progress_never_falls_and_stays_below_one(monkeypatch):
     monkeypatch.setattr(multigrid, "COARSEST_UNKNOWNS", 50)
     pop = lines(ny=80, nx=90)
-    levels = []
     c = np.zeros((len(_OFFSETS), 80, 90), np.float32)
     c[len(_OFFSETS) // 2] = 1.0
     seen = []
     h = multigrid.build_hierarchy(_OFFSETS, c, pop, progress=seen.append)
-    levels.append(len(h.levels))
-    assert levels[0] > 2
+    assert len(h.levels) > 2
     assert seen == sorted(seen)
     assert seen[0] >= 0.0 and seen[-1] < 1.0
     assert seen[-1] > 0.75

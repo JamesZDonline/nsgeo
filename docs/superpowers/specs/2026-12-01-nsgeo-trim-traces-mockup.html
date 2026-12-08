@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trim traces mockup</title>
+<style>
+  :root {
+    --page: #f4f3ef; --ink: #1f2328; --muted: #5d636b; --rule: #d9d6cf; --card: #ffffff;
+    --accent: #b8650a; --accent-soft: #fbefdd; --ok: #2e6b3a;
+    --qt-bg: #efefef; --qt-panel: #f7f7f7; --qt-border: #b9b9b9; --qt-title: #e2e2e2; --qt-ink: #202020;
+    --qt-sel: #cfe3f7; --qt-btn: #fbfbfb; --suggest: #e08a00; --dropped: #6b6b6b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --page: #17181a; --ink: #e8e6e1; --muted: #a2a6ad; --rule: #34363a; --card: #1f2124;
+      --accent: #f0a54a; --accent-soft: #3a2c19; --ok: #7cc48b;
+    }
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1120px; margin: 0 auto; padding: 28px 16px 64px; }
+  h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  h2 { font-size: 19px; margin: 40px 0 8px; }
+  p.lede { color: var(--muted); margin: 0 0 18px; max-width: 760px; }
+  .card { background: var(--card); border: 1px solid var(--rule); border-radius: 10px; padding: 16px; }
+  .note { color: var(--muted); font-size: 13.5px; }
+  .tag { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 99px;
+    background: var(--accent-soft); color: var(--accent); vertical-align: 1px; }
+
+  /* controls above the mock */
+  .controls { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; margin: 4px 0 12px; }
+  .seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
+  .seg button { border: 0; background: var(--card); color: var(--ink); padding: 6px 12px; font: inherit;
+    font-size: 13.5px; cursor: pointer; border-right: 1px solid var(--rule); }
+  .seg button:last-child { border-right: 0; }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--page); }
+  .ctl-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-right: 6px; }
+  .step-text { margin: 0 0 12px; padding: 10px 14px; border-left: 3px solid var(--accent); background: var(--card);
+    border-radius: 0 8px 8px 0; max-width: 900px; }
+
+  /* ===== QGIS window mock (stays in QGIS's light theme) ===== */
+  .qgis { background: var(--qt-bg); color: var(--qt-ink); border: 1px solid #9a9a9a; border-radius: 8px;
+    overflow: hidden; font: 12.5px/1.35 "Segoe UI", "Noto Sans", Ubuntu, Arial, sans-serif;
+    box-shadow: 0 8px 28px rgba(0,0,0,.14); }
+  .qg-title { background: #dadada; padding: 5px 10px; font-size: 12px; color: #333; border-bottom: 1px solid var(--qt-border); }
+  .qg-toolbar { display: flex; flex-wrap: wrap; gap: 3px; padding: 4px 6px; border-bottom: 1px solid var(--qt-border); background: #f3f3f3; }
+  .qg-tb { padding: 3px 8px; border: 1px solid transparent; border-radius: 3px; color: #222; white-space: nowrap; }
+  .qg-tb.sep { border-left: 1px solid #c9c9c9; padding: 0; margin: 2px 3px; }
+  .qg-tb.checked { background: #d6e6f6; border-color: #7aa7d6; }
+  .qg-tb.new { outline: 2px dashed var(--suggest); outline-offset: 1px; }
+  .qg-body { display: grid; grid-template-columns: 210px minmax(0,1fr) 190px; min-height: 230px; }
+  .qg-dock { background: var(--qt-panel); border-right: 1px solid var(--qt-border); min-width: 0; }
+  .qg-dock.right { border-right: 0; border-left: 1px solid var(--qt-border); }
+  .qg-dock-title { background: var(--qt-title); padding: 3px 8px; font-weight: 600; font-size: 12px; border-bottom: 1px solid var(--qt-border); }
+  .tree { list-style: none; margin: 0; padding: 4px 0; }
+  .tree li { padding: 1px 8px 1px 22px; display: flex; justify-content: space-between; gap: 6px; white-space: nowrap; }
+  .tree li.grid { padding-left: 10px; font-weight: 600; }
+  .tree li.sel { background: var(--qt-sel); }
+  .badge { font-size: 10.5px; padding: 0 5px; border-radius: 7px; background: #ffe7c2; color: #8a4b00; border: 1px solid #f0b866; }
+  .badge.done { background: #e9e9e9; color: #555; border-color: #c4c4c4; }
+  .qg-map { position: relative; background: #e9eef0; min-width: 0; }
+  .qg-map svg { width: 100%; height: 230px; display: block; }
+  .proc li { padding-left: 10px; }
+
+  /* profile dock */
+  .qg-profile { border-top: 1px solid var(--qt-border); background: var(--qt-panel); }
+  .pbar { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 4px 8px; }
+  .pbar .fake { border: 1px solid #b4b4b4; background: var(--qt-btn); padding: 1px 6px; border-radius: 3px; }
+  .pbar .fake.trim { outline: 2px dashed var(--suggest); outline-offset: 1px; }
+  .pbar .fake.checked { background: #d6e6f6; border-color: #7aa7d6; }
+  .slider { width: 80px; height: 4px; background: #c4c4c4; border-radius: 2px; position: relative; }
+  .slider::after { content: ""; position: absolute; left: 70%; top: -5px; width: 10px; height: 14px; background: #fff; border: 1px solid #888; border-radius: 2px; }
+  .readout { font-family: ui-monospace, "DejaVu Sans Mono", Menlo, monospace; font-size: 11.5px; color: #333;
+    padding: 0 8px 2px 44px; min-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .viewer { display: grid; grid-template-columns: 36px minmax(0,1fr); padding: 0 8px 0 0; }
+  .yaxis { font-size: 10px; color: #444; position: relative; }
+  .yaxis span { position: absolute; right: 4px; transform: translateY(-50%); }
+  .plot { position: relative; border: 1px solid #777; background: #888; }
+  .plot canvas { display: block; width: 100%; height: auto; }
+  .plot svg.ov { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .xaxis { display: flex; justify-content: space-between; font-size: 10px; color: #444; padding: 1px 8px 0 44px; }
+  .strip { margin: 6px 8px 8px 44px; border: 1px solid var(--qt-border); background: #fff; }
+  .strip-head { display: flex; justify-content: space-between; gap: 10px; padding: 4px 8px; background: #f0f0f0; border-bottom: 1px solid #d8d8d8; font-weight: 600; }
+  .strip-row { display: grid; grid-template-columns: 22px 150px 110px minmax(0,1fr) auto; gap: 8px; align-items: center; padding: 4px 8px; border-bottom: 1px solid #ececec; }
+  .strip-row:last-child { border-bottom: 0; }
+  .strip-row.sel { background: var(--qt-sel); }
+  .strip-row .what { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #444; }
+  .qbtn { border: 1px solid #a9a9a9; background: linear-gradient(#fdfdfd, #ececec); border-radius: 3px; padding: 1px 9px; font: inherit; color: #222; }
+  .qbtn + .qbtn { margin-left: 4px; }
+  .sw { width: 14px; height: 14px; border-radius: 2px; }
+  .sw.sug { border: 2px dashed var(--suggest); }
+  .sw.drop { background: repeating-linear-gradient(45deg, #ddd 0 3px, #9b9b9b 3px 4px); border: 1px solid #888; }
+  .sw.kept { border: 1px solid #bbb; background: #fff; }
+  .strip-foot { padding: 4px 8px; color: #555; background: #fafafa; font-size: 11.5px; border-top: 1px solid #e3e3e3; }
+  .hidden { display: none !important; }
+
+  /* explanatory sections */
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+  td:first-child { font-weight: 600; white-space: nowrap; }
+  ol.qs { padding-left: 20px; margin: 0; }
+  ol.qs li { margin: 0 0 12px; }
+  ol.qs b { display: block; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--muted); margin: 10px 0 0; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  @media (max-width: 760px) {
+    .qg-body { grid-template-columns: minmax(0,1fr); }
+    .qg-map { min-height: 140px; }
+    .qg-dock.right { display: none; }
+    .strip-row { grid-template-columns: 22px 80px minmax(0,1fr) auto; }
+    .strip-row .what { display: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Trimming traces from a line, line by line</h1>
+  <p class="lede">A mockup of where the tool goes and how it behaves. While Trim traces is on, nsgeo outlines the stretches it suspects are spin filler: traces that repeat, often between operator marks. You open a line, turn on <b>Trim traces</b> in the Profile panel, and trim or keep each one, or draw your own.
+    Trimmed traces leave the profile, the slices, the 3-D view and the ParaView export. Nothing here is built yet; the
+    numbers are illustrative.</p>
+
+  <div class="controls">
+    <div><span class="ctl-label">Line</span>
+      <div class="seg" id="kindSeg">
+        <button data-kind="gps" aria-pressed="true">GPS line</button>
+        <button data-kind="tape" aria-pressed="false">Tape line</button>
+      </div></div>
+    <div><span class="ctl-label">Step</span>
+      <div class="seg" id="stepSeg">
+        <button data-step="1" aria-pressed="true">1 · Open the line</button>
+        <button data-step="2" aria-pressed="false">2 · Trim on</button>
+        <button data-step="3" aria-pressed="false">3 · Decide</button>
+        <button data-step="4" aria-pressed="false">4 · Trim off</button>
+      </div></div>
+  </div>
+  <p class="step-text" id="stepText"></p>
+
+  <div class="qgis" id="qgisMock">
+    <div class="qg-title" id="winTitle">QGIS · nsgeo</div>
+    <div class="qg-toolbar" title="The nsgeo toolbar">
+      <span class="qg-tb">New site…</span><span class="qg-tb">Open site…</span><span class="qg-tb">Save site</span>
+      <span class="qg-tb sep"></span>
+      <span class="qg-tb">Add grid…</span><span class="qg-tb">Add data ▾</span>
+      <span class="qg-tb sep"></span>
+      <span class="qg-tb">Pick</span><span class="qg-tb">Velocity</span>
+      <span class="qg-tb">Cut</span>
+      <span class="qg-tb sep"></span>
+      <span class="qg-tb">3D Analysis ▾</span><span class="qg-tb">Panels ▾</span>
+    </div>
+    <div class="qg-body">
+      <div class="qg-dock" id="surveyDock">
+        <div class="qg-dock-title">nsgeo Survey</div>
+        <ul class="tree" id="surveyTree"></ul>
+      </div>
+      <div class="qg-map" id="mapPane" title="The map: the open line, with trimmed traces drawn dashed">
+        <svg viewBox="0 0 400 230" preserveAspectRatio="xMidYMid meet" aria-label="Map">
+          <rect x="0" y="0" width="400" height="230" fill="#e9eef0"/>
+          <g stroke="#9fb3bd" stroke-width="1.2" fill="none" opacity=".9">
+            <path d="M40 40 C 120 52, 220 30, 360 48"/><path d="M40 72 C 120 84, 220 62, 360 80"/>
+            <path d="M40 136 C 120 148, 220 126, 360 144"/><path d="M40 168 C 120 180, 220 158, 360 176"/>
+            <path d="M40 200 C 120 212, 220 190, 360 208"/>
+          </g>
+          <g id="mapLine">
+            <path id="mapSolidA" d="M40 104 C 90 110, 130 108, 170 103" stroke="#d6336c" stroke-width="3" fill="none"/>
+            <path id="mapMid" d="M170 103 C 185 101, 200 99, 214 98" stroke="#d6336c" stroke-width="3" fill="none"/>
+            <path id="mapSolidB" d="M214 98 C 260 94, 310 102, 360 112" stroke="#d6336c" stroke-width="3" fill="none"/>
+            <circle id="mapSug" cx="192" cy="100" r="16" fill="none" stroke="#e08a00" stroke-width="2" stroke-dasharray="4 3"/>
+          </g>
+          <text x="12" y="222" font-size="10" fill="#566">map: the open line in pink</text>
+        </svg>
+      </div>
+      <div class="qg-dock right">
+        <div class="qg-dock-title">nsgeo Processing</div>
+        <ul class="tree proc">
+          <li>Time zero</li><li>Dewow</li><li>Background removal</li><li>Gain curve</li><li>Time cutoff</li>
+        </ul>
+        <div class="note" style="padding:6px 10px;font-size:11px;color:#666">Unchanged. Trimming is not a step here, because slices don't read a line's steps.</div>
+      </div>
+    </div>
+    <div class="qg-profile">
+      <div class="qg-dock-title" id="profTitle">nsgeo Profile</div>
+      <div class="pbar">
+        <span>Display gain</span><span class="slider"></span><span>99.0 %</span>
+        <span class="fake">Grey ▾</span>
+        <label><input type="checkbox" checked disabled> Show slice band</label>
+        <span class="fake">Fit ▾</span><span class="fake">1:1</span>
+        <span class="fake trim" id="trimBtn" title="New: a checkable button in the Profile panel's own bar">Trim traces</span>
+        <span class="note" id="spacingNote" style="color:#8a4b00"></span>
+      </div>
+      <div class="readout" id="readout">move the pointer over the profile</div>
+      <div class="viewer">
+        <div class="yaxis"><span style="top:6%">0</span><span style="top:35%">20</span><span style="top:65%">40</span><span style="top:94%">60 ns</span></div>
+        <div class="plot" id="plot">
+          <canvas id="cv" width="900" height="230"></canvas>
+          <svg class="ov" id="ov" viewBox="0 0 900 230" preserveAspectRatio="none"></svg>
+        </div>
+      </div>
+      <div class="xaxis" id="xaxis"></div>
+      <div class="strip hidden" id="strip">
+        <div class="strip-head"><span>Traces to trim on this line</span><span style="font-weight:400;color:#666" id="stripCount"></span></div>
+        <div id="stripRows"></div>
+        <div class="strip-foot">Drag across the profile to draw a stretch of your own. Drag an outline's edge to move it; it snaps to whole traces.</div>
+      </div>
+    </div>
+  </div>
+  <div class="legend">
+    <span><span class="sw sug"></span> suggested by nsgeo (only while Trim traces is on), nothing trimmed yet</span>
+    <span><span class="sw drop"></span> trimmed: no data, the same hatch a short line leaves</span>
+    <span><span class="sw kept"></span> kept: you looked and said no; not suggested again</span>
+  </div>
+
+  <h2>Where trimmed traces show up</h2>
+  <div class="card">
+    <table>
+      <thead><tr><th>Place</th><th>What happens to trimmed traces</th></tr></thead>
+      <tbody>
+        <tr><td>Profile</td><td>Trimmed traces are hatched as no data. On a tape line the spin traces sat on the carried ground, so trimming them leaves a hatch the carried length; the traces after it don't move. On a GPS line the carry is already drawn empty (see below), and trimming takes the spin traces from both ends of it.</td></tr>
+        <tr><td>A carry, GPS lines</td><td>Drawn by itself, with no trimming: where the GPS moved much further between two fixes than the wheel turned, nsgeo places those traces by the wheel from the fix before and draws the rest empty. Nothing is left out automatically. This replaces Plan A's left-out traces.</td></tr>
+        <tr><td>Slices · 3-D view · ParaView</td><td>Left out of the gridding. The cells under the stretch fill from neighbouring lines or stay empty.</td></tr>
+        <tr><td>Migration</td><td>Runs on the kept traces, treating the stretch as a gap.</td></tr>
+        <tr><td>Map</td><td>The line is drawn dashed over the stretch <span class="tag">proposal</span></td></tr>
+        <tr><td>Saved with</td><td>The line, in the site file, beside its placement and Spacing. Not a Processing step, and not tied to a preset. The DZT file is never changed, and Undo puts the traces back.</td></tr>
+        <tr><td>Edit lines</td><td>The Gap over column goes, since suggestions replace it. Spacing stays <span class="tag">proposal</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>Decided</h2>
+  <div class="card">
+    <ol class="qs">
+      <li id="d1"><b>Line by line, and suggestions only while Trim traces is on.</b>
+        With it off, the profile, map and Survey panel show nothing about suggestions, so there's nothing to switch off separately. Turn it on and the outlines, the strip, the map circles and the Survey badges appear. What you've trimmed always shows as hatch, whether it's on or off.</li>
+      <li id="d2"><b>Trim traces lives in the Profile panel's bar,</b> not on the nsgeo toolbar.</li>
+      <li id="d3"><b>Trimmed traces leave everything:</b> the profile, slices, the 3-D view, the ParaView export and migration. They're saved with the line, not as a Processing step.</li>
+      <li id="d4"><b>While Trim traces is on, a GPS line is drawn one column per trace,</b> so the spin traces can be seen and their edges dragged. Turning it off puts true distance back.</li>
+      <li id="d5"><b>Suggestions come from:</b> GPS lifts, squeezed stretches, operator marks, and traces that repeat, which also works on tape lines.</li>
+      <li id="d7"><b>A carry on a GPS line is drawn empty by itself, and nothing is left out automatically.</b> Where the GPS moved much further than the wheel turned, the traces are placed by the wheel from the fix before. Only trimming removes data.</li>
+      <li id="d8"><b>Trimming means cutting the repeats,</b> on both kinds of line: the spin traces, found by repetition and operator marks. GPS steps only point at roughly where.</li>
+      <li id="d6"><b>A pick on trimmed traces is kept,</b> greyed out and left out of surfaces, so Undo brings it back as it was.</li>
+    </ol>
+  </div>
+  <p class="note" style="margin-top:18px">Round 5: no traces are recorded in the air; a GPS carry is drawn empty by itself, and trimming is cutting the repeating spin traces. Round 4: suggestions show only while Trim traces is on; no separate switch. Round 3: the questions answered. Round 2: the tool moved off the nsgeo toolbar into the Profile panel's bar, as <b>Trim traces</b>. How it's drawn: the window imitates QGIS's light Qt look, because nsgeo is a QGIS plugin and has no web design system of its own. The radargram is synthetic.</p>
+</main>
+
+<script>
+(() => {
+  const W = 900, H = 230;
+  const state = { kind: "gps", step: 1, selected: "spin", showSug: true };
+
+  // ---------- synthetic radargram ----------
+  const rnd = (x, y) => { const n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return n - Math.floor(n); };
+  const ricker = (t, w = 3.2) => { const a = t / w; return (1 - 2 * a * a) * Math.exp(-a * a); };
+  const HYP = [{ g: 3.6, y0: 70 }, { g: 7.9, y0: 112 }, { g: 10.4, y0: 66 }, { g: 14.8, y0: 92 }, { g: 19.5, y0: 58 }, { g: 24.2, y0: 120 }, { g: 27.6, y0: 76 }];
+  function amp(y, g, kind, x) {
+    let v = 1.3 * ricker(y - 12) - 0.9 * ricker(y - 19) + 0.4 * ricker(y - 26);
+    if (kind === "air") {
+      v += 0.35 * ricker(y - 33) - 0.25 * ricker(y - 40) + 0.15 * ricker(y - 47);
+      return v + 0.07 * (rnd(x, y) - 0.5);
+    }
+    const L1 = 62 + 7 * Math.sin(g * 0.33) + 3 * Math.sin(g * 1.4);
+    const L2 = 140 + 11 * Math.sin(g * 0.17 + 1);
+    v += 0.55 * ricker(y - L1, 3.6) + 0.4 * ricker(y - L2, 4);
+    for (const h of HYP) {
+      const d = g - h.g; if (Math.abs(d) > 4) continue;
+      const yy = Math.sqrt(h.y0 * h.y0 + (34 * d) ** 2);
+      v += 0.75 * Math.exp(-Math.abs(d) / 1.3) * ricker(y - yy, 3.4);
+    }
+    const gain = 1 + y / 85;
+    return v * (y < 30 ? 1 : gain * 0.55) + 0.09 * (rnd(x, y) - 0.5) * gain;
+  }
+  function paint(cols) {
+    const ctx = document.getElementById("cv").getContext("2d");
+    const img = ctx.createImageData(W, H);
+    for (let x = 0; x < W; x++) {
+      const c = cols[x];
+      for (let y = 0; y < H; y++) {
+        const i = (y * W + x) * 4; let r, gg, b;
+        if (c.hatch) {
+          const line = ((x + y) % 9) < 1.4; r = gg = b = line ? 165 : 226;
+        } else {
+          const gx = c.flat ? c.g : c.g;
+          let v = 128 + 95 * amp(y, gx, c.air ? "air" : "ground", c.flat ? 7 : x);
+          v = Math.max(0, Math.min(255, v)); r = gg = b = v;
+        }
+        img.data[i] = r; img.data[i + 1] = gg; img.data[i + 2] = b; img.data[i + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  // ---------- the two lines ----------
+  // GPS line: fix A at trace 354 (11.0 m), fix B at 363 (13.1 m). Traces 355-358 walked before the lift,
+  // 359-362 spin traces caught before fix B, 363-420 spin traces squeezed at the landing.
+  // Tape line: spin traces 355-422 spread by the wheel over 11.0-13.1 m, between operator marks.
+  const PXM = 30; // px per metre at Fit width
+  const dropped = () => state.step >= 3 && isDropped(state.kind === "gps" ? "spin" : "marks");
+  const TRIM_GPS = { hatch: true, a: 359, b: 420 };
+  function colsTrue(kind) {
+    const out = [];
+    for (let x = 0; x < W; x++) {
+      const m = x / PXM;
+      if (kind === "gps") {
+        if (m < 11.0) out.push({ g: m, m, t: Math.floor(m / 11 * 354) });
+        else if (m < 11.067) out.push({ g: m, m, t: 355 + Math.floor((m - 11) / 0.0167) });
+        else if (m < 11.13) out.push(dropped() ? { ...TRIM_GPS, m } : { flat: true, g: 13.1, m, t: 359 + Math.floor((m - 11.067) / 0.0167) });
+        else if (m < 13.1) out.push({ hatch: true, gap: true, m });
+        else if (m < 13.1 + 1 / PXM) out.push(dropped() ? { ...TRIM_GPS, m } : { flat: true, g: 13.1, m, t: 363 });
+        else out.push({ g: m, m, t: 421 + Math.floor((m - 13.1) / 0.031) });
+      } else {
+        if (m < 11.0) out.push({ g: m, m, t: Math.floor(m / 0.031) });
+        else if (m < 13.1) out.push(dropped() ? { hatch: true, m, a: 355, b: 422 } : { flat: true, g: 11.0, m, t: 355 + Math.floor((m - 11) / 0.031) });
+        else out.push({ g: m, m, t: 423 + Math.floor((m - 13.1) / 0.031) });
+      }
+    }
+    return out;
+  }
+  // GPS line while Trim traces is on: one column per trace, traces 300-479, 5 px each.
+  function colsPerTrace() {
+    const out = [];
+    for (let x = 0; x < W; x++) {
+      const t = 300 + Math.floor(x / 5);
+      let c;
+      if (t >= 359 && t <= 420) c = dropped() ? { ...TRIM_GPS } : { flat: true, g: 13.1 };
+      else c = { g: t <= 358 ? 11.0 + (t - 354) * 0.06 : 13.1 + (t - 421) * 0.06 };
+      c.t = t; c.m = t <= 362 ? 11.0 + (t - 354) * 0.0167 : t <= 420 ? 13.1 : 13.1 + (t - 420) * 0.031;
+      out.push(c);
+    }
+    return out;
+  }
+  const decisions = { spin: "drop", marks: "drop" };
+  const isDropped = (k) => decisions[k] === "drop";
+
+  const perTrace = () => state.kind === "gps" && (state.step === 2 || state.step === 3);
+  const columns = () => perTrace() ? colsPerTrace() : colsTrue(state.kind);
+
+  // ---------- overlays ----------
+  const svgNS = "http://www.w3.org/2000/svg";
+  function el(name, attrs, parent, title) {
+    const e = document.createElementNS(svgNS, name);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (title) { const t = document.createElementNS(svgNS, "title"); t.textContent = title; e.appendChild(t); }
+    parent.appendChild(e); return e;
+  }
+  function chip(parent, x, y, text, colour, id) {
+    const g = el("g", { id }, parent, text);
+    const w = text.length * 6.4 + 12;
+    el("rect", { x, y, width: w, height: 17, rx: 3, fill: colour, opacity: .95 }, g);
+    el("text", { x: x + 6, y: y + 12.5, "font-size": 11, fill: "#fff", "font-family": "Segoe UI, Noto Sans, Arial" }, g).textContent = text;
+  }
+  function outline(parent, x0, x1, kind, selected, id, title) {
+    const g = el("g", { id }, parent, title);
+    if (kind === "sug") {
+      el("rect", { x: x0, y: 1.5, width: x1 - x0, height: H - 3, fill: "rgba(224,138,0,.10)", stroke: "#e08a00", "stroke-width": selected ? 2.5 : 2, "stroke-dasharray": selected ? "none" : "6 4" }, g);
+    } else {
+      el("rect", { x: x0, y: 1.5, width: x1 - x0, height: H - 3, fill: "none", stroke: "#555", "stroke-width": 1.5 }, g);
+    }
+    if (selected) {
+      for (const hx of [x0, x1]) {
+        el("rect", { x: hx - 4, y: H / 2 - 18, width: 8, height: 36, rx: 2, fill: "#fff", stroke: "#e08a00", "stroke-width": 2 }, g, "Drag to move this edge; snaps to whole traces");
+      }
+    }
+  }
+  function overlays() {
+    const ov = document.getElementById("ov");
+    ov.innerHTML = "";
+    const { kind, step } = state;
+    const hideSug = !state.showSug && step <= 2;
+    if (hideSug) { /* suggestions hidden: nothing outlined */ }
+    else if (kind === "gps") {
+      if (step === 1) {
+        chip(ov, 345, 40, "gap: carried, no traces", "#777", "chip-gap");
+      } else if (step === 2) {
+        outline(ov, 295, 605, "sug", true, "ov-spin", "Suggested: spin filler, traces 359–420 (repeating traces)");
+        chip(ov, 390, 8, "spin? 359–420", "#c27400", "chip-spin");
+      } else if (step === 3) {
+        outline(ov, 295, 605, "drop", false, "ov-spin", "Trimmed: traces 359–420");
+        chip(ov, 390, 8, "trimmed 359–420", "#555", "chip-dropped");
+      } else {
+        chip(ov, 345, 40, "gap: carried, no traces", "#777", "chip-gap");
+        chip(ov, 400, 8, "trimmed 359–420", "#555", "chip-dropped");
+      }
+    } else {
+      if (step === 1) {
+        outline(ov, 330, 393, "sug", false, "ov-marks", "Suggested: between operator marks at traces 355 and 422");
+        chip(ov, 290, 8, "marks 355–422?", "#c27400", "chip-marks");
+      } else if (step === 2) {
+        outline(ov, 330, 393, "sug", true, "ov-marks", "Suggested: between operator marks at traces 355 and 422");
+        chip(ov, 290, 8, "marks 355–422?", "#c27400", "chip-marks");
+      } else {
+        if (step === 3) outline(ov, 330, 393, "drop", false, "ov-marks", "Trimmed: traces 355–422");
+        chip(ov, 300, 8, "trimmed 355–422", "#555", "chip-dropped");
+      }
+    }
+    // operator marks as small ticks on both lines
+    const marks = kind === "gps" ? (perTrace() ? [270] : [330]) : [330, 393];
+    for (const mx of marks) el("path", { d: `M${mx} ${H} l-5 -9 l10 0 z`, fill: "#1b6ec2" }, ov, "Operator mark (DZX)");
+  }
+
+  // ---------- strip ----------
+  function strip() {
+    const s = document.getElementById("strip");
+    s.classList.toggle("hidden", !(state.step === 2 || state.step === 3));
+    const rows = document.getElementById("stripRows");
+    const items = state.kind === "gps"
+      ? [{ k: "spin", name: "Spin filler", tr: "traces 359–420", what: "62 near-identical traces at the landing; 4 fell before the next GPS fix" }]
+      : [{ k: "marks", name: "Between marks", tr: "traces 355–422", what: "operator marks at 355 and 422; flat, repeating bands between them" }];
+    rows.innerHTML = "";
+    if (!state.showSug && state.step === 2) {
+      rows.innerHTML = '<div class="strip-row" style="display:block;color:#666">Suggestions are hidden. Drag across the profile to trim traces by hand.</div>';
+      document.getElementById("stripCount").textContent = "";
+      return;
+    }
+    for (const it of items) {
+      const d = state.step === 3 ? decisions[it.k] : null;
+      const sel = state.step === 2 && (state.kind === "tape" || state.selected === it.k);
+      const row = document.createElement("div");
+      row.className = "strip-row" + (sel ? " sel" : "");
+      row.id = "row-" + it.k;
+      row.innerHTML = `<span class="sw ${d === "drop" ? "drop" : d === "keep" ? "kept" : "sug"}"></span>
+        <span>${d === "drop" ? "Trimmed" : d === "keep" ? "Kept" : "Suggested"} · ${it.name}</span>
+        <span>${it.tr}</span><span class="what">${it.what}</span>
+        <span>${d ? '<button class="qbtn">Undo</button>' : '<button class="qbtn">Trim</button><button class="qbtn">Keep</button>'}</span>`;
+      if (state.kind === "gps") row.addEventListener("click", () => { state.selected = it.k; render(); });
+      rows.appendChild(row);
+    }
+    document.getElementById("stripCount").textContent = state.step === 2 ? `${items.length} to check` : "all decided";
+  }
+
+  // ---------- survey dock, map, titles ----------
+  function chrome() {
+    const t = document.getElementById("surveyTree");
+    const open = state.kind === "gps" ? "FILE__016" : "FILE__042";
+    const undecided = state.step <= 2;
+    const sb = (b) => state.showSug ? b : "";
+    const n = 1;
+    const lines = [
+      ["FILE__011", sb('<span class="badge">1</span>')], ["FILE__015", ""], [open, undecided ? sb(`<span class="badge" title="Stretches nsgeo suggests trimming that you haven't decided on">${n}</span>`) : state.step === 3 ? `<span class="badge done" title="Trimmed stretches on this line">${n} trimmed</span>` : ""],
+      ["FILE__017", ""], ["FILE__028", sb('<span class="badge">3</span>')], ["FILE__029", ""],
+    ];
+    t.innerHTML = `<li class="grid">${state.kind === "gps" ? "GPS lines" : "G1"}</li>` +
+      lines.map(([nm, b]) => `<li class="${nm === open ? "sel" : ""}" id="tree-${nm}"><span>${nm}</span>${b}</li>`).join("") +
+      `<li style="color:#777;padding-top:6px;white-space:normal;font-size:11px">${state.showSug ? "While Trim traces is on, a badge counts the stretches nsgeo suggests trimming on each line, so a line isn't missed." : "Nothing about trimming shows here until Trim traces is on."}</li>`;
+    document.getElementById("profTitle").textContent = `nsgeo Profile · ${open} · ${state.kind === "gps" ? 1288 : 1104} traces`;
+    document.getElementById("trimBtn").classList.toggle("checked", state.step === 2 || state.step === 3);
+    document.getElementById("spacingNote").textContent = perTrace() ? "Trim traces is on: one column per trace, traces 300–479" : "";
+    const sug = document.getElementById("mapSug"), mid = document.getElementById("mapMid");
+    sug.style.display = state.step <= 2 && state.showSug ? "" : "none";
+    mid.setAttribute("stroke-dasharray", state.step >= 3 ? "3 4" : "none");
+    mid.setAttribute("stroke", state.step >= 3 ? "#8b2c4e" : "#d6336c");
+    const xa = document.getElementById("xaxis");
+    xa.innerHTML = perTrace()
+      ? ["trace 300", "340", "380", "420", "460"].map(s => `<span>${s}</span>`).join("")
+      : ["0 m", "5", "10", "15", "20", "25", "30 m"].map(s => `<span>${s}</span>`).join("");
+  }
+
+  const TEXT = {
+    gps: {
+      1: "You open FILE__016. Trim traces is off, so nothing about trimming shows. Between 11 and 13 m the cart was carried: the GPS moved 2.1 m there, but the wheel turned only 8 traces' worth. So nsgeo places those 8 traces by the wheel from the fix before the obstacle, and draws the rest of the carry empty. Nothing is left out. The first 4 were walked; the last 4 are spin traces already, recorded at the landing but placed before the obstacle. The other 58 spin traces are squeezed at the landing, too thin to see.",
+      2: "Click Trim traces in the Profile panel's bar. nsgeo's suggestions appear: an outline on the profile, a strip listing them under it, a circle on the map, and a badge on each line in the Survey panel with something to check. The line is drawn one column per trace, so all 62 spin traces show as one block of flat, repeating bands. nsgeo finds them by that repetition, whichever side of the GPS fix they fell. Drag the outline's edges onto the exact traces, then click Trim or Keep. Dragging across clean profile marks traces of your own.",
+      3: "Trim it. It becomes the no-data hatch, and the strip lists it as trimmed, with Undo. A suggestion you keep stays listed as Kept and isn't suggested again. The Survey badge changes from a count to check into the number trimmed.",
+      4: "Turn Trim traces off. Back at true distance, the 4 walked traces sit just past the fix before the obstacle, the carry is empty, and the spin traces are gone from both ends of it. From now on, slices, the 3-D view and the ParaView export leave out traces 359–420. The map line is dashed over the stretch.",
+    },
+    tape: {
+      1: "On a tape line the wheel places the traces, so the spin traces were spread over the 2 m the cart was carried, and they look like ground: flat, repeating bands with no hyperbolas, between two operator marks. With Trim traces off, nothing points them out.",
+      2: "Trim traces on. nsgeo suggests the stretch where the traces repeat, between the operator marks. A tape line is already one column per trace, so the drawing doesn't change. Drag the outline's edges onto the first and last spin trace.",
+      3: "Trim it. The 2 m of fake ground becomes a hatch. The traces after it keep their wheel distances, which the spin kept right.",
+      4: "Trim traces off. The profile shows a hatch where the obstacle was, and the slices leave a hole there for neighbouring lines to fill.",
+    },
+  };
+
+  // ---------- read-out ----------
+  let cols = [];
+  document.getElementById("plot").addEventListener("mousemove", (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = Math.max(0, Math.min(W - 1, Math.floor((e.clientX - r.left) / r.width * W)));
+    const ns = Math.round((e.clientY - r.top) / r.height * 62);
+    const c = cols[x]; if (!c) return;
+    let s = c.m !== undefined ? `${c.m.toFixed(2)} m along` : "";
+    if (c.gap) s += " (gap: carried; no traces recorded)";
+    else if (c.hatch) s += ` (trimmed: traces ${c.a}–${c.b})`;
+    else {
+      s += ` · trace ${c.t} · ${ns} ns`;
+      if (state.step <= 2 && state.showSug) {
+        if (c.flat) s += " · suggested: spin filler (repeating traces)";
+      }
+    }
+    document.getElementById("readout").textContent = s;
+  });
+
+  function render() {
+    state.showSug = state.step === 2 || state.step === 3; // suggestions exist only while Trim traces is on
+    cols = columns();
+    paint(cols); overlays(); strip(); chrome();
+    document.getElementById("stepText").textContent = TEXT[state.kind][state.step];
+    for (const b of document.querySelectorAll("#kindSeg button")) b.setAttribute("aria-pressed", String(b.dataset.kind === state.kind));
+    for (const b of document.querySelectorAll("#stepSeg button")) b.setAttribute("aria-pressed", String(+b.dataset.step === state.step));
+  }
+  for (const b of document.querySelectorAll("#kindSeg button")) b.addEventListener("click", () => { state.kind = b.dataset.kind; render(); });
+  for (const b of document.querySelectorAll("#stepSeg button")) b.addEventListener("click", () => { state.step = +b.dataset.step; render(); });
+  const h = location.hash.match(/^#(gps|tape)-([1-4])$/); if (h) { state.kind = h[1]; state.step = +h[2]; }
+  render();
+})();
+</script>
+</body>
+</html>
