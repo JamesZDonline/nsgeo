@@ -1088,6 +1088,7 @@ def test_pick_all_after_four_clicks_does_not_fit(real_iface, tmp_path):
     # C1: Fit runs only when Fit is pressed. Four picks fill four rows and
     # bring the dialog back; the form is untouched.
     t = _pick_site(real_iface, tmp_path)
+    centred = (t.dialog.origin_x.value(), t.dialog.origin_y.value())  # on the map view
     t.dialog.pick_all_button.click()
     tool = t.canvas.mapTool()
     corners = [(100.0, 100.0), (300.0, 100.0), (300.0, 250.0), (100.0, 250.0)]
@@ -1095,7 +1096,7 @@ def test_pick_all_after_four_clicks_does_not_fit(real_iface, tmp_path):
         send_map_mouse(tool, "release", xy)
 
     assert [_row(t.dialog, r) for r in range(4)] == [(xy, "free click") for xy in corners]
-    assert (t.dialog.origin_x.value(), t.dialog.origin_y.value()) == (0.0, 0.0)
+    assert (t.dialog.origin_x.value(), t.dialog.origin_y.value()) == centred
     assert t.dialog.fit_status.text() == ""
     assert t.dialog.isVisible() and t.canvas.mapTool() is None
     assert _bar(t.bar) == []
@@ -2182,6 +2183,61 @@ def test_a_usable_project_crs_is_kept(session, project_crs, real_canvas):
     assert d.crs_hint.text() == ""
 
 
+def test_a_new_grid_with_no_location_is_centred_on_the_map_view(session, project_crs, real_canvas):
+    project_crs(UTM16)
+    d = GridDialog(session, canvas=real_canvas(UTM16, _site_extent(UTM16)))
+    ox, oy = SITE.origin
+    assert (d.origin_x.value(), d.origin_y.value(), d.azimuth.value()) == pytest.approx(
+        (ox - 5.0, oy - 5.0, 0.0), abs=1e-3
+    )
+
+
+def test_the_centred_grid_follows_its_size_until_an_origin_is_typed(
+    session, project_crs, real_canvas
+):
+    project_crs(UTM16)
+    d = GridDialog(session, canvas=real_canvas(UTM16, _site_extent(UTM16)))
+    ox, oy = SITE.origin
+    d.size_y.setValue(30.0)
+    assert d.origin_y.value() == pytest.approx(oy - 15.0, abs=1e-3)
+    d.origin_x.setValue(ox)  # a hand edit: the grid is located now
+    d.size_x.setValue(20.0)
+    assert (d.origin_x.value(), d.origin_y.value()) == pytest.approx((ox, oy - 15.0), abs=1e-3)
+
+
+def test_a_corner_fit_ends_the_centring(session, project_crs, real_canvas):
+    project_crs(UTM16)
+    d = GridDialog(session, canvas=real_canvas(UTM16, _site_extent(UTM16)))
+    d.corners_crs.setCrs(UTM16)
+    for row, p in enumerate(SITE_CORNERS):
+        d.set_corner(row, QgsPointXY(*p), UTM16, "typed")
+    d.fit_corners()
+    fitted = (d.origin_x.value(), d.origin_y.value())
+    d.size_x.setValue(25.0)
+    assert (d.origin_x.value(), d.origin_y.value()) == fitted
+
+
+def test_a_lon_lat_map_centres_the_grid_in_metres(session, project_crs, real_canvas):
+    project_crs(WGS84)
+    d = GridDialog(session, canvas=real_canvas(WGS84, _site_extent(WGS84)))
+    assert d.crs_widget.crs().authid() == "EPSG:32616"
+    assert (d.origin_x.value(), d.origin_y.value()) == pytest.approx(
+        (SITE.origin[0] - 5.0, SITE.origin[1] - 5.0), abs=0.05
+    )
+
+
+def test_an_existing_grid_is_never_moved_to_the_map_view(session, project_crs, real_canvas):
+    project_crs(UTM16)
+    session.add_grid(TRUE)
+    d = GridDialog(session, grid=TRUE, canvas=real_canvas(UTM16, _site_extent(UTM16)))
+    assert (d.origin_x.value(), d.origin_y.value()) == TRUE.origin
+
+
+def test_without_a_map_the_origin_stays_where_it_was(session):
+    d = GridDialog(session)
+    assert (d.origin_x.value(), d.origin_y.value()) == (0.0, 0.0)
+
+
 def test_a_4326_project_gets_the_canvas_centres_utm_zone(session, project_crs, real_canvas):
     project_crs(WGS84)
     d = GridDialog(session, canvas=real_canvas(WGS84, _site_extent(WGS84)))
@@ -2196,7 +2252,8 @@ def test_the_sites_crs_comes_first(session, project_crs, real_canvas):
     session.add_grid(Grid("B", (300_000.0, 4_000_000.0), 0.0, 10.0, 10.0, "EPSG:32617", 0.5))
     d = GridDialog(session, canvas=real_canvas(UTM16, _site_extent(UTM16)))
     assert d.crs_widget.crs().authid() == "EPSG:32617"
-    assert d.crs_hint.text() == "picked for you: the CRS the site's other grids use"
+    # (the grid sits on the map view, 0.3% off scale in that zone, so the hint says so too)
+    assert d.crs_hint.text().endswith("picked for you: the CRS the site's other grids use")
 
 
 def test_fit_moves_an_automatic_crs_to_the_corners_zone(session, project_crs, real_canvas):
@@ -2634,7 +2691,7 @@ def test_a_non_finite_transform_is_reported_like_a_failed_one(
     monkeypatch.setattr(grid_dialog, "QgsCoordinateTransform", Nan)
     d._refresh_overlay()
     assert d.overlay.corners[2] is None
-    assert d.fit_status.text() == "the map cannot show the +X+Y corner in EPSG:32616"
+    assert d.fit_status.text() == "the map cannot show the +X+Y corner and the grid in EPSG:32616"
 
 
 def test_a_failure_while_drawing_leaves_the_overlay_as_it_was(

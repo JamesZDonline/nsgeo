@@ -205,6 +205,9 @@ class GridDialog(QDialog):
         self._sizing = False  # the dialog is writing a size box: not "typed"
         self._typed = [False, False]
         self._suggested = False  # the tape files' size is in the boxes (new grid)
+        # A new grid nobody has located: centred on the map view, and kept
+        # centred as its size changes, until an origin is typed or corners fit.
+        self._centring = False
         self._measured: tuple[float | None, float | None] | None = None
         self._fit_line = ""  # the last Fit's message; errors only cover it
         # What the map overlay could not draw this refresh, and the message
@@ -320,6 +323,8 @@ class GridDialog(QDialog):
             w.valueChanged.connect(lambda _v, part=part: self._on_numbers_edited(part))
         self.size_x.valueChanged.connect(lambda _v: self._size_edited(0))
         self.size_y.valueChanged.connect(lambda _v: self._size_edited(1))
+        self.size_x.valueChanged.connect(self._recentre)
+        self.size_y.valueChanged.connect(self._recentre)
         for w in (self.origin_x, self.origin_y, self.azimuth, self.size_x, self.size_y):
             w.valueChanged.connect(self._refresh_derived)
         self.crs_widget.crsChanged.connect(self._refresh_derived)
@@ -371,6 +376,8 @@ class GridDialog(QDialog):
                 self.files_hint.setText("From the files: " + suggested.text)
                 self.files_hint.show()
                 self._suggested = True
+            # Last: the sizes are settled, so the centre is the grid's centre.
+            self._centring = self._centre_on_canvas()
         # What the velocity box opened with: OK compares with this, not with
         # the grid now, because the dialog is modeless (`velocity_unchanged`).
         self._opening_velocity = self.velocity.value()
@@ -999,6 +1006,7 @@ class GridDialog(QDialog):
             return False
         if grid_crs != snapshot.crs:
             self._crs_message = ""  # the grid was rewritten by this Fit
+        self._centring = False
         self._write_numbers(grid_crs, fit.origin[0], fit.origin[1], fit.azimuth)
         self._sizing = True
         try:
@@ -1219,6 +1227,44 @@ class GridDialog(QDialog):
             return None
         return self._lonlat(extent.center(), self.canvas.mapSettings().destinationCrs())
 
+    def _centre_on_canvas(self) -> bool:
+        """Put a grid nobody has located at the map view's centre, square to
+        north. False, writing nothing, when there is no usable extent, the grid
+        CRS is not metric, or the centre cannot be transformed."""
+        if self.canvas is None:
+            return False
+        extent = self.canvas.extent()
+        if extent.isNull() or extent.isEmpty():
+            return False
+        crs = self.crs_widget.crs()
+        if not crs.isValid() or crs.mapUnits() != Qgis.DistanceUnit.Meters:
+            return False
+        try:
+            centre = QgsCoordinateTransform(
+                self.canvas.mapSettings().destinationCrs(), crs, QgsProject.instance()
+            ).transform(extent.center())
+        except QgsCsException:
+            return False
+        if not (math.isfinite(centre.x()) and math.isfinite(centre.y())):
+            return False
+        self._write_numbers(
+            crs,
+            centre.x() - self.size_x.value() / 2.0,
+            centre.y() - self.size_y.value() / 2.0,
+            0.0,
+        )
+        return True
+
+    def _recentre(self, *_: Any) -> None:
+        # size valueChanged slot: a centred grid keeps its centre at the view's.
+        if not self._centring:
+            return
+        try:
+            self._centring = self._centre_on_canvas()
+        except Exception as exc:  # noqa: BLE001 -- slot: show, don't raise
+            self._centring = False
+            self.fit_status.setText(f"could not centre the grid: {exc}")
+
     def _site_crs(self) -> QgsCoordinateReferenceSystem | None:
         crs = self.session.site_crs()
         return None if crs is None else QgsCoordinateReferenceSystem(crs)
@@ -1350,6 +1396,7 @@ class GridDialog(QDialog):
         # valueChanged slot: a hand edit (the dialog's own writes are guarded).
         if self._setting_numbers:
             return
+        self._centring = False
         try:
             crs = self.crs_widget.crs()
             ox, oy, az = self.origin_x.value(), self.origin_y.value(), self.azimuth.value()
