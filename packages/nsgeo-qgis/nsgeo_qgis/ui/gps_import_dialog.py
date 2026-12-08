@@ -300,9 +300,15 @@ class GpsImportPage(QWidget):
     def import_text(self) -> str:
         return f"Import {self.n_ready} line(s) into {self._where()}"
 
-    def _grid_ids(self) -> list[str]:
+    def _grid_ids(self, *, gpr_only: bool = False) -> list[str]:
+        """Every grid's id (a new grid's name must not take one), or with
+        `gpr_only` the GPR grids': GPS lines never join a magnetometer grid
+        (decision 15)."""
         try:
-            return [g.id for g in self.session.site.grids] if self.session.site else []
+            site = self.session.site
+            if site is None:
+                return []
+            return [g.id for g in site.grids if not gpr_only or g.instrument == "gpr"]
         except ProjectError:
             return []
 
@@ -449,7 +455,7 @@ class GpsImportPage(QWidget):
     def _fill_target_combo(self) -> None:
         self.target_combo.clear()
         self.target_combo.addItem(NEW_GRID, "")
-        for gid in self._grid_ids():
+        for gid in self._grid_ids(gpr_only=True):
             self.target_combo.addItem(gid, gid)
 
     def retarget(self, grid_id: str) -> None:

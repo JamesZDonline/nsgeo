@@ -13,14 +13,9 @@ listener and never mark a survey dirty ("seeds never write").
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
-
 from qgis.gui import QgsCollapsibleGroupBox
-from qgis.PyQt.QtCore import Qt, pyqtSignal
-from qgis.PyQt.QtGui import QCursor
+from qgis.PyQt.QtCore import pyqtSignal
 from qgis.PyQt.QtWidgets import (
-    QApplication,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -54,17 +49,6 @@ _SMOOTH_TIP = (
     "of a Gaussian), after filling. 0 is off.\n"
     "Only smoothing changes the cells a line crossed."
 )
-
-
-@contextmanager
-def busy_cursor() -> Iterator[None]:
-    """A wait cursor for the length of the block, restored even if it raises
-    (building fill weights takes seconds at a fine cell)."""
-    QApplication.setOverrideCursor(QCursor(Qt.CursorShape.WaitCursor))
-    try:
-        yield
-    finally:
-        QApplication.restoreOverrideCursor()
 
 
 def _spin(maximum: float, step: float, suffix: str, tip: str) -> QDoubleSpinBox:

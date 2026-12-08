@@ -59,6 +59,30 @@ Radar readers (GSSI DZT, Sensors & Software DT1, MALÅ and SEG-Y from RadExplore
 | `supported_extensions` | Every registered extension, lower case with the dot. |
 | `trace_count` | Number of traces of any registered format, checked against the file size. |
 
+### `nsgeo.mag`
+
+Bartington Grad601 magnetometer files: reading them, marking missing data, and placing each traverse in its grid.
+
+| Name | Purpose |
+|---|---|
+| `DEFAULT_CELL_M` | The default map cell, 0.125 m. |
+| `MISSING_RUN` | The default run of consecutive 0.00 readings (4) that counts as missing data. |
+| `MagFile` | One Grad601 file on a mag grid: cached readings, per-traverse `scales` and `shifts`, `local_points(grid)` in grid-local metres and `points(grid)` in world coordinates. |
+| `MagFileError` | Raised, naming the file and row, for a file that does not look like a Grad601 grid file. |
+| `MagSetup` | How a download was walked: traverse axis and starting corner, spacing, readings per metre, sensors, zigzag, flipped. `to_dict` and `from_dict` give the survey-JSON form. |
+| `Traverse` | One file row with its `GridPlacement`, and whether its stored order is the reverse of walked. |
+| `bin_readings` | A frame's cells as the mean of the readings in each; NaN where none. |
+| `clear_mag_cache` | Empties the cache of files read. |
+| `display_centre` | The median of the finite values, 0.0 when none: the centre of a mag display range. |
+| `fit_problems` | What does not fit between a file's shape and its grid, as sentences; empty when it fits. |
+| `grid_map` | A mag grid's finished map: readings binned onto a frame, then filled as a GPR slice is. |
+| `mark_missing` | A copy of the readings with NaN for each run of zeros at least `MISSING_RUN` long. |
+| `missing_summary` | One sentence naming the traverses that hold missing readings. |
+| `mosaic` | Several grid maps on one north-up lattice, overlaps averaged, NaN off every grid. |
+| `read_grad601` | A file as a float64 array of traverses by readings, as written. |
+| `traverses` | Every row placed in its grid, with optional per-traverse scales and shifts. |
+| `walked_direction` | Which way a row was walked, +1 or -1, from the setup. |
+
 ### `nsgeo.model`
 
 The survey data model.
@@ -70,9 +94,20 @@ The survey data model.
 | `Line` | One collected survey line; headers are eager, samples are lazy. |
 | `Profile` | One channel of one radargram; its data is raw and never mutated. |
 | `Site` | The grids, lines, step stacks, presets, saved cubes, slice sources and site view of a survey. |
+| `TRIM_KINDS` | The kinds of a trimmed row: `spin` for a suggested spin filler, `yours` for the user's own. |
+| `Trim` | A row of traces, by original trace number, taken out of a line or kept against a suggestion. |
+| `add_trim` | Add a trim row to a line's trims; overlap with an existing trim is clipped off the new row. |
+| `add_trim_pieces` | As `add_trim`, but every part the clip leaves is added as its own row, so a row straddling a smaller trim is trimmed on both sides. |
+| `move_trim` | Move a trim row, clamped to its neighbours. |
+| `remove_trim` | Take a trim row out. |
+| `mostly_covered` | Whether more than half of a range lies inside the given rows. |
 | `clear_profile_cache` | Drop the cached profiles. |
 | `cut_key` | A cut's key from its id. |
+| `cut_record` | A cut's section as a record (a cut has no trims). |
 | `is_cut_key` | Whether a key names a cut rather than a line. |
+| `kept_radargram` | A profile as a record of the line's kept traces, each column's original trace number in `trace_index`. |
+| `raw_record` | A line's raw samples, trimmed traces included, for measuring only (the trim suggestions); never a product. |
+| `line_record` | The gate: the record a product runs on, with a line's placement rules applied and its trimmed traces left out. |
 
 ### `nsgeo.geometry`
 
@@ -100,6 +135,15 @@ Coordinate frames and trace placement.
 | `main_direction` | The axial azimuth in [0, 180) the tracks share (length-weighted, lines within `ALONG_DEG`), or `None` when they share none. |
 | `measure_spacing` | The median gap between neighbouring along lines, or `None` with fewer than two or no main direction. |
 | `metres_outside` | Metres of trace-to-trace steps whose midpoint lies outside a `Grid`, and whether any trace lies inside. |
+| `MIN_GAP_M` | 0.5 m: a gap is a stretch of steps each longer than 10 usual steps that adds up to at least this. |
+| `gap_steps` | Per step along a GPS line: is it part of a gap (a stretch of steps each longer than 10 usual steps, adding up to `MIN_GAP_M` or more). |
+| `CARRY_RATIO` | 2.0: a GPS carry needs the GPS distance between two anchors to be at least this many times the wheel's, and `MIN_GAP_M` more. |
+| `carry_windows` | The `(i, j)` anchor-trace pairs that are GPS carries: not an RTK bridge, and only on a line with a wheel. `TrackPlacement` places a carry's traces by the wheel from the first anchor. |
+| `SQUEEZE_FACTOR`, `SQUEEZE_MIN_TRACES` | 0.25 usual steps and 10 traces: the size of a squeezed stretch. |
+| `squeezed` | Stretches `(first, last)` of at least 10 traces whose steps are each under a quarter of the usual step: the GPS barely moved while the wheel turned. |
+| `usual_step` | The median step between neighbouring traces along a line. |
+| `wheel_with_carries` | A GPS line's distance laid out by the wheel, one trace every 1 / traces per metre, with each gap step kept at its GPS length; and the gap flags. `None` without a usable traces per metre. |
+| `MeasuringAxis` | Metres along a line as fits, the tracer and migration measure them (`Line.measuring_axis()`): `metres` per trace, `carries` per step (a break no measurement reaches across, `crosses_carry(first, last)`), and `by_gps` for a GPS line measured by its GPS for want of traces per metre. |
 | `ToXY` | The projection a track is placed with: `(lon, lat)` arrays in degrees to `(x, y)` arrays in metres. |
 | `END_LIMIT_M` | A start or end run longer than this many metres (2.0) is flagged. |
 
@@ -123,6 +167,8 @@ User-ordered processing steps. Nothing runs automatically.
 | `default_params` | Constructor parameters that have a real default. |
 | `first_break_ns` | The radar-clock time of a radargram's first break, by the Time zero step's own rule. |
 | `first_break_row_or_none` | The row of a radargram's first break by the Time zero step's own rule, or None when it has no signal. |
+| `zero_crossing_ns` | The time of the zero crossing into a radargram's direct wave's first strong lobe, where Time zero's `zero_crossing` mode puts 0 ns; raises with the reason when the direct wave is missing, weak or clipped. |
+| `zero_crossing_row` | The row nearest that zero crossing. |
 | `get_step` | Look a step class up by name. |
 | `grouped_steps` | The registered steps by group, in menu order. |
 | `is_unipolar` | Whether a step's output has no negative side. |
@@ -146,18 +192,22 @@ several grids' slices into one site view.
 | `CoverageError` | A line cannot contribute to the requested cube. |
 | `CubeBlock` | The covered cells of one travel direction, packed: cell ids, means and counts. |
 | `CubeFrame` | An affine raster frame in world coordinates. |
+| `Crossing` | Where a cut crosses a line: the line, the distance along the cut and along the line, and the sine of the angle there. |
 | `CubeStoreError` | A cube file is missing, unreadable or not a cube. |
 | `CurvaturePlan` | Where minimum curvature solves and its operator; solves any slice's values. |
 | `FillWeights` | Where to fill and from which neighbours, with weights; applied to any slice's values. |
 | `FinishSettings` | How a slice is finished: interpolation method and distances, then smoothing. |
+| `DISPLAY_STEPS` | The steps a lines section leaves out of the slice preset: AGC and the three amplitude transforms. |
 | `FIT_CLOSE_M` | How near a pick must sit to the surface to count as fitting: 2 cm. |
 | `FIT_NEAR_M` | The looser fit distance, 5 cm. |
 | `Footprint` | Where one grid lands on a site lattice: a window, and the bilinear taps of its pixels. |
+| `GAIN_SMOOTH_NS` | The running mean that smooths a lines section's shared gain: 4 ns. |
 | `HULL_MARGIN_M` | How far past the picks' convex hull a surface may reach: 0.3 m. |
 | `IDW_MIN_DISTANCE_M` | The nearest distance inverse-distance joining uses, 5 cm, so a pick does not spike. |
 | `JOIN_REACH_M` | How far from a pick the minimum-curvature join reaches: 2 m. |
 | `JOINS` | The ways picks can be joined into a guide: `min_curvature`, `idw`. |
 | `JUMP_M` | The depth step between neighbouring cells above which a surface mesh does not join them: 6 cm. |
+| `LinesSection` | A section read from the lines a cut crosses: signed values on the drawn columns, the crossings and the lines crossed. |
 | `LinePlan` | Everything about one line that does not change when the window moves. |
 | `METHODS` | The interpolation methods: none, IDW, kriging, minimum curvature. |
 | `MIN_SEAM_CELLS` | Populated cells a seam needs on each side. |
@@ -186,8 +236,10 @@ several grids' slices into one site view.
 | `Taps` | Where world points sit among a frame's cells: nearest cell and bilinear weights. |
 | `VolumeSettings` | How a volume is prepared: the RMS wave period, the sideways blur and the depth-trend window. |
 | `VolumeStopped` | Preparing a volume gave up because its progress callback asked it to stop. |
+| `WINDOW_M` | How far from a cut a line's traces are averaged into its column: 5 cm. |
 | `ZAxis` | The cube's vertical axis, in two-way travel time. |
 | `background_level` | The mean of the weakest `|values|` over populated cells. |
+| `blend_columns` | A lines section's columns blended linearly onto the drawn columns, held half a spacing past the ends. |
 | `bilinear_taps` | The taps of world points on a frame, for blending the four cells around each. |
 | `build_cube` | Bin every line into a resident cube. |
 | `build_surface` | Follow the reflection a set of picks names, leave holes where it fades, and report the fit. |
@@ -195,6 +247,8 @@ several grids' slices into one site view.
 | `compose_footprints` | Sample each grid over its own footprint and average the overlaps. |
 | `covered_cells` | How many distinct in-frame cells the lines fall in; the size of a packed cube. |
 | `covered_pixels` | About how many lattice pixels the grids' windows hold together at a pixel size. |
+| `crossing_column` | One line's column at a crossing: the mean of its traces within the window, else the nearest trace. |
+| `crossings` | Every crossing of a cut with lines' placed trace positions, sorted along the cut; never inside a trimmed run. |
 | `curvature_margin_cells` | The crop margin, in cells, that a minimum-curvature section needs. |
 | `depth_axis` | A uniform depth axis from time zero, and each depth's fractional source level, through a velocity model. |
 | `edge_match_solve` | Per-grid gains from a weighted least squares over the seams. |
@@ -207,6 +261,7 @@ several grids' slices into one site view.
 | `footprint` | The tight window around the inside points of a block of taps. |
 | `frame_lattice` | The north-up lattice over a frame's own extent at any pixel; at the cell it reproduces an axis-aligned grid exactly. |
 | `grid_axis` | The levels of the site axis inside one grid's time bounds. |
+| `lines_section` | A cut's section from the lines it crosses: a column per crossing, divided by the shared gain, blended for drawing. |
 | `limit_over_slices` | A display limit measured over every finite value in some slices. |
 | `load_cube` | Read a cube written by `save_cube`. |
 | `max_pool_counts` | Each count becomes the largest within a reach, so a preview pixel cannot skip a one-cell line. |
@@ -220,6 +275,7 @@ several grids' slices into one site view.
 | `plan_section_curvature` | One minimum-curvature plan per crop of a cut, built once for every level. |
 | `plan_windows` | Every window of a thickness, at a step. |
 | `prepare_volume` | Take the RMS over a wave period, blur and balance a filled cube against its depth trend. |
+| `resample_onto` | A line's samples, linear in time onto a section's axis as a cube bins them; blank outside the record. |
 | `sample` | The bilinear blend of a slice at each tap, blank where the nearest cell is blank. |
 | `sample_counts` | The largest corner count at each tap (the nearest cell's, for exact taps), so a line one cell wide stays visible. |
 | `save_cube` | Write a cube to disk. |
@@ -227,6 +283,7 @@ several grids' slices into one site view.
 | `column_distances` | Distances of a section's columns along a path: 0, step, ... and the length. |
 | `section_columns` | Columns half a cell apart along a path, with the pixel rule's taps. |
 | `section_crops` | Boxes round a cut, each serving at most a piece of it. |
+| `shared_gain` | The RMS over every sample of some lines at each level, smoothed by a running mean: a lines section's gain. |
 | `shared_limit` | One display limit for the whole cube. |
 | `site_axis` | The union of the grids' time bounds, clipped to a time range. |
 | `slice_extent` | The world bounding box of a frame. |
@@ -239,12 +296,15 @@ several grids' slices into one site view.
 | `surface_mesh` | Points, triangles and flat cell ids of a surface's kept cells, never joining cells that jump in depth. |
 | `surface_volume` | `prepare_volume` without the sideways blur, the volume a surface is built on. |
 | `to_north_up` | Resample a grid-local slice into a north-up raster, bilinear at the cell size. |
+| `track_along` | The running distance along a line's trace positions. |
 | `uses_crops` | Whether a section's max distance is small enough for its minimum curvature to be solved on crops. |
 | `warm_north_up_plan` | Build and keep a frame's north-up plan, so its first `to_north_up` is one sample (safe off the GUI thread). |
 | `window_depths_m` | A window in metres, through a velocity model. |
 | `window_label` | A window's text label. |
+| `window_m` | How far along a line a crossing's traces are averaged: 5 cm from the cut, at most half the line spacing. |
 | `window_on` | A site window as a window on one grid's z axis. |
 | `window_times_ns` | A window's first and last two-way time. |
+| `without_display_steps` | A preset's steps without AGC and the amplitude transforms, and the names of those left out. |
 
 ### `nsgeo.project`
 
@@ -267,13 +327,16 @@ Amplitude to pixels, with no Qt.
 | `FixedRange` | A user-chosen display limit. |
 | `Normalizer` | The protocol that chooses a symmetric amplitude limit. |
 | `PercentileClip` | A limit at a percentile of the absolute amplitude. |
+| `RangeHistogram` | What `range_histogram` returns: the counts per bin and the shares of the values below and above the range. |
 | `UNIPOLAR_COLORMAPS` | Names of the colormaps for data with no negative side. |
 | `UnipolarClip` | A limit for data with no negative side. |
 | `colormap` | A 256-entry RGB lookup table, by name. |
 | `colormap_names` | The table names, optionally filtered by polarity. |
 | `decimate_columns` | Block-mean along the trace axis to a maximum width. |
 | `display_range` | The colour range for an array by one of QGIS's computed rules: minimum and maximum, cumulative cut, or mean ± standard deviations. |
+| `fitted_stops` | A chosen number of colour stops that redraw a lookup table as closely as that many can, for cutting a ramp of hundreds of stops down to a few to drag. |
 | `gradient_stops` | The fewest colour stops that redraw a lookup table by straight-line blending, for a GIS gradient editor. |
+| `range_histogram` | An array's finite values counted in equal bins over a colour range, with the shares that fall below and above it, for the histogram behind a ramp's stops. |
 | `row_envelope` | Per-row percentile of amplitude magnitude over the traces (strided above a cap), for showing headroom against the display limit. |
 | `sample_stride` | The step of the strided subsample a clip measures a large array by; `limit_over_slices` takes the same values without joining its slices. |
 | `section_rgba8` | A section's values to (H, W, 4) uint8, transparent wherever blank, in either polarity. |
@@ -281,6 +344,19 @@ Amplitude to pixels, with no Qt.
 | `to_index8_unipolar` | Map 0..limit to 0..255. |
 | `to_rgb8` | Amplitudes, a limit and a (256, 3) lookup table to an (H, W, 3) uint8 RGB array, mapped as `to_index8` does. |
 | `to_rgba8` | Amplitudes, a limit and a lookup table to an (H, W, 4) uint8 RGBA array. Keyword-only `unipolar`: when true, maps as `to_index8_unipolar` does and alpha is 0 wherever the data is not finite; when false, maps as `to_rgb8` does, fully opaque. |
+
+### `nsgeo.spectrum`
+
+Each trace's amplitude spectrum in dB, for the Profile panel's Spectrum view.
+
+| Name | Purpose |
+|---|---|
+| `trace_spectra` | `(n_freq, n_traces)` linear amplitude of each trace: mean removed, the first and last `TAPER_FRAC` faded with a cosine, zero-padded as the Bandpass step pads. A trace with any non-finite sample gives a NaN column. |
+| `spectrum_size` | The number of frequency rows and the MHz between them for traces of a given length and sample interval. Raises `ValueError` for no samples or a sample interval that is not positive. |
+| `to_db` | Amplitude in dB against the strongest finite value: 0 dB at the strongest, −∞ at zero, NaN kept; all NaN when nothing is positive. |
+| `open_extent_mhz` | The frequency a spectrum view first opens down to: the highest row where the average over traces is no more than `OPEN_FLOOR_DB` below its peak, never under four rows, Nyquist when no trace has a spectrum. |
+| `TAPER_FRAC` | The fraction of each trace faded at each end (0.1). |
+| `OPEN_FLOOR_DB` | How far below its peak the average spectrum may fall and stay in the opening view (60 dB). |
 
 ### `nsgeo.velocity`
 
@@ -291,6 +367,20 @@ Wave velocity and time-to-depth conversion.
 | `C_M_PER_NS` | The speed of light, in metres per nanosecond. |
 | `VelocityModel` | A layered velocity model; converts time to depth. |
 | `resolve_velocity` | The model for a line: line override, then grid, then header dielectric. |
+
+### `nsgeo.velocity_display`
+
+How a velocity is written for the user: in m/ns, or as relative dielectric permittivity, RDP = (c/v)². Display only; velocities are stored and applied in m/ns.
+
+| Name | Purpose |
+|---|---|
+| `QUANTITY_VELOCITY`, `QUANTITY_RDP`, `QUANTITIES` | The two ways to show a velocity: `"velocity"` and `"rdp"`. |
+| `VELOCITY_DECIMALS` | Decimals of m/ns in every velocity readout of the Profile panel (3). |
+| `RDP_DECIMALS` | Decimals of RDP (1). |
+| `check_quantity` | Raises `ValueError` unless its argument is one of `QUANTITIES`. |
+| `rdp_from_velocity` | (c / v)²; raises `ValueError` for a velocity that is not positive and finite. |
+| `velocity_text` | `v = 0.100 m/ns` or `RDP = 9.0`. |
+| `velocity_fit_text` | A fit's value and standard error at a fixed width: `v = 0.101 ± 0.003 m/ns` or `RDP =  8.8 ±  0.6` (σ of RDP is 2 · RDP · σv / v). |
 
 ### `nsgeo.destagger`
 
@@ -334,12 +424,16 @@ Radar velocity from a diffraction hyperbola, with its standard error.
 | `HyperbolaFit` | A fitted hyperbola: apex position, apex time, velocity, velocity standard error, RMS residual and point count. |
 | `fit_hyperbola` | Least-squares hyperbola through points in metres and nanoseconds; scans the apex near a guess. Raises `ValueError` when no physical fit exists. |
 | `hyperbola_time` | Two-way time in nanoseconds of a fitted hyperbola at given positions in metres; the one statement of the model outside the solver, for drawing a fit. |
+| `hyperbola_sample_x` | Positions in metres to draw a fitted hyperbola through: even in its own sinh parameter, so they crowd at the bend however long the line, with the apex among them. |
+| `fit_number` | N of a stored fit's id `fit-N`, and 0 for any other id; a line's next fit id is one above the highest it has used. |
 | `StoredFit` | A fit as persisted on a `Line`: trace indices not metres, with the clicked points (radar-clock times), the zero its numbers were measured from, and a UTC timestamp, so several fits can later feed a Dix conversion. `to_dict` and `from_dict` give the survey-JSON form. |
-| `refit` | A stored fit's clicked points fitted again with times measured from a given radar-clock zero. Raises `ValueError` as `fit_hyperbola` does. |
-| `fit_at_zero` | A stored fit measured from a given zero: the fit itself when that is its own zero, else its points refitted. |
-| `radar_clock_note` | The note for a fit made on the radar's own clock when the first break is more than half a sample from zero; says what the velocity would be from the first break. |
+| `refit` | A stored fit's clicked points fitted again with times measured from a given radar-clock zero. Raises `ValueError` as `fit_hyperbola` does, and `CROSSES_CARRY_FIT` when the points lie either side of a carry. |
+| `CROSSES_CARRY_FIT` | Why a saved fit across a carry gives no velocity: "crosses a carry, so it cannot be measured". |
+| `fit_crosses_carry` | Whether a stored fit's points (less any left out) lie either side of a carry, given the line's carry flags; needs no time zero. The rule `refit` refuses by. |
+| `fit_at_zero` | A stored fit measured from a given zero with a given ruler: always its points refitted, so a fit made on one ruler reads true on another. Raises `ValueError` when the refit fails or the points cross a carry. |
+| `radar_clock_note` | The note for a fit made on the radar's own clock when the first break is more than half a sample from zero; says what the velocity would be from the first break, in m/ns or as RDP (keyword `quantity`). |
 | `applied_fit_note` | Says so when a velocity applied from a fit is no longer what that fit measures. |
-| `unusable_fit_note` | The text for a stored fit that cannot be fitted again at the line's current time zero, with the reason. |
+| `unusable_fit_note` | The text for a stored fit that cannot be measured again, with the reason. |
 
 ### `nsgeo.velocity_source`
 
@@ -349,7 +443,7 @@ Where a line's or a grid's velocity came from: the saved fits that made it.
 |---|---|
 | `VelocitySource` | The record on a `Line` or `Grid`: how the velocity was made (`fit` or `weighted mean`), its member fits, the velocity and its standard error, and when it was applied. `from_fits` builds it, `summary` names it, `to_dict` and `from_dict` give the survey-JSON form. |
 | `SourceFit` | One member of a record: the line key, fit id and `fitted_at` that identify the fit, and a copy of its numbers (t0, velocity, standard error, zero) as used, so the record holds after the fit is deleted or its line changes. `of` copies a `StoredFit`. |
-| `weighted_mean` | Inverse-variance mean of velocity and standard-error pairs, with its standard error. Raises `ValueError` for no fits or a standard error that is zero, negative or not finite. |
+| `weighted_mean` | Inverse-variance mean of velocity and standard-error pairs, with its standard error. Raises `ValueError` for no fits, a standard error that is zero, negative or not finite, or one so small that its weight overflows the total; the last two name the fit (`fit N`, counted from 1). |
 | `METHOD_FIT`, `METHOD_WEIGHTED_MEAN` | The two ways a record's velocity is made: one picked fit, or the weighted mean of several. |
 
 ### `nsgeo.vtkxml`
@@ -361,3 +455,20 @@ Streaming VTK XML writers, numpy only, for files ParaView opens directly.
 | `write_image_data` | Writes float32 point arrays on a regular grid (`.vti`), each array fed as chunks so a volume never sits in memory whole. Written to a `.part` file and renamed; an array of the wrong length raises `ValueError` and leaves no file. Returns the bytes written. |
 | `write_poly_data` | Writes points, point arrays and vertex, line and polygon cells (`.vtp`). An empty point set is a valid file. Returns the bytes written. |
 | `image_data_bytes` | The exact payload `write_image_data` will write for a shape and array count, plus a fixed 4096-byte header allowance. |
+
+### `nsgeo.suggest`
+
+Finds the traces a crew's wheel spin leaves behind, from the raw record alone, numpy only.
+
+| Name | Purpose |
+|---|---|
+| `Suggestion` | A stretch `first`..`last` (inclusive, original trace numbers) that looks like spin filler, with the `reason` to show. |
+| `find_repeats` | The suggestions for a raw record: runs of quiet steps (each change between neighbouring traces under `REPEAT_FACTOR` of the median), bridged, with edges snapped to operator marks and overlapping GPS squeezes merged in. A squeeze on its own is a suggestion too. Given the header's `traces_per_metre`, every suggestion spans at least `min_spin_traces` of them. |
+| `min_spin_traces` | The fewest traces a suggestion may span: `MIN_GAP_M` of the wheel's traces, rounded up (30 at 60 traces/m), never fewer than `REPEAT_MIN_TRACES`, which is the whole rule for a line with no usable traces per metre. A spin fills a carry, and a carry is a gap only at `MIN_GAP_M`. |
+| `step_change` | Per step, `‖xᵢ₊₁ − xᵢ‖ / ‖xᵢ‖` over the rows from `skip_rows` down with the mean trace removed; `n_traces - 1` long. |
+| `skip_rows_for` | The rows to skip: the raw record's first break plus `SKIP_BELOW_BREAK`. |
+| `REPEAT_FACTOR` | 0.35: a step is quiet under this fraction of the median change. |
+| `REPEAT_MIN_TRACES` | 10: the quiet steps a run needs, and the fewest traces a suggestion may span. |
+| `REPEAT_BRIDGE` | 2: loud steps a run may bridge. |
+| `MARK_SNAP` | 3: an edge this close (in traces) to an operator mark snaps to it. |
+| `SKIP_BELOW_BREAK` | 10 rows below the first break are kept out of the measure too. |

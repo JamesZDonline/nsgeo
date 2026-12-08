@@ -1246,7 +1246,7 @@ def test_a_velocity_edit_does_not_re_prepare_or_change_the_slice(site3, make_sit
     before = site.slice_at(20.0, 5.0, **TICK)
     calls = counter.calls
 
-    site3.session.set_grid_velocity("B", VelocityModel.constant(0.09))
+    site3.session.apply_grid_velocity("B", VelocityModel.constant(0.09), None)
     wait_for_site(site, 5_000)
     assert counter.calls == calls
     assert site.ready_grids == ("A", "B", "C")
@@ -1260,8 +1260,10 @@ def test_a_velocity_edit_keeps_every_other_grids_cube_and_every_cache(
     """Final review I2. `grids_changed` fires for any grid's edit and says
     not which. A velocity edit to B used to drop every resident cube in the
     site, every gather and the seams, so the next tick rebuilt them all on
-    the UI thread. Only B's own cube goes now (Ruling Q: a cube freezes the
-    velocity it was built under); the slice is unchanged."""
+    the UI thread. Only B's own cube changes now, relabelled with B's new
+    velocity rather than dropped (Ruling Q as changed by #171 §1: a cube
+    freezes the velocity it was built under, but velocity moves no value);
+    the slice is unchanged."""
     counter = LoadCounter(monkeypatch)
     site, errors = prepared(make_site, site3)
     for g in "ABC":
@@ -1273,17 +1275,21 @@ def test_a_velocity_edit_keeps_every_other_grids_cube_and_every_cache(
     seams = site._seams
     assert set(gathers) == {"A", "B", "C"} and seams
     calls = counter.calls
+    cubes = {g: site.engine_for(g).cube() for g in "ABC"}
 
-    site3.session.set_grid_velocity("B", VelocityModel.constant(0.09))
+    site3.session.apply_grid_velocity("B", VelocityModel.constant(0.09), None)
     wait_for_site(site, 5_000)
     assert counter.calls == calls, "a velocity edit re-prepared"
-    assert site.engine_for("A").has_cube and site.engine_for("C").has_cube
-    assert not site.engine_for("B").has_cube, "Ruling Q: B's cube froze B's old velocity"
+    assert all(site.engine_for(g).has_cube for g in "ABC"), "a cube was dropped"
+    assert site.engine_for("A").cube() is cubes["A"], "A's cube changed for B's velocity"
+    assert site.engine_for("C").cube() is cubes["C"], "C's cube changed for B's velocity"
+    b = site.engine_for("B").cube()
+    assert b.provenance.velocity == VelocityModel.constant(0.09).to_dict(), "B kept its old label"
+    assert b.blocks is cubes["B"].blocks, "B's values were rebuilt for a relabel"
     assert all(site._gathers.get(g) is gathers[g] for g in "ABC"), "a gather was dropped"
     assert site._seams is seams, "the seams were dropped"
     after = site.slice_at(20.0, 5.0, **tick)
     assert np.array_equal(after.array, before.array, equal_nan=True)
-    assert site.engine_for("B").has_cube, "B's cube is built again on use"
     assert errors == [], errors
 
 
@@ -1593,3 +1599,46 @@ def test_a_footprint_for_a_disposed_engine_is_refused(site3, make_site):
     site.dispose()
     assert job.land() is False
     assert job.footprint is None
+
+
+def test_a_grid_no_stretch_window_reaches_still_gets_its_fill(
+    site3_factory, make_site, monkeypatch
+):
+    """#236: with every grid wanted (a shared stretch), `_coverage_for` gave no
+    cells for a grid none of the stretch's windows reaches, so it got no fill,
+    while `weights_cached(finish)` waits for every grid with an axis: it stayed
+    False, and the minimum-curvature rest never armed the final stretch. A
+    grid's covered cells are the same in every one of its windows, so its own
+    first window gives them."""
+    site3 = site3_factory(samples={"C": 128})  # C ends near 18.84 ns
+    site, _ = prepared(make_site, site3)
+    deep = (40.0, 5.0)
+    # The stretch's windows all lie below C's axis (a grid starting later than
+    # the others, or sampled between the twelve windows, is reached by none).
+    monkeypatch.setattr(site, "_limit_windows_ns", lambda thickness: [(30.0, 5.0), (50.0, 5.0)])
+    sliced = site.sliced(*deep)
+    assert "C" not in sliced[1]
+    assert site.fills_missing(*deep, FINISH, sliced=sliced, every_grid=True) == ["A", "B", "C"]
+    for job in site.fill_jobs(*deep, FINISH, sliced=sliced, every_grid=True):
+        job.run(lambda: False)
+        assert job.land() is True
+    assert site.weights_cached(FINISH), "a grid with an axis was left without its fill"
+
+
+def test_the_redraw_time_counts_the_slicing_a_tick_took_first(site3, make_site, monkeypatch):
+    """#236: a tick slices each grid once, before `slice_at` (`sliced`, for
+    `fills_missing`), so the redraw time `slice_at` measured left the slicing
+    out. A tick handed its own slicing counts it."""
+    site, _ = prepared(make_site, site3)
+    site.slice_at(20.0, 5.0, **TICK)  # the fills, built outside the measured tick
+    site._redraw_ms = None
+    real = site._sliced
+
+    def slow_slicing(*args, **kwargs):
+        time.sleep(0.2)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(site, "_sliced", slow_slicing)
+    taken = site.sliced(20.0, 5.0)
+    site.slice_at(20.0, 5.0, **TICK, sliced=taken)
+    assert site._redraw_ms >= 200.0, f"the redraw left the slicing out: {site._redraw_ms:.0f} ms"

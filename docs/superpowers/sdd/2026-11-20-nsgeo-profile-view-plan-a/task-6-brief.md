@@ -36,12 +36,14 @@ Then `view.transform = carry_time_window(old, new, self._axes_zero, zero_ns)`, a
 
 ```python
 def _old():
-    return ViewTransform.fit(200, 512, -11.0, 0.2, 696, 264)          # -11 .. 91.4 ns, radar clock
+    return ViewTransform.fit(200, 512, -11.0, 0.2, 696, 264)  # -11 .. 91.4 ns, radar clock
+
 
 def test_a_whole_record_stays_whole():
     new = ViewTransform.fit(200, 460, 0.0, 0.2, 696, 264)
     c = carry_time_window(_old(), new, 0.0, -0.6)
     assert (c.time_lo, c.time_hi) == pytest.approx((0.0, 92.0))
+
 
 def test_the_top_stays_the_top():
     old = _old().with_window(0.0, 200.0, -11.0, 4.0)
@@ -49,11 +51,12 @@ def test_the_top_stays_the_top():
     c = carry_time_window(old, new, 0.0, -0.6)
     assert (c.time_lo, c.time_hi) == pytest.approx((0.0, 15.0))
 
+
 def test_a_window_in_the_middle_keeps_its_radar_times():
     old = _old().with_window(20.0, 120.0, 30.0, 45.0)
     new = ViewTransform.fit(200, 460, 0.0, 0.2, 696, 264)
     c = carry_time_window(old, new, 0.0, -0.6)
-    assert (c.time_lo - 0.6, c.time_hi - 0.6) == pytest.approx((30.0, 45.0))   # radar = zero + t
+    assert (c.time_lo - 0.6, c.time_hi - 0.6) == pytest.approx((30.0, 45.0))  # radar = zero + t
     assert (c.trace_lo, c.trace_hi) == pytest.approx((20.0, 120.0))
 ```
 

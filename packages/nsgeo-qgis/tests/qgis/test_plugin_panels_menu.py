@@ -20,7 +20,7 @@ from qgis.PyQt import sip
 from qgis.PyQt.QtCore import QCoreApplication, QEvent, Qt
 from qgis.PyQt.QtWidgets import QTabBar, QToolButton
 
-PANELS = ("Survey", "Profile", "Processing", "Slices", "Surfaces")
+PANELS = ("Survey", "Profile", "Processing", "Slices", "Surfaces", "Mag")
 LAYOUTS = ("Profile work", "Slices work", "Show all")
 
 
@@ -38,6 +38,7 @@ def _docks(plugin):
                 plugin.processing_dock,
                 plugin.slices_dock,
                 plugin.surfaces_dock,
+                plugin.mag_dock,
             ),
         )
     )
@@ -119,7 +120,7 @@ def shown_plugin(fake_iface, qgis_app):
         QgsSettings().setValue(_TABIFIED_KEY, False)
 
 
-def test_the_panels_button_drops_down_the_five_panels_then_the_layouts(fake_iface):
+def test_the_panels_button_drops_down_the_six_panels_then_the_layouts(fake_iface):
     plugin = NsgeoPlugin(fake_iface)
     plugin.initGui()
     try:
@@ -131,15 +132,73 @@ def test_the_panels_button_drops_down_the_five_panels_then_the_layouts(fake_ifac
         assert button.popupMode() == QToolButton.ToolButtonPopupMode.InstantPopup
         actions = plugin.panels_menu.actions()
         assert [a.text() for a in actions] == [*PANELS, "", *LAYOUTS]
-        assert actions[5].isSeparator()
-        assert all(a.isCheckable() for a in actions[:5])
-        assert not any(a.isCheckable() for a in actions[6:])
+        assert actions[6].isSeparator()
+        assert all(a.isCheckable() for a in actions[:6])
+        assert not any(a.isCheckable() for a in actions[7:])
     finally:
         plugin.unload()
 
 
 def test_every_open_panel_is_ticked_even_the_one_behind_a_tab(shown_plugin):
-    assert [a.isChecked() for a in shown_plugin.panels_menu.actions()[:5]] == [True] * 5
+    # The Mag panel is the one hidden at start-up (plan call P14).
+    assert [a.isChecked() for a in shown_plugin.panels_menu.actions()[:6]] == [True] * 5 + [False]
+
+
+def test_the_mag_panel_starts_hidden_and_the_menu_opens_it(shown_plugin):
+    assert shown_plugin.mag_dock.isHidden()
+    _choose(shown_plugin, "Mag")
+    assert not shown_plugin.mag_dock.isHidden()
+    assert _entries(shown_plugin)["Mag"].isChecked()
+
+
+def _open_mag_site(plugin, root):
+    from nsgeo_qgis.session import SURVEY_FILE
+
+    plugin.session.open_site(root / SURVEY_FILE)
+    QCoreApplication.processEvents()
+
+
+def test_show_mag_panel_opens_the_panel_on_that_grid(shown_plugin, mag_site):
+    _, root = mag_site
+    _open_mag_site(shown_plugin, root)
+    shown_plugin.show_mag_panel("M2")
+    assert not shown_plugin.mag_dock.isHidden()
+    assert shown_plugin.mag_dock.grid_combo.currentData() == "M2"
+    shown_plugin.show_mag_panel("M1")
+    assert shown_plugin.mag_dock.grid_combo.currentData() == "M1"
+
+
+def test_a_survey_click_on_a_mag_grid_shows_the_panel_and_leaves_the_site_saved(
+    shown_plugin, mag_site
+):
+    _, root = mag_site
+    _open_mag_site(shown_plugin, root)
+    assert shown_plugin.mag_dock.isHidden()
+    assert not shown_plugin.session.dirty
+    shown_plugin.survey_dock.mag_grid_selected.emit("M2")
+    assert not shown_plugin.mag_dock.isHidden()
+    assert shown_plugin.mag_dock.grid_combo.currentData() == "M2"
+    assert not shown_plugin.session.dirty
+    assert shown_plugin.session.mag_view() == {}
+
+
+def test_the_mag_panel_draws_its_layer_through_the_plugin_and_closing_the_site_clears_it(
+    shown_plugin, mag_site
+):
+    from nsgeo_qgis.slice_layer import MAG_LAYER_NAME
+    from qgis.core import QgsProject, QgsRectangle
+
+    _, root = mag_site
+    _open_mag_site(shown_plugin, root)
+    shown_plugin.show_mag_panel("M1")
+    _wait_for(lambda: shown_plugin.mag_dock.isVisible(), "the Mag panel showing")
+    shown_plugin.mag_dock.refresh()
+    layers = QgsProject.instance().mapLayersByName(MAG_LAYER_NAME)
+    assert len(layers) == 1
+    assert layers[0].extent().contains(QgsRectangle(100.0, 100.0, 104.0, 104.0))
+    shown_plugin.session.close_site()
+    QCoreApplication.processEvents()
+    assert QgsProject.instance().mapLayersByName(MAG_LAYER_NAME) == []
 
 
 def test_a_panel_entry_follows_its_panel_however_it_is_closed(shown_plugin):
@@ -158,7 +217,7 @@ def test_a_panel_entry_keeps_its_name_when_the_panel_retitles_itself(fake_iface)
     plugin.initGui()
     try:
         plugin.profile_dock.setWindowTitle("nsgeo Profile · FILE__001 · 6301 traces")
-        assert [a.text() for a in plugin.panels_menu.actions()[:5]] == list(PANELS)
+        assert [a.text() for a in plugin.panels_menu.actions()[:6]] == list(PANELS)
     finally:
         plugin.unload()
 
@@ -185,9 +244,10 @@ def test_ticking_a_closed_panel_brings_it_back_in_front_of_its_tab_group(fake_if
 def test_profile_work_leaves_survey_and_profile(shown_plugin):
     _choose(shown_plugin, "Profile work")
     assert _open(shown_plugin) == {"Survey", "Profile"}
-    assert [a.isChecked() for a in shown_plugin.panels_menu.actions()[:5]] == [
+    assert [a.isChecked() for a in shown_plugin.panels_menu.actions()[:6]] == [
         True,
         True,
+        False,
         False,
         False,
         False,

@@ -13,9 +13,11 @@ from nsgeo.geometry.track import TrackFix, TrackPlacement, track_from_log
 from nsgeo.io.dzg import read_dzg
 from nsgeo.model import Cut
 from nsgeo.model.survey import Line, Site
+from nsgeo.model.trim import Trim
 from nsgeo.processing import StepStack, build_step
 from nsgeo.project import (
     CUTS_SCHEMA_VERSION,
+    MAG_SCHEMA_VERSION,
     READABLE_SCHEMA_VERSIONS,
     TRACK_ANCHOR_SCHEMA_VERSION,
     TRACK_SCHEMA_VERSION,
@@ -527,6 +529,42 @@ def test_a_non_string_velocity_from_fit_loads_as_no_selection(tmp_path, site, po
     assert set(loaded.velocity_fits) == {"f1"}
 
 
+@pytest.mark.parametrize("field", ["t0_ns", "v_m_ns", "v_stderr_m_ns", "zero_ns"])
+@pytest.mark.parametrize("value", ["NaN", "Infinity"])
+def test_an_old_velocity_from_fit_naming_a_non_finite_fit_loads_no_record(
+    tmp_path, site, field, value
+):
+    # A hand-edited fit: migrating it gave a record that saved as NaN, and the
+    # file then failed to load (#189).
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    fit = {**_a_fit().to_dict(), "zero_ns": 0.0}
+    fit[field] = "@@"
+    doc["lines"][0]["velocity_fits"] = {"f1": fit}
+    doc["lines"][0]["velocity_from_fit"] = "f1"
+    out.write_text(json.dumps(doc).replace('"@@"', value))
+    loaded = load_site(out)
+    assert loaded.lines[0].velocity_source is None
+    assert set(loaded.lines[0].velocity_fits) == {"f1"}
+    save_site(loaded, out)
+    assert load_site(out).lines[0].velocity_source is None
+
+
+@pytest.mark.parametrize("serial", ['"7"', "-3", "true", "2.5", "null"])
+def test_a_bad_fit_serial_loads_as_the_highest_fit_number(tmp_path, site, serial):
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    doc["lines"][0]["velocity_fits"] = {"fit-2": _a_fit().to_dict()}
+    doc["lines"][0]["fit_serial"] = "@@"
+    doc["lines"][1]["fit_serial"] = "@@"
+    out.write_text(json.dumps(doc).replace('"@@"', serial))
+    loaded = load_site(out)
+    assert loaded.lines[0].fit_serial == 2
+    assert loaded.lines[1].fit_serial == 0  # no fits: nothing to count from
+
+
 def test_a_malformed_fit_raises_project_error_naming_the_line(tmp_path, site):
     out = tmp_path / "survey.nsgeo.json"
     save_site(site, out)
@@ -871,6 +909,7 @@ def test_loads_schema_1_to_5_and_refuses_6(tmp_path):
         {"id": "c", "name": "n", "grid_id": "A", "vertices": [[0, 0], [1e999, 1]]},
         {"id": "c", "name": "n", "grid_id": "A", "vertices": [[0, 0], ["a", 1]]},
         {"id": "c", "name": "n", "grid_id": "A", "vertices": [[0, 0]]},
+        {"id": "c", "name": "n", "grid_id": "A", "vertices": [[1, 1], [1, 1]]},
         {"id": "c", "name": "n", "grid_id": "A", "vertices": "oops"},
         "not an object",
     ],
@@ -1128,6 +1167,240 @@ def test_slice_colours_that_are_not_an_object_read_as_unset(tmp_path):
     doc["slice_colours"] = "own"
     path.write_text(json.dumps(doc))
     assert load_site(path).slice_colours == {}
+
+
+def _mag_site(tmp_path, **extra):
+    from nsgeo.mag import MagFile, MagSetup
+
+    from tests.mag_data import write_grad601
+
+    grid = Grid("M", (0.0, 0.0), 0.0, 30.0, 30.0, "EPSG:32616", 0.5, instrument="mag")
+    (tmp_path / "data").mkdir(exist_ok=True)
+    path = write_grad601(tmp_path / "data" / "a.dat", np.ones((4, 16)))
+    mag = MagFile.open(path, "M", MagSetup())
+    return Site(grids=[grid], mag_files=[mag]), mag, MagSetup
+
+
+def test_a_site_with_mag_saves_as_schema_5_and_round_trips(tmp_path):
+    from nsgeo.mag import MagSetup
+
+    site, mag, _ = _mag_site(tmp_path)
+    setup = MagSetup(axis="x", far_y=True, readings_per_metre=4.0, zigzag=False)
+    mag = dataclasses.replace(
+        mag, setup=setup, shifts=(0.0, 0.1, 0.0, 0.0), scales=(1.0, 1.0, 0.98, 1.0)
+    )
+    site.mag_files = [mag]
+    site.mag_setup = MagSetup(spacing_m=1.0, sensors=1)
+    site.mag_view = {"scope": "site", "cell": 0.25}
+    path = tmp_path / "survey.nsgeo.json"
+    save_site(site, path)
+    doc = json.loads(path.read_text())
+    assert doc["schema_version"] == 5 == MAG_SCHEMA_VERSION
+    assert doc["grids"][0]["instrument"] == "mag"
+    assert doc["mag_files"] == [
+        {
+            "path": "data/a.dat",
+            "grid_id": "M",
+            "setup": setup.to_dict(),
+            "corrections": {"1": {"travel_shift": 0.1}, "2": {"scale": 0.98}},
+        }
+    ]
+    back = load_site(path)
+    (loaded,) = back.mag_files
+    assert loaded.setup == setup
+    assert loaded.scales == mag.scales
+    assert loaded.shifts == mag.shifts
+    assert (loaded.n_rows, loaded.n_readings) == (4, 16)
+    assert loaded.path.name == "a.dat"
+    assert back.grids[0].instrument == "mag"
+    assert back.mag_setup == site.mag_setup
+    assert back.mag_view == {"scope": "site", "cell": 0.25}
+
+
+def test_a_remembered_setup_is_written_whenever_it_is_set(tmp_path):
+    site, _, _ = _mag_site(tmp_path)
+    site.mag_files = []
+    site.grids = [dataclasses.replace(site.grids[0], instrument="gpr")]
+    from nsgeo.mag import MagSetup
+
+    site.mag_setup = MagSetup()
+    path = tmp_path / "survey.nsgeo.json"
+    save_site(site, path)
+    doc = json.loads(path.read_text())
+    assert doc["mag_setup"] == MagSetup().to_dict()
+    assert "mag_files" not in doc
+    assert load_site(path).mag_setup == MagSetup()
+
+
+def test_a_mag_grid_with_no_file_is_schema_5(tmp_path):
+    site, _, _ = _mag_site(tmp_path)
+    site.mag_files = []
+    path = tmp_path / "survey.nsgeo.json"
+    save_site(site, path)
+    assert json.loads(path.read_text())["schema_version"] == 5
+    assert load_site(path).grids[0].instrument == "mag"
+
+
+def test_a_site_without_mag_writes_no_mag_keys(tmp_path, site):
+    path = tmp_path / "survey.nsgeo.json"
+    save_site(site, path)
+    doc = json.loads(path.read_text())
+    assert doc["schema_version"] == 1
+    assert "instrument" not in doc["grids"][0]
+    assert not [k for k in doc if k.startswith("mag")]
+    save_site(_cut_site(), path)
+    assert json.loads(path.read_text())["schema_version"] == 2
+
+
+def _saved_mag_doc(tmp_path):
+    site, _, _ = _mag_site(tmp_path)
+    path = tmp_path / "survey.nsgeo.json"
+    save_site(site, path)
+    return path, json.loads(path.read_text())
+
+
+def test_a_missing_mag_file_is_a_project_error(tmp_path):
+    path, _ = _saved_mag_doc(tmp_path)
+    (tmp_path / "data" / "a.dat").unlink()
+    with pytest.raises(ProjectError, match="referenced file does not exist"):
+        load_site(path)
+
+
+def test_an_unknown_instrument_is_a_project_error(tmp_path):
+    path, doc = _saved_mag_doc(tmp_path)
+    doc["grids"][0]["instrument"] = "sonar"
+    path.write_text(json.dumps(doc))
+    with pytest.raises(ProjectError, match="instrument"):
+        load_site(path)
+
+
+@pytest.mark.parametrize(
+    "corrections",
+    [
+        {"4": {"scale": 0.9}},
+        {"-1": {"scale": 0.9}},
+        {"x": {"scale": 0.9}},
+        {"1": {"scale": "wide"}},
+        {"1": {"scale": 0.0}},
+        {"1": {"travel_shift": 1e999}},
+        {"1": "oops"},
+    ],
+)
+def test_a_bad_correction_is_a_project_error(tmp_path, corrections):
+    path, doc = _saved_mag_doc(tmp_path)
+    doc["mag_files"][0]["corrections"] = corrections
+    path.write_text(json.dumps(doc))
+    with pytest.raises(ProjectError, match="correction"):
+        load_site(path)
+
+
+def test_a_correction_for_a_traverse_the_file_lacks_is_a_project_error(tmp_path):
+    path, doc = _saved_mag_doc(tmp_path)
+    doc["mag_files"][0]["corrections"] = {"9": {"travel_shift": 0.1}}
+    path.write_text(json.dumps(doc))
+    with pytest.raises(ProjectError, match="traverse"):
+        load_site(path)
+
+
+def test_an_invalid_mag_setup_is_a_project_error(tmp_path):
+    path, doc = _saved_mag_doc(tmp_path)
+    doc["mag_files"][0]["setup"] = {"spacing_m": -1}
+    path.write_text(json.dumps(doc))
+    with pytest.raises(ProjectError, match="invalid setup for mag file 'data/a.dat'"):
+        load_site(path)
+
+
+def test_a_damaged_remembered_setup_or_view_reads_as_unset(tmp_path):
+    path, doc = _saved_mag_doc(tmp_path)
+    doc["mag_setup"] = {"spacing_m": "wide"}
+    doc["mag_view"] = {"cell": -1, "scope": "everywhere", "grid": "nope", "palette": 3}
+    path.write_text(json.dumps(doc))
+    back = load_site(path)
+    assert back.mag_setup is None
+    assert back.mag_view == {}
+
+
+def test_a_usable_remembered_view_is_kept_field_by_field(tmp_path):
+    path, doc = _saved_mag_doc(tmp_path)
+    doc["mag_view"] = {
+        "scope": "grid",
+        "grid": "M",
+        "cell": 0.125,
+        "palette": "viridis",
+        "finish": {"method": "nope", "max_distance_spacings": 0.75, "smooth_x_m": -1},
+    }
+    path.write_text(json.dumps(doc))
+    assert load_site(path).mag_view == {
+        "scope": "grid",
+        "grid": "M",
+        "cell": 0.125,
+        "palette": "viridis",
+        "finish": {"max_distance_spacings": 0.75},
+    }
+
+
+def test_mag_colours_round_trip(tmp_path):
+    site, _, _ = _mag_site(tmp_path)
+    site.slice_colours = {"mag": {"own": True, "style": "<qgis/>"}}
+    path = tmp_path / "survey.nsgeo.json"
+    save_site(site, path)
+    assert load_site(path).slice_colours["mag"] == {"own": True, "style": "<qgis/>"}
+
+
+def test_an_overflowing_mag_setup_number_is_tolerated_or_a_project_error(tmp_path):
+    huge = int("9" * 400)
+    path, doc = _saved_mag_doc(tmp_path)
+    doc["mag_setup"] = {"spacing_m": huge}
+    path.write_text(json.dumps(doc))
+    assert load_site(path).mag_setup is None
+    doc["mag_files"][0]["setup"] = {"spacing_m": huge}
+    path.write_text(json.dumps(doc))
+    with pytest.raises(ProjectError, match="invalid setup for mag file 'data/a.dat'"):
+        load_site(path)
+
+
+def test_mag_outranks_a_velocity_record_and_both_load_back(tmp_path, site):
+    from nsgeo.mag import MagFile, MagSetup
+
+    from tests.mag_data import write_grad601
+
+    fit = _a_fit()
+    member = SourceFit.of(site.lines[0].path.name, "fit-1", "L0", fit)
+    site.lines[0] = dataclasses.replace(
+        site.lines[0],
+        velocity_fits={"fit-1": fit},
+        velocity_source=VelocitySource.from_fits([member], None),
+    )
+    mag_grid = Grid("M", (100.0, 0.0), 0.0, 30.0, 30.0, site.grids[0].crs, 0.5, instrument="mag")
+    (tmp_path / "data").mkdir(exist_ok=True)
+    dat = write_grad601(tmp_path / "data" / "a.dat", np.ones((4, 16)))
+    site.grids.append(mag_grid)
+    site.mag_files = [MagFile.open(dat, "M", MagSetup())]
+    path = tmp_path / "survey.nsgeo.json"
+    save_site(site, path)
+    assert json.loads(path.read_text())["schema_version"] == 5
+    back = load_site(path)
+    assert back.lines[0].velocity_source is not None
+    assert [m.grid_id for m in back.mag_files] == ["M"]
+    assert back.grids[-1].instrument == "mag"
+
+
+def test_mag_outranks_gps_lines_and_the_crs_is_still_written(tmp_path):
+    from nsgeo.mag import MagFile, MagSetup
+
+    from tests.mag_data import write_grad601
+
+    mag_grid = Grid("M", (0.0, 0.0), 0.0, 30.0, 30.0, _TRACK_CRS, 0.5, instrument="mag")
+    site, _ = _gps_site(tmp_path, grids=[mag_grid])
+    dat = write_grad601(tmp_path / "data" / "a.dat", np.ones((4, 16)))
+    site.mag_files = [MagFile.open(dat, "M", MagSetup())]
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    assert doc["schema_version"] == 5 and doc["crs"] == _TRACK_CRS
+    back = load_site(out)
+    assert isinstance(back.lines[0].placement, TrackPlacement)
+    assert [m.grid_id for m in back.mag_files] == ["M"]
 
 
 # --- GPS lines and the site's CRS (M17a Task 3, P8, P9) ------------------------
@@ -1424,12 +1697,12 @@ def _unanchored_site(tmp_path, smooth_m=0.0):
 
 
 @pytest.mark.parametrize("smooth_m", [0.0, 2.5])
-def test_a_track_without_rtk_round_trips_at_schema_5(tmp_path, smooth_m):
+def test_a_track_without_rtk_round_trips_at_schema_6(tmp_path, smooth_m):
     site, _ = _unanchored_site(tmp_path, smooth_m)
     out = tmp_path / "survey.nsgeo.json"
     save_site(site, out)
     doc = json.loads(out.read_text())
-    assert doc["schema_version"] == TRACK_ANCHOR_SCHEMA_VERSION == 5
+    assert doc["schema_version"] == TRACK_ANCHOR_SCHEMA_VERSION == 6
     placement = doc["lines"][0]["placement"]
     assert placement["anchor_on"] == "all"
     assert placement.get("smooth_m", 0.0) == smooth_m
@@ -1448,12 +1721,84 @@ def test_an_rtk_only_site_still_saves_at_schema_4_with_no_new_key(tmp_path):
     assert "anchor_on" not in placement and "smooth_m" not in placement
 
 
-def test_a_schema_5_track_without_the_fields_reads_as_rtk(tmp_path):
+def test_a_schema_6_track_without_the_fields_reads_as_rtk(tmp_path):
     site, _ = _gps_site(tmp_path)
     out = tmp_path / "survey.nsgeo.json"
     save_site(site, out)
     doc = json.loads(out.read_text())
-    doc["schema_version"] = 5
+    doc["schema_version"] = TRACK_ANCHOR_SCHEMA_VERSION
     out.write_text(json.dumps(doc))
     loaded = load_site(out).lines[0].placement
     assert (loaded.anchor_on, loaded.smooth_m) == ("rtk", 0.0)
+
+
+def test_gap_m_in_an_old_file_is_ignored(tmp_path):
+    site, _ = _gps_site(tmp_path)
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    doc["lines"][0]["placement"]["gap_m"] = 0.25
+    out.write_text(json.dumps(doc))
+    loaded = load_site(out)
+    assert not hasattr(loaded.lines[0].placement, "gap_m")
+    save_site(loaded, out)
+    assert "gap_m" not in json.loads(out.read_text())["lines"][0]["placement"]
+
+
+def test_even_spacing_round_trips_and_is_saved_only_when_set(tmp_path):
+    site, _ = _gps_site(tmp_path)
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    assert "even" not in json.loads(out.read_text())["lines"][0]["placement"]
+    assert load_site(out).lines[0].placement.even is False
+
+    placement = dataclasses.replace(site.lines[0].placement, even=True)
+    site.lines = [dataclasses.replace(site.lines[0], placement=placement)]
+    save_site(site, out)
+    assert json.loads(out.read_text())["lines"][0]["placement"]["even"] is True
+    assert load_site(out).lines[0].placement.even is True
+
+
+def _with_trims(site):
+    first = site.lines[0]
+    site.lines[0] = dataclasses.replace(
+        first,
+        trims=(Trim(2, 4, "spin", "filler"), Trim(10, 12)),
+        kept=(Trim(20, 25, "spin"),),
+    )
+    return site
+
+
+def test_trims_round_trip(tmp_path, site):
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(_with_trims(site), out)
+    got = load_site(out).lines[0]
+    assert got.trims == (Trim(2, 4, "spin", "filler"), Trim(10, 12))
+    assert got.kept == (Trim(20, 25, "spin"),)
+    assert got.trims[0].reason == "filler"
+
+
+def test_trims_on_a_tape_only_site_save_as_the_track_schema(tmp_path, site):
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(_with_trims(site), out)
+    assert json.loads(out.read_text())["schema_version"] == TRACK_SCHEMA_VERSION
+
+
+def test_trims_past_the_end_are_clipped_on_load(tmp_path, site):
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(_with_trims(site), out)
+    doc = json.loads(out.read_text())
+    doc["lines"][0]["trims"].append({"first": 500, "last": 600, "kind": "yours"})
+    doc["lines"][0]["kept"] = [{"first": 55, "last": 99, "kind": "spin"}]
+    out.write_text(json.dumps(doc))
+    got = load_site(out)
+    assert got.lines[0].trims == (Trim(2, 4, "spin", "filler"), Trim(10, 12))
+    assert got.lines[0].kept == (Trim(55, 59, "spin"),)
+    assert any("trim" in note.lower() for note in got.load_notes)
+
+
+def test_no_trims_writes_no_key(tmp_path, site):
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    entry = json.loads(out.read_text())["lines"][0]
+    assert "trims" not in entry and "kept" not in entry

@@ -2,13 +2,22 @@
 
 The dock on a synthetic grid at a cell fine enough that the interpolation fill
 takes seconds. `SLOW_CELL` is calibrated once (`_assert_slow`) so the hazard
-cannot silently shrink. CI's runners build the same fill in 0.65 to 0.47 of this
-machine's time (QGIS 4.2 ran at 0.47 once), so the cells are chosen for 0.47.
-Measured here for one grid's fill: 0.022 m 0.85 s, 0.018 m 1.64 s, 0.016 m
-2.5 s, 0.015 m 3.2 s. `SLOW_CELL` 0.015 m: 3.2 s here, about 1.5 s on CI, over
-the 1.0 s floor (`MIN_SLOW_S`, 3.3 times the 0.3 s gap limit). `MID_CELL`
-0.018 m: 1.6 s here, about 0.77 s on CI, over twice the 0.2 s budget (0.4 s)
-with margin.
+cannot silently shrink. Measured on the reference machine for one grid's fill:
+0.022 m 0.85 s, 0.018 m 1.64 s, 0.016 m 2.5 s, 0.015 m 3.2 s.
+
+How fast CI's runners are against that machine (each run prints its own share
+in the terminal summary's "slow-fill calibration", #236):
+
+* session H (#193): 0.47 to 0.65 (QGIS 4.2 once at 0.47);
+* #236 part 2, run 46704785041: QGIS 3.44 0.60 to 0.62 (SLOW 1.99 s, MID
+  1.00 s, SITE 2.66 s), QGIS 4.2 0.90 (2.89 s, 1.46 s, 3.98 s).
+
+So the cells hold at the slowest share seen, 0.47, with margin, and the floors
+fail only on a runner far faster than any seen: `SLOW_CELL` 0.015 m is 1.5 s
+there against the 1.0 s floor (`MIN_SLOW_S`, 3.3 times the 0.3 s gap limit), and
+fails below 0.31 of the reference. `MID_CELL` 0.018 m is 0.75 s against twice the
+0.2 s budget (0.4 s), and fails below 0.25. `SITE_SLOW_CELL` (below) is 2.1 s
+against its 1.0 s floor, and fails below 0.23.
 """
 
 from __future__ import annotations
@@ -20,12 +29,14 @@ import time
 import numpy as np
 import pytest
 from nsgeo.render import PercentileClip, UnipolarClip
-from nsgeo_qgis.fill_jobs import FillJob
+from nsgeo_qgis.fill_jobs import FillJob, FootprintJob
 from nsgeo_qgis.slices_plan import (
     FILL_BUDGET_S,
+    FILL_CANCELLED_KEPT_NOTE,
     FILL_CANCELLED_NOTE,
     FILL_WORKING_GRIDS_INDICATOR,
     FILL_WORKING_INDICATOR,
+    FOOTPRINT_WORKING_INDICATOR,
     STRETCH_WORKING_INDICATOR,
     Resolution,
     SliceFinish,
@@ -43,7 +54,7 @@ from plugin_testing import (
 )
 from qgis.PyQt.QtCore import QCoreApplication, Qt, QTimer
 from qgis.PyQt.QtWidgets import QMessageBox
-from test_plugin_site_scope import _close, _open, _wait_for_refine, whole_site
+from test_plugin_site_scope import _close, _open, _wait_for_refine, whole_site, whole_site_shared
 from test_plugin_slices_dock import (  # noqa: F401 -- fixture
     PRESET,
     _docked_with,
@@ -57,9 +68,9 @@ QUICK_CELL = 0.1
 MID_CELL = 0.018
 MIN_SLOW_S = 1.0
 #: Whole site: the cell at which the three grids' fills together take about
-#: 4.4 s here (CI at 0.47 of that, 2.1 s, about 0.7 s a grid against the 0.3 s
-#: gap limit). Measured per cell: 0.08 m 1.0 s, 0.06 m 2.5 s, 0.05 m 4.4 s, in
-#: the three grids' sum.
+#: 4.4 s on the reference machine (2.1 s at CI's slowest share seen, 0.47; about
+#: 0.7 s a grid against the 0.3 s gap limit). Measured per cell: 0.08 m 1.0 s,
+#: 0.06 m 2.5 s, 0.05 m 4.4 s, in the three grids' sum.
 SITE_SLOW_CELL = 0.05
 #: The floor: 3.3 times the gap limit, as MIN_SLOW_S.
 MIN_SLOW_SITE_S = 1.0
@@ -70,6 +81,29 @@ MIN_SLOW_SITE_S = 1.0
 GAP_LIMIT_S = 0.3
 
 _CALIBRATED: list[float] = []
+
+#: The developer machine's times the cells above were chosen from (the module
+#: docstring), and what this run measured for each, in seconds. Every run
+#: prints them in pytest's terminal summary (`conftest.pytest_terminal_summary`),
+#: so each CI run is another observation of the runner's speed against the
+#: floors, not only the one the margins were first chosen from (#236).
+REFERENCE_S = {"SLOW_CELL": 3.2, "MID_CELL": 1.6, "SITE_SLOW_CELL": 4.4}
+FLOORS_S = {
+    "SLOW_CELL": MIN_SLOW_S,
+    "MID_CELL": 2 * FILL_BUDGET_S,
+    "SITE_SLOW_CELL": MIN_SLOW_SITE_S,
+}
+MEASURED_S: dict[str, float] = {}
+
+
+def calibration_report() -> list[str]:
+    """One line per cell this run calibrated: its build time, the share of the
+    reference machine's, and the floor it must stay over."""
+    return [
+        f"{name}: {took:.2f} s ({took / REFERENCE_S[name]:.2f} x the reference "
+        f"{REFERENCE_S[name]:.1f} s), floor {FLOORS_S[name]:.2f} s"
+        for name, took in MEASURED_S.items()
+    ]
 
 
 def _flow(dock):
@@ -94,7 +128,7 @@ def _assert_slow(dock) -> None:
     it in the same tick and pass vacuously."""
     if _CALIBRATED:
         return
-    from nsgeo_qgis.slices_engine import build_fill
+    from nsgeo_qgis.fill_jobs import build_fill
 
     engine = dock.engine
     previous = Resolution(
@@ -118,6 +152,7 @@ def _assert_slow(dock) -> None:
             took[cell] = time.perf_counter() - started
     finally:
         engine.set_resolution(previous)
+    MEASURED_S["SLOW_CELL"], MEASURED_S["MID_CELL"] = took[SLOW_CELL], took[MID_CELL]
     assert took[SLOW_CELL] >= MIN_SLOW_S, f"the slow cell takes {took[SLOW_CELL]:.2f} s: shrunk"
     assert took[MID_CELL] >= 2 * FILL_BUDGET_S, (
         f"the mid cell takes {took[MID_CELL]:.2f} s: too fast"
@@ -183,6 +218,16 @@ class Gaps:
 
     def stop(self) -> None:
         self._timer.stop()
+
+
+def _shared(dock) -> None:
+    """The shared stretch, which a panel no longer starts on (#236), measured
+    and drawn. Whole site redraws from its tick, so the event loop runs first."""
+    dock.stretch_combo.setCurrentIndex(0)
+    spin_until(lambda: False, 100)
+    _wait_idle(dock)
+    spin_until(lambda: False, 100)
+    _wait_idle(dock)
 
 
 def _edit_cell(dock, cell: float) -> None:
@@ -367,7 +412,7 @@ def test_the_stretch_lands_after_the_picture_and_redraws(fake_iface, site3, answ
     plugin = _open(fake_iface, site3, answer_modal)
     try:
         dock, layer = plugin.slices_dock, plugin.slice_layer
-        _wait_idle(dock)
+        _shared(dock)
         spin_until(lambda: layer._renderer_key is not None, 20_000)
         previous = layer._renderer_key[2]
         new_cell = 0.25 if abs(dock.cell_spin.value() - 0.25) > 1e-9 else 0.2
@@ -389,6 +434,7 @@ def test_a_stretch_request_never_cancels_the_fill_work(slow, monkeypatch):
     from nsgeo_qgis.ui.fill_flow import FillFlow
 
     dock, _ = slow
+    _shared(dock)
     lands: list[tuple[float, bool]] = []
     real_land = FillJob.land
 
@@ -521,8 +567,30 @@ def test_cancel_puts_back_only_the_fill_settings(slow):
     _wait_idle(dock)
 
 
+def test_cancel_never_writes_back_a_seeded_cell_after_a_draw_in_the_debounce(slow):
+    """#236: the picture's record of which fill fields the user chose was read
+    at the draw, but its cell came from the frame. A draw inside the cell's
+    120 ms debounce saw the new cell already remembered against the old frame,
+    so Cancel wrote the seeded cell back as if it had been chosen."""
+    dock, session = slow
+    seeded = {k: v for k, v in session.slice_resolution("A").items() if k != "cell"}
+    session.restore_slice_resolution("A", seeded)  # the cell on the map is seeded
+    dock.refresh_slice()
+    _wait_idle(dock)
+    dock.cell_spin.setValue(SLOW_CELL)  # remembered at once, applied after the pause
+    dock.refresh_slice()  # a slider move inside the pause draws the old frame
+    assert dock.current_frame().cell == QUICK_CELL
+    dock.flush_debounce()
+    assert spin_until(lambda: dock.fill_flow.working, 10_000)
+    dock.cancel_link.linkActivated.emit("cancel")
+    assert dock.cell_spin.value() == QUICK_CELL
+    assert "cell" not in session.slice_resolution("A"), "the seeded cell was written back"
+    _wait_idle(dock)
+
+
 def test_a_z_edit_mid_stretch_never_lands_a_stale_stretch(quick, monkeypatch):
     dock, _ = quick
+    _shared(dock)
     slow_jobs(monkeypatch, dock.engine, ("stretch_job",), pause=0.6)
     _edit_cell(dock, 0.2)
     assert spin_until(lambda: dock.fill_flow.stretching, 10_000)
@@ -533,6 +601,53 @@ def test_a_z_edit_mid_stretch_never_lands_a_stale_stretch(quick, monkeypatch):
     clip = UnipolarClip() if dock.engine.output_unipolar else PercentileClip()
     fresh, _ = dock.engine.stretch_limit(window.n_levels, clip, finish)
     assert dock.display_limit() == pytest.approx(fresh)
+
+
+def test_this_grid_keeps_a_current_stretch_when_only_its_fill_is_missing(quick, monkeypatch):
+    """#236: This grid's `_fill_jobs`, like the site's, leaves the stretch job
+    out when the stretch held is for this very key: a final one would be
+    measured again (and, for minimum curvature, replaced by a provisional one)."""
+    dock, _ = quick
+    _shared(dock)
+    dock.display_limit()
+    _wait_idle(dock)
+    window, finish = dock.current_window(), dock.slice_finish()
+    key = dock._stretch_key(window, finish)
+    held = dock._grid_refine.held_stretch(key)
+    assert held is not None
+    jobs: list[int] = []
+    real = dock.engine.stretch_job
+    monkeypatch.setattr(dock.engine, "stretch_job", lambda *a, **k: jobs.append(1) or real(*a, **k))
+    dock.engine._drop_fill()  # the fill is missing, the stretch's key is unchanged
+    dock.refresh_slice()
+    _wait_idle(dock)
+    assert dock.engine.fill_held(dock.engine.slice_at(window)[1], finish)
+    assert jobs == [], "a current stretch was measured again"
+    assert dock._grid_refine.held_stretch(key) == held
+
+
+def test_this_grids_status_line_counts_what_the_draw_built(quick, monkeypatch):
+    """#236: the status line was set before `slice_changed`, whose listener
+    (the map layer's `to_north_up`) builds the frame's north-up plan, so the
+    memory it named lagged one draw. Stand-in: a listener that makes the plans
+    hold a gigabyte."""
+    from nsgeo_qgis import slices_engine
+
+    dock, _ = quick
+    held = [0]
+    monkeypatch.setattr(slices_engine, "north_up_plans_nbytes", lambda: held[0])
+
+    def build_plan() -> None:
+        held[0] = 10**9
+
+    dock.slice_changed.connect(build_plan)
+    try:
+        dock.refresh_slice()
+        _wait_idle(dock)
+        assert "1.0 GB" in dock._grid_status_text()
+        assert dock.status_label.text() == dock._grid_status_text(), "the line lags the draw"
+    finally:
+        dock.slice_changed.disconnect(build_plan)
 
 
 def test_a_scope_switch_applies_a_pending_change_before_it_stops_the_work(slow):
@@ -550,6 +665,7 @@ def test_a_scope_switch_applies_a_pending_change_before_it_stops_the_work(slow):
 
 def test_clearing_the_map_forgets_the_limit_and_the_picture(quick):
     dock, _ = quick
+    _shared(dock)
     dock.display_limit()
     _wait_idle(dock)
     dock.display_limit()
@@ -628,18 +744,39 @@ class FakeFill(FillJob):
         return not self.refuse
 
 
+class FakeFootprint(FootprintJob):
+    """A footprint job that only sleeps, or fails with `error`."""
+
+    def __init__(self, pause: float = 0.0, *, error: Exception | None = None) -> None:
+        self.pause = pause
+        self.error = error
+        self.fraction = 0.0
+        self.footprint = None
+
+    def run(self, should_stop) -> None:
+        time.sleep(self.pause)
+        if self.error is not None:
+            raise self.error
+        self.fraction = 1.0
+
+    def land(self) -> bool:
+        return True
+
+
 class FakeStretch(StretchJob):
     def __init__(self, limit: float | None, final: bool = True, pause: float = 0.0) -> None:
         self.limit = limit
         self.final = final
         self.pause = pause
         self.fraction = 0.0
+        self.lands = 0
 
     def run(self, should_stop) -> None:
         time.sleep(self.pause)
         self.fraction = 1.0
 
     def land(self) -> bool:
+        self.lands += 1
         return True
 
 
@@ -715,6 +852,19 @@ def test_a_stretch_with_no_limit_is_dropped(flow_probe):
     assert not [entry for entry in log if isinstance(entry, tuple) and entry[0] == "stretch"]
 
 
+def test_a_measured_stretch_is_landed_before_it_is_handed_on(flow_probe):
+    """#236: the stretch job's `land` runs on the GUI thread (it refreshes the
+    solves it read in their engines); a stale one, which measured nothing, is not."""
+    flow, _, log = flow_probe
+    measured, stale = FakeStretch(1.0), FakeStretch(None)
+    flow.request_stretch("s", measured)
+    assert spin_until(lambda: ("stretch", "s", 1.0, True) in log, 10_000)
+    assert measured.lands == 1
+    flow.request_stretch("t", stale)
+    assert spin_until(lambda: not flow.stretching, 10_000)
+    assert stale.lands == 0
+
+
 def test_a_stretch_request_waits_for_the_fills_and_for_its_own_key(flow_probe):
     flow, _, log = flow_probe
     flow.request("k", [FakeFill(0.4)], stretch_key="s")
@@ -756,6 +906,25 @@ def test_progress_reads_the_running_job_or_the_grids_landed(flow_probe):
     )
     assert spin_until(lambda: not flow.working, 10_000)
     assert flow.progress_text(0.05, grids=False) == ""
+
+
+def test_footprints_alone_are_worded_as_placing_the_grids(flow_probe):
+    """#236: a coverage draw's footprint request read "Working out the fill"."""
+    flow, _, _ = flow_probe
+    flow.request("k", [FakeFootprint(0.6), FakeFootprint(0.0)], stretch_key="s")
+    assert flow.progress_text(0.05, grids=True) == FOOTPRINT_WORKING_INDICATOR.format(
+        cell=0.05, n=1, total=2
+    )
+    assert spin_until(lambda: not flow.working, 10_000)
+
+
+def test_a_failed_footprint_is_named_as_the_footprints(flow_probe):
+    """#236: a failed footprint gather was reported as a failed fill."""
+    flow, _, log = flow_probe
+    failing = FakeFootprint(error=ValueError("no transform"))
+    assert flow.request("k", [FakeFill(), failing], stretch_key="s") is False
+    assert spin_until(lambda: not flow.working, 10_000)
+    assert ("error", "footprints", "ValueError: no transform") in log
 
 
 def test_stop_never_touches_the_latch(flow_probe):
@@ -859,7 +1028,7 @@ def _assert_slow_site(dock) -> None:
     loudly rather than pass vacuously."""
     if _SITE_CALIBRATED:
         return
-    from nsgeo_qgis.slices_engine import build_fill
+    from nsgeo_qgis.fill_jobs import build_fill
 
     engine = dock.site_engine
     previous = engine._resolution
@@ -883,6 +1052,7 @@ def _assert_slow_site(dock) -> None:
             total += time.perf_counter() - started
     finally:
         engine.set_resolution(previous)
+    MEASURED_S["SITE_SLOW_CELL"] = total
     assert total >= MIN_SLOW_SITE_S, f"the site's fills take {total:.2f} s together: shrunk"
     _SITE_CALIBRATED.append(total)
 
@@ -1183,6 +1353,91 @@ def test_crossing_a_grids_axis_end_mid_fill_never_restarts_the_work(
         _close(plugin, answer_modal)
 
 
+def test_a_thickness_change_mid_fill_never_restarts_the_work(
+    fake_iface, site3_factory, answer_modal
+):
+    """#236: the thickness shares the slider's exposure (`window_on` is given
+    both), and the review covered it by reasoning only. At C's last level, where
+    the window overhangs C's axis end, thicker and thinner windows keep the same
+    jobs: the key never depends on the window. (A thickness change alone cannot
+    move a window past a grid's bottom end: `window_on`'s test there is on the
+    window's top.)"""
+    plugin = _open_short_c(fake_iface, site3_factory, answer_modal)
+    try:
+        dock = whole_site(plugin)
+        _assert_slow_site(dock)
+        flow = dock.fill_flow
+        _, outside = _slider_with_and_without_c(dock)
+        dock.slice_slider.setValue(outside - 5)  # C's last level: the window overhangs
+        spin_until(lambda: False, 100)
+        _wait_idle(dock)
+        _site_cell(dock, SITE_SLOW_CELL)
+        assert spin_until(lambda: flow.working and flow._landed >= 1, 60_000)
+        assert flow._landed < len(flow._fills)
+        jobs = [id(job) for job in flow._fills]
+        start = dock.thickness_spin.value()
+        dz = dock.dz_spin.value()
+        for value in (start + 8 * dz, start, start + 20 * dz):
+            dock.thickness_spin.setValue(value)
+            dock._site.tick.stop()
+            dock._site.refresh_slice()
+            assert [id(job) for job in flow._fills] == jobs, f"restarted at thickness {value}"
+        texts: list[str] = []
+        assert spin_until(
+            lambda: texts.append(dock.refine_label.text()) or not flow.working, 120_000
+        )
+        assert not any("of 1" in t or "of 2" in t for t in texts), texts
+        _wait_idle(dock)
+    finally:
+        _close(plugin, answer_modal)
+
+
+def test_a_grid_losing_its_axis_mid_fill_restarts_the_work_without_it(
+    fake_iface, site3_factory, answer_modal, monkeypatch
+):
+    """#236: a grid that loses its time axis (z0 moved past its end) leaves the
+    grids the fills are worked out for, so the work restarts for the others: the
+    lost grid's fill never lands, and the picture is drawn from the rest."""
+    plugin = _open_short_c(fake_iface, site3_factory, answer_modal)
+    try:
+        dock = whole_site(plugin)
+        _assert_slow_site(dock)
+        flow, engine = dock.fill_flow, dock.site_engine
+        lands: list[tuple[str, bool]] = []
+        real = FillJob.land
+
+        def spy(self):
+            ok = real(self)
+            lands.append((self.grid_id, ok))
+            return ok
+
+        monkeypatch.setattr(FillJob, "land", spy)
+        _site_cell(dock, SITE_SLOW_CELL)
+        assert spin_until(lambda: flow.working and flow._landed >= 1, 60_000)
+        assert [job.grid_id for job in flow._fills][-1] == "C"
+        assert flow._landed < len(flow._fills), "C's fill is still to come"
+        before = [id(job) for job in flow._fills]
+        _, c_end = engine.engine_for("C").prepared_z_bounds()
+        dock.z0_spin.setValue(c_end + 2.0)
+        dock.flush_debounce()
+        dock._site.tick.stop()
+        dock._site.refresh_slice()
+        assert engine.fills_wanted() == ["A", "B"]
+        assert [id(job) for job in flow._fills] != before, "the work went on for C"
+        assert "C" not in [job.grid_id for job in flow._fills]
+        _wait_idle(dock)
+        spin_until(lambda: False, 100)
+        _wait_idle(dock)
+        assert ("C", True) not in lands, lands
+        assert _picture_cell(dock) == SITE_SLOW_CELL
+        z = engine.site_z
+        top = z.t0_ns + dock.slice_slider.value() * z.dz_ns
+        span = site_levels(z, dock.thickness_spin.value(), dock.step_spin.value())[0] * z.dz_ns
+        assert engine.fills_missing(top, span, dock.site_finish.value()) == []
+    finally:
+        _close(plugin, answer_modal)
+
+
 def test_a_grid_that_comes_into_range_gets_its_fill_on_the_next_request(
     fake_iface, site3_factory, answer_modal, monkeypatch
 ):
@@ -1258,6 +1513,7 @@ def test_a_quick_site_fill_draws_in_the_same_tick(site_quick, monkeypatch):
 
 def test_the_site_stretch_lands_after_the_picture_and_redraws(site_slow):
     plugin, dock = site_slow
+    _shared(dock)
     legends: list[str] = []
     dock.slice_changed.connect(lambda: legends.append(dock.legend_label.text()))
     previous = dock.legend_label.text()
@@ -1307,9 +1563,9 @@ def test_a_failed_calibration_leaves_no_worker_threads(docked, monkeypatch):  # 
 # ---- the final review's wave (#193) ---------------------------------------
 def _main_thread_builds(monkeypatch) -> tuple[list[bool], list[bool]]:
     """`build_fill`'s callers, as `(on the main thread, on a worker)` flags."""
-    from nsgeo_qgis import slices_engine
+    from nsgeo_qgis import fill_jobs
 
-    real = slices_engine.build_fill
+    real = fill_jobs.build_fill
     main: list[bool] = []
     worker: list[bool] = []
 
@@ -1317,7 +1573,7 @@ def _main_thread_builds(monkeypatch) -> tuple[list[bool], list[bool]]:
         (main if threading.current_thread() is threading.main_thread() else worker).append(True)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(slices_engine, "build_fill", spy)
+    monkeypatch.setattr(fill_jobs, "build_fill", spy)
     return main, worker
 
 
@@ -1329,7 +1585,7 @@ def test_a_grid_above_the_shown_depth_gets_its_fill_and_the_stretch_follows(
     job, on the worker, not by the stretch job beside the old fill."""
     plugin = _open_short_c(fake_iface, site3_factory, answer_modal)
     try:
-        dock = whole_site(plugin)
+        dock = whole_site_shared(plugin)
         site, scope = dock.site_engine, dock._site
         _, outside = _slider_with_and_without_c(dock)
         dock.slice_slider.setValue(outside)
@@ -1362,12 +1618,75 @@ def test_a_grid_above_the_shown_depth_gets_its_fill_and_the_stretch_follows(
         _close(plugin, answer_modal)
 
 
+def test_cancelling_a_fill_the_stretch_asked_for_keeps_the_picture_and_says_so(
+    fake_iface, site3_factory, answer_modal, monkeypatch
+):
+    """#236: with the picture on the map at these very settings, `display_limit`
+    asks for the fill of a grid above the shown depth (the shared stretch reads
+    it). Cancelling that fill latches, so it is not asked for again at once, but
+    the note said "The picture was not drawn" beside a picture that was."""
+    plugin = _open_short_c(fake_iface, site3_factory, answer_modal)
+    try:
+        dock = whole_site(plugin)
+        site, flow = dock.site_engine, dock.fill_flow
+        _, outside = _slider_with_and_without_c(dock)
+        dock.slice_slider.setValue(outside)
+        dock.stretch_combo.setCurrentIndex(1)  # "this slice": only the shown grids fill
+        spin_until(lambda: False, 100)
+        _wait_idle(dock)
+        _site_cell(dock, 0.25)
+        assert spin_until(lambda: _picture_cell(dock) == 0.25, 60_000)
+        _wait_idle(dock)
+        assert not site.engine_for("C").weights_cached(dock.site_finish.value())
+        slow_jobs(monkeypatch, site.engine_for("C"), ("fill_job",), pause=1.0)
+        dock.stretch_combo.setCurrentIndex(0)  # shared: the stretch needs C's fill
+        dock.display_limit()
+        assert flow.working, "display_limit never asked for C's fill"
+        picture = dock.current_site_slice()
+        flow.cancel()
+        assert flow.latched
+        assert dock.current_site_slice() is picture
+        assert FILL_CANCELLED_NOTE not in _notes(dock), "the note says no picture was drawn"
+        assert FILL_CANCELLED_KEPT_NOTE in _notes(dock)
+    finally:
+        _close(plugin, answer_modal)
+
+
+def test_cancelling_a_fill_for_a_new_depth_says_no_picture_was_drawn(
+    fake_iface, site3_factory, answer_modal, monkeypatch
+):
+    """The note that the picture stays is only for a fill the picture on the map
+    does not need: a slider move into a grid's range asks for that grid's fill
+    to draw the new depth, which a Cancel leaves undrawn."""
+    plugin = _open_short_c(fake_iface, site3_factory, answer_modal)
+    try:
+        dock = whole_site(plugin)
+        site, flow = dock.site_engine, dock.fill_flow
+        inside, outside = _slider_with_and_without_c(dock)
+        dock.slice_slider.setValue(outside)
+        dock.stretch_combo.setCurrentIndex(1)  # "this slice": only the shown grids fill
+        spin_until(lambda: False, 100)
+        _wait_idle(dock)
+        _site_cell(dock, 0.25)
+        assert spin_until(lambda: _picture_cell(dock) == 0.25, 60_000)
+        _wait_idle(dock)
+        slow_jobs(monkeypatch, site.engine_for("C"), ("fill_job",), pause=1.0)
+        dock.slice_slider.setValue(inside)
+        assert spin_until(lambda: flow.working, 10_000), "the new depth never asked for C's fill"
+        flow.cancel()
+        assert flow.latched
+        assert FILL_CANCELLED_KEPT_NOTE not in _notes(dock)
+        assert FILL_CANCELLED_NOTE in _notes(dock)
+    finally:
+        _close(plugin, answer_modal)
+
+
 def test_the_rest_builds_nothing_on_the_gui_thread_for_a_grid_above_the_depth(
     fake_iface, site3_factory, answer_modal, monkeypatch
 ):
     plugin = _open_short_c(fake_iface, site3_factory, answer_modal)
     try:
-        dock = whole_site(plugin)
+        dock = whole_site_shared(plugin)
         _, outside = _slider_with_and_without_c(dock)
         dock.slice_slider.setValue(outside)
         spin_until(lambda: False, 100)
@@ -1407,6 +1726,7 @@ def test_the_flow_lets_go_of_landed_fills(site_slow):
 
 def test_a_held_stretch_is_not_replaced_when_only_a_fill_is_missing(site_quick, monkeypatch):
     _, dock = site_quick
+    _shared(dock)
     site, scope = dock.site_engine, dock._site
     dock.display_limit()
     _wait_idle(dock)
@@ -1437,7 +1757,7 @@ def test_a_slider_move_mid_fill_never_makes_the_rest_build_the_grid_still_fillin
     build C's plan on the GUI thread and refuse the worker's landing."""
     plugin = _open_short_c(fake_iface, site3_factory, answer_modal)
     try:
-        dock = whole_site(plugin)
+        dock = whole_site_shared(plugin)
         _assert_slow_site(dock)
         flow, engine = dock.fill_flow, dock.site_engine
         _, outside = _slider_with_and_without_c(dock)
@@ -1540,6 +1860,32 @@ def test_a_footprint_for_a_stale_lattice_never_lands(site_quick, monkeypatch):
     assert _applied_cell(dock) == 0.25
     site = dock.site_engine
     assert set(site._gathers) == set(site.ready_grids)
+
+
+def test_a_failed_footprint_shows_the_error_and_no_stale_picture(site_quick, monkeypatch):
+    """#236: a footprint that failed on the worker read "could not work out the
+    fill", kept the picture of the old lattice and set no error readout. It is
+    shown as a failed draw is: the error on the readout, nothing on the map."""
+    from nsgeo_qgis import site_geometry
+
+    _, dock = site_quick
+    real = site_geometry.gather_footprint
+
+    def failing(*args, **kwargs):
+        if threading.current_thread() is not threading.main_thread():
+            raise ValueError("no transform")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(site_geometry, "gather_footprint", failing)
+    errors: list[str] = []
+    dock.error.connect(errors.append)
+    _site_cell(dock, 0.15)
+    assert spin_until(lambda: bool(errors), 60_000), "the failure was never reported"
+    _wait_idle(dock)
+    assert errors == ["could not place the grids on the map: ValueError: no transform"]
+    assert dock.readout.text() == f"error: {errors[0]}"
+    assert dock.current_site_slice() is None, "the old lattice's picture stayed"
+    assert not dock.cancel_link.isVisibleTo(dock)
 
 
 def test_this_grids_first_north_up_plan_is_built_on_the_worker(

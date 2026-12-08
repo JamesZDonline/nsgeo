@@ -14,6 +14,9 @@ the error says the velocity is unconstrained.
 from __future__ import annotations
 
 import dataclasses
+import math
+import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,13 +24,25 @@ import numpy as np
 
 from nsgeo.processing.base import retime_ns
 from nsgeo.velocity import C_M_PER_NS
+from nsgeo.velocity_display import (
+    QUANTITY_RDP,
+    QUANTITY_VELOCITY,
+    RDP_DECIMALS,
+    VELOCITY_DECIMALS,
+    check_quantity,
+    rdp_from_velocity,
+)
 
 __all__ = [
+    "CROSSES_CARRY_FIT",
     "HyperbolaFit",
     "StoredFit",
     "applied_fit_note",
     "fit_at_zero",
+    "fit_crosses_carry",
     "fit_hyperbola",
+    "fit_number",
+    "hyperbola_sample_x",
     "hyperbola_time",
     "radar_clock_note",
     "refit",
@@ -35,6 +50,18 @@ __all__ = [
 ]
 
 _SEARCH_STEPS = 101
+
+# Why a saved fit whose points lie either side of a carry gives no velocity:
+# the distance across a lifted cart is not the distance the radar travelled.
+CROSSES_CARRY_FIT = "crosses a carry, so it cannot be measured"
+
+
+def fit_number(fit_id: str) -> int:
+    """N of a stored fit's id of the form `fit-N`; any other id counts as 0.
+
+    A line hands out `fit-N` ids with N one above the highest it has used."""
+    match = re.fullmatch(r"fit-(\d+)", fit_id)
+    return int(match.group(1)) if match else 0
 
 
 @dataclass(frozen=True)
@@ -102,6 +129,32 @@ def hyperbola_time(fit: HyperbolaFit, x_m: Any) -> np.ndarray:
     """
     dx = np.asarray(x_m, dtype=float) - fit.apex_x_m
     return np.sqrt(fit.t0_ns**2 + (4.0 / fit.v_m_ns**2) * dx**2)
+
+
+def hyperbola_sample_x(fit: HyperbolaFit, lo_m: float, hi_m: float, n: int) -> np.ndarray:
+    """Positions in metres, ascending from ``lo_m`` to ``hi_m``, to draw the
+    fitted hyperbola through.
+
+    ``n`` of them are even in the hyperbola's own parameter ``u``
+    (``x = apex + a sinh u``, ``t = t0 cosh u``, ``a = v t0 / 2``), so they
+    crowd where it bends and thin out along its nearly straight legs, however
+    long the line; evenly along the line, a narrow hyperbola on a long line
+    got a couple of corners and its peak cut off (#278). The apex is added as
+    one more when it lies inside, so the drawn peak is the fit's own. With no
+    bend (``t0`` of 0) they are evenly spaced.
+    """
+    if not hi_m > lo_m:
+        raise ValueError(f"hyperbola_sample_x needs lo_m < hi_m, got {lo_m}, {hi_m}")
+    apex = fit.apex_x_m
+    a = fit.v_m_ns * fit.t0_ns / 2.0
+    if not (math.isfinite(a) and a > 0):
+        return np.linspace(lo_m, hi_m, n)
+    u = np.linspace(math.asinh((lo_m - apex) / a), math.asinh((hi_m - apex) / a), n)
+    x = apex + a * np.sinh(u)
+    x[0], x[-1] = lo_m, hi_m  # exact ends: sinh(asinh(.)) rounds
+    if lo_m < apex < hi_m:
+        x = np.union1d(x, [apex])
+    return x
 
 
 def _solve(x_m: np.ndarray, t_ns: np.ndarray, apex_m: float, dof: int) -> HyperbolaFit | str:
@@ -207,28 +260,59 @@ def fit_hyperbola(
     return best
 
 
-def refit(fit: StoredFit, distance_m: np.ndarray, zero_ns: float) -> HyperbolaFit:
+def fit_crosses_carry(fit: StoredFit, carries: np.ndarray, left_out: Collection[int] = ()) -> bool:
+    """Whether `fit`'s points not on a trace in `left_out` lie either side of a
+    carry. `carries` is the line's per-step carry flags; a point past either
+    end of the line counts as the end trace. Needs no time zero: the rule
+    `refit` refuses by, for a caller that cannot measure the fit."""
+    flags = np.asarray(carries, dtype=bool)
+    traces = [min(max(trace, 0), flags.size) for trace, _ in fit.points if trace not in left_out]
+    return bool(traces) and bool(flags[min(traces) : max(traces)].any())
+
+
+def refit(
+    fit: StoredFit,
+    distance_m: np.ndarray,
+    zero_ns: float,
+    left_out: Collection[int] = (),
+    carries: np.ndarray | None = None,
+) -> HyperbolaFit:
     """Fit `fit`'s clicked points again, measuring time from `zero_ns`.
 
     Each point's x is the line's distance at its trace (clamped to the line);
     its t is its radar-clock time minus `zero_ns`. The apex guess is the first
-    click. Raises `ValueError` as `fit_hyperbola` does.
+    click of the points that remain. Points on a trace in `left_out` (trimmed
+    traces) are not used. `carries` is the line's per-step carry flags (True
+    where the step after trace i is a carry), or None for none. Raises
+    `ValueError(CROSSES_CARRY_FIT)` when the remaining points lie either side
+    of a carry, and `ValueError` as `fit_hyperbola` does.
     """
     distance_m = np.asarray(distance_m, dtype=float)
     last = len(distance_m) - 1
-    x = np.array([distance_m[min(max(trace, 0), last)] for trace, _ in fit.points], dtype=float)
-    t = np.array([float(retime_ns(t_ns, 0.0, zero_ns)) for _, t_ns in fit.points], dtype=float)
+    points = [(trace, t_ns) for trace, t_ns in fit.points if trace not in left_out]
+    traces = [min(max(trace, 0), last) for trace, _ in points]
+    x = np.array([distance_m[trace] for trace in traces], dtype=float)
+    t = np.array([float(retime_ns(t_ns, 0.0, zero_ns)) for _, t_ns in points], dtype=float)
     if x.size == 0:
         raise ValueError("The fit has no points to measure again.")
+    if carries is not None and fit_crosses_carry(fit, carries, left_out):
+        raise ValueError(CROSSES_CARRY_FIT)
     return fit_hyperbola(x, t, float(x[0]))
 
 
-def fit_at_zero(fit: StoredFit, distance_m: np.ndarray, zero_ns: float) -> StoredFit:
-    """`fit` measured from `zero_ns`: `fit` itself when that is its own zero,
-    else its points fitted again. Raises `ValueError` when the refit fails."""
-    if zero_ns == fit.zero_ns:
-        return fit
-    again = refit(fit, distance_m, zero_ns)
+def fit_at_zero(
+    fit: StoredFit,
+    distance_m: np.ndarray,
+    zero_ns: float,
+    left_out: Collection[int] = (),
+    carries: np.ndarray | None = None,
+) -> StoredFit:
+    """`fit` measured from `zero_ns` with the ruler `distance_m`: its points
+    not on a trace in `left_out`, fitted again. Always fitted again, because a
+    saved fit is a record of clicked traces and the line's ruler may not be the
+    one it was made on; on the same ruler and zero it gives the saved numbers.
+    Raises `ValueError` as `refit` does, including `CROSSES_CARRY_FIT`."""
+    again = refit(fit, distance_m, zero_ns, left_out, carries)
     distance_m = np.asarray(distance_m, dtype=float)
     return dataclasses.replace(
         fit,
@@ -242,19 +326,29 @@ def fit_at_zero(fit: StoredFit, distance_m: np.ndarray, zero_ns: float) -> Store
 
 
 def radar_clock_note(
-    first_break_ns: float, dt_ns: float, v_now: float | None, v_from_break: float | None
+    first_break_ns: float,
+    dt_ns: float,
+    v_now: float | None,
+    v_from_break: float | None,
+    quantity: str = QUANTITY_VELOCITY,
 ) -> str:
     """The strip's note when times run from the radar's own zero and the first
-    break is more than half a sample away from it; "" otherwise."""
+    break is more than half a sample away from it; "" otherwise. The corrected
+    fit is named in `quantity` (`nsgeo.velocity_display`), and its percent is
+    the change in that quantity."""
+    check_quantity(quantity)
     if abs(first_break_ns) <= dt_ns / 2.0:
         return ""
     text = f"Times are from the radar's own zero; the first break is at {first_break_ns:.1f} ns."
     if v_now is not None and v_from_break is not None:
-        percent = (v_from_break / v_now - 1.0) * 100.0
-        text += (
-            f" Measured from the first break, this fit would be {v_from_break:.4f} m/ns"
-            f" ({percent:+.1f}%)."
-        )
+        if quantity == QUANTITY_RDP:
+            now, then = rdp_from_velocity(v_now), rdp_from_velocity(v_from_break)
+            value = f"an RDP of {then:.{RDP_DECIMALS}f}"
+        else:
+            now, then = v_now, v_from_break
+            value = f"{then:.{VELOCITY_DECIMALS}f} m/ns"
+        percent = (then / now - 1.0) * 100.0
+        text += f" Measured from the first break, this fit would be {value} ({percent:+.1f}%)."
     return text + " Add a Time zero step to measure from it."
 
 
@@ -263,9 +357,10 @@ def applied_fit_note(applied_v: float, current_v: float) -> str:
     measures; "" when the two agree at 4 dp."""
     if round(applied_v, 4) == round(current_v, 4):
         return ""
-    return f"applied {applied_v:.4f}; measured from the current time zero {current_v:.4f}"
+    return f"applied {applied_v:.4f}; now measures {current_v:.4f}"
 
 
 def unusable_fit_note(reason: str) -> str:
-    """Why a stored fit cannot be used at the line's current time zero."""
-    return f"cannot be fitted at this time zero: {reason}"
+    """Why a stored fit cannot be used now. Neutral about the cause: every fit is
+    refitted, so one can fail with no new time zero (#262)."""
+    return f"cannot be measured: {reason}"

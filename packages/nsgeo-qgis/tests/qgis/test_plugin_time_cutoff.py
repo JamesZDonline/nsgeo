@@ -162,7 +162,7 @@ def test_selecting_the_cutoff_with_the_difference_view_on_shows_the_line(
     pd.add_step("time_cutoff")
     end = _clip(plugin, s, key, 200)
     pd.list.setCurrentRow(1)
-    pd.diff_button.setChecked(True)
+    pd.diff_action.setChecked(True)
     assert prof.difference_label.text() == "Difference: Background removal (mean)"
     errors = []
     prof.error.connect(errors.append)
@@ -171,7 +171,7 @@ def test_selecting_the_cutoff_with_the_difference_view_on_shows_the_line(
     assert prof.image.rg.n_samples == stack.source.n_samples
     np.testing.assert_array_equal(prof.image.rg.data, stack.result_bypassing(2).data)
     assert prof.view.cutoff_ns == end
-    assert not pd.diff_button.isChecked()
+    assert not pd.diff_action.isChecked()
     assert prof.difference_label.text() == ""
     assert len(errors) == 1 and "sample count" in errors[0]
     _unload(plugin, answer_modal)
@@ -190,11 +190,11 @@ def test_the_difference_view_over_a_selected_cutoff_keeps_the_line(
     end = _clip(plugin, s, key, 200)
     errors = []
     prof.error.connect(errors.append)
-    pd.diff_button.setChecked(True)
+    pd.diff_action.setChecked(True)
     stack = s.stack_for(key)
     np.testing.assert_array_equal(prof.image.rg.data, stack.result_bypassing(1).data)
     assert prof.view.cutoff_ns == end
-    assert not pd.diff_button.isChecked()
+    assert not pd.diff_action.isChecked()
     assert prof.difference_label.text() == ""
     assert len(errors) == 1 and "sample count" in errors[0]
     _unload(plugin, answer_modal)

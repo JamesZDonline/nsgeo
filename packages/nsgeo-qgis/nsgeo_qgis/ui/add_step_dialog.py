@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
 from nsgeo.io import RadarHeader
 from nsgeo.processing import Radargram, Step, nyquist_mhz, step_title
 from qgis.PyQt.QtWidgets import QDialog, QDialogButtonBox, QLabel, QVBoxLayout, QWidget
@@ -68,8 +69,10 @@ class AddStepDialog(QDialog):
             self.ok_button.setEnabled(False)
             return
         if self.radargram is not None:
-            probe = self.radargram.replace(data=self.radargram.data[:, :1])
             try:
+                # `compact` cuts every per-trace array together, `trace_index` (a trimmed
+                # line's) as well as `trace_x_m`. Inside the `try`: this runs from `__init__`.
+                probe = self.radargram.compact(np.array([0]))
                 step.apply(probe)
             except Exception as exc:
                 # Broad on purpose: this is a Qt slot (`edited` -> `_validate`),

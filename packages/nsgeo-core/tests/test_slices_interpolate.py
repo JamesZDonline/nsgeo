@@ -509,10 +509,13 @@ def test_a_reach_mask_stops_at_the_very_next_offset():
 
 
 def test_solve_stopped_is_one_class_everywhere():
+    """Every plan and solve stops through `stopping.check` (#236), which raises
+    the one class the package exports."""
     import nsgeo.slices
-    from nsgeo.slices import curvature, stopping
+    from nsgeo.slices import curvature, interpolate, multigrid, stopping
 
-    assert nsgeo.slices.SolveStopped is curvature.SolveStopped is stopping.SolveStopped
+    assert nsgeo.slices.SolveStopped is stopping.SolveStopped
+    assert curvature.check is interpolate.check is multigrid.check is stopping.check
 
 
 @BOTH

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TypeVar
 
 import numpy as np
-from nsgeo.geometry import GridPlacement
+from nsgeo.geometry import Grid, GridPlacement
 from nsgeo.io import (
     FORMATS,
     DzxError,
@@ -344,23 +344,44 @@ def recompute_offsets(rows: list[ImportRow], options: ImportOptions) -> None:
         slot += 1
 
 
+def row_placement(row: ImportRow, options: ImportOptions) -> GridPlacement:
+    """Where Import puts `row`'s line: `rows_to_lines` and the preview share it."""
+    return GridPlacement(
+        grid_id=options.grid_id,
+        axis=options.axis,
+        offset=float(row.offset),
+        start_along=float(row.start_along),
+        direction=int(row.direction),
+        label=row.label,
+        scale=float(row.scale),
+    )
+
+
 def rows_to_lines(rows: Sequence[ImportRow], options: ImportOptions) -> list[Line]:
     return [
-        Line.open(
-            row.path,
-            GridPlacement(
-                grid_id=options.grid_id,
-                axis=options.axis,
-                offset=float(row.offset),
-                start_along=float(row.start_along),
-                direction=int(row.direction),
-                label=row.label,
-                scale=float(row.scale),
-            ),
-        )
+        Line.open(row.path, row_placement(row, options))
         for row in rows
         if row.include and row.placeable
     ]
+
+
+def preview_lines(
+    rows: Sequence[ImportRow], options: ImportOptions, grid: Grid | None
+) -> list[tuple[int, np.ndarray]]:
+    """(row index, (2, 2) world ends: first trace, last trace) for each row
+    Import would add, placed in `grid` as `rows_to_lines` places it (#230).
+    Nothing without a grid. A placement is a straight line, so its two ends
+    are the whole of it."""
+    if grid is None:
+        return []
+    out: list[tuple[int, np.ndarray]] = []
+    for i, row in enumerate(rows):
+        if not (row.include and row.placeable):
+            continue
+        assert row.n_traces is not None  # placeable
+        local = row_placement(row, options).local(max(row.n_traces, 1), row.traces_per_metre)
+        out.append((i, grid.to_world(local[[0, -1]])))
+    return out
 
 
 def nearest_trace(

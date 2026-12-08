@@ -212,15 +212,18 @@ git push
 def _w():
     return ViewTransform.fit(200, 128, 0.0, 0.25, 696, 264).with_window(50.0, 100.0, 4.0, 12.0)
 
+
 def test_fit_width_shows_every_trace_and_keeps_the_time_window():
     t = _w().fit_width()
     assert (t.trace_lo, t.trace_hi) == (0.0, 200.0)
     assert (t.time_lo, t.time_hi) == pytest.approx((4.0, 12.0))
 
+
 def test_fit_height_shows_the_whole_record_and_keeps_the_trace_window():
     t = _w().fit_height()
     assert (t.trace_lo, t.trace_hi) == pytest.approx((50.0, 100.0))
     assert (t.time_lo, t.time_hi) == pytest.approx((0.0, 32.0))
+
 
 def test_fit_width_on_a_mirrored_ruler_shows_the_ruler():
     w = ViewTransform.fit(200, 128, 0.0, 0.25, 696, 264, bounds=(-20.0, 260.0), mirrored=True)
@@ -256,6 +259,7 @@ def test_fit_width_and_fit_height_from_the_menu(opened):
     assert (t.trace_lo, t.trace_hi) == pytest.approx((z.trace_lo, z.trace_hi))
     assert (t.time_lo, t.time_hi) == pytest.approx((t.t0_ns, t.t_end))
 
+
 def test_the_fit_button_repeats_the_last_pick(opened):
     session, dock, key, line = opened
     dock.fit_width_action.trigger()
@@ -268,6 +272,7 @@ def test_the_fit_button_repeats_the_last_pick(opened):
     assert (t.trace_lo, t.trace_hi) == pytest.approx(t.trace_bounds)
     assert (t.time_lo, t.time_hi) == pytest.approx((z.time_lo, z.time_hi))
 
+
 def test_a_new_dock_starts_with_fit(opened):
     session, dock, key, line = opened
     dock.fit_height_action.trigger()
@@ -276,6 +281,7 @@ def test_a_new_dock_starts_with_fit(opened):
         assert other.fit_button.text() == "Fit"
     finally:
         other.deleteLater()
+
 
 def test_the_toolbar_fits_the_users_panel_in_the_worst_case(opened):
     # 1361 px wide, a long Difference label and a velocity label naming its fits.
@@ -287,7 +293,9 @@ def test_the_toolbar_fits_the_users_panel_in_the_worst_case(opened):
     assert dock.widget().minimumSizeHint().width() <= 1361
     for b in (dock.fit_button, dock.one_to_one_button, dock.slice_band_button):
         assert b.geometry().right() < dock.widget().width()
-    assert dock.velocity_label.text() == "v = 0.100 m/ns (Grid A, average of 6 fits)"   # full text kept
+    assert (
+        dock.velocity_label.text() == "v = 0.100 m/ns (Grid A, average of 6 fits)"
+    )  # full text kept
 ```
 
 Add a view-level test as well: `ProfileView.fit_width()` emits `view_changed` once. Use the `view` fixture and connect a counter.
@@ -356,13 +364,13 @@ git push
 **The algorithm** for `true_scale_window`. The spec fixes the rule, but not its arithmetic:
 
 ```python
-across = t.width / ((t.trace_hi - t.trace_lo) * metres_per_trace_unit)       # px per metre along
-span = t.height / across * ns_per_metre                                        # ns that make px/m equal
+across = t.width / ((t.trace_hi - t.trace_lo) * metres_per_trace_unit)  # px per metre along
+span = t.height / across * ns_per_metre  # ns that make px/m equal
 record = t.n_samples * t.dt_ns
 if span <= record:
     mid = (t.time_lo + t.time_hi) / 2
     return t.with_window(t.trace_lo, t.trace_hi, mid - span / 2, mid + span / 2)
-down = t.height / (record / ns_per_metre)                                      # px per metre down, whole record
+down = t.height / (record / ns_per_metre)  # px per metre down, whole record
 traces = t.width / down / metres_per_trace_unit
 mid = (t.trace_lo + t.trace_hi) / 2
 return t.with_window(mid - traces / 2, mid + traces / 2, t.t0_ns, t.t_end)
@@ -426,34 +434,47 @@ def test_true_scale_at_the_clamps_does_not_raise():          # Review Focus 5
 def test_true_scale_is_greyed_without_a_velocity(opened, monkeypatch):
     session, dock, key, line = opened
     assert dock.one_to_one_button.isEnabled()
-    monkeypatch.setattr(session, "resolved_velocity", lambda k: (_ for _ in ()).throw(KeyError("none")))
+    monkeypatch.setattr(
+        session, "resolved_velocity", lambda k: (_ for _ in ()).throw(KeyError("none"))
+    )
     dock._refresh_velocity()
     assert not dock.one_to_one_button.isEnabled()
 
-def test_true_scale_is_greyed_on_a_line_with_no_metres(opened):     # Review Focus 2
+
+def test_true_scale_is_greyed_on_a_line_with_no_metres(opened):  # Review Focus 2
     session, dock, key, line = opened
-    k2, _ = _add_line(session, "U1", GridPlacement("A", "y", 0.0, 0.0, 1, "U1"), traces_per_metre=0.0)
+    k2, _ = _add_line(
+        session, "U1", GridPlacement("A", "y", 0.0, 0.0, 1, "U1"), traces_per_metre=0.0
+    )
     session.open_line(k2)
     assert not dock.one_to_one_button.isEnabled()
     assert dock.view.metres_at_trace_units(10.0) is None
 
-def test_the_metre_helpers_are_the_only_road(view, monkeypatch):    # spec §4.7, for M17c
+
+def test_the_metre_helpers_are_the_only_road(view, monkeypatch):  # spec §4.7, for M17c
     v, rg = view
     calls = []
     real = ProfileView.metres_at_trace_units
-    monkeypatch.setattr(ProfileView, "metres_at_trace_units", lambda self, u: (calls.append(u), real(self, u))[1])
+    monkeypatch.setattr(
+        ProfileView, "metres_at_trace_units", lambda self, u: (calls.append(u), real(self, u))[1]
+    )
     v.grab_image()
-    assert calls                                    # the distance ticks went through it
+    assert calls  # the distance ticks went through it
+
 
 def test_the_metre_helpers_carry_the_held_window(ruled, monkeypatch):
     v = ruled
     fwd, back = [], []
     real_m, real_t = ProfileView.metres_at_trace_units, ProfileView.trace_units_at_metres
-    monkeypatch.setattr(ProfileView, "metres_at_trace_units", lambda self, u: (fwd.append(u), real_m(self, u))[1])
-    monkeypatch.setattr(ProfileView, "trace_units_at_metres", lambda self, m: (back.append(m), real_t(self, m))[1])
+    monkeypatch.setattr(
+        ProfileView, "metres_at_trace_units", lambda self, u: (fwd.append(u), real_m(self, u))[1]
+    )
+    monkeypatch.setattr(
+        ProfileView, "trace_units_at_metres", lambda self, m: (back.append(m), real_t(self, m))[1]
+    )
     lo, hi = v.window_m()
     v.set_window_m(lo + 0.5, hi - 0.5, v.transform.time_lo, v.transform.time_hi)
-    assert fwd and back                             # window_m and set_window_m both went through the pair
+    assert fwd and back  # window_m and set_window_m both went through the pair
 ```
 
 - [ ] **Step 5: Run and check that they fail.** Expected: FAIL (no `true_scale`, button enabled, no helpers).
@@ -739,12 +760,14 @@ Then `view.transform = carry_time_window(old, new, self._axes_zero, zero_ns)`, a
 
 ```python
 def _old():
-    return ViewTransform.fit(200, 512, -11.0, 0.2, 696, 264)          # -11 .. 91.4 ns, radar clock
+    return ViewTransform.fit(200, 512, -11.0, 0.2, 696, 264)  # -11 .. 91.4 ns, radar clock
+
 
 def test_a_whole_record_stays_whole():
     new = ViewTransform.fit(200, 460, 0.0, 0.2, 696, 264)
     c = carry_time_window(_old(), new, 0.0, -0.6)
     assert (c.time_lo, c.time_hi) == pytest.approx((0.0, 92.0))
+
 
 def test_the_top_stays_the_top():
     old = _old().with_window(0.0, 200.0, -11.0, 4.0)
@@ -752,11 +775,12 @@ def test_the_top_stays_the_top():
     c = carry_time_window(old, new, 0.0, -0.6)
     assert (c.time_lo, c.time_hi) == pytest.approx((0.0, 15.0))
 
+
 def test_a_window_in_the_middle_keeps_its_radar_times():
     old = _old().with_window(20.0, 120.0, 30.0, 45.0)
     new = ViewTransform.fit(200, 460, 0.0, 0.2, 696, 264)
     c = carry_time_window(old, new, 0.0, -0.6)
-    assert (c.time_lo - 0.6, c.time_hi - 0.6) == pytest.approx((30.0, 45.0))   # radar = zero + t
+    assert (c.time_lo - 0.6, c.time_hi - 0.6) == pytest.approx((30.0, 45.0))  # radar = zero + t
     assert (c.trace_lo, c.trace_hi) == pytest.approx((20.0, 120.0))
 ```
 

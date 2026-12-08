@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from nsgeo.processing import Radargram, StepStack, first_break_row_or_none
+from nsgeo.processing import Radargram, StepStack, first_break_row_or_none, zero_crossing_row
 
 from nsgeo_qgis.log import log as _log
 from nsgeo_qgis.session import SiteSession
@@ -62,12 +62,14 @@ def input_axis(session: SiteSession, key: str, row: int) -> tuple[float, float, 
     return h.position_ns, h.dt_ns, h.n_samples
 
 
-def time_zero_seed(session: SiteSession, key: str, row: int, threshold: float) -> int | None:
-    """The first-break row of what the step at `row` receives (the stack's state
-    after the step above it, or the source when it is first), counted from that
-    record's first row. None when the samples have not loaded, the record has no
-    arrival, or the steps above it refuse. A Time zero set to this row crops
-    what its own first-break mode would."""
+def time_zero_seed(session: SiteSession, key: str, row: int, params: dict[str, Any]) -> int | None:
+    """The row a Time zero with `params` picks on what the step at `row`
+    receives (the stack's state after the step above it, or the source when it
+    is first), counted from that record's first row: the first-break row at
+    its threshold, or the row nearest the zero crossing in `zero_crossing`
+    mode. None when the samples have not loaded, the record has no such pick,
+    or the steps above it refuse. A Time zero set to this row crops what the
+    mode it leaves would, to the nearest row."""
     stack = session.stack_for(key)
     if stack.source is None:
         return None
@@ -76,7 +78,13 @@ def time_zero_seed(session: SiteSession, key: str, row: int, threshold: float) -
     except ValueError as exc:
         _log(f"time_zero_seed: the steps above row {row} do not evaluate ({exc})")
         return None
-    return first_break_row_or_none(rg, threshold)
+    if params.get("mode") == "zero_crossing":
+        try:
+            return zero_crossing_row(rg)
+        except ValueError as exc:
+            _log(f"time_zero_seed: no zero crossing ({exc})")
+            return None
+    return first_break_row_or_none(rg, float(params["threshold"]))
 
 
 def time_axis(session: SiteSession, key: str) -> tuple[float, float, int]:

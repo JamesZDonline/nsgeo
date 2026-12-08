@@ -744,7 +744,13 @@ def test_a_rotated_export_is_at_the_cell_and_keeps_every_cell(qgis_app, tmp_path
     """Spec §3 decision 1: a rotated frame is exported at the cell, read
     bilinearly, and no frame cell is dropped (the nearest-cell gather lost
     15-18% of them at that pitch). With no interpolation, the pixel is the
-    cell and the file has a finite pixel for about every covered cell."""
+    cell and the file has a finite pixel for about every covered cell.
+
+    The lines are a cell apart, so their strips touch. Lines 1 m apart once
+    passed only because binning through world coordinates split each line
+    across two columns (#269); binned in grid-local metres each is one cell
+    wide, and a rotated export with no fill misses about 1 in 8 isolated
+    cells, since a pixel is blank when its nearest cell is empty."""
     from osgeo import gdal
 
     session = SiteSession()
@@ -753,7 +759,7 @@ def test_a_rotated_export_is_at_the_cell_and_keeps_every_cell(qgis_app, tmp_path
     lines = []
     for i in range(4):
         p = synthetic_dzt(tmp_path / "raw", f"FILE__00{i + 1}.DZT", n_traces=60)
-        lines.append(Line.open(p, GridPlacement("A", "y", 1.0 + i * 1.0, 0.0, 1, p.stem)))
+        lines.append(Line.open(p, GridPlacement("A", "y", 1.0 + i * 0.25, 0.0, 1, p.stem)))
     session.add_lines(lines)
     session.site.presets["p"] = list(PRESET)
     engine = SliceEngine(session)
@@ -1406,10 +1412,12 @@ def test_each_band_records_its_window_so_a_layer_can_be_timed_again(exportable, 
     path = tmp_path / "t.tif"
     GeoTiffSliceWriter().write_bands(path, plan, _bands(plan), clip=PercentileClip())
     ds = gdal.Open(str(path))
-    for i, band in enumerate(plan.bands):
-        lo, hi = window_times_ns(plan.z, band.window)
-        assert ds.GetRasterBand(i + 1).GetMetadata()["NSGEO_WINDOW_NS"] == f"{lo},{hi}"
-    ds = None
+    try:
+        for i, band in enumerate(plan.bands):
+            lo, hi = window_times_ns(plan.z, band.window)
+            assert ds.GetRasterBand(i + 1).GetMetadata()["NSGEO_WINDOW_NS"] == f"{lo},{hi}"
+    finally:
+        ds.Close()
     layer = QgsRasterLayer(str(path), "t", "gdal")
     assert restore_band_times(layer, path) == "set"
     props = layer.temporalProperties()
@@ -1426,7 +1434,7 @@ def test_a_file_without_band_windows_cannot_be_timed_again(tmp_path):
     path = tmp_path / "old.tif"
     ds = gdal.GetDriverByName("GTiff").Create(str(path), 4, 4, 2, gdal.GDT_Float32)
     ds.SetGeoTransform((0.0, 1.0, 0.0, 4.0, 0.0, -1.0))
-    ds = None
+    ds.Close()
     layer = QgsRasterLayer(str(path), "old", "gdal")
     assert restore_band_times(layer, path) == "missing"
     assert not layer.temporalProperties().isActive()
@@ -1452,7 +1460,7 @@ def test_a_companion_from_before_the_counts_tag_is_still_counts(tmp_path):
     ds = gdal.GetDriverByName("GTiff").Create(str(path), 4, 4, 1, gdal.GDT_Float32)
     ds.SetGeoTransform((0.0, 1.0, 0.0, 4.0, 0.0, -1.0))
     ds.SetMetadata({"NSGEO_RESAMPLING": "bilinear"})
-    ds = None
+    ds.Close()
     layer = QgsRasterLayer(str(path), "old_coverage", "gdal")
     assert restore_band_times(layer, path) == "counts"
 
@@ -1474,7 +1482,7 @@ def test_a_values_file_not_named_as_a_companion_is_not_counts(tmp_path):
     ds = gdal.GetDriverByName("GTiff").Create(str(path), 4, 4, 1, gdal.GDT_Float32)
     ds.SetGeoTransform((0.0, 1.0, 0.0, 4.0, 0.0, -1.0))
     ds.SetMetadata({"NSGEO_RESAMPLING": "bilinear"})
-    ds = None
+    ds.Close()
     layer = QgsRasterLayer(str(path), "plain", "gdal")
     assert restore_band_times(layer, path) == "missing"
 

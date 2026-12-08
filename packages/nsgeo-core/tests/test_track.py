@@ -454,3 +454,60 @@ def test_ends_and_heading_use_the_smoothed_anchors(header):
     assert abs(pos[610, 1] - pos[600, 1]) < 0.2
     start, end = smooth.end_runs(611, header)
     assert start == 0.0 and end == pytest.approx(10 * (1 / header.traces_per_metre))
+
+
+# -- a GPS carry is placed by the wheel (#241, #134) -------------------------------
+
+
+def _carry_track(tail_x=2.44, **kw):
+    """Anchors at traces 0, 20, 28, 48 on the x axis, at 60 traces/m: the window 20-28
+    covers 8 traces (0.13 m by the wheel) over 2.1 m of ground."""
+    return _track(
+        [(0, 0.0, 0.0), (20, 0.34, 0.0), (28, tail_x, 0.0), (48, tail_x + 0.34, 0.0)], **kw
+    )
+
+
+def test_a_carry_window_is_placed_by_the_wheel(tmp_path):
+    from nsgeo.geometry.spacing import gap_steps
+
+    header = _header(tmp_path, 60.0)
+    pos = _carry_track().positions(49, header)
+    for k in range(21, 28):
+        np.testing.assert_allclose(pos[k], (0.34 + (k - 20) / 60.0, 0.0), atol=1e-9)
+    np.testing.assert_allclose(pos[28], (2.44, 0.0), atol=1e-9)
+    steps = np.diff(pos[:, 0])
+    assert steps[27] == pytest.approx(2.44 - (0.34 + 7 / 60.0))
+    assert steps[27] > 1.9
+    d = _carry_track().distance_along(49, header)
+    assert np.flatnonzero(gap_steps(d)).tolist() == [27]
+
+
+def test_a_long_window_with_slip_is_not_a_carry(tmp_path):
+    header = _header(tmp_path, 60.0)
+    # 1200 traces = 20 m by the wheel; the GPS says 20.6 m (3 % more): ratio 1.03
+    t = _track([(0, 0.0, 0.0), (1200, 20.6, 0.0), (1260, 21.6, 0.0)])
+    pos = t.positions(1261, header)
+    np.testing.assert_allclose(pos[600], (10.3, 0.0), atol=1e-9)
+
+
+def test_a_bridge_is_never_a_carry(tmp_path):
+    header = _header(tmp_path, 60.0)
+    pts = [(0, 0.0, 0.0), (20, 0.34, 0.0), (24, 1.0, 0.0, 1), (28, 2.44, 0.0), (48, 2.78, 0.0)]
+    t = _track(pts)
+    assert len(t.bridges()) == 1
+    pos = t.positions(49, header)
+    np.testing.assert_allclose(pos[24], (0.34 + 4 / 8 * 2.1, 0.0), atol=1e-9)
+
+
+def test_a_wheelless_line_is_never_a_carry(tmp_path):
+    header = _header(tmp_path, 0.0)
+    pos = _carry_track().positions(49, header)
+    np.testing.assert_allclose(pos[24], (0.34 + 4 / 8 * 2.1, 0.0), atol=1e-9)
+
+
+def test_a_window_under_the_minimum_excess_is_not_a_carry(tmp_path):
+    header = _header(tmp_path, 60.0)
+    # 8 traces = 0.13 m by the wheel; the GPS says 0.5 m: ratio 3.75 but excess 0.37 m
+    t = _track([(0, 0.0, 0.0), (20, 0.34, 0.0), (28, 0.84, 0.0), (48, 1.18, 0.0)])
+    pos = t.positions(49, header)
+    np.testing.assert_allclose(pos[24], (0.34 + 0.25, 0.0), atol=1e-9)
