@@ -517,9 +517,7 @@ def test_the_grid_page_on_a_site_without_a_grid_says_so_and_cannot_import(fake_i
     plugin.session.new_site(tmp_path)
 
     dialog = _open(plugin, None)  # no grids yet: the page still opens
-    assert dialog.grid_page.status.text() == (
-        "This site has no grid yet. Add one with Add grid…, or place the lines by GPS."
-    )
+    assert dialog.grid_page.status.text() == "Choose a grid, or make one with New GPR grid…"
     assert not dialog.import_button.isEnabled()
     assert dialog.windowTitle() == "Add GPR data"
     dialog.reject()
@@ -790,10 +788,10 @@ def test_toolbar_import_falls_back_to_the_open_lines_grid(three_grids):
     assert _import_from_toolbar(three_grids).grid_page.grid_combo.currentData() == "C"
 
 
-def test_toolbar_import_falls_back_to_the_first_grid_rather_than_guess(three_grids):
+def test_toolbar_import_leaves_the_grid_on_none_rather_than_guess(three_grids):
     # A selection across two grids names neither, and no line is open.
     _select(three_grids, ("line", "raw/FILE__002.DZT"), ("line", "raw/FILE__003.DZT"))
-    assert _import_from_toolbar(three_grids).grid_page.grid_combo.currentData() == "A"
+    assert _import_from_toolbar(three_grids).grid_page.grid_combo.currentData() is None
 
 
 def test_an_open_import_dialog_with_no_files_follows_a_new_target(three_grids):
@@ -1211,24 +1209,7 @@ def _gridless(qgis_app, tmp_path):
     return s
 
 
-def test_a_grid_the_combo_filled_in_by_itself_and_lost_again_is_not_a_loss(qgis_app, tmp_path):
-    # The GPS page's add_grid() on a gridless site fills this page's empty
-    # combo; its rollback removes the grid again. Nothing was ever chosen.
-    s = _gridless(qgis_app, tmp_path)
-    dlg = AddDataDialog(s, grid_id=None, mode=MODE_GRID)
-    page = dlg.grid_page
-    s.add_grid(GRID)
-    assert page.grid_combo.currentData() == "A"
-    s.remove_grid("A")
-    assert page._lost is None
-    s.add_grid(GRID_B)
-    assert page._lost is None
-    page.add_files([synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")])
-    page.import_lines()
-    assert "no longer exists" not in page.status.text()
-
-
-def test_last_grid_removed_then_a_new_one_added_does_not_refuse_naming_the_old(qgis_app, tmp_path):
+def test_last_grid_removed_then_a_new_one_added_is_not_chosen_until_picked(qgis_app, tmp_path):
     s = _gridless(qgis_app, tmp_path)
     s.add_grid(GRID)
     dlg = AddDataDialog(s, grid_id="A", mode=MODE_GRID)
@@ -1236,9 +1217,13 @@ def test_last_grid_removed_then_a_new_one_added_does_not_refuse_naming_the_old(q
     s.remove_grid("A")
     assert page._lost == "A"
     s.add_grid(GRID_B)
-    assert page.grid_combo.currentData() == "B"
-    assert page._lost is None
+    assert page.grid_combo.currentData() is None and page._lost == "A"
     page.add_files([synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")])
+    assert page.import_lines() is False
+    index = page.grid_combo.findData("B")
+    page.grid_combo.setCurrentIndex(index)
+    page.grid_combo.activated.emit(index)
+    assert page._lost is None
     assert page.import_lines() is True
 
 

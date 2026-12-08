@@ -16,6 +16,7 @@ from nsgeo_qgis.ui.add_data_dialog import (
     AddDataDialog,
     opening_mode,
 )
+from nsgeo_qgis.ui.import_dialog import COL_DIR, COL_NOTE, COL_OFFSET, COL_START
 from plugin_testing import synthetic_dzt, synthetic_gps_dzt
 from qgis.core import QgsApplication, QgsCoordinateReferenceSystem, QgsProject, QgsSettings
 from qgis.PyQt.QtCore import QEvent
@@ -24,7 +25,7 @@ from qgis.PyQt.QtWidgets import QMessageBox
 LAT0, LON0 = 45.2, 10.5
 M_PER_DEG = 6_371_000.0 * 3.141592653589793 / 180.0
 GRID_A = Grid("A", (500_000.0, 5_000_000.0), 0.0, 5.0, 11.0, "EPSG:32632", 0.5)
-NO_GRID = "This site has no grid yet. Add one with Add grid…, or place the lines by GPS."
+CHOOSE_GRID = "Choose a grid, or make one with New GPR grid…"
 
 
 def name_it(dialog, name="N1"):
@@ -229,7 +230,7 @@ def test_the_note_never_shows_in_gps_mode(session, tmp_path):
 
 def test_grid_mode_on_a_site_with_no_grid_says_so_and_gps_is_still_offered(bare_session, tmp_path):
     d = AddDataDialog(bare_session, mode=GRID)
-    assert d.grid_page.status.text() == NO_GRID
+    assert d.grid_page.status.text() == CHOOSE_GRID
     assert not d.import_button.isEnabled()
     assert d.windowTitle() == "Add GPR data"
     d.add_files([synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")])
@@ -440,32 +441,19 @@ def test_a_dialog_destroyed_without_finished_is_cleared_too(plugin, tmp_path):
 # ---- the grids move under an open dialog -------------------------------------------
 
 
-def test_a_grid_added_under_a_gridless_dialog_fills_the_combo_and_enables_import(
-    bare_session, tmp_path
-):
-    d = AddDataDialog(bare_session, mode=GRID)
-    d.add_files([synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")])
-    assert d.grid_page.grid_combo.count() == 0 and not d.import_button.isEnabled()
-    bare_session.add_grid(GRID_A)
-    assert d.grid_page.grid_combo.currentData() == "A"
-    assert d.import_button.isEnabled() and d.import_button.text() == "Import 1 line(s) into A"
-    assert d.windowTitle() == "Add GPR data into A"
-    assert d.grid_page.status.text() == ""
-    d.reject()
-
-
 def test_retarget_goes_ahead_while_the_dialog_has_files_but_no_grid(bare_session, tmp_path):
     d = AddDataDialog(bare_session, mode=GRID)
     d.add_files([synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")])
-    d.grid_page.session.add_grid(GRID_A)  # the combo fills with A
+    bare_session.add_grid(GRID_A)
     bare_session.add_grid(_grid("B", 600_000.0))
+    assert d.grid_page.grid_combo.currentData() is None  # on "—": nothing chosen it
+    d.retarget("A")  # files but no grid: goes ahead
     assert d.grid_page.grid_combo.currentData() == "A"
     d.retarget("B")  # files and a grid now: left alone
     assert d.grid_page.grid_combo.currentData() == "A"
     d.reject()
-    d = AddDataDialog(bare_session, grid_id="A", mode=GRID)
+    d = AddDataDialog(bare_session, mode=GRID)
     d.add_files([synthetic_dzt(tmp_path / "raw", "FILE__002.DZT")])
-    d.grid_page.grid_combo.clear()  # no grid selected, as on a gridless site
     d.retarget("B")
     assert d.grid_page.grid_combo.currentData() == "B"
     d.reject()
@@ -476,29 +464,66 @@ def test_an_added_grid_leaves_a_chosen_target_and_its_edits_alone(session, tmp_p
     d.add_files([synthetic_dzt(tmp_path / "raw", f"FILE__00{i}.DZT") for i in (1, 2)])
     d.grid_page.set_offset(1, 3.25)
     session.add_grid(_grid("B", 600_000.0))
-    assert d.grid_page.grid_combo.count() == 2
+    assert d.grid_page.grid_combo.count() == 3
     assert d.grid_page.grid_combo.currentData() == "A"
     assert d.grid_page.rows[1].offset == 3.25
     d.reject()
 
 
-def test_a_grid_removed_under_the_dialog_leaves_the_combo_and_import_refuses(session, tmp_path):
+# ---- a page that never picks a grid by itself ---------------------------------------
+
+
+def test_opened_without_a_grid_the_page_starts_on_none_even_when_the_site_has_grids(
+    session, tmp_path
+):
+    d = AddDataDialog(session, mode=GRID)
+    combo = d.grid_page.grid_combo
+    assert [combo.itemText(i) for i in range(combo.count())] == ["—", "A"]
+    assert combo.currentData() is None and d.grid_page.status.text() == CHOOSE_GRID
+    d.add_files([synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")])
+    assert not d.import_button.isEnabled() and d.import_button.text() == "Import 1 line(s)"
+    combo.setCurrentIndex(1)
+    assert d.import_button.isEnabled() and d.grid_page.status.text() == ""
+    d.reject()
+
+
+def test_without_a_grid_the_spacing_is_half_a_metre_and_reversed_lines_have_no_start(
+    bare_session, tmp_path
+):
+    d = AddDataDialog(bare_session, mode=GRID)
+    page = d.grid_page
+    assert page.spacing.value() == 0.5
+    d.add_files([synthetic_dzt(tmp_path / "raw", f"FILE__00{i}.DZT") for i in (1, 2)])
+    assert [page.table.item(r, COL_OFFSET).text() for r in (0, 1)] == ["0.25", "0.75"]
+    assert page.table.item(1, COL_DIR).text() == "−1"
+    assert (page.table.item(0, COL_START).text(), page.table.item(1, COL_START).text()) == (
+        "0.00",
+        "—",
+    )
+    assert "reversed direction" not in page.table.item(1, COL_NOTE).text()
+    d.reject()
+
+
+def test_a_grid_added_elsewhere_joins_the_list_but_is_not_chosen(bare_session, tmp_path):
+    d = AddDataDialog(bare_session, mode=GRID)
+    d.add_files([synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")])
+    bare_session.add_grid(GRID_A)
+    assert d.grid_page.grid_combo.findData("A") == 1
+    assert d.grid_page.grid_combo.currentData() is None and not d.import_button.isEnabled()
+    assert d.grid_page.status.text() == CHOOSE_GRID
+    d.reject()
+
+
+def test_a_chosen_grid_removed_goes_back_to_none_and_says_so(session, tmp_path):
     session.add_grid(_grid("B", 600_000.0))
     d = AddDataDialog(session, grid_id="A", mode=GRID)
     d.add_files([synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")])
     session.remove_grid("A")
-    assert d.grid_page.grid_combo.findData("A") < 0
-    d.accept()  # the combo fell back to B: it must not import there
-    assert "no longer exists" in d.grid_page.status.text()
-    assert session.keys() == []
+    assert d.grid_page.grid_combo.currentData() is None
+    assert d.grid_page.status.text() == "Grid A no longer exists. " + CHOOSE_GRID
+    d.accept()
+    assert session.keys() == [] and "no longer exists" in d.grid_page.status.text()
     d.reject()
-    only = AddDataDialog(session, grid_id="B", mode=GRID)
-    only.add_files([synthetic_dzt(tmp_path / "raw", "FILE__002.DZT")])
-    session.remove_grid("B")
-    assert only.grid_page.grid_combo.count() == 0
-    only.accept()
-    assert "no longer exists" in only.grid_page.status.text()
-    only.reject()
 
 
 def test_the_gps_page_opens_on_the_grid_the_dialog_was_opened_for(session):
@@ -513,7 +538,6 @@ def test_the_gps_page_opens_on_the_grid_the_dialog_was_opened_for(session):
 
 
 # ---- files GPS cannot place: the hand-on (M17b Task 6) ---------------------------
-from nsgeo_qgis.ui.import_dialog import COL_DIR, COL_NOTE, COL_OFFSET  # noqa: E402
 from qgis.PyQt.QtGui import QColor  # noqa: E402
 
 COS_LAT = math.cos(math.radians(LAT0))
@@ -841,10 +865,12 @@ def test_a_removed_target_grid_draws_nothing_while_import_refuses(session, canva
     session.add_grid(GRID_B)
     d = tape_dialog(session, canvas, tmp_path)
     assert d.overlay.lines
-    session.remove_grid("A")  # the combo falls back to B, which Import will not use
-    assert d.grid_page.grid_combo.currentData() == "B"
+    session.remove_grid("A")  # the combo goes back to "—", and nothing is drawn
+    assert d.grid_page.grid_combo.currentData() is None
     assert d.overlay.lines == []
-    d.grid_page.grid_combo.activated.emit(d.grid_page.grid_combo.currentIndex())  # a pick
+    index = d.grid_page.grid_combo.findData("B")
+    d.grid_page.grid_combo.setCurrentIndex(index)
+    d.grid_page.grid_combo.activated.emit(index)  # a pick
     assert len(d.overlay.lines) == 3
     d.reject()
 

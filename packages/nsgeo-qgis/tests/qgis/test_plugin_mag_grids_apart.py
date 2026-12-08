@@ -24,7 +24,7 @@ def test_add_datas_grid_page_lists_only_gpr_grids(mag_site):
     session, _ = mag_site
     d = GridImportPage(session, grid_id="G1")
     try:
-        assert _combo_items(d.grid_combo) == ["G1"]
+        assert _combo_items(d.grid_combo) == ["—", "G1"]
     finally:
         d.deleteLater()
 
