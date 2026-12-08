@@ -1126,7 +1126,9 @@ def test_a_rejected_carry_on_a_grid_ruler_is_drawn_with_no_gap(bare):
 
 
 def _carry_rows(dock):
-    return [w for w in dock.trim_strip.rows() if w.row.state in ("carry", "not_carry")]
+    return [
+        w for w in dock.trim_strip.rows() if w.row.state in ("carry", "real_carry", "not_carry")
+    ]
 
 
 def test_a_carry_is_a_row_with_not_a_carry(bare):
@@ -1139,12 +1141,15 @@ def test_a_carry_is_a_row_with_not_a_carry(bare):
     assert widget.state_label.text() == "Carry · GPS"
     assert widget.range_label.text() == "traces 39–40"
     assert widget.reason_label.text() == CARRY_REASON.format(gps=c.gps_m, wheel=c.wheel_m)
-    assert [b.text() for b in widget.buttons()] == ["Not a carry"]
+    assert [b.text() for b in widget.buttons()] == ["Real carry", "Not a carry"]
+    assert widget.button("Real carry").toolTip() == (
+        "The cart was carried here: keep the gap and stop asking"
+    )
     assert widget.button("Not a carry").toolTip() == (
         "The cart was not carried here: place these traces by the GPS, with no gap"
     )
-    # Not counted in the header, and not outlined on the profile.
-    assert dock.trim_strip.count_label.text() == "1 to check"
+    # Counted in the header with the suggestion, and not outlined as a trim row.
+    assert dock.trim_strip.count_label.text() == "2 to check"
     assert [(r.first, r.last) for r in dock.view.trim_rows] == [(20, 29)]
 
 
@@ -1165,7 +1170,7 @@ def test_not_a_carry_then_undo(bare):
     assert widget.state_label.text() == "Carry · GPS"
 
 
-def test_selecting_a_carry_row_scrolls_to_it_and_outlines_nothing(bare, monkeypatch):
+def test_selecting_a_carry_row_scrolls_to_it_and_outlines_its_range(bare, monkeypatch):
     session, dock, tmp_path = bare
     key = _open(session, _carried(tmp_path))
     _trim_on(dock, key)
@@ -1175,8 +1180,16 @@ def test_selecting_a_carry_row_scrolls_to_it_and_outlines_nothing(bare, monkeypa
     index = [w.row.state for w in rows].index("carry")
     dock.trim_strip.trim_row_selected.emit(index)
     assert shown == [(39, 40)]
-    assert dock.view.trim_selected is None
+    assert dock.view.trim_selected is None  # not one of the trim outlines
+    assert dock.view.carry_outline == (39, 40)
     assert dock.trim_strip.selected == index
+    # A trim row, or nothing, clears it.
+    dock.trim_strip.trim_row_selected.emit(1 - index if index in (0, 1) else 0)
+    assert dock.view.carry_outline is None
+    dock.trim_strip.trim_row_selected.emit(index)
+    assert dock.view.carry_outline == (39, 40)
+    dock.trim_strip.trim_row_selected.emit(-1)
+    assert dock.view.carry_outline is None
 
 
 def test_outline_clicks_and_drags_reach_the_right_trim_past_a_carry_row(bare):
@@ -1224,3 +1237,84 @@ def test_a_tape_line_has_no_carry_rows(bare):
     _trim_on(dock, key)
     assert _carry_rows(dock) == []
     assert [w.row.state for w in dock.trim_strip.rows()] == ["suggested"]
+
+
+def test_real_carry_then_undo_follows_in_the_strip_and_the_count(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _carried(tmp_path))
+    _trim_on(dock, key)
+    assert dock.trim_strip.count_label.text() == "2 to check"
+    (widget,) = _carry_rows(dock)
+    widget.button("Real carry").click()
+    assert session.line_for_key(key).real_carries == ((39, 40),)
+    (widget,) = _carry_rows(dock)
+    assert widget.state_label.text() == "Real carry · GPS"
+    assert [b.text() for b in widget.buttons()] == ["Undo"]
+    assert dock.trim_strip.count_label.text() == "1 to check"
+    widget.button("Undo").click()
+    assert session.line_for_key(key).real_carries == ()
+    (widget,) = _carry_rows(dock)
+    assert widget.state_label.text() == "Carry · GPS"
+    assert dock.trim_strip.count_label.text() == "2 to check"
+    widget.button("Not a carry").click()
+    _settled(dock, key)  # the placement changed: the suggestions are worked out again
+    QCoreApplication.processEvents()
+    assert dock.trim_strip.count_label.text() == "1 to check"
+
+
+def test_the_strip_follows_a_real_carry_made_on_the_session(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _carried(tmp_path))
+    _trim_on(dock, key)
+    session.set_real_carry(key, 39, 40, True)
+    (widget,) = _carry_rows(dock)
+    assert widget.row.state == "real_carry"
+    assert dock.trim_strip.count_label.text() == "1 to check"
+
+
+def test_a_two_window_row_is_one_row_and_not_a_carry_closes_it(bare):
+    session, dock, tmp_path = bare
+    line = _carried(tmp_path, step=1.0)
+    key = _open(session, line)
+    _trim_on(dock, key)
+    (widget,) = _carry_rows(dock)
+    assert widget.range_label.text() == "traces 39–41"
+    widget.button("Not a carry").click()
+    assert session.line_for_key(key).placement.not_carries == ((39, 40), (40, 41))
+    (widget,) = _carry_rows(dock)
+    assert widget.row.state == "not_carry"
+    widget.button("Undo").click()
+    assert session.line_for_key(key).placement.not_carries == ()
+
+
+def test_a_carry_outline_leaves_the_trim_outlines_to_their_clicks_and_drags(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _carried(tmp_path))
+    session.trim(key, Trim(41, 45, "yours"))
+    session.trim(key, Trim(50, 55, "yours"))
+    _trim_on(dock, key)
+    view = dock.view
+    rows = dock.trim_strip.rows()
+    carry = [w.row.state for w in rows].index("carry")
+    dock.trim_strip.trim_row_selected.emit(carry)
+    assert view.carry_outline == (39, 40)
+    t = view.transform
+    centres = _centres_px(t)
+    # A click on a trim's outline selects the trim, and the carry outline goes.
+    QTest.mouseClick(view, LEFT, NO_MOD, _pos(view, centres[52], 100))
+    chosen = dock.trim_strip.rows()[dock.trim_strip.selected].row
+    assert (chosen.first, chosen.last) == (50, 55)
+    assert view.carry_outline is None
+    # With a carry row selected again, an edge drag of a trim still moves it.
+    dock.trim_strip.trim_row_selected.emit(carry)
+    QTest.mouseClick(view, LEFT, NO_MOD, _pos(view, centres[52], 100))
+    lo, hi = t.axis.drawn()
+    _drag(view, t.x_of_walk(float(hi[55])), centres[57])
+    assert [(x.first, x.last) for x in session.line_for_key(key).trims] == [(41, 45), (50, 57)]
+    # A press inside the carry's outline starts a trim drag, not a selection of the carry.
+    dock.trim_strip.trim_row_selected.emit(
+        [w.row.state for w in dock.trim_strip.rows()].index("carry")
+    )
+    assert view.carry_outline == (39, 40)
+    _drag(view, centres[2], centres[4])
+    assert (2, 4) in [(x.first, x.last) for x in session.line_for_key(key).trims]

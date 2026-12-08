@@ -948,6 +948,7 @@ class ProfileDock(QgsDockWidget):
         self.trim_strip.keep_requested.connect(self._on_keep_requested)
         self.trim_strip.undo_requested.connect(self._on_undo_requested)
         self.trim_strip.not_a_carry_requested.connect(self._on_not_a_carry_requested)
+        self.trim_strip.real_carry_requested.connect(self._on_real_carry_requested)
         self.view.trim_row_clicked.connect(self._on_trim_row_clicked)
         self.view.trim_dragged.connect(self._on_trim_dragged)
         self.view.trim_edge_moved.connect(self._on_trim_edge_moved)
@@ -965,6 +966,7 @@ class ProfileDock(QgsDockWidget):
         session.site_closed.connect(self._clear)
         session.preview_changed.connect(self._on_preview_changed)
         session.trims_changed.connect(self._on_trims_changed)
+        session.carries_changed.connect(self._on_carries_changed)
         self._sync_slice_band_button()
         self._sync_true_scale_button()
 
@@ -2200,16 +2202,14 @@ class ProfileDock(QgsDockWidget):
                     StripRow(first, last, "suggested", "spin", s.reason), origin=(s.first, s.last)
                 )
             )
-        placement = line.placement
-        if isinstance(placement, TrackPlacement):
-            for c in line.carries():
-                reason = CARRY_REASON.format(gps=c.gps_m, wheel=c.wheel_m)
-                state = "not_carry" if c.rejected else "carry"
-                entries.append(
-                    _TrimEntry(
-                        StripRow(c.first, c.last, state, "gps", reason), origin=(c.first, c.last)
-                    )
+        for c in line.carries():
+            reason = CARRY_REASON.format(gps=c.gps_m, wheel=c.wheel_m)
+            state = "not_carry" if c.rejected else "real_carry" if c.real else "carry"
+            entries.append(
+                _TrimEntry(
+                    StripRow(c.first, c.last, state, "gps", reason), origin=(c.first, c.last)
                 )
+            )
         entries.sort(key=lambda e: (e.row.first, e.row.last))
         return entries, count_text([e.row for e in entries], computed=found is not None)
 
@@ -2246,6 +2246,14 @@ class ProfileDock(QgsDockWidget):
                 if own
                 else [],
                 on_view if own else None,
+            )
+            outlined = (
+                entries[selected].row
+                if own and selected is not None and entries[selected].row.state in CARRY_STATES
+                else None
+            )
+            self.view.set_carry_outline(
+                None if outlined is None else (outlined.first, outlined.last)
             )
             self.trim_strip.set_rows([e.row for e in entries], selected, count)
             self.view.place_overlay()  # its height follows its rows
@@ -2350,6 +2358,8 @@ class ProfileDock(QgsDockWidget):
                 self.session.undo_keep(key, entry.index)
             elif entry.row.state == "not_carry" and entry.origin is not None:
                 self.session.set_not_a_carry(key, *entry.origin, False)
+            elif entry.row.state == "real_carry" and entry.origin is not None:
+                self.session.set_real_carry(key, *entry.origin, False)
 
         self._trim_edit("undo it", edit, index)
 
@@ -2361,6 +2371,25 @@ class ProfileDock(QgsDockWidget):
                 self.session.set_not_a_carry(key, *entry.origin, True)
 
         self._trim_edit("reject the carry", edit, index)
+
+    def _on_real_carry_requested(self, index: int) -> None:
+        """Real carry on a carry row: the cart was carried here; the gap stays and the row is
+        no longer asked about."""
+
+        def edit(key: str, entry: _TrimEntry) -> None:
+            if entry.row.state == "carry" and entry.origin is not None:
+                self.session.set_real_carry(key, *entry.origin, True)
+
+        self._trim_edit("mark the carry", edit, index)
+
+    def _on_carries_changed(self, key: str) -> None:
+        """A carry row decided: the strip, its count and the outline follow."""
+        if key != self._working_key:
+            return
+        try:
+            self._refresh_trim_rows()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not follow the carry edit: {exc}", Qgis.MessageLevel.Critical)
 
     def _on_trim_dragged(self, first: int, last: int) -> None:
         """A drag across clean profile trims those traces at once, as the user's own (C10)."""

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import math
 import time
 
@@ -461,3 +463,105 @@ def test_a_pick_on_a_gps_line_follows_a_rejected_carry(gps_session):
     finally:
         layers.detach()
         project.clear()
+
+
+def _signals(session):
+    names = (
+        "lines_changed",
+        "trims_changed",
+        "stack_changed",
+        "carries_changed",
+        "picks_changed",
+        "preview_changed",
+    )
+    seen = []
+    for name in names:
+        getattr(session, name).connect(lambda *_a, n=name: seen.append(n))
+    return seen
+
+
+def test_not_a_carry_rejects_and_restores_every_window_of_a_row(gps_session):
+    session, tmp_path = gps_session
+    key = _carried_in(session, tmp_path, step=1.0)
+    (row,) = session.line_for_key(key).carries()
+    assert row.windows == ((39, 40), (40, 41))
+    seen = _signals(session)
+    session.set_not_a_carry(key, row.first, row.last, True)
+    assert session.line_for_key(key).placement.not_carries == ((39, 40), (40, 41))
+    assert seen[-1] == "carries_changed" and seen.count("lines_changed") == 1
+    (rejected,) = session.line_for_key(key).carries()
+    assert rejected.rejected
+    session.set_not_a_carry(key, row.first, row.last, True)  # again: nothing
+    n = len(seen)
+    session.set_not_a_carry(key, row.first, row.last, False)
+    assert session.line_for_key(key).placement.not_carries == ()
+    assert seen[n:].count("carries_changed") == 1
+    n = len(seen)
+    session.set_not_a_carry(key, row.first, row.last, False)  # nothing saved: silent
+    assert len(seen) == n
+
+
+def test_a_partly_saved_row_reads_carry_and_rejects_fully(gps_session):
+    session, tmp_path = gps_session
+    key = _carried_in(session, tmp_path, step=1.0)
+    line = session.line_for_key(key)
+    session._replace_line(
+        key,
+        dataclasses.replace(
+            line, placement=dataclasses.replace(line.placement, not_carries=((40, 41),))
+        ),
+    )
+    (row,) = session.line_for_key(key).carries()
+    assert not row.rejected
+    session.set_not_a_carry(key, row.first, row.last, True)
+    assert set(session.line_for_key(key).placement.not_carries) == {(39, 40), (40, 41)}
+    session.set_not_a_carry(key, row.first, row.last, False)
+    assert session.line_for_key(key).placement.not_carries == ()
+
+
+def test_real_carry_is_light_and_undo_puts_it_back(gps_session):
+    session, tmp_path = gps_session
+    key = _carried_in(session, tmp_path, step=1.0)
+    session.save()
+    placement = session.line_for_key(key).placement
+    seen = _signals(session)
+    session.set_real_carry(key, 39, 41, True)
+    assert seen == ["carries_changed"] and session.dirty
+    line = session.line_for_key(key)
+    assert line.placement is placement
+    assert line.real_carries == ((39, 40), (40, 41))
+    assert line.carries()[0].real
+    session.set_real_carry(key, 39, 41, True)
+    assert seen == ["carries_changed"]
+    session.save()
+    reopened = SiteSession()
+    reopened.open_site(session._require_path())
+    assert reopened.line_for_key(reopened.keys()[-1]).real_carries == ((39, 40), (40, 41))
+    session.set_real_carry(key, 39, 41, False)
+    assert seen == ["carries_changed", "carries_changed"]
+    assert session.line_for_key(key).real_carries == ()
+    session.set_real_carry(key, 39, 41, False)
+    assert len(seen) == 2
+
+
+def test_real_carry_normalises_numpy_ints_and_refuses(gps_session):
+    session, tmp_path = gps_session
+    session.add_grid(Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, CRS, 0.5))
+    key = _carried_in(session, tmp_path, step=1.0)
+    path = synthetic_dzt(tmp_path / "raw", "FILE__009.DZT", n_traces=N, traces_per_metre=10.0)
+    session.add_lines([Line.open(path, GridPlacement("A", "y", 1.0, 0.0, 1, "one"))])
+    tape = session.keys()[-1]
+    session.set_real_carry(key, np.int64(39), np.int64(41), True)
+    saved = session.line_for_key(key).real_carries
+    assert saved == ((39, 40), (40, 41))
+    assert all(type(v) is int for pair in saved for v in pair)
+    json.dumps(saved)
+    with pytest.raises(KeyError):
+        session.set_real_carry("nope", 39, 41, True)
+    with pytest.raises(ValueError, match="FILE__009 is not a GPS line"):
+        session.set_real_carry(tape, 39, 41, True)
+    with pytest.raises(ValueError, match="traces 10\u201320 are not a carry of FILE__003"):
+        session.set_real_carry(key, 10, 20, True)
+    assert session.line_for_key(key).real_carries == saved
+    session.set_real_carry(key, 10, 20, False)  # nothing saved for it: a no-op
+    assert session.line_for_key(key).real_carries == saved
