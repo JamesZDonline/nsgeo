@@ -16,7 +16,7 @@ from nsgeo.model import Line, Trim
 from nsgeo.slices import CubeFrame, PreparedLine, SliceWindow, section_columns
 from nsgeo.slices.resample import sample
 from nsgeo.velocity import VelocityModel
-from nsgeo_qgis.destagger_job import JobLine, MeasureJob
+from nsgeo_qgis.destagger_job import JobLine, MeasureJob, tape_ruled
 from nsgeo_qgis.paraview_export import ParaViewExport, place_picks
 from nsgeo_qgis.session import Pick, SiteSession, source_radargram
 from nsgeo_qgis.slices_engine import SliceEngine
@@ -307,7 +307,9 @@ def _job_lines(tmp_path, trimmed):
         line = Line.open(path, placement)
         if trimmed:
             line = _trimmed(line, TRIM)
-        lines.append(JobLine(path.name, f"line {i + 1}", path, read_header(path), placement, line))
+        ruled = tape_ruled(line, placement)
+        header = read_header(path)
+        lines.append(JobLine(path.name, f"line {i + 1}", path, header, placement, ruled, line))
     return lines
 
 
