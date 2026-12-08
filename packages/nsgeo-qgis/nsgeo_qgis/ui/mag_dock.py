@@ -55,7 +55,8 @@ from nsgeo_qgis.mag_engine import (
 )
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.slice_layer import MAG_LAYER_NAME, SliceLayer
-from nsgeo_qgis.ui.finish_panel import FinishPanel, busy_cursor
+from nsgeo_qgis.ui.busy import busy_cursor
+from nsgeo_qgis.ui.finish_panel import FinishPanel
 
 DEFAULT_PALETTE = "grey_black_high"
 _EXPORT_TIP = "Write the map shown as a GeoTIFF, in nT"

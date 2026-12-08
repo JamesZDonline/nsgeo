@@ -558,3 +558,30 @@ def test_a_gps_line_in_a_grid_hides_by_the_grids_default_spacing(site):
     assert layers.layers["lines"].minimumScale() == pytest.approx(
         HIDE_LINES_BEYOND_SCALE_PER_M * 0.8
     )
+
+
+def test_following_the_picks_of_a_ruled_gps_line_reads_its_ruler_once(site, monkeypatch):
+    """Spec §5 Speed: `follow_lines` re-derives each pick's ruler metre from the session's
+    ruled-line cache, not by placing the line on its ruler again for every pick."""
+    session, layers, tmp = site
+    session.add_grid(Grid("A", (0.0, 0.0), 0.0, 10.0, 15.0, CRS, 0.5))
+    (line,) = _walked(tmp, ["FILE__001.DZT"], grid_id="A")
+    session.add_lines([line])
+    key = "raw/FILE__001.DZT"
+    session.open_line(key)
+    for trace in (40, 80, 120):
+        session.add_pick(key, trace, 20.0)
+    seen: list[str] = []
+    original = Line.ruled
+
+    def ruled(self, grid):
+        seen.append(self.path.name)
+        return original(self, grid)
+
+    monkeypatch.setattr(Line, "ruled", ruled)
+    assert layers.follow_lines() == 0  # every pick already where it belongs
+    assert len(seen) <= 1  # three picks, at most one placing on the ruler
+    ruled_line = session.ruled_for(session.line_for_key(key))
+    assert ruled_line is not None
+    distances = sorted(f["distance_m"] for f in layers.layers["picks"].getFeatures())
+    assert distances == pytest.approx(ruled_line.distance[[40, 80, 120]])

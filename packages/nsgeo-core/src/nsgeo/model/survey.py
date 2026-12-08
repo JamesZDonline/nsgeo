@@ -17,7 +17,8 @@ from typing import Any
 import numpy as np
 
 from nsgeo.geometry.grid import Grid
-from nsgeo.geometry.placement import Placement
+from nsgeo.geometry.placement import GridPlacement, Placement
+from nsgeo.geometry.ruled import RuledLine, grid_run, monotonic_along
 from nsgeo.geometry.spacing import MeasuringAxis, gap_steps, walk_sign, wheel_with_carries
 from nsgeo.geometry.track import TrackPlacement
 from nsgeo.io.dzt import DztHeader, read_header, read_samples, trace_count
@@ -165,6 +166,41 @@ class Line:
         metres, carries = wheel
         return MeasuringAxis(metres, carries)
 
+    def ruled(self, grid: Grid | None) -> RuledLine | None:
+        """The line on its grid's ruler (spec §4.1), or None where it has none.
+
+        A tape line: as placed (`grid` is not needed). A GPS line placed in `grid`: its
+        traces' metres along the axis it runs along, kept from turning back
+        (`monotonic_along`); None without that grid, with fewer than 2 traces, or at an
+        angle to both axes. Carries are those of the walked distance; a GPS line set to
+        Even is spread evenly between its ends. Raises `ValueError` where
+        `distance_along()` does.
+        """
+        placement = self.placement
+        if isinstance(placement, GridPlacement):
+            return RuledLine(
+                placement.axis,
+                placement.direction,
+                placement.offset,
+                self.distance_along(),
+                np.zeros(max(self.n_traces - 1, 0), dtype=bool),
+            )
+        if not isinstance(placement, TrackPlacement):
+            return None
+        if grid is None or grid.id != placement.grid_id or self.n_traces < 2:
+            return None
+        local = grid.to_local(self.trace_coords({grid.id: grid}))
+        run = grid_run(local)
+        if run.axis is None:
+            return None
+        along = local[:, 1] if run.axis == "y" else local[:, 0]
+        distance = monotonic_along(along, run.direction)
+        carries = gap_steps(self.distance_along())
+        if placement.even:
+            distance = np.linspace(distance[0], distance[-1], distance.size)
+            carries = np.zeros(carries.size, dtype=bool)
+        return RuledLine(run.axis, run.direction, run.offset, distance, carries)
+
     def end_runs(self) -> tuple[float, float]:
         """Metres placed before the first anchor and after the last (a GPS line only)."""
         placement = self.placement
@@ -188,6 +224,15 @@ class Line:
 
     def trace_coords_kept(self, frames: Mapping[str, Grid]) -> np.ndarray:
         return self.trace_coords(frames)[self.kept_index()]
+
+    def trace_local_kept(self) -> np.ndarray | None:
+        """The kept traces in their grid's own metres, or None for a line not
+        placed in a grid (a GPS line has only world coordinates). Slices bin
+        these, not the world coordinates, for a grid line (#269)."""
+        placement = self.placement
+        if not isinstance(placement, GridPlacement):
+            return None
+        return placement.trace_local(self.n_traces, self.header)[self.kept_index()]
 
 
 @dataclass

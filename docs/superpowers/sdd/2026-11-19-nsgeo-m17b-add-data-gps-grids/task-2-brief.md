@@ -16,13 +16,16 @@
 class TrackEdit:
     """A GPS line's requested change against the placement the table saw. None: unchanged.
     Only the grid, label and destagger can change; the track never moves (C3)."""
+
     key: str
     seen: TrackPlacement
     label: str | None = None
     grid_id: str | None = None
     travel_shift: float | None = None
 
-    def placed(self, frames: Mapping[str, Grid]) -> TrackPlacement: ...   # KeyError for a grid not in frames
+    def placed(
+        self, frames: Mapping[str, Grid]
+    ) -> TrackPlacement: ...  # KeyError for a grid not in frames
     def moved_to(self, grid_id: str, frames: Mapping[str, Grid]) -> TrackEdit: ...
     def changes(self, frames: Mapping[str, Grid]) -> bool: ...
 ```

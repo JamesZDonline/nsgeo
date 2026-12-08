@@ -69,7 +69,7 @@ def cutlink(qgis_app, tmp_path):
     session.presets_changed.emit()
     dock = SlicesDock(session)
     _ready(dock)
-    sections = CutSections(session, dock)
+    sections = CutSections(session, dock, mode="slice")  # cube columns (#215)
     canvas = QgsMapCanvas()
     canvas.setDestinationCrs(layers.crs())
     centre = _world(GRID, (2.0, 2.0))

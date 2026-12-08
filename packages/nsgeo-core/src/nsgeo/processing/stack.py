@@ -75,6 +75,19 @@ class StepStack:
     def cache_size(self) -> int:
         return len(self._cache)
 
+    def held_records(self) -> list[Radargram]:
+        """Every record this stack keeps in memory: the source, each remembered
+        step result and each remembered bypass result, each listed once (a
+        disabled step passes its input through, so the same record can be
+        remembered twice). Empty with no source. For a caller that budgets
+        memory across many stacks (#32)."""
+        if self._source is None:
+            return []
+        held: dict[int, Radargram] = {id(self._source): self._source}
+        for rg in [*self._cache, *self._bypassed.values()]:
+            held.setdefault(id(rg), rg)
+        return list(held.values())
+
     @property
     def output_unipolar(self) -> bool:
         """Whether `result()` has no negative side.

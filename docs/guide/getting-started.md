@@ -154,16 +154,18 @@ any other QGIS panel.
   line's velocity; it is greyed out where the line has no velocity or no
   distance along it. **Trim traces**, after **1:1**, cuts spin filler out of the
   line (see [Trimming traces](#trimming-traces)); it is greyed out until a line is
-  open. The **Show slice band** checkbox, next to the colormap,
+  open. The
+  **Show slice band** checkbox, next to the colormap,
   hides or shows the depth window of the slice on the profile. Click an axis
   beside the profile to show it in ns, samples or metres of depth. The read-out
   above the profile gives the position under the pointer in those units, and the
   length of the stretch while you drag a selection. The arrow under the
-  distance axis shows which way the line was walked. The mouse wheel zooms, and
-  dragging with the middle button pans.
+  distance axis shows which way the line was walked. The mouse wheel zooms; hold
+  **Ctrl** (**Cmd** on a Mac) to zoom along the line only, or **Shift** to zoom
+  in time only. Dragging with the middle button pans.
 - **nsgeo Processing** (right) holds the processing steps for the open line:
-  **Add step**, **Remove**, **↑** and **↓**, **Difference**, **Apply to grid…** and
-  **Presets**.
+  **Add step**, **Remove**, **↑** and **↓**, **View** (**Difference** and
+  **Spectrum**), **Apply to grid…** and **Presets**.
 - **nsgeo Slices** (right) builds time and depth slices across a grid. The first
   time nsgeo starts, it sits as a tab behind **nsgeo Processing**.
 - **nsgeo Surfaces** (right) lists the surfaces you have made from picks, and
@@ -194,7 +196,10 @@ own velocity. It also lists the velocity fits you have measured on the line, and
 you can apply one of them as the override. Without an override, the line uses its
 grid's velocity (right-click the grid, then **Set velocity…**). If the grid has
 none either, it uses the dielectric in its file header. The profile names the
-source next to the velocity, for example `v = 0.080 m/ns (header ε 14)`.
+source next to the velocity, for example `v = 0.080 m/ns (header ε 14)`. Click the
+velocity and choose **Relative permittivity (RDP)** to show it as `RDP = 14.0 (header
+ε 14)` instead, or **Velocity (m/ns)** to go back. Velocity mode's read-outs follow
+the same choice, and it is kept for your next session.
 
 **Set velocity…** on a grid's right-click menu opens the grid's velocity dialog.
 It lists every velocity fit saved on the grid's lines, with the line each one is
@@ -207,6 +212,21 @@ panel shows, for example, `v 0.090 (average of 6 fits)`. Slices and cuts on the
 grid use the grid's velocity. Lines with their own override are starred, and
 **Apply** leaves their overrides alone. A line's **Set velocity override…** has
 the same ticks and **Use average** over that line's fits.
+
+In either dialog, selecting a fit shows it in the Profile panel, so you can
+check a suspicious one against the data. Its line is shown, as a preview
+(`PREVIEW:` in the panel's title) when it is not the line you have open, with
+the fit's curve drawn bold. The view is framed on the fit: the whole record
+down, as **Fit height** shows it, and across at 1:1 for the fit's own velocity,
+centred on its apex. When you step through the rows with the arrow keys, the
+panel waits until you stop for a quarter of a second before it switches line.
+While the dialog is open you can pan and zoom the Profile panel: the mouse
+wheel (with Ctrl or Shift for one direction), a middle-button drag, and **Fit**
+and **1:1**. Nothing else on the profile responds until the dialog closes: no
+picks, velocity points or trimming, and no other line opens. The map, the other
+panels and the toolbars wait too, as for any dialog that needs an answer.
+Closing the dialog puts back the line you had open, with its zoom and any
+velocity points you had not yet saved.
 
 ---
 
@@ -385,8 +405,9 @@ edge. The message bar tells you how many moved.
 A GPS line can be in the table too. It is placed by its track, so its **Offset**,
 **Dir**, **Start** and **Scale** read **—** and cannot change; only its **Label**,
 **Destagger**, **Spacing** and **Grid** can. On a tape line the **Spacing** cell is
-greyed and cannot be typed in. A change to a whole selection and **Measure** leave GPS rows
-alone and say so: "Left 3 GPS line(s) alone: Offset applies to tape lines only." The
+greyed and cannot be typed in. A change to a whole selection leaves GPS rows alone and
+says so: "Left 3 GPS line(s) alone: Offset applies to tape lines only." **Measure** works
+on GPS rows too (see [Step 3a](#step-3a-import-gps-lines)). The
 **Spacing** row under **Destagger** has a **True distance** and an **Even** button that act
 on the selected GPS rows, leave tape rows alone and say so.
 
@@ -395,9 +416,9 @@ lie between the two GPS fixes either side of the carry. nsgeo places those trace
 wheel from the first fix and leaves the rest of the carry empty, so it draws as one hatched
 gap. Point at the gap and the read-out says "(gap)". The traces the crew spun the wheel for
 afterwards are filler, not ground: **Trim traces** cuts them out. To see every trace one per
-column, set the line's **Spacing** to **Even**: **True distance** draws each trace at its
-distance along the GPS track, with gaps where the cart was carried, and **Even** draws one
-column per trace, with no gaps.
+column, set the line's **Spacing** to **Even**: **True distance** draws each trace where
+the GPS put it along the grid, with gaps where the cart was carried, and **Even** spreads
+the traces evenly between the line's two ends, with no gaps.
 
 A wheel on rough ground, or one that is slightly out of calibration, makes a
 line read longer or shorter than the grid. **Scale** is the number that corrects
@@ -476,7 +497,9 @@ again.
    * With **New grid**, nsgeo fits a rectangle around the tracks, turned to the
      direction the lines share. Its sides sit half a **Spacing** outside the outer
      lines, or further where a line wanders past that, and its ends at the
-     furthest traces along the lines, so every trace is inside the grid. The
+     furthest traces along the lines, so every trace is inside the grid. Its
+     **+Y** points the way the first line in the list was walked, so that line is
+     drawn forward and the lines walked back are mirrored (below). The
      spacing is measured from the tracks and shown so you can type over it; with
      one line, or lines that share no direction, there is nothing to measure and
      you type one. **Fitted** says the size and angle, and while the dialog is
@@ -511,11 +534,22 @@ that part of the line. It also draws any run past a line's end that is longer
 than 2 m.
 
 **nsgeo Survey** shows a GPS line as its label, **GPS**, its walked length and
-any **without RTK** length. Its profile draws each trace at its true distance
-along the line, so a stretch walked fast or slow is not stretched or squeezed.
-When the cart is carried over an obstacle, the profile shows one hatched gap
-where it was carried; pointing at it reads "(gap)". A GPS
-line, in a grid or not, has no ruler.
+any **without RTK** length. Its profile draws each trace at its true distance,
+so a stretch walked fast or slow is not stretched or squeezed. When the cart is
+carried over an obstacle, the profile shows one hatched gap where it was carried;
+pointing at it reads "(gap)".
+
+A GPS line in a grid is drawn on the grid's ruler, as a tape line is. Each trace
+sits at the metre where its position falls along the grid axis the line runs
+along, which is where the slices put it. A line walked toward the low end is
+mirrored, and the caption reads "m along grid · walked ←". So lines walked out
+and back show the same ground at the same metres, and a zoom holds as you move
+between them, tape and GPS lines alike. Where the GPS turns back for a moment,
+the traces there are spread evenly so the profile never runs backwards. A pick's
+**distance_m** is its metre on the ruler. A line more than 20° from both of the
+grid's axes, one under 1 m from end to end, or one in no grid, has no ruler and
+is drawn at its distance along the GPS track. Lengths and carries still come from
+the distance walked.
 
 On a GPS line, velocity fits, the box tracer and migration measure by the wheel:
 one wheel step a trace, as on a tape line. The GPS can lag behind the cart for a
@@ -540,16 +574,32 @@ its GPS, and while you fit, the Profile panel says "Measured by the GPS: this li
 has no traces per metre."
 
 To set the destagger later, right-click a GPS line (or select several) and
-choose **Set destagger…**. The map, the marks and the picks move with it. nsgeo
-cannot yet measure the destagger from GPS lines; that comes later.
+choose **Set destagger…**. The map, the marks and the picks move with it.
+
+To measure it, right-click the grid, choose **Edit lines…**, select the rows and
+press **Measure**, as for tape lines (see
+[Fixing lines after import](#fixing-lines-after-import)). GPS lines are compared
+with their GPS neighbours and tape lines with tape lines, so a grid that has both
+gets a value for each, for example "Along y, tape lines: measured +0.150 m …" and
+"Along y, GPS lines: measured +0.246 m …", and the status line says which kind's
+value went into the **Destagger** box: the kind with more lines. A carry is a
+break: the stretches either side of it are compared on their own, and 2 m at each
+side of it is left out, as at a line's ends. A line on **Even** is measured by
+where the GPS put its traces all the same. A line at an angle to the grid's axes,
+or too short to place on its ruler, is left alone, and the status line says so.
 
 To put lines that have no grid (or the wrong one) into a grid fitted around
 them, select only GPS lines in **nsgeo Survey**, right-click, and choose **Fit
 a grid to these tracks…** (or **Fit a grid to this track…** for one line). **Add
 grid** opens with the fitted rectangle and spacing filled in and the **Id**
 blank. Type an Id and click OK: the grid is added and the lines move into it,
-their tracks unchanged. With one line there is no spacing to measure, so the
-dialog starts from its usual spacing.
+their tracks unchanged. As with **New grid**, its **+Y** points the way the
+first of those lines in the site was walked. With one line there is no spacing
+to measure, so the dialog starts from its usual spacing.
+
+A grid's frame is never turned for you once it exists, since that would move its
+slices. On a grid fitted by an earlier nsgeo, the first line may run toward −Y,
+so it is the one drawn mirrored.
 
 **Move to grid** works for GPS lines too. It changes only the grid: the line
 stays where its track put it, so a grid the track does not cross leaves it outside.
@@ -610,7 +660,10 @@ changed.
 - Select a step to see and change its settings below the list.
 - Untick a step to switch it off without removing it. Use **↑** and **↓**, or
   drag, to change the order. **Remove** deletes the selected step.
-- **Difference** shows what the selected step removed, rather than the result.
+- **View → Difference** shows what the selected step removed, rather than the result.
+  **View → Spectrum** shows each trace's frequency content instead of its amplitude
+  (see [The spectrum view](#the-spectrum-view)). The two can be on together, and
+  **View** looks pressed while either is on.
 - Select a **Gain curve** step, and a strip beside the profile lets you drag its
   control points. It works on its own, without **Automatic gain control** before it. The
   profile's brightness is measured as if the gain curve were switched off, so
@@ -629,8 +682,17 @@ changed.
   out too), with the rows it crops dimmed above the line, which reads 0 ns.
   Where a later step refuses that record (migration does), it shows the record
   Time zero receives instead.
-  Switching its **Mode** to **sample** starts the row at the automatic first
-  break, so nothing moves until you drag.
+  Switching its **Mode** to **sample** starts the row where the mode you left
+  put 0 ns, to the nearest sample, so nothing moves until you drag.
+- Time zero has three modes. **first_break**, the default, puts 0 ns where the
+  line's mean amplitude first reaches the threshold. **zero_crossing** puts it
+  at the zero crossing into the direct wave's first strong lobe, the same edge
+  the hyperbola tracer marks on a reflection and the one you click; choose it
+  so fitted velocities are read on a clock that starts where your fits do. It
+  lands about 1 ns (four or five samples) later than first_break, and refuses
+  a line whose direct wave is too weak or clipped, saying so. **sample** is
+  the row you give. Changing a line's mode moves its 0 ns, as any change to its
+  Time zero does.
 
 Nothing runs unless you add it. Your DZT files are only ever read and never
 changed, so any step can be undone.
@@ -660,9 +722,24 @@ line, the depth and the velocity.
   note or delete a pick. Read
   [#22](https://github.com/JamesZDonline/nsgeo/issues/22) under
   [Known issues](#5-known-issues-in-040) before you do.
+- To delete a pick, right-click it on the profile with **Pick** on, or
+  Shift+right-click it with **Pick** off. While the pointer is close enough to a
+  pick to delete it, that pick is outlined in orange. The message bar names the
+  pick that was deleted. There is no question to answer first, because nothing is
+  lost: see the next point.
+- Ctrl+Z (Cmd+Z on a Mac) on the profile undoes the last pick you made or deleted
+  there. Undoing a pick removes it, and undoing a delete puts the pick back with
+  its note and its surfaces. Press it again to go further back, as far as when you
+  opened the site. Click the profile first, so the shortcut goes to it rather than
+  to the map.
+- Undo leaves a pick in place if it has changed since you made it: given a note,
+  added to a surface, or edited on the map. The message bar says so. Right-click
+  the pick to delete it instead.
+- A pick with unsaved edits in the picks layer cannot be deleted from the profile.
+  Save or discard the layer's edits first.
 - A pick follows its line, so dragging it on the map does not move it: it goes
   back onto its line when you save the layer's edits. To move a pick along its
-  line, delete it and pick again on the profile.
+  line, delete it on the profile and pick again.
 
 ### Trimming traces
 
@@ -686,7 +763,9 @@ While **Trim traces** is on:
   can see the filler and where it starts and stops. Each carry stays a hatched gap at
   its real length, as with **Trim traces** off, so you can still see what lines up with
   what across it. The metres along the bottom are then the wheel's, plus the carries.
-  Only the drawing changes. Processing still uses the line's **Spacing**, so the picture
+  On a line drawn on its grid's ruler, the wheel starts at the line's first metre there
+  and runs the same way, so a mirrored line stays mirrored; it can end a metre or two
+  short of or past where the GPS ends. Only the drawing changes. Processing still uses the line's **Spacing**, so the picture
   does not change when you turn **Trim traces** on or off. A tape line, and a GPS line
   on **Even**, are drawn one column per trace, as they always are.
 - nsgeo's suggestions are dashed orange outlines over the profile, the full height of
@@ -735,7 +814,7 @@ line:
 |---|---|
 | The profile | Drawn as the no-data hatch. Processing never sees the trimmed traces, so a step that averages across traces (background removal, the first break for Time zero, destagger, migration) does not mix them in. |
 | Slices | Built without them. Trimming a stretch rebuilds that line's grid. |
-| Cuts | A section is read from the slices, so it leaves them out too. |
+| Cuts | A section is read from the slices' lines or volume, so it leaves them out too. |
 | The 3D view, Export for ParaView and surfaces | Leave them out, with the picks on them. |
 | Picks | Kept, but drawn grey. A click on a trimmed column makes no pick. **Undo** brings the pick back as it was. |
 | Velocity fits | A saved fit point on a trimmed trace is drawn grey and left out of the fit. **Undo** brings it back. |
@@ -754,6 +833,39 @@ after you set it down, so the GPS has a fix at each end of the carry with little
 data between them. Press an operator mark when you set the cart down and again when
 the spin ends. Then the spin lies wholly after the landing fix, the carry is
 drawn empty by itself, and the suggestion's edges land on your marks, to the trace.
+
+### The spectrum view
+
+**View → Spectrum**, in the Processing panel beside **Difference**, shows how strong
+each frequency is in each trace. Distance along the line stays across, and frequency
+runs down in MHz, from 0 at the top to the highest frequency the record can hold. Use
+it to choose a bandpass, and to find radio interference: a noise source shows as a
+band at one frequency, often brighter along the stretch of line nearest to it.
+
+- The spectrum is taken from whatever the profile would show: the processed line,
+  the Difference view, or the record with Time zero or Time cutoff left out while one
+  of them is selected. With **Difference** on as well, it is the spectrum of what the
+  selected step removed. To compare before and after a bandpass, tick and untick the
+  Bandpass step. Spectrum does not need a step selected.
+- Each trace is taken whole. Its average is removed first, and its ends are faded,
+  so the cut at each end does not spread energy across every frequency.
+- Strength is in dB against the strongest frequency on the line, so traces can be
+  compared. The slider beside it sets how far below that the colours reach (20 to
+  100 dB, 60 to start with); anything weaker is drawn in the bottom colour. The
+  colour list offers the single-sided tables, the ones slices use.
+- When Spectrum comes on, or a line is first shown with it on, the view opens from
+  0 MHz down to where the line's average falls 60 dB below its peak. **Fit height**
+  shows the whole range.
+- Each Bandpass step that is ticked shows its **Low** and **High** as dashed green
+  lines across the spectrum. Change the numbers in the Processing panel to move them.
+- The read-out gives the frequency and the strength under the pointer.
+- Picks, velocity fits, the slice band, the Time zero and Time cutoff line and the
+  gain curve are hidden while Spectrum is on, and come back when you turn it off.
+  **Pick** and **Velocity** are greyed out. The axis menus offer **Back to time
+  view**, which turns Spectrum off, so you can leave it with the Processing panel
+  closed.
+- Spectrum stays on when you open another line or hover one on the map. It is
+  greyed out while a cut is shown, and starts off each time QGIS starts.
 
 ### Step 7: Build slices
 
@@ -836,6 +948,19 @@ Open the **nsgeo Slices** tab, next to **nsgeo Processing**.
    size you choose (see step 6).
 5. **Display** sets how the slice is coloured. **Colours** offers two choices:
    - **nsgeo colours** uses the **Stretch** and **Palette** below it.
+     **Stretch** starts on **this slice**: each slice uses the whole ramp,
+     so a faint deep slice is as easy to read as a strong shallow one.
+     **shared across the cube** (in Whole site, **shared across the site**)
+     measures one stretch over every depth instead, so the colours compare
+     from slice to slice; it is worked out in the background and the slice
+     is recoloured when it is ready. When you change something that rescales
+     the values (the thickness, the transform, the preset or lines, the
+     normalisation, a gain, the interpolation or a grid's line spacing), the
+     map keeps the slice it has, and the panel says **Working out the colour
+     stretch…**, until the new shared stretch is measured. The new slice is
+     then drawn once, in its shared colours. If the stretch cannot be worked
+     out, the slice is drawn with its own stretch instead. A new cell keeps the shared stretch it has until the new
+     one is ready. A saved cube remembers the stretch it was saved with.
    - **my own colours** keeps whatever you set on the slice layer's
      **Symbology** page in QGIS. The **Symbology…** button under the choice
      opens that page, where you can pick a colour ramp, type a min and max, or
@@ -849,14 +974,43 @@ Open the **nsgeo Slices** tab, next to **nsgeo Processing**.
      leaves it open. As you drag a stop, add one or change its colour, the
      slice recolours on the map; there is no OK and Apply to click for each
      try. The title gives the amplitudes the two ends of the ramp stand for
-     on this slice, for example *0 is -0.42, 1 is 0.42*. You can move the
-     depth slider while it is open: a computed range is worked out again for
-     each slice, and your stops keep their places along the ramp. **OK** keeps
-     the ramp and **Cancel** puts back the one you started with. A ramp of
-     hundreds of stops (QGIS's Turbo has 253) is too many to drag: choose it
-     on the Symbology page, then in Ramp… click **Fewer stops**. The ramp is
-     redrawn with the number of stops in the box beside it (7 to start), as
-     close to the original as that many allow. Six or seven keep Turbo's look.
+     on this slice, for example *0 is -0.42, 1 is 0.42*.
+
+     Above the stops is the slice's histogram: how many cells have each
+     amplitude, on an axis that runs from the ramp's left end to its right,
+     so each stop sits under the amplitude it colours. To pull out a
+     reflection, find its bump in the histogram and drag a stop under it.
+     Empty cells are not counted. The share of the slice that falls outside
+     the range is written at each end, for example *8 % below* and *2 %
+     above*. **Log counts** (on to start) draws the counts on a log scale, so
+     the thin tails, where reflections usually are, show beside the tall peak
+     near zero; untick it to see the peak's shape. Your choice is kept until
+     you close QGIS.
+
+     **Min** and **Max**, above the histogram, are the amplitudes at the two
+     ends. Each change recolours the slice at once: the arrows and the mouse
+     wheel step by 1 % of the range, and a typed number applies when you
+     press Enter or leave the box. Changing either one makes the range typed
+     numbers, the same at every depth, just as typing them on the Symbology
+     page does. The line under them says what the range does now. If the
+     range was computed when you opened Ramp…, **Reset range**
+     puts that rule back and works it out for the slice on screen.
+
+     You can move the depth slider while Ramp… is open: a computed range is
+     worked out again for each slice, the histogram is counted again, and
+     your stops keep their places along the ramp. **OK** keeps everything.
+     **Cancel** puts back the ramp, the range and its rule as they were when
+     you opened Ramp…; a computed range is worked out for the depth on
+     screen. A ramp of
+     hundreds of stops (QGIS's Turbo has 255, its two ends included) is too
+     many to drag. **Fewer stops** redraws the ramp with the number of stops
+     in the box beside it (7 to start), ends included, as close to the
+     original as that many allow. Six or seven keep Turbo's look. Ramp… does
+     this by itself when it opens on a ramp of more than 20 stops, and a note
+     beside the button says so; **Cancel** puts the full ramp back. A discrete
+     ramp, or one with any transparency, opens as it is, since fewer stops
+     would change its classes or drop the transparency: click **Fewer stops**
+     yourself if you want it.
      Ramp… needs a **Singleband pseudocolor** style with a gradient ramp,
      which is what your colours start as. It closes, keeping your changes, if you switch back to
      nsgeo colours, tick **Show coverage** or change scope.
@@ -951,14 +1105,37 @@ Open the **nsgeo Slices** tab, next to **nsgeo Processing**.
 
 A line you recorded shows what the radar saw along that one path. A **cut** is
 a line you draw yourself, anywhere on a grid. The profile then shows the
-vertical section beneath it, read from the same volume as the slices. Use it to
-follow a feature across the lines you recorded, or to see a slice's reflection
-from the side.
+vertical section beneath it. Use it to follow a feature across the lines you
+recorded, or to see a slice's reflection from the side.
 
-1. Show the grid in the **nsgeo Slices** panel first (Step 7). A cut reads the
-   panel's volume, and uses the panel's **Interpolation** settings and
-   **Palette**, so it looks like the slice, cut another way. Until the grid is
-   shown the profile tells you which grid to show.
+The profile's toolbar has a **Section from** choice while a cut is open. It
+applies to every cut, and nsgeo remembers it:
+
+- **Lines**, the first choice, reads the section from the lines the cut
+  crosses. Where the cut crosses a line, that line gives one column: the average
+  of its traces within 5 cm of the cut. A cut that crosses a line at a shallow
+  angle averages a longer stretch of it, up to half the line spacing. Each line
+  runs the slice preset's steps except **Automatic gain control** and the
+  amplitude transforms (absolute value, square, envelope), and the panel's
+  **Transform** is ignored, so the section keeps its sign: you can follow a
+  reflector from line to line and read its polarity. One gain is shared by every
+  line in the grid's slice source: at each time, the section is divided by the
+  RMS amplitude over all of their traces, smoothed over 4 ns. A strong reflector
+  therefore stays stronger than a weak one, between lines and along them. The
+  columns are blended only for drawing, and the outermost lines reach half a
+  line spacing past their crossings. The section is drawn like a line, with the
+  profile's own colour table and **Display gain**. The title reads *lines,
+  n crossed*. A cut that crosses none of the lines (one along them, or one past
+  their ends) says so: choose **Slice** to see it.
+- **Slice** reads the section from the same volume as the slices, with the
+  panel's **Interpolation** settings and **Palette**, so it looks like the
+  slice, cut another way.
+
+1. Show the grid in the **nsgeo Slices** panel first (Step 7). Both choices read
+   the panel's source for the grid: its preset, its lines and its depth range.
+   Until the grid is shown the profile tells you which grid to show. The first
+   time a **Lines** cut is opened on a grid, its lines are read, about a second
+   for two dozen lines. Until then, hovering a cut asks you to select it.
 2. Turn on **Cut** in the toolbar. Click inside a grid to start, click to add
    points, and right-click or press Enter to finish. Backspace removes the last
    point, and Esc cancels. The cut goes on the grid you first clicked in. It
@@ -969,14 +1146,16 @@ from the side.
    right from where you started. The depth axis is the grid's. The pale blue
    band shows the slice you are looking at in **nsgeo Slices**, so you can see
    which reflection a slice is made from. Blank stretches are places the cut
-   passes outside the grid, or farther than the **Max distance to data** from
-   any line.
+   passes outside the grid, or, with **Slice**, farther than the **Max distance
+   to data** from any line. With **Lines**, nothing is drawn farther than half a
+   line spacing before the first line crossed or after the last.
 
 If the grid is being prepared again, the profile says so and redraws the cut
-when it is ready. A grid whose volume is too large to hold in memory cannot be
-cut: use a coarser cell or a shorter depth range in **nsgeo Slices**.
+when it is ready. With **Slice**, a grid whose volume is too large to hold in
+memory cannot be cut: use a coarser cell or a shorter depth range in **nsgeo
+Slices**.
 
-With **Minimum curvature** chosen, a cut shows the **Kriging** fill at first,
+With **Slice** and **Minimum curvature** chosen, a cut shows the **Kriging** fill at first,
 and the title says so: *Kriging preview · minimum curvature n of N depths*,
 where N is how many depths the section has and n how many are finished so far.
 The finished section replaces it a depth at a time, starting at the slice you
@@ -997,8 +1176,11 @@ another layer, and the map goes back to following your recorded lines.
 
 **Pick** works on a cut as it does on a line: click the profile, and the pick
 lands on the cut's path on the map. A pick on a cut records its distance along
-the cut and its time, with a note of how the section was made. If you pick while
-the section is still the kriging preview, the pick says so. Picks on a cut use
+the cut and its time, with a note of how the section was made: **Lines** or
+**Slice**, and for **Lines** the steps that ran and the steps left out. A pick
+keeps its time when you switch between them, because both are on the same
+clock. If you pick while the section is still the kriging preview, the pick says
+so. Picks on a cut use
 the grid's velocity, or its first line's if the grid has none, and a cut is not
 processed: the steps in **nsgeo Processing** belong to recorded lines.
 
@@ -1177,7 +1359,8 @@ magnetometer grid.
    **Magnetometer**, or click **New mag grid…** in the import dialog. A new mag
    grid starts at 30 × 30 m. A grid keeps its instrument once it exists.
 2. **Click Add data ▾, then Magnetometer…** (or right-click the grid, then
-   **Add magnetometer data…**), then **Add files…**. You can add several files at once. Each takes
+   **Add magnetometer data…**), then **Add files…**. **Import** stays greyed
+   out until the list has a file. You can add several files at once. Each takes
    the next magnetometer grid that has no file; change it in the **Grid**
    column. The **Fits** column says whether the file's length and width match
    its grid. If a file does not fit, Import asks first. Readings past the grid's
@@ -1190,7 +1373,8 @@ magnetometer grid.
    your survey. nsgeo remembers the setup for this site and offers it again at
    the next import.
 4. **Click Import.** For each file, nsgeo says how many readings are missing
-   data and on which traverses. Missing data are runs of zeros that the download
+   data and on which traverses, in one message on the message bar that stays
+   until you close it. Missing data are runs of zeros that the download
    writes where a sensor logged nothing. They are left out of the map.
    Readings the instrument did not log are left blank: interpolation never
    fills them.

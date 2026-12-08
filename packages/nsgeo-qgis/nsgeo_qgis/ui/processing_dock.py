@@ -23,7 +23,7 @@ from nsgeo.processing import (
     required_params,
 )
 from qgis.gui import QgsDockWidget
-from qgis.PyQt.QtCore import Qt, pyqtSignal
+from qgis.PyQt.QtCore import QEvent, QSize, Qt, pyqtSignal
 from qgis.PyQt.QtGui import QBrush
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
@@ -82,10 +82,71 @@ def needs_dialog(name: str) -> bool:
     return bool(required) and not all(s.kind in ("curve", "time", "row") for s in required)
 
 
+SPECTRUM_TIP = (
+    "Spectrum: each trace's frequency content in dB, against the strongest on the line. "
+    "Bandpass Low and High show as dashed lines."
+)
+SPECTRUM_ON_CUT_TIP = "Spectrum is for lines, not cuts."
+VIEW_OFF_TIP = "Other views of the profile: Difference and Spectrum."
+
+
+def view_tip(difference: bool, spectrum: bool) -> str:
+    """The View button's tooltip: what is on."""
+    if difference and spectrum:
+        return "View: Difference and Spectrum are on: the spectrum of what the step removed."
+    if difference:
+        return "View: Difference is on."
+    if spectrum:
+        return "View: Spectrum is on."
+    return VIEW_OFF_TIP
+
+
+class _ViewButton(QToolButton):
+    """The View menu button (#34). It is never narrower than the checkable Difference button
+    it replaced, so the panel's minimum width is unchanged: the Slices panel, tabbed behind
+    this one, is held to that minimum (spec 8.2, #121). The width is worked out again on a
+    font or style change."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._floor = 0
+        self._hold_floor()
+
+    def _hold_floor(self) -> None:
+        probe = QToolButton()
+        try:
+            probe.setFont(self.font())
+            probe.setStyle(self.style())
+            probe.setText("Difference")
+            probe.setCheckable(True)
+            self._floor = probe.sizeHint().width()
+        finally:
+            probe.deleteLater()
+        self.updateGeometry()
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        hint = super().sizeHint()
+        return QSize(max(hint.width(), self._floor), hint.height())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        hint = super().minimumSizeHint()
+        return QSize(max(hint.width(), self._floor), hint.height())
+
+    def event(self, e: Any) -> bool:
+        handled = super().event(e)
+        try:
+            if e.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+                self._hold_floor()
+        except Exception as exc:  # an override that raises is a hard crash
+            _log(f"View button width: {exc!r}")
+        return handled
+
+
 class ProcessingDock(QgsDockWidget):
     step_selected = pyqtSignal(int)  # -1 when nothing is selected
     add_step_requested = pyqtSignal(str)  # steps with REQUIRED params
     difference_toggled = pyqtSignal(int)  # -1 when the difference view is off
+    spectrum_toggled = pyqtSignal(bool)  # the View menu's Spectrum item (#34)
 
     def __init__(self, session: SiteSession, parent: QWidget | None = None) -> None:
         super().__init__("nsgeo Processing", parent)
@@ -183,12 +244,30 @@ class ProcessingDock(QgsDockWidget):
         self.down_button = QPushButton("↓")
         for w in (self.add_button, self.remove_button, self.up_button, self.down_button):
             row.addWidget(w)
-        self.diff_button = QToolButton()
-        self.diff_button.setText("Difference")
-        self.diff_button.setCheckable(True)
-        self.diff_button.setToolTip("Show what the selected step removed instead of the result")
-        row.addWidget(self.diff_button)
-        self.diff_button.toggled.connect(self._emit_difference)
+        # The other views of the profile, both for judging a step (#34): one menu button whose
+        # label never changes, so it never widens the row. Difference and Spectrum are
+        # independent; both on is the spectrum of what the step removed.
+        self.view_button = _ViewButton()
+        self.view_button.setText("View")
+        self.view_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.view_button.setCheckable(True)
+        self.view_menu = QMenu(self.view_button)
+        self.view_menu.setToolTipsVisible(True)
+        self.diff_action = self.view_menu.addAction("Difference")
+        self.diff_action.setCheckable(True)
+        self.diff_action.setToolTip("Show what the selected step removed instead of the result")
+        self.spectrum_action = self.view_menu.addAction("Spectrum")
+        self.spectrum_action.setCheckable(True)
+        self.spectrum_action.setToolTip(SPECTRUM_TIP)
+        self.spectrum_action.setEnabled(False)
+        self.view_button.setMenu(self.view_menu)
+        row.addWidget(self.view_button)
+        self.diff_action.toggled.connect(self._emit_difference)
+        self.spectrum_action.toggled.connect(self.spectrum_toggled)
+        for action in (self.diff_action, self.spectrum_action):
+            action.changed.connect(self._sync_view_button)
+        self.view_button.toggled.connect(lambda _on: self._sync_view_button())
+        self._sync_view_button()
         row.addStretch(1)
         layout.addLayout(row)
 
@@ -334,8 +413,11 @@ class ProcessingDock(QgsDockWidget):
         finally:
             self._updating -= 1
         has_line = key is not None and not on_cut
-        for w in (self.add_button, self.apply_button, self.presets_button, self.diff_button):
+        for w in (self.add_button, self.apply_button, self.presets_button, self.diff_action):
             w.setEnabled(has_line)
+        # Spectrum needs a line, not a step; on a cut it is greyed and keeps its check.
+        self.spectrum_action.setEnabled(has_line)
+        self.spectrum_action.setToolTip(SPECTRUM_ON_CUT_TIP if on_cut else SPECTRUM_TIP)
         self._update_row_buttons()
         self._check_refusal()
         self._update_line_label()
@@ -390,7 +472,7 @@ class ProcessingDock(QgsDockWidget):
             if stack.source is not None:
                 try:
                     row = self.list.currentRow()
-                    if self.diff_button.isChecked() and 0 <= row < len(stack.entries):
+                    if self.diff_action.isChecked() and 0 <= row < len(stack.entries):
                         # The Difference view shows the chain up to its step
                         # only: check that chain, not the whole stack (a
                         # refusal below it is noted when the view goes off).
@@ -466,11 +548,30 @@ class ProcessingDock(QgsDockWidget):
         # so this narrows further rather than conflicts with it -- the
         # two together mean "enabled iff a line is open AND a row in it
         # is selected".
-        self.diff_button.setEnabled(row >= 0)
+        self.diff_action.setEnabled(row >= 0)
 
     def _on_stack_changed(self, key: str) -> None:
         if key == self.key():
             self.rebuild()
+
+    # ---- the View menu (#34) -------------------------------------------
+    def _sync_view_button(self) -> None:
+        """The View button looks pressed while either item is on, says which in its
+        tooltip, and is greyed only when both items are. Clicking it only opens the menu,
+        so a check it takes on its own is put back."""
+        try:
+            diff, spectrum = self.diff_action.isChecked(), self.spectrum_action.isChecked()
+            button = self.view_button
+            if button.isChecked() != (diff or spectrum):
+                blocked = button.blockSignals(True)
+                try:
+                    button.setChecked(diff or spectrum)
+                finally:
+                    button.blockSignals(blocked)
+            button.setToolTip(view_tip(diff, spectrum))
+            button.setEnabled(self.diff_action.isEnabled() or self.spectrum_action.isEnabled())
+        except Exception as exc:  # noqa: BLE001 -- a slot must not raise into Qt
+            _log(f"could not update the View button: {exc}")
 
     # ---- difference ----------------------------------------------------
     def _emit_difference(self, checked: bool) -> None:
@@ -483,7 +584,7 @@ class ProcessingDock(QgsDockWidget):
             # never prevents that. Left unhandled, checking it with
             # nothing selected emitted the same -1 a genuine "off" does
             # (`self.list.currentRow() if checked else -1`, with
-            # `currentRow()` already -1), so `diff_button` stayed
+            # `currentRow()` already -1), so `diff_action` stayed
             # visually checked while `_open`'s own `was_diff` guard
             # (keyed on the *index*, not the button) saw nothing to
             # clear -- checked-but-off survived a line switch and
@@ -492,7 +593,7 @@ class ProcessingDock(QgsDockWidget):
             # emitting -1 and leaving it checked, is what makes "checked"
             # and "a difference is showing" the same fact everywhere
             # else in this dock relies on that being true.
-            self.diff_button.setChecked(False)
+            self.diff_action.setChecked(False)
             return
         # The note follows the chain the view shows (Difference on or off,
         # or aimed at another row).
@@ -637,8 +738,13 @@ class ProcessingDock(QgsDockWidget):
             self.form.show_row(name, params[name])
         else:
             # After the replace: a commit that builds clears the message.
+            what = (
+                "the zero crossing"
+                if current.params.get("mode") == "zero_crossing"
+                else "the first break"
+            )
             self.form.message.setText(
-                "Couldn't find the first break, so Time zero starts at row "
+                f"Couldn't find {what}, so Time zero starts at row "
                 f"{params[name]}. Drag its line or type the row."
             )
 
@@ -646,10 +752,11 @@ class ProcessingDock(QgsDockWidget):
         self, key: str, row: int, current: Any, params: dict[str, Any]
     ) -> tuple[dict[str, Any], tuple[str, bool] | None]:
         """On a commit that brings a `row` field into view (its `when` matched
-        the step on screen no longer and matches now), start the row at the
-        first break of the step's input, so the step's result does not move.
+        the step on screen no longer and matches now), start the row where the
+        mode being left puts 0 ns on the step's input (its first break, or the
+        row nearest its zero crossing), so the step's result does not move.
         Returns the params to build (a new dict; `params` is not changed) and
-        `(row field name, whether a first break was found)`, or None when this
+        `(row field name, whether that row was found)`, or None when this
         commit shows no row field. When none is found the stored row stays.
         Every such switch seeds, not only the first: the row the user last
         typed may be far from where the data is."""
@@ -660,7 +767,9 @@ class ProcessingDock(QgsDockWidget):
                 continue
             if "threshold" not in params:
                 return params, None
-            found = step_inputs.time_zero_seed(self.session, key, row, float(params["threshold"]))
+            # Seeded from the mode being left, at its own threshold.
+            left = {**params, "mode": current.params.get("mode")}
+            found = step_inputs.time_zero_seed(self.session, key, row, left)
             if found is None:
                 return params, (spec.name, False)
             return {**params, spec.name: found}, (spec.name, True)
@@ -682,13 +791,13 @@ class ProcessingDock(QgsDockWidget):
         try:
             if not self._updating:
                 self._update_row_buttons()
-                if self.diff_button.isChecked():
+                if self.diff_action.isChecked():
                     # The note follows the selected row's chain while the
                     # Difference view is on: refresh it before `step_selected`
                     # reaches listeners that read `refusal()`.
                     self._check_refusal()
                 self.step_selected.emit(row)
-                if self.diff_button.isChecked():
+                if self.diff_action.isChecked():
                     self._emit_difference(True)
         except Exception as exc:
             _log(f"_on_current_row: {exc}")
@@ -705,7 +814,7 @@ class ProcessingDock(QgsDockWidget):
                 self.session.move_step(key, start, dst)
                 # The view always shows the selected step (#13): the selection
                 # followed the drag, so the Difference view follows it too.
-                if self.diff_button.isChecked():
+                if self.diff_action.isChecked():
                     self._emit_difference(True)
         except Exception as exc:
             _log(f"_on_rows_moved: {exc}")

@@ -23,6 +23,7 @@ from nsgeo.velocity_source import (
     VelocitySource,
     weighted_mean,
 )
+from nsgeo_qgis.ui.velocity_dialog import VelocityDialog
 from plugin_testing import (
     CARRIED_WALK,
     CRS,
@@ -38,7 +39,7 @@ from plugin_testing import (
     walked_gps_line,
 )
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtWidgets import QDialog, QMessageBox
+from qgis.PyQt.QtWidgets import QMessageBox
 from tests.real_data import GRID2_LINES
 
 GRID_A = Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, "EPSG:32616", 0.5)
@@ -159,28 +160,6 @@ def test_grid_dialog_lists_every_fit_on_the_grids_lines_only(plugin, message_log
     assert message_log == []
 
 
-@pytest.fixture
-def shown(qgis_app):
-    """`show(dialog)`: the dialog shown at a fixed size, so real clicks land
-    on real cell geometry; hidden and deleted after the test."""
-    from qgis.PyQt.QtWidgets import QApplication
-
-    dialogs = []
-
-    def show(dialog):
-        dialogs.append(dialog)
-        dialog.resize(800, 500)
-        dialog.show()
-        QApplication.processEvents()
-        return dialog
-
-    yield show
-    for dialog in dialogs:
-        dialog.hide()
-        dialog.deleteLater()
-    QApplication.processEvents()
-
-
 def test_grid_dialog_sorts_by_a_clicked_column_and_keeps_ticks_and_selection(
     plugin, shown, message_log
 ):
@@ -227,7 +206,7 @@ def test_grid_dialog_lights_the_picked_fits_curve_when_its_line_is_open(
         seen.append(view._saved_velocity_highlight)
         d.reject()
 
-    drive_dialog(QDialog, "exec", _drive)
+    drive_dialog(VelocityDialog, "show", _drive)
 
     plugin.open_grid_velocity_dialog("A")
 
@@ -242,7 +221,7 @@ def test_grid_dialog_stars_lines_with_their_own_velocity_and_names_them(plugin, 
     s = plugin.session
     refs = _save_spread(plugin)
     assert _dialog(plugin).starred_note_text() == ""
-    s.set_line_velocity(refs[2][0], VelocityModel.constant(0.0889))
+    s.apply_line_velocity(refs[2][0], VelocityModel.constant(0.0889), None)
 
     dialog = _dialog(plugin)
 
@@ -262,8 +241,8 @@ def test_grid_dialog_names_several_lines_with_their_own_velocities(plugin, messa
     s = plugin.session
     k1, k2, k3, _ = _keys(plugin)
     _save_spread(plugin)
-    s.set_line_velocity(k3, VelocityModel.constant(0.0912))
-    s.set_line_velocity(k1, VelocityModel.constant(0.0889))
+    s.apply_line_velocity(k3, VelocityModel.constant(0.0912), None)
+    s.apply_line_velocity(k1, VelocityModel.constant(0.0889), None)
     assert _dialog(plugin).starred_note_text() == (
         "* FILE__001 (0.0889) and FILE__003 (0.0912) have their own velocities. "
         "Apply doesn't change them."
@@ -358,8 +337,8 @@ def test_grid_dialog_apply_of_an_average_sets_grid_velocity_and_record_not_line_
     s = plugin.session
     refs = _save_spread(plugin)
     k1, k2, k3, k4 = _keys(plugin)
-    s.set_line_velocity(k2, VelocityModel.constant(0.0889))
-    drive_dialog(QDialog, "exec", lambda d: (d.use_average_button.click(), d.accept()))
+    s.apply_line_velocity(k2, VelocityModel.constant(0.0889), None)
+    drive_dialog(VelocityDialog, "show", lambda d: (d.use_average_button.click(), d.accept()))
 
     plugin.open_grid_velocity_dialog("A")
 
@@ -390,7 +369,7 @@ def test_grid_dialog_a_picked_row_records_that_lines_fit(plugin, drive_dialog, m
         d.table.cellClicked.emit(2, 3)  # line 2's fit-1
         d.accept()
 
-    drive_dialog(QDialog, "exec", _drive)
+    drive_dialog(VelocityDialog, "show", _drive)
 
     plugin.open_grid_velocity_dialog("A")
 
@@ -461,7 +440,7 @@ def test_grid_dialog_ticks_changed_after_use_average_drop_the_record(
         d.table.item(1, 0).setCheckState(Qt.CheckState.Unchecked)
         d.accept()
 
-    drive_dialog(QDialog, "exec", _drive)
+    drive_dialog(VelocityDialog, "show", _drive)
     plugin.open_grid_velocity_dialog("A")
 
     grid = s.grid("A")
@@ -472,7 +451,7 @@ def test_grid_dialog_ticks_changed_after_use_average_drop_the_record(
         d.use_average_button.click()  # a second press records what is ticked now
         d.accept()
 
-    drive_dialog(QDialog, "exec", _drive_again)
+    drive_dialog(VelocityDialog, "show", _drive_again)
     plugin.open_grid_velocity_dialog("A")
 
     record = s.grid("A").velocity_source
@@ -518,7 +497,7 @@ def test_grid_dialog_an_untouched_apply_keeps_the_record_as_it_was(
     s = plugin.session
     refs = _save_spread(plugin)
     record = _record(plugin, refs[1:3])
-    drive_dialog(QDialog, "exec", lambda d: d.accept())
+    drive_dialog(VelocityDialog, "show", lambda d: d.accept())
 
     plugin.open_grid_velocity_dialog("A")
 
@@ -544,7 +523,7 @@ def test_grid_dialog_an_untouched_apply_writes_nothing(plugin, drive_dialog, mes
         s.grids_changed.connect(lambda changed=changed: changed.append(1))
         s.dirty_changed.connect(dirtied.append)
         before = s.grid("A")
-        drive_dialog(QDialog, "exec", lambda d: d.accept())
+        drive_dialog(VelocityDialog, "show", lambda d: d.accept())
 
         plugin.open_grid_velocity_dialog("A")
 
@@ -581,7 +560,7 @@ def test_grid_dialog_a_typed_number_drops_the_record(plugin, drive_dialog, messa
     s = plugin.session
     refs = _save_spread(plugin)
     _record(plugin, refs[1:3])
-    drive_dialog(QDialog, "exec", lambda d: (d.spin.setValue(0.0777), d.accept()))
+    drive_dialog(VelocityDialog, "show", lambda d: (d.spin.setValue(0.0777), d.accept()))
 
     plugin.open_grid_velocity_dialog("A")
 
@@ -686,7 +665,7 @@ def test_grid_dialog_with_no_fits_says_so_and_still_applies_a_typed_velocity(
         d.spin.setValue(0.0950)
         d.accept()
 
-    drive_dialog(QDialog, "exec", _drive)
+    drive_dialog(VelocityDialog, "show", _drive)
 
     plugin.open_grid_velocity_dialog("A")
 
@@ -697,7 +676,7 @@ def test_grid_dialog_with_no_fits_says_so_and_still_applies_a_typed_velocity(
 
 
 def test_grid_dialog_opens_on_the_grids_velocity(plugin, message_log):
-    plugin.session.set_grid_velocity("A", VelocityModel.constant(0.0888))
+    plugin.session.apply_grid_velocity("A", VelocityModel.constant(0.0888), None)
     assert _dialog(plugin).spin.value() == pytest.approx(0.0888)
     assert message_log == []
 
@@ -706,7 +685,7 @@ def test_grid_dialog_clear_drops_velocity_and_record(plugin, drive_dialog, messa
     s = plugin.session
     refs = _save_spread(plugin)
     _record(plugin, refs)
-    drive_dialog(QDialog, "exec", lambda d: d.clear_button.click())
+    drive_dialog(VelocityDialog, "show", lambda d: d.clear_button.click())
 
     plugin.open_grid_velocity_dialog("A")
 
@@ -754,7 +733,7 @@ def test_set_velocity_on_a_grid_row_opens_the_grid_velocity_dialog(
 ):
     from nsgeo_qgis.ui.velocity_dialog import VelocityDialog
 
-    calls = drive_dialog(QDialog, "exec", lambda d: d.reject())
+    calls = drive_dialog(VelocityDialog, "show", lambda d: d.reject())
 
     plugin.survey_dock.grid_velocity_requested.emit("A")
 

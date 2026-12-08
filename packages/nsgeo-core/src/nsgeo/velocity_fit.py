@@ -14,6 +14,8 @@ the error says the velocity is unconstrained.
 from __future__ import annotations
 
 import dataclasses
+import math
+import re
 from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
@@ -22,6 +24,14 @@ import numpy as np
 
 from nsgeo.processing.base import retime_ns
 from nsgeo.velocity import C_M_PER_NS
+from nsgeo.velocity_display import (
+    QUANTITY_RDP,
+    QUANTITY_VELOCITY,
+    RDP_DECIMALS,
+    VELOCITY_DECIMALS,
+    check_quantity,
+    rdp_from_velocity,
+)
 
 __all__ = [
     "CROSSES_CARRY_FIT",
@@ -31,6 +41,8 @@ __all__ = [
     "fit_at_zero",
     "fit_crosses_carry",
     "fit_hyperbola",
+    "fit_number",
+    "hyperbola_sample_x",
     "hyperbola_time",
     "radar_clock_note",
     "refit",
@@ -42,6 +54,14 @@ _SEARCH_STEPS = 101
 # Why a saved fit whose points lie either side of a carry gives no velocity:
 # the distance across a lifted cart is not the distance the radar travelled.
 CROSSES_CARRY_FIT = "crosses a carry, so it cannot be measured"
+
+
+def fit_number(fit_id: str) -> int:
+    """N of a stored fit's id of the form `fit-N`; any other id counts as 0.
+
+    A line hands out `fit-N` ids with N one above the highest it has used."""
+    match = re.fullmatch(r"fit-(\d+)", fit_id)
+    return int(match.group(1)) if match else 0
 
 
 @dataclass(frozen=True)
@@ -109,6 +129,32 @@ def hyperbola_time(fit: HyperbolaFit, x_m: Any) -> np.ndarray:
     """
     dx = np.asarray(x_m, dtype=float) - fit.apex_x_m
     return np.sqrt(fit.t0_ns**2 + (4.0 / fit.v_m_ns**2) * dx**2)
+
+
+def hyperbola_sample_x(fit: HyperbolaFit, lo_m: float, hi_m: float, n: int) -> np.ndarray:
+    """Positions in metres, ascending from ``lo_m`` to ``hi_m``, to draw the
+    fitted hyperbola through.
+
+    ``n`` of them are even in the hyperbola's own parameter ``u``
+    (``x = apex + a sinh u``, ``t = t0 cosh u``, ``a = v t0 / 2``), so they
+    crowd where it bends and thin out along its nearly straight legs, however
+    long the line; evenly along the line, a narrow hyperbola on a long line
+    got a couple of corners and its peak cut off (#278). The apex is added as
+    one more when it lies inside, so the drawn peak is the fit's own. With no
+    bend (``t0`` of 0) they are evenly spaced.
+    """
+    if not hi_m > lo_m:
+        raise ValueError(f"hyperbola_sample_x needs lo_m < hi_m, got {lo_m}, {hi_m}")
+    apex = fit.apex_x_m
+    a = fit.v_m_ns * fit.t0_ns / 2.0
+    if not (math.isfinite(a) and a > 0):
+        return np.linspace(lo_m, hi_m, n)
+    u = np.linspace(math.asinh((lo_m - apex) / a), math.asinh((hi_m - apex) / a), n)
+    x = apex + a * np.sinh(u)
+    x[0], x[-1] = lo_m, hi_m  # exact ends: sinh(asinh(.)) rounds
+    if lo_m < apex < hi_m:
+        x = np.union1d(x, [apex])
+    return x
 
 
 def _solve(x_m: np.ndarray, t_ns: np.ndarray, apex_m: float, dof: int) -> HyperbolaFit | str:
@@ -280,19 +326,29 @@ def fit_at_zero(
 
 
 def radar_clock_note(
-    first_break_ns: float, dt_ns: float, v_now: float | None, v_from_break: float | None
+    first_break_ns: float,
+    dt_ns: float,
+    v_now: float | None,
+    v_from_break: float | None,
+    quantity: str = QUANTITY_VELOCITY,
 ) -> str:
     """The strip's note when times run from the radar's own zero and the first
-    break is more than half a sample away from it; "" otherwise."""
+    break is more than half a sample away from it; "" otherwise. The corrected
+    fit is named in `quantity` (`nsgeo.velocity_display`), and its percent is
+    the change in that quantity."""
+    check_quantity(quantity)
     if abs(first_break_ns) <= dt_ns / 2.0:
         return ""
     text = f"Times are from the radar's own zero; the first break is at {first_break_ns:.1f} ns."
     if v_now is not None and v_from_break is not None:
-        percent = (v_from_break / v_now - 1.0) * 100.0
-        text += (
-            f" Measured from the first break, this fit would be {v_from_break:.4f} m/ns"
-            f" ({percent:+.1f}%)."
-        )
+        if quantity == QUANTITY_RDP:
+            now, then = rdp_from_velocity(v_now), rdp_from_velocity(v_from_break)
+            value = f"an RDP of {then:.{RDP_DECIMALS}f}"
+        else:
+            now, then = v_now, v_from_break
+            value = f"{then:.{VELOCITY_DECIMALS}f} m/ns"
+        percent = (then / now - 1.0) * 100.0
+        text += f" Measured from the first break, this fit would be {value} ({percent:+.1f}%)."
     return text + " Add a Time zero step to measure from it."
 
 

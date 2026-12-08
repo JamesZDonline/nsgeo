@@ -83,14 +83,14 @@ live before. The kriging preview's figures are in `interpolate.py`.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 import numpy as np
 
 from nsgeo.slices.interpolate import reach_mask
 from nsgeo.slices.multigrid import Hierarchy, build_hierarchy
-from nsgeo.slices.stopping import SolveStopped
+from nsgeo.slices.stopping import check, report
 
 CURVATURE_TOL: float = 1e-6  # ‖r‖ ≤ tol · ‖b‖ ends the solve (plan call 3)
 CURVATURE_EPS: float = 1e-6  # the slope term's weight, in cell units (plan call 1)
@@ -217,8 +217,7 @@ class CurvaturePlan:
         np.copyto(p, x, where=unknown)
         self._times(padded, q, work)
         r = np.negative(q)  # r = b − A·x = −A·(d + x)
-        if should_stop is not None and should_stop():
-            raise SolveStopped  # before the first V-cycle, which is long at the frame cap
+        check(should_stop)  # before the first V-cycle, which is long at the frame cap
         z = self.hierarchy.precondition(r, (q, work))
         p[...] = z
         rz = _dot(r, z)
@@ -227,8 +226,7 @@ class CurvaturePlan:
         while (
             iterations < CURVATURE_MAX_ITERATIONS and math.sqrt(_dot(r, r)) > CURVATURE_TOL * b_norm
         ):
-            if should_stop is not None and should_stop():
-                raise SolveStopped
+            check(should_stop)
             self._times(padded, q, work)
             pq = _dot(p, q)
             if not pq > 0.0:
@@ -285,8 +283,7 @@ def _grow(
     """`mask` dilated `times` times by its 4-neighbours."""
     out = mask.copy()
     for _ in range(times):
-        if should_stop is not None and should_stop():
-            raise SolveStopped
+        check(should_stop)
         wider = out.copy()
         wider[1:] |= out[:-1]
         wider[:-1] |= out[1:]
@@ -319,8 +316,7 @@ def _stencil(
     ny, nx = domain.shape
     out = np.zeros((len(_OFFSETS), ny, nx), dtype=np.float32)
     for cells, coefficients, weight in _TERMS:
-        if should_stop is not None and should_stop():
-            raise SolveStopped
+        check(should_stop)
         hy = max(dy for dy, _ in cells)
         hx = max(dx for _, dx in cells)
         if hy >= ny or hx >= nx:
@@ -455,27 +451,27 @@ def plan_curvature(
     if not max_distance_m >= 0:
         raise ValueError(f"max_distance_m must be >= 0, got {max_distance_m}")
 
-    def report(fraction: float) -> None:
-        if progress is not None:
-            progress(fraction)
-
     pop2 = pop2.astype(bool)
-    report(0.0)
+    report(progress, 0.0)
     reach = reach_mask(
-        pop2, cell, max_distance_m, should_stop=should_stop, progress=lambda f: report(f * 0.1)
+        pop2,
+        cell,
+        max_distance_m,
+        should_stop=should_stop,
+        progress=lambda f: report(progress, f * 0.1),
     )
-    report(0.1)
+    report(progress, 0.1)
     domain = _grow(reach, SOLVE_MARGIN_CELLS, should_stop)
-    report(0.15)
+    report(progress, 0.15)
     unknown = domain & ~pop2
     coefficients = _stencil(domain, unknown, should_stop)
-    report(0.4)
+    report(progress, 0.4)
     hierarchy = build_hierarchy(
         _OFFSETS,
         coefficients,
         unknown,
         should_stop=should_stop,
-        progress=lambda fraction: report(0.4 + 0.6 * fraction),
+        progress=lambda fraction: report(progress, 0.4 + 0.6 * fraction),
     )
     plan = CurvaturePlan(
         shape=(int(pop2.shape[0]), int(pop2.shape[1])),
@@ -487,5 +483,5 @@ def plan_curvature(
         cell=float(cell),
         max_distance_m=float(max_distance_m),
     )
-    report(1.0)
+    report(progress, 1.0)
     return plan

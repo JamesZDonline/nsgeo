@@ -23,6 +23,9 @@ from test_plugin_cut_sections import (  # noqa: F401 -- fixtures
 )
 from test_plugin_slices_dock import _ready
 
+# Cube cuts: these read the slice cube, not the default lines (#215).
+pytestmark = pytest.mark.usefixtures("slice_cuts")
+
 
 def _profile_on(shown_parts):
     dock, session, sections = shown_parts
@@ -201,6 +204,15 @@ def test_the_depth_axis_uses_the_grid_depth_velocity(profile):
     key = session.add_cut("A", H)
     session.open_line(key)
     assert pd.view._velocity == session.grid_depth_velocity("A")
+
+
+def test_a_cut_shows_its_velocity_as_rdp_too(profile):
+    pd, dock, session, sections = profile
+    key = session.add_cut("A", H)
+    session.open_line(key)
+    pd._set_velocity_quantity("rdp")
+    text = pd.velocity_label.text()
+    assert text.startswith("RDP = ") and text.endswith(" (cut velocity)")
 
 
 def test_a_section_change_redraws_the_shown_cut(profile, monkeypatch):

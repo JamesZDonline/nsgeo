@@ -35,10 +35,11 @@ from nsgeo.velocity import C_M_PER_NS
 #: How far from zero a time zero may sit and still be migrated, in ns.
 #:
 #: Expressed in time rather than in implied depth, deliberately. After a Time
-#: zero step `t0_ns` is exactly 0, so the guard now catches a record with no
-#: Time zero step: an uncorrected -11.09 ns is refused by 5.5x. A threshold
-#: that moved with the number in the velocity box would make the refusal
-#: depend on something unrelated to the fault it reports.
+#: zero step `t0_ns` is 0 (within a sample of it in the `zero_crossing` mode,
+#: which keeps the row just before its crossing), so the guard now catches a
+#: record with no Time zero step: an uncorrected -11.09 ns is refused by 5.5x.
+#: A threshold that moved with the number in the velocity box would make the
+#: refusal depend on something unrelated to the fault it reports.
 MAX_T0_NS = 2.0
 
 #: How many times the record's own length to transform over, in time.

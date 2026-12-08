@@ -36,6 +36,27 @@ STEPS_ZERO = [
 STEPS_RADAR = STEPS_ZERO[1:]
 
 
+def forbid(
+    monkeypatch: pytest.MonkeyPatch, cls: type, name: str, reason: str = "unexpected modal"
+) -> None:
+    """Make `cls.name` raise an AssertionError for the rest of the test.
+
+    The QGIS tier's `_no_unhandled_modals` guard (`tests/qgis/conftest.py`)
+    forbids each blocking call with this. Only `exec_` may be missing, as
+    PyQt6 has none; any other missing name is a misspelled entry, which
+    would forbid nothing, so it is an error (#54).
+    """
+    if not hasattr(cls, name):
+        if name == "exec_":
+            return
+        raise AssertionError(f"{cls.__name__} has no {name!r}: this guard would forbid nothing")
+
+    def _raise(*args: object, **kwargs: object) -> None:
+        raise AssertionError(f"{reason}: {cls.__name__}.{name}{args!r}")
+
+    monkeypatch.setattr(cls, name, staticmethod(_raise))
+
+
 class Dock:
     """What the exporter reads from the Slices dock: two engines and the transform combo."""
 
@@ -204,6 +225,15 @@ def apply_fit(session: Any, key: str, fit_id: str, applied_at: str | None = None
     record = fit_record(session, [(key, fit_id, fit)], applied_at=applied_at)
     session.apply_line_velocity(key, VelocityModel.constant(fit.v_m_ns), record)
     return record
+
+
+def override_every_line(session: Any, velocity: float = 0.12) -> None:
+    """The hazard input of grid velocity spec 10: every line, so the grid's
+    first line in survey order and the first prepared line too, carries an
+    override unlike the grid's velocity, which no slice may use."""
+    from nsgeo.velocity import VelocityModel
+
+    session.set_lines_velocity(session.keys(), VelocityModel.constant(velocity))
 
 
 def send_move_while_pressed(widget: Any, local_pos: Any, held_button: Any = None) -> None:

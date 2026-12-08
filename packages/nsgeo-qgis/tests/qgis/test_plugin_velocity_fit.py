@@ -14,6 +14,7 @@ from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo.processing import build_step
 from nsgeo.velocity import VelocityModel
+from nsgeo.velocity_display import VELOCITY_DECIMALS, velocity_fit_text
 from nsgeo.velocity_fit import CROSSES_CARRY_FIT, StoredFit, fit_at_zero, fit_hyperbola
 from nsgeo_qgis.line_edit import TrackEdit
 from nsgeo_qgis.session import SiteSession
@@ -250,6 +251,8 @@ TRACES_PER_M = 60.0
 TRUE_V = 0.1
 TRUE_T0 = 20.0
 APEX_TRACE = 30
+# A fit's curve: 200 samples crowded at its bend, and its apex (#278).
+CURVE_POINTS = 201
 
 
 def _hyperbola_ns(trace: int) -> float:
@@ -288,7 +291,8 @@ def test_five_points_produce_a_velocity_and_a_sigma_in_the_strip(plugin):
     assert fit.n_points == 5
     text = dock.velocity_readout.text()
     assert "±" in text
-    assert "0.1000" in text  # a fixed four decimals, so the read-out does not jitter
+    # a fixed VELOCITY_DECIMALS (3), so the read-out does not jitter
+    assert f"v = {0.1:.{VELOCITY_DECIMALS}f} ± " in text
     assert "5 pts" in text
 
 
@@ -297,12 +301,13 @@ def test_the_fitted_curve_is_handed_to_the_view_in_traces_and_ns(plugin):
     _click_hyperbola(plugin)
 
     curve = _view(plugin)._velocity_curve
-    assert len(curve) == 200
+    assert len(curve) == CURVE_POINTS
     traces = [c[0] for c in curve]
     assert min(traces) == pytest.approx(0.0) and max(traces) == pytest.approx(59.0)
     tr, t = min(curve, key=lambda c: c[1])  # the apex: the curve's earliest time
     assert tr == pytest.approx(APEX_TRACE, abs=0.5)
-    assert t == pytest.approx(dock.velocity_fit_result().t0_ns, abs=0.01)
+    # The apex is a sample, so the drawn peak is the fit's own, not cut off (#278).
+    assert t == pytest.approx(dock.velocity_fit_result().t0_ns, abs=1e-6)
     for tr, t in curve:  # and it follows the clicked data's own curve
         assert t == pytest.approx(
             math.sqrt(TRUE_T0**2 + (4 / TRUE_V**2) * ((tr - 30) / 60) ** 2), abs=0.25
@@ -327,7 +332,7 @@ def test_a_line_with_no_traces_per_metre_explains_instead_of_raising(plugin, tmp
     s = plugin.session
     _velocity_on(plugin)
     _click_hyperbola(plugin)  # a curve on the calibrated line, to be cleared
-    assert len(_view(plugin)._velocity_curve) == 200
+    assert len(_view(plugin)._velocity_curve) == CURVE_POINTS
     path = synthetic_dzt(tmp_path / "raw", "TIMEMODE.DZT", n_traces=60, traces_per_metre=0.0)
     line = Line.open(path, GridPlacement("A", "y", 3.0, 0.0))
     s.add_lines([line])
@@ -380,8 +385,17 @@ def test_the_note_gives_the_velocity_measured_from_the_first_break(plugin):
     t = np.array([t for _, t in dock.velocity_points()])
     v_break = fit_hyperbola(x, t - first_break, x[0]).v_m_ns
     v_now = dock.velocity_fit_result().v_m_ns
-    assert f"{v_break:.4f} m/ns ({(v_break / v_now - 1) * 100:+.1f}%)" in text
+    assert f"{v_break:.{VELOCITY_DECIMALS}f} m/ns ({(v_break / v_now - 1) * 100:+.1f}%)" in text
     assert text.endswith("Add a Time zero step to measure from it.")
+
+
+def test_the_radar_clock_note_reads_in_rdp(plugin):
+    dock = _velocity_on(plugin)
+    _click_hyperbola(plugin)
+    dock._set_velocity_quantity("rdp")
+    text = dock.velocity_note.text()
+    assert "Measured from the first break, this fit would be an RDP of " in text
+    assert "m/ns" not in text
 
 
 def test_apply_to_line_sets_the_line_velocity(plugin):
@@ -447,7 +461,7 @@ def test_save_fit_says_where_the_fit_went_and_keeps_the_readout(plugin):
     # The points are cleared (#128), so the read-out carries the saved fit's
     # own numbers rather than the live fit's line.
     text = dock.velocity_readout.text()
-    assert text.startswith(f"Fit saved: v = {v:6.4f} ± {sigma:6.4f} m/ns")
+    assert text.startswith(f"Fit saved: {velocity_fit_text(v, sigma, 'velocity')}.")
     assert "Set velocity override" in text
     assert "Survey panel" in text
     assert "next hyperbola" in text
@@ -706,7 +720,7 @@ def test_profile_label_names_the_grids_source(plugin, message_log):
     one = VelocitySource.from_fits(members[:1], applied_at=None)
     s.apply_grid_velocity("A", VelocityModel.constant(0.09), one)
     assert velocity_source(s, key) == "Grid A, fit on FILE__001"
-    s.set_grid_velocity("A", VelocityModel.constant(0.09))
+    s.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert velocity_source(s, key) == "Grid A"
     assert message_log == []
 
@@ -792,7 +806,7 @@ def test_a_time_zero_added_after_save_measures_the_saved_fit_from_it(plugin, mes
     assert expected != pytest.approx(stored.v_m_ns, rel=1e-3)  # and the number with it
 
     assert dock.apply_line_button.isEnabled() and dock.apply_grid_button.isEnabled()
-    assert f"v = {expected:6.4f}" in dock.velocity_readout.text()
+    assert f"v = {expected:.{VELOCITY_DECIMALS}f}" in dock.velocity_readout.text()
     dock.apply_line_button.click()
     dock.apply_grid_button.click()
 
@@ -813,7 +827,7 @@ def test_a_scale_change_after_save_measures_the_saved_fit_at_the_new_spacing(plu
     s.edit_lines([LineEdit(key, s.line_for_key(key).placement, scale=1.05)])
     expected = stored.v_m_ns * 1.05
 
-    assert f"v = {expected:6.4f}" in dock.velocity_readout.text()
+    assert f"v = {expected:.{VELOCITY_DECIMALS}f}" in dock.velocity_readout.text()
     dock.apply_line_button.click()
     dock.apply_grid_button.click()
 
@@ -898,7 +912,7 @@ def test_a_fit_saved_on_a_rescaled_line_reads_as_fitted(plugin):
     # #161: a fit saved at Scale 1.05 was measured at that spacing; the dialog
     # must not stretch it a second time.
     from nsgeo_qgis.line_edit import LineEdit
-    from nsgeo_qgis.ui.velocity_dialog import fits_at_line_zero
+    from nsgeo_qgis.ui.velocity_fits import fits_at_line_zero
 
     s, dock = plugin.session, _velocity_on(plugin)
     key = s.keys()[0]
@@ -1070,7 +1084,7 @@ def test_add_velocity_fit_and_applying_it_dirty_and_announce(plugin):
     heard.clear()
     apply_fit(s, key, fit_id)
     assert s.line_for_key(key).velocity_from_fit == fit_id and heard == [1]
-    s.set_line_velocity(key, VelocityModel.constant(0.1))  # a typed number drops the record
+    s.apply_line_velocity(key, VelocityModel.constant(0.1), None)  # a typed number drops the record
     assert s.line_for_key(key).velocity_from_fit is None
     assert s.add_velocity_fit(key, stored) != fit_id
 
@@ -1100,7 +1114,7 @@ def test_a_velocity_discard_on_a_previewed_line_changes_nothing(plugin):
 def test_the_curve_and_points_are_not_painted_over_a_previewed_line(plugin):
     s, dock = plugin.session, _velocity_on(plugin)
     _click_hyperbola(plugin)
-    assert len(_view(plugin)._velocity_curve) == 200
+    assert len(_view(plugin)._velocity_curve) == CURVE_POINTS
 
     s.set_preview(s.keys()[1], 5)
 
@@ -1109,7 +1123,7 @@ def test_the_curve_and_points_are_not_painted_over_a_previewed_line(plugin):
     assert len(dock.velocity_points()) == 5  # the working line's points are kept
 
     s.clear_preview()  # and they come back when the preview ends
-    assert len(_view(plugin)._velocity_curve) == 200
+    assert len(_view(plugin)._velocity_curve) == CURVE_POINTS
     assert len(_view(plugin)._velocity_points) == 5
 
 
@@ -1209,6 +1223,51 @@ def test_a_sigma_under_a_fifth_of_v_adds_no_note(plugin, monkeypatch):
     _click_hyperbola(plugin)
     assert "poorly constrained" not in dock.velocity_readout.text()
     assert "±" in dock.velocity_readout.text()
+
+
+def test_the_live_fit_reads_in_rdp(plugin):
+    dock = _velocity_on(plugin)
+    dock._set_velocity_quantity("rdp")
+    _click_hyperbola(plugin)
+    fit = dock.velocity_fit_result()
+    text = dock.velocity_readout.text()
+    assert text.startswith(velocity_fit_text(fit.v_m_ns, fit.v_stderr_m_ns, "rdp"))
+    assert text.startswith("RDP = ")  # 0.1 m/ns: about 9.0
+    assert f"rms {fit.rms_ns:5.2f} ns" in text and "5 pts" in text
+    assert "m/ns" not in text
+
+
+def test_switching_quantity_rewrites_the_strip_at_once(plugin):
+    dock = _velocity_on(plugin)
+    _click_hyperbola(plugin)
+    assert dock.velocity_readout.text().startswith("v = ")
+    dock._set_velocity_quantity("rdp")  # no new point
+    assert dock.velocity_readout.text().startswith("RDP = ")
+    dock._set_velocity_quantity("velocity")
+    assert dock.velocity_readout.text().startswith("v = ")
+
+
+def test_the_saved_fit_reads_in_rdp(plugin):
+    dock = _velocity_on(plugin)
+    dock._set_velocity_quantity("rdp")
+    _click_hyperbola(plugin)
+    v = dock.velocity_fit_result().v_m_ns
+    sigma = dock.velocity_fit_result().v_stderr_m_ns
+    dock.save_fit_button.click()
+    text = dock.velocity_readout.text()
+    assert text.startswith(f"Fit saved: {velocity_fit_text(v, sigma, 'rdp')}.")
+    assert "Set velocity override" in text
+
+
+def test_poorly_constrained_follows_the_velocity_ratio_in_rdp(plugin, monkeypatch):
+    # sigma/v is 15 %, under the fifth; the RDP's own ratio is twice that, 30 %.
+    _stub_fit(monkeypatch, 0.1, 0.015)
+    dock = _velocity_on(plugin)
+    dock._set_velocity_quantity("rdp")
+    _click_hyperbola(plugin)
+    text = dock.velocity_readout.text()
+    assert text.startswith("RDP = ")
+    assert "poorly constrained" not in text
 
 
 def test_turning_velocity_mode_off_clears_the_working_marks_but_keeps_saved_fits(plugin):
@@ -1383,7 +1442,8 @@ def test_dots_on_a_squeezed_gps_line_read_the_wheel_velocity(gps_dock, even):
     fit = dock.velocity_fit_result()
     assert fit is not None
     assert fit.v_m_ns == pytest.approx(TRUE_V, rel=0.02)
-    assert re.search(r"v = (\S+)", dock.velocity_readout.text()).group(1) == f"{fit.v_m_ns:6.4f}"
+    shown = re.search(r"v = (\S+)", dock.velocity_readout.text()).group(1)
+    assert shown == f"{fit.v_m_ns:.{VELOCITY_DECIMALS}f}"
 
 
 def _planted_walked_line(folder, name, metres):

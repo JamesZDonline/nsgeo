@@ -6,30 +6,93 @@ mask, the immutable frame and settings). It touches no Qt, session or QGIS
 object and never the engine. `land()` runs on the GUI thread afterwards and
 asks the engine to hold the result; the engine refuses when anything the job
 was made for has moved (`SliceEngine._land_fill`).
+
+`build_fill`, the one fill rule, and `solve_key`, the solved-slice cache key,
+live here: the engine, the fill job and the stretch job all use them, and this
+module imports neither engine, so none of them imports lazily (#236). Tests
+patch `fill_jobs.build_fill`, the one seam every path calls through.
 """
 
 from __future__ import annotations
 
+import hashlib
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from nsgeo.slices import (
     CubeFrame,
+    CurvaturePlan,
     FillWeights,
     FinishSettings,
     SliceFill,
+    plan_fill,
     warm_north_up_plan,
 )
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
+from nsgeo_qgis.slices_plan import PREVIEW_METHOD
 
+if TYPE_CHECKING:
     from nsgeo.slices import Footprint
     from qgis.core import QgsCoordinateTransformContext
 
     from nsgeo_qgis.site_engine import SiteEngine
     from nsgeo_qgis.site_geometry import SiteLattice
     from nsgeo_qgis.slices_engine import SliceEngine
+
+
+def solve_key(values: np.ndarray) -> bytes:
+    """The solved-slice cache key of `values` (plan call 8): a BLAKE2b digest
+    of their bytes, shape and dtype. The values themselves, never the window
+    they came from: another preset or line set at the same window gives other
+    values on the same plan, and must not be served this solve."""
+    values = np.ascontiguousarray(values)
+    digest = hashlib.blake2b(values.tobytes(), digest_size=16)
+    digest.update(str(values.shape).encode())
+    digest.update(str(values.dtype).encode())
+    return digest.digest()
+
+
+#: The share of a minimum-curvature fill's progress that is the plan itself.
+CURVATURE_SHARE = 0.7
+
+
+def build_fill(
+    populated: np.ndarray,
+    cell: float,
+    settings: FinishSettings,
+    *,
+    should_stop: Callable[[], bool] | None = None,
+    progress: Callable[[float], None] | None = None,
+) -> tuple[SliceFill, FillWeights | None]:
+    """The one fill rule (plan call 5): the fill for these settings and, for
+    minimum curvature, the kriging stand-in at the same max distance and
+    search radius. Progress covers both: the plan to `CURVATURE_SHARE`, the
+    preview after it, ending at 1.0."""
+    md, sr = settings.max_distance_m, settings.search_radius_m
+    curvature = settings.method == "min_curvature"
+    share = CURVATURE_SHARE if curvature else 1.0
+
+    def first(part: float) -> None:
+        if progress is not None:
+            progress(part * share)
+
+    fill = plan_fill(
+        populated, cell, settings.method, md, sr, should_stop=should_stop, progress=first
+    )
+    preview: FillWeights | None = None
+    if isinstance(fill, CurvaturePlan):
+
+        def second(part: float) -> None:
+            if progress is not None:
+                progress(share + part * (1.0 - share))
+
+        built = plan_fill(
+            populated, cell, PREVIEW_METHOD, md, sr, should_stop=should_stop, progress=second
+        )
+        assert isinstance(built, FillWeights)  # kriging plans weights
+        preview = built
+    return fill, preview
 
 
 class FillJob:
@@ -64,10 +127,6 @@ class FillJob:
     def run(self, should_stop: Callable[[], bool]) -> None:
         """Worker thread. Raises `SolveStopped` when stopped and holds nothing."""
 
-        # Lazy: the engine imports this module. The one fill rule lives there,
-        # beside `_fill_for`, so both paths share it and its test seams.
-        from nsgeo_qgis.slices_engine import build_fill
-
         def report(part: float) -> None:
             self.fraction = max(self.fraction, part)
 
@@ -85,10 +144,11 @@ class FillJob:
     def land(self) -> bool:
         """GUI thread: hold the fill if the engine still wants it.
 
+        Either way the job lets go of its mask, which only `run` read.
         Installed: the job keeps its `fill` and `preview` (the engine holds the
         same objects, so nothing is freed by letting go), because a later job
-        may read them on the worker. Refused: the job lets go of its fill,
-        preview and mask, so a stale job kept by a caller never holds a refused
+        may read them on the worker. Refused: the job lets go of its fill and
+        preview too, so a stale job kept by a caller never holds a refused
         fill beside the next build. A reader must therefore treat
         `fill is None` as "this work is stale: measure nothing".
         """
@@ -97,10 +157,11 @@ class FillJob:
             installed = self._engine._land_fill(self)
             return installed
         finally:
+            # The mask was only `run`'s input: let it go either way (#236).
+            self._populated = np.zeros(0, dtype=bool)
             if not installed:
                 self.fill = None
                 self.preview = None
-                self._populated = np.zeros(0, dtype=bool)
 
 
 class FootprintJob:

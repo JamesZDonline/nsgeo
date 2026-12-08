@@ -29,7 +29,11 @@ _METHODS = (METHOD_FIT, METHOD_WEIGHTED_MEAN)
 
 
 def weighted_mean(values: Sequence[tuple[float, float]]) -> tuple[float, float]:
-    """Inverse-variance mean of `(v, sigma)` pairs and its standard error."""
+    """Inverse-variance mean of `(v, sigma)` pairs and its standard error.
+
+    ValueError names the first fit (1-based, in `values` order) that cannot be
+    used: one whose own weight is unusable, or one whose weight overflows the
+    total of the fits before it."""
     if not values:
         raise ValueError("no fits")
     weights: list[float] = []
@@ -38,11 +42,13 @@ def weighted_mean(values: Sequence[tuple[float, float]]) -> tuple[float, float]:
         if weight is None:
             raise ValueError(f"fit {i} has σ {sigma}; it cannot be weighted")
         weights.append(weight)
+        if not math.isfinite(sum(weights)):
+            raise ValueError(
+                f"fit {i} has σ {sigma}; it cannot be weighted with the fits before it"
+            )
     if len(values) == 1:
         return values[0]  # one fit averages exactly to itself, with no rounding
     total = sum(weights)
-    if not math.isfinite(total) or total <= 0:
-        raise ValueError("these fits' σ cannot be weighted together")
     mean = sum(v * w for (v, _), w in zip(values, weights)) / total
     return mean, 1.0 / math.sqrt(total)
 
@@ -133,6 +139,11 @@ def _text(value: object) -> str:
 
 @dataclass(frozen=True)
 class VelocitySource:
+    """The record behind a velocity: `method` is `fit` (exactly one member,
+    whose numbers are the velocity) or `weighted mean` (several members and
+    their inverse-variance mean). `applied_at` is when it was applied, None
+    for a record migrated from an older file."""
+
     method: str
     members: tuple[SourceFit, ...]
     v_m_ns: float
@@ -165,7 +176,8 @@ class VelocitySource:
 
     @classmethod
     def from_dict(cls, doc: dict[str, Any]) -> VelocitySource:
-        """Raises ValueError for an unknown method, no members or a bad number."""
+        """Raises ValueError for an unknown method, no members, a `fit` with
+        more than one member or a bad number."""
         try:
             method = doc["method"]
             if method not in _METHODS:
@@ -173,6 +185,8 @@ class VelocitySource:
             raw = doc["members"]
             if not isinstance(raw, list) or not raw:
                 raise ValueError("a velocity source needs at least one member")
+            if method == METHOD_FIT and len(raw) != 1:
+                raise ValueError(f"a {METHOD_FIT!r} record has exactly one member, not {len(raw)}")
             applied_at = doc.get("applied_at")
             if applied_at is not None:
                 applied_at = _text(applied_at)
