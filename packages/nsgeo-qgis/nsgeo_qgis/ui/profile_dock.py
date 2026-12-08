@@ -200,7 +200,7 @@ from nsgeo_qgis.ui.ruler import (
     trace_units_at,
 )
 from nsgeo_qgis.ui.trace_axis import TraceAxis, wheel_with_carries
-from nsgeo_qgis.ui.trim_strip import StripRow, TrimStrip, count_text
+from nsgeo_qgis.ui.trim_strip import CARRY_REASON, CARRY_STATES, StripRow, TrimStrip, count_text
 from nsgeo_qgis.ui.view_transform import ViewTransform, carry_time_window
 from nsgeo_qgis.velocity_records import applied_now, fit_record, line_label
 
@@ -689,6 +689,8 @@ class ProfileDock(QgsDockWidget):
         self._trim_mode = False
         self._suggestions: SuggestionService | None = None
         self._trim_entries: list[_TrimEntry] = []
+        #: The strip row of each outline the view holds (a carry row has none).
+        self._trim_drawn: list[int] = []
         self._trim_selected: tuple[int, int] | None = None
         # (line key, first, last) of a suggestion -> the edges dragged onto it. Session only.
         self._suggestion_edges: dict[tuple[str, int, int], tuple[int, int]] = {}
@@ -945,6 +947,7 @@ class ProfileDock(QgsDockWidget):
         self.trim_strip.trim_requested.connect(self._on_trim_requested)
         self.trim_strip.keep_requested.connect(self._on_keep_requested)
         self.trim_strip.undo_requested.connect(self._on_undo_requested)
+        self.trim_strip.not_a_carry_requested.connect(self._on_not_a_carry_requested)
         self.view.trim_row_clicked.connect(self._on_trim_row_clicked)
         self.view.trim_dragged.connect(self._on_trim_dragged)
         self.view.trim_edge_moved.connect(self._on_trim_edge_moved)
@@ -2196,6 +2199,16 @@ class ProfileDock(QgsDockWidget):
                     StripRow(first, last, "suggested", "spin", s.reason), origin=(s.first, s.last)
                 )
             )
+        placement = line.placement
+        if isinstance(placement, TrackPlacement):
+            for c in placement.carries(line.header):
+                reason = CARRY_REASON.format(gps=c.gps_m, wheel=c.wheel_m)
+                state = "not_carry" if c.rejected else "carry"
+                entries.append(
+                    _TrimEntry(
+                        StripRow(c.first, c.last, state, "gps", reason), origin=(c.first, c.last)
+                    )
+                )
         entries.sort(key=lambda e: (e.row.first, e.row.last))
         return entries, count_text([e.row for e in entries], computed=found is not None)
 
@@ -2208,6 +2221,10 @@ class ProfileDock(QgsDockWidget):
         try:
             entries, count = self._trim_entries_for(self._working_key)
             self._trim_entries = entries
+            # The outlines hold only the rows that have one: a carry row is not drawn. The
+            # view's index i is `entries[drawn[i]]`.
+            drawn = [i for i, e in enumerate(entries) if e.row.state not in CARRY_STATES]
+            self._trim_drawn = drawn
             selected = next(
                 (
                     i
@@ -2219,9 +2236,15 @@ class ProfileDock(QgsDockWidget):
             if selected is None:
                 self._trim_selected = None
             own = self._preview_key is None
+            on_view = drawn.index(selected) if selected in drawn else None
             self.view.set_trim_rows(
-                [TrimRow(e.row.first, e.row.last, e.row.state) for e in entries] if own else [],
-                selected if own else None,
+                [
+                    TrimRow(entries[i].row.first, entries[i].row.last, entries[i].row.state)
+                    for i in drawn
+                ]
+                if own
+                else [],
+                on_view if own else None,
             )
             self.trim_strip.set_rows([e.row for e in entries], selected, count)
             self.view.place_overlay()  # its height follows its rows
@@ -2263,9 +2286,11 @@ class ProfileDock(QgsDockWidget):
         return entry
 
     def _on_trim_row_clicked(self, index: int) -> None:
-        """A click on an outline selects it; a click off every outline (-1) selects none."""
+        """A click on an outline selects it; a click off every outline (-1) selects none. The
+        view's index counts only the outlines, so it is mapped to the strip's row first."""
         try:
-            self._select_trim_row(index)
+            drawn = self._trim_drawn
+            self._select_trim_row(drawn[index] if 0 <= index < len(drawn) else -1)
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             _log(f"could not select the outline: {exc}", Qgis.MessageLevel.Critical)
 
@@ -2322,8 +2347,19 @@ class ProfileDock(QgsDockWidget):
                 self.session.undo_trim(key, entry.index)
             elif entry.row.state == "kept":
                 self.session.undo_keep(key, entry.index)
+            elif entry.row.state == "not_carry" and entry.origin is not None:
+                self.session.set_not_a_carry(key, *entry.origin, False)
 
         self._trim_edit("undo it", edit, index)
+
+    def _on_not_a_carry_requested(self, index: int) -> None:
+        """Not a carry on a carry row: its traces are placed by the GPS, with no gap."""
+
+        def edit(key: str, entry: _TrimEntry) -> None:
+            if entry.row.state == "carry" and entry.origin is not None:
+                self.session.set_not_a_carry(key, *entry.origin, True)
+
+        self._trim_edit("reject the carry", edit, index)
 
     def _on_trim_dragged(self, first: int, last: int) -> None:
         """A drag across clean profile trims those traces at once, as the user's own (C10)."""
@@ -2338,7 +2374,10 @@ class ProfileDock(QgsDockWidget):
 
     def _on_trim_edge_moved(self, index: int, first: int, last: int) -> None:
         """An outline's edge dragged: a trim moves (clamped to its neighbours); a suggestion
-        takes the new edges for when it is trimmed."""
+        takes the new edges for when it is trimmed. The view's index is mapped to the strip's
+        row, as in `_on_trim_row_clicked`."""
+        drawn = self._trim_drawn
+        index = drawn[index] if 0 <= index < len(drawn) else -1
 
         def edit(key: str, entry: _TrimEntry) -> None:
             if entry.row.state == "trimmed":

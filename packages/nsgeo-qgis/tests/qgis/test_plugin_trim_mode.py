@@ -25,7 +25,7 @@ from nsgeo_qgis.ui.profile_dock import ProfileDock
 from nsgeo_qgis.ui.profile_view import NO_DATA_HATCH, ProfileView, TrimRow
 from nsgeo_qgis.ui.ruler import metres_at
 from nsgeo_qgis.ui.trace_axis import TraceAxis
-from nsgeo_qgis.ui.trim_strip import StripRow, TrimStrip
+from nsgeo_qgis.ui.trim_strip import CARRY_REASON, StripRow, TrimStrip
 from plugin_testing import (
     CRS,
     LAT0,
@@ -661,7 +661,7 @@ def test_scrolling_to_a_row_keeps_the_zoom_in_metres_on_a_carried_line(bare, mon
     t = view.transform
     view.transform = t.with_window(35.0, 45.0, t.time_lo, t.time_hi)  # across the carry
     wlo, whi = view.transform._wwin
-    (row,) = dock.trim_strip.rows()
+    (row,) = [w for w in dock.trim_strip.rows() if w.row.state == "suggested"]
     QTest.mouseClick(row, LEFT, NO_MOD, QPoint(4, row.height() // 2))
     t = view.transform
     lo, hi = t.axis.drawn()
@@ -725,7 +725,7 @@ def test_selecting_a_row_scrolls_a_carried_line_to_it(bare, monkeypatch):
     view = dock.view
     t = view.transform
     view.transform = t.with_window(0.0, 12.0, t.time_lo, t.time_hi)
-    (row,) = dock.trim_strip.rows()
+    (row,) = [w for w in dock.trim_strip.rows() if w.row.state == "suggested"]
     QTest.mouseClick(row, LEFT, NO_MOD, QPoint(4, row.height() // 2))
     t = view.transform
     assert t.trace_lo <= 45.0 and t.trace_hi >= 51.0
@@ -1024,8 +1024,7 @@ def test_file016_suggestion_appears_and_trims(qgis_app, tmp_path):
         _trim_on(dock, key)
         spin = [r for r in dock.view.trim_rows if r.first <= 355 and r.last >= 421]
         assert spin == [TrimRow(355, 421, "suggested")]
-        index = dock.view.trim_rows.index(spin[0])
-        row = dock.trim_strip.rows()[index]
+        (row,) = [w for w in dock.trim_strip.rows() if (w.row.first, w.row.last) == (355, 421)]
         assert row.state_label.text() == "Suggested · Spin filler"
         row.button("Trim").click()
         assert [(t.first, t.last, t.kind) for t in session.line_for_key(key).trims] == [
@@ -1091,3 +1090,107 @@ def test_a_rejected_carry_is_drawn_with_no_gap(bare):
     assert np.flatnonzero(view.transform.axis.gaps).tolist() == [39]
     dock.trim_button.click()
     assert np.flatnonzero(view.transform.axis.gaps).tolist() == [39]
+
+
+# ---- carry rows (#263) -----------------------------------------------------------------
+
+
+def _carry_rows(dock):
+    return [w for w in dock.trim_strip.rows() if w.row.state in ("carry", "not_carry")]
+
+
+def test_a_carry_is_a_row_with_not_a_carry(bare):
+    session, dock, tmp_path = bare
+    line = _carried(tmp_path)
+    (c,) = line.placement.carries(line.header)
+    key = _open(session, line)
+    _trim_on(dock, key)
+    (widget,) = _carry_rows(dock)
+    assert widget.state_label.text() == "Carry · GPS"
+    assert widget.range_label.text() == "traces 39–40"
+    assert widget.reason_label.text() == CARRY_REASON.format(gps=c.gps_m, wheel=c.wheel_m)
+    assert [b.text() for b in widget.buttons()] == ["Not a carry"]
+    assert widget.button("Not a carry").toolTip() == (
+        "The cart was not carried here: place these traces by the GPS, with no gap"
+    )
+    # Not counted in the header, and not outlined on the profile.
+    assert dock.trim_strip.count_label.text() == "1 to check"
+    assert [(r.first, r.last) for r in dock.view.trim_rows] == [(20, 29)]
+
+
+def test_not_a_carry_then_undo(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _carried(tmp_path))
+    _trim_on(dock, key)
+    (widget,) = _carry_rows(dock)
+    widget.button("Not a carry").click()
+    assert session.line_for_key(key).placement.not_carries == ((39, 40),)
+    (widget,) = _carry_rows(dock)
+    assert widget.state_label.text() == "Not a carry · GPS"
+    assert widget.range_label.text() == "traces 39–40"
+    assert [b.text() for b in widget.buttons()] == ["Undo"]
+    widget.button("Undo").click()
+    assert session.line_for_key(key).placement.not_carries == ()
+    (widget,) = _carry_rows(dock)
+    assert widget.state_label.text() == "Carry · GPS"
+
+
+def test_selecting_a_carry_row_scrolls_to_it_and_outlines_nothing(bare, monkeypatch):
+    session, dock, tmp_path = bare
+    key = _open(session, _carried(tmp_path))
+    _trim_on(dock, key)
+    shown = []
+    monkeypatch.setattr(dock.view, "show_traces", lambda a, b: shown.append((a, b)))
+    rows = dock.trim_strip.rows()
+    index = [w.row.state for w in rows].index("carry")
+    dock.trim_strip.trim_row_selected.emit(index)
+    assert shown == [(39, 40)]
+    assert dock.view.trim_selected is None
+    assert dock.trim_strip.selected == index
+
+
+def test_outline_clicks_and_drags_reach_the_right_trim_past_a_carry_row(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _carried(tmp_path))
+    session.trim(key, Trim(41, 45, "yours"))
+    session.trim(key, Trim(50, 55, "yours"))
+    _trim_on(dock, key)
+    view = dock.view
+    states = [(w.row.first, w.row.state) for w in dock.trim_strip.rows()]
+    assert (
+        states.index((39, "carry")) < states.index((41, "trimmed")) < states.index((50, "trimmed"))
+    )
+    t = view.transform
+    centres = _centres_px(t)
+    QTest.mouseClick(view, LEFT, NO_MOD, _pos(view, centres[52], 100))
+    selected = dock.trim_strip.selected
+    assert (
+        dock.trim_strip.rows()[selected].row.first,
+        dock.trim_strip.rows()[selected].row.last,
+    ) == (50, 55)
+    lo, hi = t.axis.drawn()
+    _drag(view, t.x_of_walk(float(hi[55])), centres[57])
+    assert [(x.first, x.last) for x in session.line_for_key(key).trims] == [(41, 45), (50, 57)]
+
+
+def test_an_even_line_lists_its_carry_and_draws_one_column_per_trace(bare):
+    session, dock, tmp_path = bare
+    line = _carried(tmp_path, even=True, first=34)
+    key = _open(session, line)
+    _trim_on(dock, key)
+    (widget,) = _carry_rows(dock)
+    assert widget.range_label.text() == "traces 34–40"
+    before = session.line_for_key(key).trace_coords(session.site.frames)
+    widget.button("Not a carry").click()
+    after = session.line_for_key(key).trace_coords(session.site.frames)
+    assert np.any(np.abs(after[35:40] - before[35:40]) > 0)
+    np.testing.assert_array_equal(after[[34, 40]], before[[34, 40]])
+    assert dock.view.transform.axis is None
+
+
+def test_a_tape_line_has_no_carry_rows(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _tape(tmp_path))
+    _trim_on(dock, key)
+    assert _carry_rows(dock) == []
+    assert [w.row.state for w in dock.trim_strip.rows()] == ["suggested"]

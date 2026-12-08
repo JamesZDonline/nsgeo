@@ -783,11 +783,18 @@ While **Trim traces** is on:
   still to decide (**2 to check**, or **all decided**). Click a row to select its
   outline; the profile scrolls to it.
 - The states are **Suggested · Spin filler**, **Trimmed · Spin filler**,
-  **Trimmed · Yours** and **Not filler · Spin filler**. A suggestion has two buttons.
+  **Trimmed · Yours**, **Not filler · Spin filler**, **Carry · GPS** and **Not a carry ·
+  GPS**. A suggestion has two buttons.
   **Trim** cuts it out. **Not filler** says you looked and it is real data, and nsgeo
   does not suggest it again. A trimmed or **Not filler** row has **Undo**, which puts
   the row back as it was: a **Not filler** stretch is suggested again, and a trimmed
   one is data again.
+- Each GPS carry also has a row, **Carry · GPS**, with the GPS distance across it and
+  the wheel's. Use **Not a carry** when the profile shows no break there. The traces
+  are then placed by the GPS between its two fixes, the gap closes on the profile, the
+  map, slices, fits and Measure, and the row reads **Not a carry · GPS** with **Undo**.
+  Carry rows are not counted in the header. They have no outline and cannot be
+  dragged: click one and the profile scrolls to its traces.
 - To move an edge, click an outline, which turns solid with a handle on each side,
   and drag a handle. It snaps to whole traces, and stops at a neighbouring trimmed
   stretch. A trimmed stretch never overlaps another.

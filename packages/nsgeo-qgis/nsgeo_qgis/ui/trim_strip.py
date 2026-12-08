@@ -43,15 +43,29 @@ FOOT_TEXT = (
     "it snaps to whole traces."
 )
 ALL_DECIDED = "all decided"
-STATE_NAMES = {"suggested": "Suggested", "trimmed": "Trimmed", "kept": "Not filler"}
+STATE_NAMES = {
+    "suggested": "Suggested",
+    "trimmed": "Trimmed",
+    "kept": "Not filler",
+    "carry": "Carry",
+    "not_carry": "Not a carry",
+}
+#: The states of a GPS carry row: listed in the strip, never outlined or dragged.
+CARRY_STATES = ("carry", "not_carry")
 TRIM_BUTTON = "Trim"
 KEEP_BUTTON = "Not filler"
+NOT_A_CARRY_BUTTON = "Not a carry"
 UNDO_BUTTON = "Undo"
+#: A carry row's reason: the GPS distance across it and the wheel's for the same steps.
+CARRY_REASON = "GPS {gps:.2f} m, wheel {wheel:.2f} m"
 BUTTON_TIPS = {
     TRIM_BUTTON: "Trim these traces: leave them out of everything",
     KEEP_BUTTON: "These traces are real data: keep them and stop suggesting them",
+    NOT_A_CARRY_BUTTON: (
+        "The cart was not carried here: place these traces by the GPS, with no gap"
+    ),
 }
-KIND_NAMES = {"spin": "Spin filler", "yours": "Yours"}
+KIND_NAMES = {"spin": "Spin filler", "yours": "Yours", "gps": "GPS"}
 SWATCH_PX = 14
 #: Rows shown before the list scrolls.
 VISIBLE_ROWS = 4
@@ -60,8 +74,9 @@ SELECTED_STYLE = "#trimRow { background: rgba(48, 140, 198, 50); }"
 
 @dataclass(frozen=True)
 class StripRow:
-    """One stretch: inclusive original trace numbers, its state (`suggested`, `trimmed` or
-    `kept`), its kind (`spin` or `yours`) and why it was suggested."""
+    """One stretch: inclusive original trace numbers, its state (`suggested`, `trimmed`,
+    `kept`, or for a GPS carry `carry` or `not_carry`), its kind (`spin`, `yours` or `gps`)
+    and why it was suggested."""
 
     first: int
     last: int
@@ -90,7 +105,8 @@ def count_text(rows: Sequence[StripRow], computed: bool) -> str:
 
 
 def swatch(state: str) -> QPixmap:
-    """Dashed orange for a suggestion, the profile's hatch for a trim, white for a kept row."""
+    """Dashed orange for a suggestion, the profile's hatch for a trim or a carry, white for a
+    kept row or a rejected carry."""
     pixmap = QPixmap(SWATCH_PX, SWATCH_PX)
     pixmap.fill(QColor(0, 0, 0, 0))
     p = QPainter(pixmap)
@@ -99,7 +115,7 @@ def swatch(state: str) -> QPixmap:
         if state == "suggested":
             p.setPen(QPen(TRIM_OUTLINE, 2.0, Qt.PenStyle.DashLine))
             p.drawRect(rect)
-        elif state == "trimmed":
+        elif state in ("trimmed", "carry"):
             p.fillRect(rect, QColor(221, 221, 221))
             p.fillRect(rect, QBrush(NO_DATA_HATCH.darker(140), Qt.BrushStyle.BDiagPattern))
             p.setPen(QPen(QColor(136, 136, 136), 1.0))
@@ -136,7 +152,10 @@ class TrimStripRow(QFrame):
         layout.addWidget(self.state_label)
         layout.addWidget(self.range_label)
         layout.addWidget(self.reason_label, 1)
-        names = (TRIM_BUTTON, KEEP_BUTTON) if row.state == "suggested" else (UNDO_BUTTON,)
+        names = {
+            "suggested": (TRIM_BUTTON, KEEP_BUTTON),
+            "carry": (NOT_A_CARRY_BUTTON,),
+        }.get(row.state, (UNDO_BUTTON,))
         self._buttons = [QPushButton(name, self) for name in names]
         for button in self._buttons:
             button.setToolTip(BUTTON_TIPS.get(button.text(), ""))
@@ -168,6 +187,7 @@ class TrimStrip(QWidget):
     trim_requested = pyqtSignal(int)
     keep_requested = pyqtSignal(int)
     undo_requested = pyqtSignal(int)
+    not_a_carry_requested = pyqtSignal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -242,6 +262,7 @@ class TrimStrip(QWidget):
                     signal = {
                         TRIM_BUTTON: self.trim_requested,
                         KEEP_BUTTON: self.keep_requested,
+                        NOT_A_CARRY_BUTTON: self.not_a_carry_requested,
                         UNDO_BUTTON: self.undo_requested,
                     }[button.text()]
                     button.clicked.connect(lambda _=False, i=index, s=signal: s.emit(i))
