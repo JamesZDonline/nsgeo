@@ -119,7 +119,7 @@ from nsgeo_qgis.export_task import (
 from nsgeo_qgis.layers import SiteLayers
 from nsgeo_qgis.loader import LineLoader
 from nsgeo_qgis.log import log as _log
-from nsgeo_qgis.lookup import CORNER_ROLES, identity_curve
+from nsgeo_qgis.lookup import CORNER_ROLES, SizeSuggestion, identity_curve
 from nsgeo_qgis.mag_export import is_mag_export, write_mag_geotiff
 from nsgeo_qgis.map_link import MapLink, crs_transform
 from nsgeo_qgis.maptools.cut_tool import CutTool
@@ -3274,13 +3274,22 @@ class NsgeoPlugin:
         instrument: str = "gpr",
         proposed: Grid | None = None,
         move_keys: Sequence[str] = (),
+        suggested: SizeSuggestion | None = None,
+        lock_instrument: bool = False,
+        on_added: Callable[[str], None] | None = None,
     ) -> None:
         # A slot of the toolbar's Add grid and the Survey panel's add and edit
         # grid requests: guarded, so a failure reaches the message bar and
         # never the swallowing signal (#15).
         try:
             self._open_grid_dialog(
-                grid_id, instrument=instrument, proposed=proposed, move_keys=move_keys
+                grid_id,
+                instrument=instrument,
+                proposed=proposed,
+                move_keys=move_keys,
+                suggested=suggested,
+                lock_instrument=lock_instrument,
+                on_added=on_added,
             )
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not open the grid dialog: {exc}", Qgis.MessageLevel.Critical)
@@ -3292,6 +3301,9 @@ class NsgeoPlugin:
         instrument: str,
         proposed: Grid | None,
         move_keys: Sequence[str],
+        suggested: SizeSuggestion | None,
+        lock_instrument: bool,
+        on_added: Callable[[str], None] | None,
     ) -> None:
         # Fix round 4, Finding 1 (critical): GridDialog must be
         # modeless. QDialog.exec()'s application-modal event loop
@@ -3311,7 +3323,9 @@ class NsgeoPlugin:
         assert self.session is not None
         if not self.session.is_open:
             return
-        if self._grid_dialog is not None and (proposed is not None or move_keys):
+        if self._grid_dialog is not None and (
+            proposed is not None or move_keys or on_added is not None
+        ):
             # Fit to these tracks while another grid dialog is open: showing the
             # open one would drop this request, and its OK could then move the
             # wrong lines. Refuse, and leave the open dialog's own request alone.
@@ -3350,6 +3364,8 @@ class NsgeoPlugin:
             canvas=self.iface.mapCanvas(),
             instrument=instrument,
             proposed=proposed,
+            suggested=suggested,
+            lock_instrument=lock_instrument,
         )
         # Fix round 5, Finding 2: modeless means the toolbar stays
         # clickable while the dialog is open, so the site it was opened
@@ -3400,6 +3416,8 @@ class NsgeoPlugin:
                                 self.session.add_grid(new_grid)
                                 if move_keys:
                                     self._moved_into(move_keys, new_grid.id)
+                                if on_added is not None:
+                                    on_added(new_grid.id)
                             else:
                                 new_grid = self._edited_grid_velocity(dialog, new_grid)
                                 report = self.session.replace_grid(new_grid)
@@ -3724,10 +3742,7 @@ class NsgeoPlugin:
         # points at, not always the first one; GPS lines into New grid
         # (walkthrough W5); the mode is the remembered one.
         try:
-            dock = self.survey_dock
-            self.open_add_data_dialog(
-                dock.target_grid_id() if dock is not None else None, gps_on_grid=False
-            )
+            self.open_add_data_dialog(None)
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not open Add data: {exc}", Qgis.MessageLevel.Warning)
 
@@ -3808,6 +3823,35 @@ class NsgeoPlugin:
             self.open_grid_dialog(None, instrument="mag")
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             self.message(f"could not open the grid dialog: {exc}", Qgis.MessageLevel.Warning)
+
+    def _new_gpr_grid(self) -> None:
+        """Add data's New GPR grid…: the grid dialog as GPR, sized from the files,
+        and the new grid becomes the import's target. A slot."""
+        try:
+            d = self._add_data_dialog
+            if d is None:
+                return
+            self.open_grid_dialog(
+                None,
+                instrument="gpr",
+                suggested=d.size_suggestion(),
+                lock_instrument=True,
+                on_added=lambda gid, d=d: self._adopt_new_grid(d, gid),
+            )
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not open the grid dialog: {exc}", Qgis.MessageLevel.Warning)
+
+    def _adopt_new_grid(self, dialog: AddDataDialog, grid_id: str) -> None:
+        """Select the grid just made on the dialog that asked for it, and only
+        while that dialog is still the open one."""
+        try:
+            if self._add_data_dialog is dialog:
+                dialog.adopt_grid(grid_id)
+        except Exception as exc:  # noqa: BLE001 -- must not read as a failed save
+            self.message(
+                f"grid {grid_id} was added, but Add data could not switch to it: {exc}",
+                Qgis.MessageLevel.Warning,
+            )
 
     def _on_mag_imported(self, done: list) -> None:
         """After an import: one message naming every file, kept until the user
@@ -3913,6 +3957,7 @@ class NsgeoPlugin:
 
         overlay = dialog.overlay
         dialog.imported.connect(imported)
+        dialog.new_grid_requested.connect(self._new_gpr_grid)
         dialog.finished.connect(finished)
         dialog.destroyed.connect(clear_if_current)
         self._add_data_dialog = dialog

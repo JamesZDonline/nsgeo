@@ -39,7 +39,10 @@ the known issues.
 ## What it does
 
 - **Sites, grids and lines.** Grids are placed from corners typed, picked on the
-  map or read from a polygon. Then import GSSI DZT files into a grid,
+  map or read from a polygon. Tape lines can also come first: Add data ▸ GPR
+  lists each file's length, and **New GPR grid…** opens the grid dialog sized
+  from them. A new grid left without corners sits in the middle of the map view
+  until Edit grid… places it. Then import GSSI DZT files into a grid,
   single- or multi-channel, with their DZX marks. Depths use a line's own
   velocity, else its grid's, else the dielectric in the file header. After import, a line's label, offset, direction,
   start and grid can be edited, one line at a time or several together, and
@@ -146,6 +149,10 @@ release's notes list everything in it.
   repeated and reordered like a line's, saved per grid with presets, and
   shown in the Difference view; the map and the export run them. Main merged
   in and pull request [#302] open; the walkthrough is next.
+- **New GPR grid…** on Add data's Grid page: tape files first, the grid made
+  from them (design
+  `docs/superpowers/specs/2026-12-08-nsgeo-new-gpr-grid-design.md`). Built; the
+  walkthrough is next.
 
 ### Next, in order
 

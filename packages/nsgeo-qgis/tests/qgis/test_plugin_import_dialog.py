@@ -766,50 +766,38 @@ def _import_from_toolbar(plugin) -> AddDataDialog:
     return dialog
 
 
-def test_toolbar_import_targets_the_grid_selected_in_the_survey_panel(three_grids):
-    _select(three_grids, ("grid", "B"))
-    assert _import_from_toolbar(three_grids).grid_page.grid_combo.currentData() == "B"
-
-
-def test_toolbar_import_targets_the_grid_the_selected_lines_share(three_grids):
-    _select(three_grids, ("line", "raw/FILE__001.DZT"), ("line", "raw/FILE__002.DZT"))
-    assert _import_from_toolbar(three_grids).grid_page.grid_combo.currentData() == "B"
-
-
-def test_toolbar_import_prefers_a_selected_grid_row_over_selected_lines(three_grids):
-    # #61's order: a selected grid row first, the selected lines' grid second.
-    _select(three_grids, ("grid", "C"), ("line", "raw/FILE__001.DZT"))
-    assert _import_from_toolbar(three_grids).grid_page.grid_combo.currentData() == "C"
-
-
-def test_toolbar_import_falls_back_to_the_open_lines_grid(three_grids):
+def test_toolbar_import_opens_on_no_grid_whatever_the_survey_panel_selects(three_grids):
+    # The Grid page never picks a grid by itself: not the selected grid row, not
+    # the selected lines' grid, not the open line's grid.
     three_grids.session.open_line("raw/FILE__003.DZT")
-    _select(three_grids, ("line", "raw/FILE__001.DZT"), ("line", "raw/FILE__003.DZT"))
-    assert _import_from_toolbar(three_grids).grid_page.grid_combo.currentData() == "C"
+    for rows in (
+        [("grid", "B")],
+        [("line", "raw/FILE__001.DZT"), ("line", "raw/FILE__002.DZT")],
+        [("grid", "C"), ("line", "raw/FILE__001.DZT")],
+        [("line", "raw/FILE__002.DZT"), ("line", "raw/FILE__003.DZT")],
+    ):
+        _select(three_grids, *rows)
+        dialog = _import_from_toolbar(three_grids)
+        assert dialog.grid_page.grid_combo.currentData() is None
+        dialog.reject()
 
 
-def test_toolbar_import_leaves_the_grid_on_none_rather_than_guess(three_grids):
-    # A selection across two grids names neither, and no line is open.
-    _select(three_grids, ("line", "raw/FILE__002.DZT"), ("line", "raw/FILE__003.DZT"))
-    assert _import_from_toolbar(three_grids).grid_page.grid_combo.currentData() is None
-
-
-def test_an_open_import_dialog_with_no_files_follows_a_new_target(three_grids):
+def test_an_open_import_dialog_with_no_files_follows_a_grids_own_request(three_grids):
     _select(three_grids, ("grid", "B"))
     first = _import_from_toolbar(three_grids)
-    _select(three_grids, ("grid", "C"))
-
-    assert _import_from_toolbar(three_grids) is first
+    assert _import_from_toolbar(three_grids) is first  # raised; the toolbar names no grid
+    assert first.grid_page.grid_combo.currentData() is None
+    three_grids.survey_dock.import_requested.emit("C")  # a grid's own "Import DZT files…"
     assert first.grid_page.grid_combo.currentData() == "C"
-    three_grids.survey_dock.import_requested.emit("A")  # a grid's own "Import DZT files…"
+    three_grids.survey_dock.import_requested.emit("A")
     assert first.grid_page.grid_combo.currentData() == "A"
 
 
 def test_an_open_import_dialog_with_files_keeps_its_grid(three_grids, tmp_path):
-    _select(three_grids, ("grid", "B"))
     first = _import_from_toolbar(three_grids)
+    three_grids.survey_dock.import_requested.emit("B")
     first.add_files([synthetic_dzt(tmp_path / "more", "FILE__010.DZT")])
-    _select(three_grids, ("grid", "C"))
+    three_grids.survey_dock.import_requested.emit("C")
 
     assert _import_from_toolbar(three_grids) is first
     assert first.grid_page.grid_combo.currentData() == "B"
@@ -817,10 +805,9 @@ def test_an_open_import_dialog_with_files_keeps_its_grid(three_grids, tmp_path):
 
 
 def test_an_open_import_dialog_with_no_files_follows_a_grid_added_after_it_opened(three_grids):
-    _select(three_grids, ("grid", "B"))
     first = _import_from_toolbar(three_grids)
     three_grids.session.add_grid(Grid("D", (800.0, 700.0), 12.0, 5.0, 11.0, "EPSG:32616", 0.5))
-    _select(three_grids, ("grid", "D"))
+    three_grids.survey_dock.import_requested.emit("D")
 
     assert _import_from_toolbar(three_grids) is first
     assert first.grid_page.grid_combo.currentData() == "D"
