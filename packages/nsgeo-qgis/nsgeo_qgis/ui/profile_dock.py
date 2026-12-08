@@ -52,20 +52,21 @@ still drawn if one arises, but a cutoff no longer causes it.
 
 The window across lines: every line on a grid, along the same axis, is drawn
 against one ruler (`_ruler_for`), and `_set_axes_holding` carries the window
-over in metres along the grid. On leaving a ruled view (or clearing it) it
-files the window under that ruler's key (`_held`), and the next line on that
-ruler starts from it, so a glance at a cross-line (another ruler) does not lose
-the hold. An axis the view shows whole -- the whole ruler, or the whole record
--- is filed as "whole" rather than as numbers: the next line starts at its own
-fit there, so Fit stays Fit across a grid resize, and a record that grows (a
-bypassed step, a longer line) is shown in full instead of cropped to the
-window the shorter one had. A genuine zoom is held in metres (and ns), down to
-`with_window`'s minimum span, with the time window clamped into each line's
-own record. The hold covers opening a line and the hover preview alike, and
-runs on the header-only axes too, so the load that follows does not move it. A
-re-render of the same line keeps the exact transform object (not an equal
-one), so a stack or display change leaves the zoom alone. The held windows are
-forgotten when the site closes.
+over in metres along the grid. A GPS line running along a grid axis is on that
+ruler too, drawn at the metres its traces fall at on it (`_ruled`, M17c Plan B).
+On leaving a ruled view (or clearing it) it files the window under that ruler's
+key (`_held`), and the next line on that ruler starts from it, so a glance at a
+cross-line (another ruler) does not lose the hold. An axis the view shows whole
+-- the whole ruler, or the whole record -- is filed as "whole" rather than as
+numbers: the next line starts at its own fit there, so Fit stays Fit across a
+grid resize, and a record that grows (a bypassed step, a longer line) is shown
+in full instead of cropped to the window the shorter one had. A genuine zoom is
+held in metres (and ns), down to `with_window`'s minimum span, with the time
+window clamped into each line's own record. The hold covers opening a line and
+the hover preview alike, and runs on the header-only axes too, so the load that
+follows does not move it. A re-render of the same line keeps the exact
+transform object (not an equal one), so a stack or display change leaves the
+zoom alone. The held windows are forgotten when the site closes.
 
 Trim traces (#241, spec §4.2): a checkable button after 1:1, enabled while a
 line (not a cut) is the working line. While it is on, the trim strip floats over the
@@ -121,7 +122,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from nsgeo.geometry import Grid, MeasuringAxis, TrackPlacement
+from nsgeo.geometry import Grid, MeasuringAxis, RuledLine, TrackPlacement, wheel_on_ruler
 from nsgeo.hyperbola_trace import TraceBox, trace_hyperbola
 from nsgeo.model import Trim, is_cut_key, move_trim
 from nsgeo.processing import (
@@ -1066,24 +1067,31 @@ class ProfileDock(QgsDockWidget):
         except ValueError:
             return None
 
+    def _ruled(self, line: Any) -> RuledLine | None:
+        """`line` on its grid's ruler (`SiteSession.ruled_for`, kept by the session, M17c
+        Plan B): a tape line as placed, a GPS line in a grid it runs along. None off a ruler
+        (a GPS line at an angle, in no grid or in one the site no longer has) and where
+        `distance_along()` raises."""
+        return self.session.ruled_for(line)
+
     def _ruler_for(self, line: Any, distance: Any) -> Ruler | None:
         """The ruler `line` is drawn against: its grid's, over every line on
-        that grid running the same way. None when there is nothing to rule
-        against (no distance axis, no grid, no axis in the placement)."""
+        that grid running the same way, tape and GPS, each at the distance it is
+        drawn at. None when there is nothing to rule against (no distance axis,
+        no grid, a GPS line at an angle to it)."""
         if distance is None or len(distance) < 2:
             return None
         grid = self.session.grid_for_line(line)
-        axis = getattr(line.placement, "axis", None)
-        if grid is None or axis is None:
+        ruled = None if grid is None else self._ruled(line)
+        if grid is None or ruled is None:
             return None
+        axis = ruled.axis
         distances = []
         for other_key in self.session.keys_on_grid(grid.id):
             other = self.session.line_for_key(other_key)
-            if getattr(other.placement, "axis", None) != axis:
-                continue
-            d = self._safe_distance(other)
-            if d is not None:
-                distances.append(d)
+            other_ruled = self._ruled(other)
+            if other_ruled is not None and other_ruled.axis == axis:
+                distances.append(other_ruled.distance)
         # While trimming the line is drawn by the wheel (F3), which a spin makes longer than
         # its true distance: the ruler takes that in, so no trace is pushed off its end.
         if self._trim_mode:
@@ -1097,14 +1105,18 @@ class ProfileDock(QgsDockWidget):
         self, line: Any, distance: Any, *, log: bool = True
     ) -> TraceAxis | None:
         """The trace axis of `line`'s true-distance drawing, whether or not Trim traces is
-        on: a GPS line's walked distance. None for a tape line, a line set to Even spacing,
-        a line with no distance and any distance that cannot make one (logged); those draw
-        one column per trace, with no gaps."""
+        on: a GPS line's distance on its grid's ruler with the carries of its walked
+        distance (M17c Plan B), or off a ruler its walked distance. None for a tape line, a
+        line set to Even spacing, a line with no distance and any distance that cannot make
+        one (logged); those draw one column per trace, with no gaps."""
         if distance is None or not isinstance(line.placement, TrackPlacement):
             return None
         if line.placement.even:
             return None  # Even spacing: one column per trace, as before M17c
+        ruled = self._ruled(line)
         try:
+            if ruled is not None:
+                return TraceAxis.from_distance(ruled.distance, gaps=ruled.carries)
             return TraceAxis.from_distance(distance)
         except ValueError as exc:
             if log:
@@ -1119,10 +1131,17 @@ class ProfileDock(QgsDockWidget):
         (walkthrough F3). None while it is off, and for a line whose true-distance drawing is
         one column per trace (a tape line, a cut, an Even line, a bad distance) or that has no
         usable traces per metre: those are drawn one column per trace. With the true
-        distance's gap flags, which the wheel axis takes as they are."""
+        distance's gap flags, which the wheel axis takes as they are. A line on its grid's
+        ruler starts the wheel at its ruled start and runs it the ruled way
+        (`wheel_on_ruler`), so it is mirrored as at true distance; its carries are its
+        walked distance's."""
         if not self._trim_mode or line is None or true_axis is None:
             return None
-        return wheel_with_carries(true_axis.distance, float(line.header.traces_per_metre))
+        tpm = float(line.header.traces_per_metre)
+        ruled = self._ruled(line)
+        if ruled is not None:
+            return wheel_on_ruler(line.distance_along(), ruled.distance, tpm)
+        return wheel_with_carries(true_axis.distance, tpm)
 
     def _set_axes_holding(
         self,
@@ -1172,6 +1191,13 @@ class ProfileDock(QgsDockWidget):
         # A cut is not a line, and #67's ruler is a line's grid: a cut is drawn
         # against its own distance along the path (cut spec call 5).
         line = None if not key or is_cut_key(key) else self.session.line_for_key(key)
+        # M17c Plan B: a line on its grid's ruler is drawn (and its window held) at its
+        # metres on that ruler; for a tape line that is its distance, for a GPS line where
+        # its traces fall along the grid axis it runs along. Not for a picture whose traces
+        # are not the line's (`distance` None).
+        ruled = None if line is None or distance is None else self._ruled(line)
+        if ruled is not None and len(ruled.distance) == len(distance):
+            distance = ruled.distance
         ruler = None if line is None else self._ruler_for(line, distance)
         true_axis = None if line is None else self._true_distance_axis(line, distance)
         # D5, as changed at the walkthrough (F3): while trimming, a GPS line is drawn by the
@@ -1493,7 +1519,11 @@ class ProfileDock(QgsDockWidget):
         self.setToolTip(
             f"Preview: {label} — select it on the map to work on it" if is_preview else ""
         )
-        self.view.set_direction(int(getattr(line.placement, "direction", 1)))
+        # The caption's arrow is the way the line was walked along its ruler: a GPS line
+        # placement has no direction, but on a ruler it has one (M17c Plan B).
+        ruled = self._ruled(line)
+        direction = getattr(line.placement, "direction", 1) if ruled is None else ruled.direction
+        self.view.set_direction(int(direction))
         self.image = None
         self.gain_strip.set_headroom(None)  # no image: no band, whichever slot runs first
         profiles = self.session.profiles_for(key)

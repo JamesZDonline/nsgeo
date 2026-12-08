@@ -171,20 +171,23 @@ def test_a_gps_line_in_a_grid_is_in_its_keys_on_grid_and_its_slice_source(site):
     assert IN_A in line_keys and TAPE in line_keys
 
 
-def test_profiles_stay_in_distance_walked_so_a_gps_line_has_no_ruler(site):
+def test_a_gps_line_in_a_grid_shares_its_tape_lines_ruler(site):
+    # M17c Plan B (spec §4.3): a GPS line running along a grid axis is drawn on that
+    # grid's ruler, which takes it in; moved to another grid, it leaves that ruler.
     from nsgeo_qgis.ui.profile_dock import ProfileDock
 
     s = site
     dock = ProfileDock(s)
     gps = s.line_for_key(IN_A)
-    assert dock._ruler_for(gps, gps.distance_along()) is None
     tape = s.line_for_key(TAPE)
     ruler = dock._ruler_for(tape, tape.distance_along())
-    assert ruler is not None
-    # The ruler is built over the tape lines only: moving the GPS line off the
-    # grid does not change it.
+    assert ruler is not None and ruler.key == ("A", "y")
+    assert dock._ruler_for(gps, gps.distance_along()) == ruler
+    assert ruler.hi_m >= gps.ruled(s.grid_for_line(gps)).distance.max()
     s.move_lines([IN_A], "B")
-    assert dock._ruler_for(tape, tape.distance_along()) == ruler
+    gps = s.line_for_key(IN_A)
+    assert dock._ruler_for(tape, tape.distance_along()) != ruler
+    assert dock._ruler_for(gps, gps.distance_along()).key == ("B", "y")
     dock.deleteLater()
 
 

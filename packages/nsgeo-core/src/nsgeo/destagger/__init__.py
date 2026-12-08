@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from nsgeo.destagger.measure import (
     AXIS_FAILED,
+    GPS,
     NO_NEIGHBOUR,
+    TAPE,
     AxisResult,
     DestaggerResult,
     LineResult,
@@ -21,11 +23,13 @@ __all__ = [
     "AxisResult",
     "DestaggerResult",
     "EnvelopeBins",
+    "GPS",
     "LineResult",
     "LineStatus",
     "MeasureLine",
     "MeasureStopped",
     "NO_NEIGHBOUR",
+    "TAPE",
     "envelope_bins",
     "measure_destagger",
     "one_way_result",
