@@ -1078,6 +1078,7 @@ class SiteSession(QObject):
         placement = line.placement
         if not isinstance(placement, TrackPlacement):
             raise ValueError(f"{line.path.stem} is not a GPS line")
+        first, last = int(first), int(last)
         pair = (first, last)
         saved = placement.not_carries
         if rejected:

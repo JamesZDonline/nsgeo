@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import time
 
+import numpy as np
 import pytest
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
@@ -404,6 +405,30 @@ def test_not_a_carry_leaves_trims_and_kept_rows_alone(gps_session):
     before = session.line_for_key(key)
     session.set_not_a_carry(key, 39, 40, True)
     session.set_not_a_carry(key, 39, 40, False)
+    after = session.line_for_key(key)
+    assert after.trims == before.trims and after.kept == before.kept
+
+
+def test_not_a_carry_with_numpy_ints_stores_plain_ints(gps_session):
+    session, tmp_path = gps_session
+    key = _carried_in(session, tmp_path)
+    session.set_not_a_carry(key, np.int64(39), np.int64(40), True)
+    saved = session.line_for_key(key).placement.not_carries
+    assert saved == ((39, 40),)
+    assert all(type(t) is int for t in saved[0])
+    session.set_not_a_carry(key, np.int64(39), np.int64(40), False)
+    assert session.line_for_key(key).placement.not_carries == ()
+
+
+def test_a_trim_inside_a_rejected_window_is_untouched_by_the_edit_and_its_undo(gps_session):
+    session, tmp_path = gps_session
+    key = _carried_in(session, tmp_path, first=34)
+    session.trim(key, Trim(36, 37))
+    before = session.line_for_key(key)
+    session.set_not_a_carry(key, 34, 40, True)
+    rejected = session.line_for_key(key)
+    assert rejected.trims == before.trims and rejected.kept == before.kept
+    session.set_not_a_carry(key, 34, 40, False)
     after = session.line_for_key(key)
     assert after.trims == before.trims and after.kept == before.kept
 

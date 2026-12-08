@@ -136,10 +136,9 @@ def wheel_with_carries(
     """`distance` laid out by the wheel, and its gap flags: each step `1 / traces_per_metre`,
     except each gap step, which keeps its length. `gaps` are the distance's gap flags (one a
     step; `Line.gap_flags`): None works them out with `gap_steps`. Raises ValueError for
-    flags of the wrong shape. It starts where
-    `distance` starts and runs the same way. Keep the flags with the positions: re-deriving
-    them on the wheel would drop a gap step shorter than ten wheel steps. None without a
-    usable traces per metre or distance."""
+    flags of the wrong shape. It starts where `distance` starts and runs the same way. Keep
+    the flags with the positions: re-deriving them on the wheel would drop a gap step shorter
+    than ten wheel steps. None without a usable traces per metre or distance."""
     d = np.asarray(distance, dtype=float)
     if not (math.isfinite(traces_per_metre) and traces_per_metre > 0):
         return None

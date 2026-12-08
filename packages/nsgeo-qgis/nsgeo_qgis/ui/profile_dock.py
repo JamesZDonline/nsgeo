@@ -1108,8 +1108,9 @@ class ProfileDock(QgsDockWidget):
         self, line: Any, distance: Any, *, log: bool = True
     ) -> TraceAxis | None:
         """The trace axis of `line`'s true-distance drawing, whether or not Trim traces is
-        on: a GPS line's distance on its grid's ruler with the carries of its walked
-        distance (M17c Plan B), or off a ruler its walked distance. None for a tape line, a
+        on: a GPS line's distance on its grid's ruler with the line's gap flags
+        (`Line.gap_flags()`, which leave out rejected carries; M17c Plan B), or off a ruler
+        its walked distance. None for a tape line, a
         line set to Even spacing, a line with no distance and any distance that cannot make
         one (logged); those draw one column per trace, with no gaps."""
         if distance is None or not isinstance(line.placement, TrackPlacement):
@@ -1136,8 +1137,8 @@ class ProfileDock(QgsDockWidget):
         usable traces per metre: those are drawn one column per trace. With the true
         distance's gap flags, which the wheel axis takes as they are. A line on its grid's
         ruler starts the wheel at its ruled start and runs it the ruled way
-        (`wheel_on_ruler`), so it is mirrored as at true distance; its carries are its
-        walked distance's."""
+        (`wheel_on_ruler`), so it is mirrored as at true distance; its gaps are the line's
+        gap flags (`Line.gap_flags()`), which leave out rejected carries."""
         if not self._trim_mode or line is None or true_axis is None:
             return None
         tpm = float(line.header.traces_per_metre)

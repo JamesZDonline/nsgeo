@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import math
 import shutil
@@ -1003,7 +1004,5 @@ def carried_line(
     path = synthetic_gps_dzt(tmp_path / "raw", name, track, n_traces=n, traces_per_metre=tpm)
     line = open_gps(path, grid_id=grid_id)
     if even:
-        import dataclasses
-
         line = dataclasses.replace(line, placement=dataclasses.replace(line.placement, even=True))
     return line

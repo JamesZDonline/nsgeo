@@ -303,6 +303,19 @@ def test_rejecting_one_of_two_carries_in_a_row_clears_only_its_own_steps(tmp_pat
     assert flags[23]
 
 
+def test_rejecting_the_middle_of_three_carries_in_a_row_keeps_its_neighbours(tmp_path):
+    # carries 20-22, 22-24 and 24-26, each 2 traces over 1.0 m; the long step of each is its last
+    anchors = [(0, 0.0), (20, 0.34), (22, 1.34), (24, 2.34), (26, 3.34), (46, 3.34 + 20 / 60)]
+
+    def line(**kw):
+        return _anchored_line(tmp_path, anchors, 47, **kw)
+
+    assert np.flatnonzero(line().gap_flags()).tolist() == [21, 23, 25]
+    rejected = line(not_carries=((22, 24),))
+    assert np.flatnonzero(rejected.gap_flags()).tolist() == [21, 25]
+    assert np.flatnonzero(rejected.measuring_axis().carries).tolist() == [21, 25]
+
+
 def test_a_saved_pair_over_no_carry_keeps_the_gap_flags(tmp_path):
     plain = _carry_line(tmp_path).gap_flags()
     saved = _carry_line(tmp_path, not_carries=((0, 20),)).gap_flags()

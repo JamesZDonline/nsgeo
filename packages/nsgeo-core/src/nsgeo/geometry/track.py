@@ -224,7 +224,7 @@ class TrackPlacement:
         )
 
     def carries(self, header: DztHeader) -> tuple[Carry, ...]:
-        """Every carry window, in trace order, rejected or not. None on a line with no wheel."""
+        """Every carry window, in trace order, rejected or not. Empty on a line with no wheel."""
         a = self.anchors()
         at = {f.trace: f for f in a}
         rejected = set(self.not_carries)

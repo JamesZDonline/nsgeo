@@ -1092,6 +1092,36 @@ def test_a_rejected_carry_is_drawn_with_no_gap(bare):
     assert np.flatnonzero(view.transform.axis.gaps).tolist() == [39]
 
 
+def test_a_rejected_carry_on_a_grid_ruler_is_drawn_with_no_gap(bare):
+    session, dock, tmp_path = bare
+    x, y = lonlat_to_xy(QgsCoordinateReferenceSystem(CRS))(np.array([LON0]), np.array([LAT0]))
+    session.add_grid(Grid("R", (float(x[0]) - 1.0, float(y[0]) - 1.0), 0.0, 4.0, 12.0, CRS, 0.5))
+    key = _open(session, _carried(tmp_path, grid_id="R"))
+    view = dock.view
+    QCoreApplication.processEvents()
+    assert view.ruler is not None and view.ruler.key == ("R", "y")  # on a ruler, or no proof
+
+    def gaps():
+        return np.flatnonzero(view.transform.axis.gaps).tolist()
+
+    assert gaps() == [39]
+    _trim_on(dock, key)
+    QCoreApplication.processEvents()
+    assert view.ruler is not None and gaps() == [39]
+    session.set_not_a_carry(key, 39, 40, True)
+    QCoreApplication.processEvents()
+    assert view.ruler is not None and gaps() == []
+    dock.trim_button.click()
+    QCoreApplication.processEvents()
+    assert view.ruler is not None and gaps() == []
+    session.set_not_a_carry(key, 39, 40, False)
+    QCoreApplication.processEvents()
+    assert gaps() == [39]
+    _trim_on(dock, key)
+    QCoreApplication.processEvents()
+    assert view.ruler is not None and gaps() == [39]
+
+
 # ---- carry rows (#263) -----------------------------------------------------------------
 
 
