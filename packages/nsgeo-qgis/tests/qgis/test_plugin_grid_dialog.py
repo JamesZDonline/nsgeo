@@ -2253,7 +2253,10 @@ def test_the_sites_crs_comes_first(session, project_crs, real_canvas):
     d = GridDialog(session, canvas=real_canvas(UTM16, _site_extent(UTM16)))
     assert d.crs_widget.crs().authid() == "EPSG:32617"
     # (the grid sits on the map view, 0.3% off scale in that zone, so the hint says so too)
-    assert d.crs_hint.text().endswith("picked for you: the CRS the site's other grids use")
+    assert d.crs_hint.text() == (
+        "off by 0.30% at this origin -- distances will be slightly distorted"
+        " · picked for you: the CRS the site's other grids use"
+    )
 
 
 def test_fit_moves_an_automatic_crs_to_the_corners_zone(session, project_crs, real_canvas):
