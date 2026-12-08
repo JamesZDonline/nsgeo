@@ -1063,6 +1063,44 @@ class SiteSession(QObject):
         for key in reattached:
             self.stack_changed.emit(key)
 
+    def set_not_a_carry(self, key: str, first: int, last: int, rejected: bool) -> None:
+        """Reject (`rejected`) or restore the carry between anchor traces `first` and
+        `last` of a GPS line: a rejected carry's traces are placed evenly between its fixes
+        by the GPS, and no step in it is a gap. One change, as `set_travel_shift`.
+
+        Everything is checked first: an unknown key raises `KeyError`, a tape line
+        `ValueError("{stem} is not a GPS line")`, and rejecting a pair that is not a carry
+        of the line a `ValueError`, each with the site untouched. Restoring a pair that is
+        not saved changes nothing and emits nothing.
+        """
+        self._require_site()
+        line = self.line_for_key(key)
+        placement = line.placement
+        if not isinstance(placement, TrackPlacement):
+            raise ValueError(f"{line.path.stem} is not a GPS line")
+        pair = (first, last)
+        saved = placement.not_carries
+        if rejected:
+            if pair in saved:
+                return
+            if not any((c.first, c.last) == pair for c in placement.carries(line.header)):
+                raise ValueError(f"traces {first}\u2013{last} are not a carry of {line.path.stem}")
+            wanted = (*saved, pair)
+        else:
+            if pair not in saved:
+                return
+            wanted = tuple(p for p in saved if p != pair)
+        self._replace_line(
+            key,
+            dataclasses.replace(line, placement=dataclasses.replace(placement, not_carries=wanted)),
+        )
+        self._set_dirty(True)
+        # Before the signal, as `set_travel_shift`: the picks follow the new placement.
+        reattached = self._reattach_gps_sources([key])
+        self.lines_changed.emit()
+        for attached in reattached:
+            self.stack_changed.emit(attached)
+
     def trim(self, key: str, trim: Trim) -> None:
         """Trim traces `trim.first..trim.last` of the line. Overlap with an
         existing trim is clipped off the new row, and every part left is its own

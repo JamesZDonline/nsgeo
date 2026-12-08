@@ -987,3 +987,23 @@ def wheel_event(dy: int = -120) -> Any:
         Qt.ScrollPhase.NoScrollPhase,
         False,
     )
+
+
+def carried_line(
+    tmp_path, *, even=False, name="FILE__003.DZT", spin=True, grid_id=None, first=39, n=60
+):
+    """A GPS line (60 traces, 10 a metre) carried from trace `first` to trace 40: 2.1 m of
+    GPS for the wheel's steps, whose GPS barely moves over traces 10-25 (a spin: 0.05 m for
+    15 wheel steps). Without `spin` the GPS moves 0.1 m a trace there too. With the default
+    `first` of 39 the carry holds no trace; with 34 it holds traces 35-39."""
+    carry, tpm = 2.1, 10.0
+    s = 2.45 if spin else 3.9
+    metres = {0: 0.0, 10: 1.0, 25: s - 1.4, first: s, 40: s + carry, n - 1: s + carry + 1.9}
+    track = [(t, LAT0 + m / M_PER_DEG, LON0, 4) for t, m in metres.items()]
+    path = synthetic_gps_dzt(tmp_path / "raw", name, track, n_traces=n, traces_per_metre=tpm)
+    line = open_gps(path, grid_id=grid_id)
+    if even:
+        import dataclasses
+
+        line = dataclasses.replace(line, placement=dataclasses.replace(line.placement, even=True))
+    return line

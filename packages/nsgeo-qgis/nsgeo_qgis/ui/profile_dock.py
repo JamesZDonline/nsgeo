@@ -1117,7 +1117,7 @@ class ProfileDock(QgsDockWidget):
         try:
             if ruled is not None:
                 return TraceAxis.from_distance(ruled.distance, gaps=ruled.carries)
-            return TraceAxis.from_distance(distance)
+            return TraceAxis.from_distance(distance, gaps=line.gap_flags())
         except ValueError as exc:
             if log:
                 _log(f"no trace axis for {line.path.name}: {exc}", Qgis.MessageLevel.Warning)
@@ -1140,8 +1140,8 @@ class ProfileDock(QgsDockWidget):
         tpm = float(line.header.traces_per_metre)
         ruled = self._ruled(line)
         if ruled is not None:
-            return wheel_on_ruler(line.distance_along(), ruled.distance, tpm)
-        return wheel_with_carries(true_axis.distance, tpm)
+            return wheel_on_ruler(line.distance_along(), ruled.distance, tpm, gaps=line.gap_flags())
+        return wheel_with_carries(true_axis.distance, tpm, gaps=line.gap_flags())
 
     def _set_axes_holding(
         self,

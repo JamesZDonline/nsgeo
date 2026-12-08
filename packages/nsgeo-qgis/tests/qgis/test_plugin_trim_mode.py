@@ -6,7 +6,6 @@ tests/data/local and asserts only trace numbers and counts.
 
 from __future__ import annotations
 
-import dataclasses
 import time
 
 import numpy as np
@@ -32,6 +31,7 @@ from plugin_testing import (
     LAT0,
     LON0,
     M_PER_DEG,
+    carried_line,
     open_gps,
     send_hover,
     send_move_while_pressed,
@@ -497,7 +497,7 @@ def test_no_carry_gaps_when_the_line_has_no_trace_axis(bare, monkeypatch):
     # column per trace, with no gaps either.
     session, dock, tmp_path = bare
 
-    def refuse(distance):
+    def refuse(distance, gaps=None):
         raise ValueError("a trace axis needs a distance that never turns back")
 
     monkeypatch.setattr(profile_dock_mod.TraceAxis, "from_distance", staticmethod(refuse))
@@ -523,18 +523,9 @@ TPM = 10.0
 CARRY = 2.1  # metres of GPS between traces 39 and 40, for one wheel step
 
 
-def _carried(tmp_path, *, even=False, name="FILE__003.DZT", spin=True, grid_id=None):
-    """A GPS line carried between traces 39 and 40 (2.1 m of GPS for one wheel step), whose
-    GPS barely moves over traces 10-25 (a spin: 0.05 m for 15 wheel steps). Without `spin`
-    the GPS moves 0.1 m a trace there too."""
-    s = 2.45 if spin else 3.9
-    metres = {0: 0.0, 10: 1.0, 25: s - 1.4, 39: s, 40: s + CARRY, N - 1: s + CARRY + 1.9}
-    track = [(t, LAT0 + m / M_PER_DEG, LON0, 4) for t, m in metres.items()]
-    path = synthetic_gps_dzt(tmp_path / "raw", name, track, n_traces=N, traces_per_metre=TPM)
-    line = open_gps(path, grid_id=grid_id)
-    if even:
-        line = dataclasses.replace(line, placement=dataclasses.replace(line.placement, even=True))
-    return line
+def _carried(tmp_path, **kw):
+    """`plugin_testing.carried_line`: carried between traces 39 and 40 unless `first` says."""
+    return carried_line(tmp_path, **kw)
 
 
 def _centres_px(t):
@@ -1081,3 +1072,22 @@ def test_file028s_carries_are_gaps_while_trimming(qgis_app, tmp_path):
         dock.close_suggestions()
         dock.hide()
         dock.deleteLater()
+
+
+def test_a_rejected_carry_is_drawn_with_no_gap(bare):
+    session, dock, tmp_path = bare
+    key = _open(session, _carried(tmp_path))
+    view = dock.view
+    assert np.flatnonzero(view.transform.axis.gaps).tolist() == [39]
+    session.set_not_a_carry(key, 39, 40, True)
+    QCoreApplication.processEvents()
+    assert not view.transform.axis.gaps.any()
+    _trim_on(dock, key)
+    QCoreApplication.processEvents()
+    assert not view.transform.axis.gaps.any()
+    np.testing.assert_allclose(np.abs(np.diff(view.transform.axis.distance)), 1.0 / TPM)
+    session.set_not_a_carry(key, 39, 40, False)
+    QCoreApplication.processEvents()
+    assert np.flatnonzero(view.transform.axis.gaps).tolist() == [39]
+    dock.trim_button.click()
+    assert np.flatnonzero(view.transform.axis.gaps).tolist() == [39]
