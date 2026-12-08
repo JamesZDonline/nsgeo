@@ -41,13 +41,14 @@ The owner wants the tape workflow to match GPS lines and the magnetometer: add t
 
 - **Size from the files.**
   - Along is the farthest end of any included line: Start along + its length, on the "Lines run along" axis.
-  - Across is the last included line's offset + First line at, which gives equal margins either side. With First line at at half the spacing, as by default, that is lines × spacing.
-  - A file with no length (time-triggered, no wheel) doesn't count, and the hint says so. If no file has a length, the along box keeps the dialog's default.
+  - Across is the last included line's offset + the first one's (the smallest included offset), which gives equal margins either side. With First line at at half the spacing, as by default, that is lines × spacing.
+  - A file with no length (time-triggered, unreadable) is never placeable, so it is never included and never counts; its own Note already says why. With no included file there is no suggestion, and the dialog opens at its usual 10 × 10 m. (Settled while planning.)
 - **The page without a grid.**
   - Spacing across starts at the grid dialog's default spacing (0.5 m), not at the spin box's 0.01 m minimum.
   - Offsets and directions are shown, since they don't depend on the grid.
   - Start is "—" for reversed lines, because it needs the grid's length.
   - The status line reads "Choose a grid, or make one with New GPR grid…" (replacing NO_GRID's "Add one with Add grid…").
+  - Only a grid made from the page's own button is selected automatically. A grid added any other way while the dialog is open (Add grid…, the GPS page's import) joins the list but isn't selected. (Settled while planning.)
 - **Unlocated grids.**
   - Every new grid gets this, not only one made from the tape page: the toolbar's Add grid… and New mag grid… too. A grid at the equator is never wanted.
   - When the dialog opens for a new grid, Origin is filled in so the grid is centred on the map view. It follows size changes until the user types an origin or fits corners, and the map preview shows it there.
