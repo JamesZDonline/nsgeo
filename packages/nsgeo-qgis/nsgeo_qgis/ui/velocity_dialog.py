@@ -24,13 +24,18 @@ on.
 
 from __future__ import annotations
 
-import math
+import re
 import traceback
 from collections.abc import Callable, Iterable, Mapping
-from typing import Any, TypeVar
+from typing import Any
 
 from nsgeo.velocity import VelocityModel
-from nsgeo.velocity_fit import StoredFit, applied_fit_note, fit_at_zero, unusable_fit_note
+from nsgeo.velocity_fit import (
+    CROSSES_CARRY_FIT,
+    StoredFit,
+    applied_fit_note,
+    unusable_fit_note,
+)
 from nsgeo.velocity_source import (
     METHOD_FIT,
     METHOD_WEIGHTED_MEAN,
@@ -38,7 +43,7 @@ from nsgeo.velocity_source import (
     weighted_mean,
 )
 from qgis.core import Qgis, QgsMessageLog
-from qgis.PyQt.QtCore import Qt, pyqtSignal
+from qgis.PyQt.QtCore import QEvent, QObject, Qt, pyqtSignal
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -52,14 +57,17 @@ from qgis.PyQt.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QStyle,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
+from nsgeo_qgis.qtcompat import event_pos
 from nsgeo_qgis.session import SiteSession
-from nsgeo_qgis.ui.finish_panel import busy_cursor
+from nsgeo_qgis.ui.busy import busy_cursor
+from nsgeo_qgis.ui.velocity_fits import Ref, disagreeing_fit_ids, fits_at_line_zero
 from nsgeo_qgis.velocity_records import applied_now, fit_record, line_label
 
 # What each column holds, by scope. The tick is always first and the flag last.
@@ -89,55 +97,6 @@ _DISAGREE_WARNING = (
     "and one number may not suit every depth."
 )
 _WEIGHT_NOTE = "Weighted by each fit's ±: tighter fits count for more."
-
-Ref = tuple[str, str]  # (line key, fit id): every line has a fit-1
-_K = TypeVar("_K")
-
-# Two fits disagree when their velocities differ by more than this many
-# combined standard errors. 1 would cry wolf on about a third (31.7%) of pairs
-# that are genuinely identical; 2 flags about 4.6%, the conventional line.
-_DISAGREEMENT_SIGMAS = 2.0
-
-
-def disagreeing_fit_ids(fits: Mapping[_K, StoredFit]) -> frozenset[_K]:
-    """Keys of every fit that disagrees with at least one other: velocities
-    further apart than `_DISAGREEMENT_SIGMAS` times the two standard errors
-    combined in quadrature."""
-    items = list(fits.items())
-    flagged: set[_K] = set()
-    for i, (id_a, a) in enumerate(items):
-        for id_b, b in items[i + 1 :]:
-            combined = math.hypot(a.v_stderr_m_ns, b.v_stderr_m_ns)
-            if abs(a.v_m_ns - b.v_m_ns) > _DISAGREEMENT_SIGMAS * combined:
-                flagged.update((id_a, id_b))
-    return frozenset(flagged)
-
-
-def fits_at_line_zero(
-    session: SiteSession, key: str
-) -> tuple[dict[str, StoredFit], dict[str, str]]:
-    """Each stored fit of line `key` measured from the line's current time
-    zero, and the reasons any could not be. Without a known zero or a
-    distance calibration, the stored fits as they are."""
-    stored = dict(session.line_for_key(key).velocity_fits)
-    if not stored:
-        return {}, {}
-    zero = session.line_zero(key, load=True)
-    if zero is None:
-        return stored, {}
-    try:
-        distance = session.line_for_key(key).distance_along()
-    except ValueError:
-        return stored, {}
-    fits: dict[str, StoredFit] = {}
-    failed: dict[str, str] = {}
-    for fit_id, fit in stored.items():
-        try:
-            fits[fit_id] = fit_at_zero(fit, distance, zero)
-        except ValueError as exc:
-            fits[fit_id] = fit
-            failed[fit_id] = str(exc)
-    return fits, failed
 
 
 def _plural(n: int, noun: str) -> str:
@@ -204,6 +163,9 @@ class VelocityDialog(QDialog):
         self._cleared = False
         self._selected: Ref | None = None
         self._quiet_select = False
+        # The column a mouse button went down in, until it comes up: a row
+        # selected by a press in its tick cell is being ticked, not picked.
+        self._pressed_column: int | None = None
         # The column the rows are sorted by, and which way (a header click).
         self._sort_kind = "line" if grid_id is not None else "t0"
         self._sort_descending = False
@@ -248,8 +210,12 @@ class VelocityDialog(QDialog):
         header = self.table.horizontalHeader()
         header.setSectionsClickable(True)
         header.setSortIndicatorShown(True)
-        # Just wide enough for the box: most of a row is for picking.
-        header.setSectionResizeMode(_TICK_COLUMN, QHeaderView.ResizeMode.ResizeToContents)
+        # Just wide enough for the box, as `_fill_table` sizes it: most of a
+        # row is for picking. Neither the header's minimum section size (36
+        # to 51 px, by style) nor its hint, which keeps room for a sort arrow,
+        # may widen it.
+        header.setMinimumSectionSize(self.style().pixelMetric(QStyle.PixelMetric.PM_IndicatorWidth))
+        header.setSectionResizeMode(_TICK_COLUMN, QHeaderView.ResizeMode.Fixed)
         layout.addWidget(self.table)
         self._starred_label = QLabel()
         self._starred_label.setWordWrap(True)
@@ -308,6 +274,7 @@ class VelocityDialog(QDialog):
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
         self.table.itemChanged.connect(self._on_item_changed)
         self.table.cellClicked.connect(self._on_cell_clicked)
+        self.table.viewport().installEventFilter(self)
         header.sectionClicked.connect(self._on_header_clicked)
         self.all_check.stateChanged.connect(self._on_all_changed)
         self.use_average_button.clicked.connect(self._on_use_average)
@@ -361,7 +328,15 @@ class VelocityDialog(QDialog):
         self._by_ref = by_ref
         # Store order breaks ties in t0: survey order, then each line's fits as saved.
         self._rank = {ref: i for i, ref in enumerate(by_ref)}
-        self._flagged = disagreeing_fit_ids(by_ref)
+        # A fit across a carry has no velocity to disagree with.
+        self._flagged = disagreeing_fit_ids(
+            {ref: fit for ref, fit in by_ref.items() if not self._crosses_carry(ref)}
+        )
+
+    def _crosses_carry(self, ref: Ref) -> bool:
+        """Whether a fit cannot be measured because its points lie either
+        side of a carry: its stored numbers are never shown as a velocity."""
+        return self._unusable.get(ref) == CROSSES_CARRY_FIT
 
     def _initial_ticks(self) -> set[Ref]:
         """The record's members that are still present and usable; with no
@@ -385,7 +360,9 @@ class VelocityDialog(QDialog):
         flags = []
         if ref in self._flagged:
             flags.append("disagrees with another fit")
-        if ref in self._unusable:
+        if self._crosses_carry(ref):
+            flags.append(CROSSES_CARRY_FIT)
+        elif ref in self._unusable:
             flags.append(unusable_fit_note(self._unusable[ref]))
         elif ref == applied and model is not None:
             note = applied_fit_note(model.surface_velocity, self._by_ref[ref].v_m_ns)
@@ -421,7 +398,7 @@ class VelocityDialog(QDialog):
                 fit = self._by_ref[ref]
                 tick = QTableWidgetItem()
                 if ref in self._unusable:
-                    # An unusable fit's numbers belong to another time zero.
+                    # An unusable fit's stored numbers no longer measure: never ticked.
                     tick.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                 else:
                     tick.setFlags(
@@ -440,12 +417,20 @@ class VelocityDialog(QDialog):
                     "points": str(len(fit.points)),
                     "flag": flags[ref],
                 }
+                if self._crosses_carry(ref):
+                    # Its stored numbers were measured across the carry.
+                    cells["v"] = cells["rms"] = "—"
                 if "line" in self._column:
                     cells["line"] = self._line_text(ref[0])
                 for kind, text in cells.items():
                     self.table.setItem(row, self._column[kind], QTableWidgetItem(text))
         finally:
             self.table.blockSignals(False)
+        header = self.table.horizontalHeader()
+        header.resizeSection(
+            _TICK_COLUMN,
+            max(self.table.sizeHintForColumn(_TICK_COLUMN), header.minimumSectionSize()),
+        )
 
     def _line_text(self, key: str) -> str:
         """The line's label, starred when it has its own velocity (§4)."""
@@ -532,10 +517,13 @@ class VelocityDialog(QDialog):
         return f"The {t0}" if start else f"the {t0}"
 
     def _cannot_weight(self, refs: list[Ref], exc: ValueError) -> str:
-        for ref in refs:
+        """`weighted_mean`'s refusal, with its "fit N" (N-th of `refs`)
+        named as the row is."""
+        found = re.match(r"fit (\d+) has σ \S+; (.*)$", str(exc))
+        if found and 1 <= int(found.group(1)) <= len(refs):
+            ref = refs[int(found.group(1)) - 1]
             s = self._by_ref[ref].v_stderr_m_ns
-            if not math.isfinite(s) or s <= 0:
-                return f"{self._who(ref, start=True)} has σ {s}; it cannot be weighted."
+            return f"{self._who(ref, start=True)} has σ {s}; {found.group(2)}."
         return f"These fits cannot be averaged: {exc}"
 
     def ticked_refs(self) -> list[Ref]:
@@ -592,12 +580,16 @@ class VelocityDialog(QDialog):
                 lines.append(f"{who}: {state}")
                 continue
             ref = (m.line_key, m.fit_id)
+            if self._crosses_carry(ref):
+                lines.append(f"{who}: {CROSSES_CARRY_FIT}")
+                continue
             if ref in self._unusable:
-                lines.append(f"{who}: cannot be measured at the current time zero")
+                lines.append(f"{who}: cannot be measured")
                 continue
             fit = self._by_ref.get(ref)
+            # Neutral about why: a new time zero, or the wheel now measuring a GPS line.
             if fit is not None and round(fit.v_m_ns, 4) != round(m.v_m_ns, 4):
-                lines.append(f"{who} now gives {fit.v_m_ns:.4f} (time zero changed)")
+                lines.append(f"{who} now gives {fit.v_m_ns:.4f}")
         return "\n".join(lines)
 
     def _refresh_starred(self) -> None:
@@ -655,7 +647,7 @@ class VelocityDialog(QDialog):
         velocity -- then the number is the user's own."""
         ref = self._selected
         if ref is None or self._cleared or ref in self._unusable:
-            # An unusable fit's numbers belong to another time zero: never applied.
+            # An unusable fit's stored numbers no longer measure: never applied.
             return None
         if round(self.spin.value(), 4) != round(self._by_ref[ref].v_m_ns, 4):
             return None
@@ -722,8 +714,7 @@ class VelocityDialog(QDialog):
         self.select_row(self._refs.index((self.key, fit_id)))  # type: ignore[arg-type]
 
     def select_row(self, row: int) -> None:
-        """Select a row as a click on its numbers would: from a column that
-        is not the tick (`selectRow` makes the first column current)."""
+        """Select a row as a click on its numbers would."""
         self.table.setCurrentCell(row, _TICK_COLUMN + 1)
 
     def _select_quietly(self, ref: Ref) -> None:
@@ -752,13 +743,27 @@ class VelocityDialog(QDialog):
             self.delete_button.setEnabled(bool(rows))
             self._selected = self._refs[rows[0].row()] if rows else None
             self.fit_highlighted.emit(self._selected)
-            # A row selected from its tick cell (a click beside the box) is
-            # being ticked, not picked: Qt makes the clicked cell current
-            # before it selects the row.
-            if not self._quiet_select and self.table.currentColumn() != _TICK_COLUMN:
+            # A row selected by a press in its tick cell (a click beside the
+            # box) is being ticked, not picked. The keyboard picks from any
+            # column, the tick column it starts in too.
+            if not self._quiet_select and self._pressed_column != _TICK_COLUMN:
                 self._pick(self._selected)
         except Exception:  # noqa: BLE001 -- a slot must not raise into Qt
             QgsMessageLog.logMessage(traceback.format_exc(), "nsgeo", Qgis.MessageLevel.Critical)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        """Note the column of a mouse press on the table, for the selection
+        it makes; never consumes the event."""
+        try:
+            if watched is self.table.viewport():
+                kind = event.type()
+                if kind == QEvent.Type.MouseButtonPress:
+                    self._pressed_column = self.table.columnAt(round(event_pos(event).x()))
+                elif kind == QEvent.Type.MouseButtonRelease:
+                    self._pressed_column = None
+        except Exception:  # noqa: BLE001 -- an override that raises is a hard crash
+            QgsMessageLog.logMessage(traceback.format_exc(), "nsgeo", Qgis.MessageLevel.Critical)
+        return super().eventFilter(watched, event)
 
     def _pick(self, ref: Ref | None) -> None:
         """Put a usable fit's velocity in the box and remember it as the fill.
@@ -879,7 +884,10 @@ class VelocityDialog(QDialog):
                 return
             key, fit_id = ref
             fit = self._by_ref[ref]
-            text = f"Delete {self._who(ref)} ({fit.v_m_ns:.4f} ± {fit.v_stderr_m_ns:.4f} m/ns)?"
+            numbers = f"{fit.v_m_ns:.4f} ± {fit.v_stderr_m_ns:.4f} m/ns"
+            if self._crosses_carry(ref):
+                numbers = CROSSES_CARRY_FIT
+            text = f"Delete {self._who(ref)} ({numbers})?"
             sentences = self._memberships(ref)
             if sentences:
                 stays = (

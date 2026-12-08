@@ -20,6 +20,7 @@ from dataclasses import dataclass, fields
 import numpy as np
 
 from nsgeo.geometry.grid import Grid
+from nsgeo.geometry.spacing import carry_windows
 from nsgeo.io.dzg import RTK_FIXED, DzgLog
 from nsgeo.io.header import RadarHeader
 
@@ -92,7 +93,8 @@ class TrackPlacement:
     `fixes` are every fix of the log in trace order, whatever the quality: a
     non-RTK fix between two anchors is what marks a bridge. `travel_shift` is
     metres, positive moving every trace forward along the way the line was
-    walked.
+    walked. `even` draws and processes the line one column per
+    trace, as before true-distance spacing: no gaps, nothing left out.
     """
 
     fixes: tuple[TrackFix, ...]
@@ -100,6 +102,7 @@ class TrackPlacement:
     grid_id: str | None = None
     label: str | None = None
     travel_shift: float = 0.0
+    even: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "fixes", tuple(self.fixes))
@@ -176,6 +179,7 @@ class TrackPlacement:
         xs = np.array([f.x for f in a])
         ys = np.array([f.y for f in a])
         pos = np.column_stack([np.interp(idx, traces, xs), np.interp(idx, traces, ys)])
+        self._place_carries(pos, a, n_traces, header)
         (first, first_dir, first_step), (last, last_dir, last_step) = self._ends(header)
         before = idx < first.trace
         if before.any():
@@ -186,6 +190,29 @@ class TrackPlacement:
             fwd = (idx[after] - last.trace) * last_step
             pos[after] = np.array([last.x, last.y]) - fwd[:, None] * last_dir
         return pos
+
+    def _place_carries(
+        self, pos: np.ndarray, a: tuple[TrackFix, ...], n_traces: int, header: RadarHeader
+    ) -> None:
+        """A GPS carry: its traces sit by the wheel from the first anchor, toward the
+        second. The rest of the stretch is empty, one long step."""
+        spans = {(b.first_trace, b.last_trace) for b in self.bridges()}
+        windows = carry_windows(
+            [f.trace for f in a],
+            [(f.x, f.y) for f in a],
+            header.traces_per_metre,
+            [(p.trace, q.trace) in spans for p, q in zip(a, a[1:])],
+        )
+        at = {f.trace: f for f in a}
+        for i, j in windows:
+            p, q = at[i], at[j]
+            v = np.array([q.x - p.x, q.y - p.y])
+            unit = v / np.hypot(*v)
+            lo, hi = max(i + 1, 0), min(j, n_traces)
+            if hi <= lo:
+                continue
+            k = np.arange(lo, hi, dtype=float)
+            pos[lo:hi] = np.array([p.x, p.y]) + ((k - i) / header.traces_per_metre)[:, None] * unit
 
     def end_runs(self, n_traces: int, header: RadarHeader) -> tuple[float, float]:
         """Metres placed before the first anchor and after the last."""

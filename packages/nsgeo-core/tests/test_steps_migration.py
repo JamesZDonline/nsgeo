@@ -11,11 +11,18 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from nsgeo.geometry import TrackPlacement
+from nsgeo.geometry.spacing import gap_steps, resample_even, squeezed, usual_step
+from nsgeo.geometry.track import TrackFix
 from nsgeo.io.dzt import read_header, read_samples
+from nsgeo.model import Line
+from nsgeo.model.gate import line_record
+from nsgeo.processing import migration
 from nsgeo.processing.base import Radargram, build_step
 from nsgeo.processing.migration import migrate_fk
 
 from tests.real_data import CAMPUS_LINES, DATA, real_radargram
+from tests.synthetic import write_dzt
 
 # The real local lines: dt 0.2165 ns, 60 traces/m, HS350US at 350 MHz, and
 # M13's measured velocity.
@@ -581,3 +588,188 @@ def test_a_real_diffraction_collapses_at_its_measured_velocity(name, apex_trace,
     assert focus >= 2 * before
     assert focus > slow
     assert focus > fast
+
+
+def _ramp_axis():
+    """Steps rising from 0.01 m to 0.03 m across the record: ignoring the
+    axis puts the apex at the wrong trace."""
+    steps = np.linspace(0.01, 0.03, 200)
+    return np.concatenate([[0.0], np.cumsum(steps)])
+
+
+def test_an_even_trace_axis_migrates_exactly_as_dx():
+    n = 120
+    data = _diffraction(256, n, DT_NS, 0.02, V, 60, 20.0)
+    a = build_step("migrate_fk", velocity_m_ns=V).apply(
+        Radargram(data=data, dt_ns=DT_NS, t0_ns=0.0, dx_m=0.02)
+    )
+    b = build_step("migrate_fk", velocity_m_ns=V).apply(
+        Radargram(data=data, dt_ns=DT_NS, t0_ns=0.0, dx_m=0.02, trace_x_m=np.arange(n) * 0.02)
+    )
+    np.testing.assert_allclose(a.data, b.data, atol=1e-9 * np.abs(a.data).max())
+
+
+def test_a_huge_jump_takes_the_plain_path_not_a_giant_even_grid():
+    x = np.concatenate([np.arange(60) * 0.02, 500.0 + np.arange(60) * 0.02])
+    data = _diffraction(128, x.size, DT_NS, 0.02, V, 30, 15.0)
+    rg = Radargram(data=data, dt_ns=DT_NS, t0_ns=0.0, dx_m=0.02, trace_x_m=x)
+    out = build_step("migrate_fk", velocity_m_ns=V).apply(rg).data
+    plain = migrate_fk(data, dt_ns=DT_NS, dx_m=0.02, velocity_m_ns=V)
+    np.testing.assert_array_equal(out, plain)
+
+
+def _diffraction_on(x, apex_x, v=V, apex_t_ns=20.0):
+    times = np.arange(256) * DT_NS
+    data = np.zeros((256, x.size))
+    for i, xi in enumerate(x):
+        t = np.sqrt(apex_t_ns**2 + (2 * (xi - apex_x) / v) ** 2)
+        if t <= times[-1]:
+            arg = (np.pi * FC_GHZ * (times - t)) ** 2
+            data[:, i] = (apex_t_ns / t) ** 1.5 * (1 - 2 * arg) * np.exp(-arg)
+    return data
+
+
+def test_an_uneven_line_focuses_a_diffraction_where_an_even_one_does():
+    x = _ramp_axis()
+    usual = usual_step(x)
+    apex_k = 180  # off-centre, where the steps have grown to ~0.029 m
+    apex_x = x[apex_k]
+    data = _diffraction_on(x, apex_x)
+    rg = Radargram(data=data, dt_ns=DT_NS, t0_ns=0.0, dx_m=usual, trace_x_m=x)
+    out = build_step("migrate_fk", velocity_m_ns=V).apply(rg).data
+    near = int(np.argmin(np.abs(x - apex_x)))
+    peak_col = int(np.argmax(np.abs(out).max(axis=0)))
+    assert abs(x[peak_col] - apex_x) <= usual
+    # The same diffractor sampled evenly at the usual step.
+    even_x = np.arange(x.size) * usual
+    even = _diffraction_on(even_x, even_x[apex_k])
+    ref = migrate_fk(even, dt_ns=DT_NS, dx_m=usual, velocity_m_ns=V)
+    assert np.abs(out).max() >= 0.8 * np.abs(ref).max()
+    # Ignoring the trace axis (every trace at the usual step) does measurably
+    # worse: the hyperbola is mis-sized, so its peak is clearly lower (the
+    # column is no discriminator: it keeps each trace's index either way).
+    plain = migrate_fk(data, dt_ns=DT_NS, dx_m=usual, velocity_m_ns=V)
+    assert np.abs(plain).max() < 0.7 * np.abs(out).max()
+    assert near == apex_k
+
+
+def test_a_line_ending_in_a_near_zero_step_migrates_without_blowing_up():
+    x = np.arange(120) * 0.02
+    data = _diffraction_on(x, x[60])
+    base = Radargram(data=data, dt_ns=DT_NS, t0_ns=0.0, dx_m=0.02, trace_x_m=x)
+    step = build_step("migrate_fk", velocity_m_ns=V)
+    # Uneven enough to resample: one trace added 1e-5 m past the end.
+    x2 = np.append(x, x[-1] + 1e-5)
+    d2 = np.append(data, 5.0 * data[:, -2:-1], axis=1)  # a different last trace
+    longer = Radargram(data=d2, dt_ns=DT_NS, t0_ns=0.0, dx_m=0.02, trace_x_m=x2)
+    out = step.apply(longer).data
+    ref = step.apply(base).data
+    assert np.abs(out).max() <= 2.0 * np.abs(ref).max()
+
+
+def test_migration_keeps_the_trace_axis():
+    x = _ramp_axis()[:80]
+    rg = Radargram(
+        data=np.random.default_rng(1).normal(size=(64, x.size)),
+        dt_ns=DT_NS,
+        t0_ns=0.0,
+        dx_m=0.02,
+        trace_x_m=x,
+    )
+    result = build_step("migrate_fk", velocity_m_ns=V).apply(rg)
+    assert result.trace_x_m is rg.trace_x_m
+
+
+def test_a_trace_axis_of_the_wrong_length_is_refused():
+    with pytest.raises(ValueError, match="one distance per trace"):
+        Radargram(data=np.zeros((8, 5)), dt_ns=DT_NS, t0_ns=0.0, trace_x_m=np.arange(4.0))
+
+
+def test_a_constant_distance_migrates_as_without_a_trace_axis():
+    data = _diffraction(128, 40, DT_NS, 0.02, V, 20, 15.0)
+    plain = Radargram(data=data, dt_ns=DT_NS, t0_ns=0.0, dx_m=0.02)
+    same = plain.replace(trace_x_m=np.full(40, 3.0))
+    step = build_step("migrate_fk", velocity_m_ns=V)
+    np.testing.assert_array_equal(step.apply(plain).data, step.apply(same).data)
+
+
+def test_migration_keeps_a_carry_at_low_traces_per_metre(monkeypatch):
+    """At 10 traces/m a 0.5 m carry is five usual steps, under the gap rule's ten: found
+    again on the wheel's distance it would be missed and migrated across. The carry flag
+    must reach the resample (spec §4.4)."""
+    n, carry_after = 60, 20
+    steps = np.full(n - 1, 0.1)
+    steps[carry_after] = 0.5
+    x = np.concatenate([[0.0], np.cumsum(steps)])
+    flags = np.zeros(n - 1, dtype=bool)
+    flags[carry_after] = True
+    assert not gap_steps(x).any()  # the hazard: the gap rule does not see this carry
+    rg = Radargram(
+        data=np.random.default_rng(4).normal(size=(64, n)),
+        dt_ns=DT_NS,
+        t0_ns=0.0,
+        dx_m=0.1,
+        trace_x_m=x,
+        gap_after=flags,
+    )
+    seen = []
+
+    def spy(data, distance, **kw):
+        seen.append(kw.get("gap_after"))
+        return resample_even(data, distance, **kw)
+
+    monkeypatch.setattr(migration, "resample_even", spy)
+    out = migration.MigrateFk(0.1).apply(rg)
+    assert len(seen) == 1 and seen[0] is not None
+    assert np.flatnonzero(seen[0]).tolist() == [carry_after]
+    assert out.gap_after is rg.gap_after
+
+
+def test_migration_forces_a_trim_and_a_carry_together(monkeypatch):
+    n = 40
+    x = np.concatenate([[0.0], np.cumsum(np.where(np.arange(n - 1) == 30, 0.5, 0.1))])
+    flags = np.arange(n - 1) == 30
+    rg = Radargram(
+        data=np.random.default_rng(5).normal(size=(64, n)),
+        dt_ns=DT_NS,
+        t0_ns=0.0,
+        dx_m=0.1,
+        trace_x_m=x,
+        gap_after=flags,
+    ).compact(np.r_[0:10, 12:n])
+    seen = []
+
+    def spy(data, distance, **kw):
+        seen.append(kw.get("gap_after"))
+        return resample_even(data, distance, **kw)
+
+    monkeypatch.setattr(migration, "resample_even", spy)
+    migration.MigrateFk(0.1).apply(rg)
+    # The trim (9 -> 12) is kept step 9; the carry (30 -> 31) is kept step 28.
+    assert np.flatnonzero(seen[0]).tolist() == [9, 28]
+
+
+def _squeezed_gps():
+    """60 traces/m on the x axis; over traces 100-260 the GPS covers 0.2 of the wheel's
+    distance (a squeeze), and there is no carry."""
+    step = 1.0 / 60.0
+    x100 = 100 * step
+    x260 = x100 + 0.2 * 160 * step
+    anchors = ((0, 0.0), (100, x100), (260, x260), (399, x260 + 139 * step))
+    fixes = tuple(TrackFix(trace=t, x=x, y=0.0, lat=45.2, lon=10.5, quality=4) for t, x in anchors)
+    return TrackPlacement(fixes=fixes, crs="LOCAL")
+
+
+def test_a_squeezed_gps_line_migrates_as_a_tape_line(tmp_path):
+    p = tmp_path / "L0.DZT"
+    data = np.random.default_rng(6).integers(-1000, 1000, (128, 400)).astype(np.int32)
+    write_dzt(p, data, traces_per_metre=60.0)
+    line = Line.open(p, _squeezed_gps())
+    assert squeezed(line.distance_along())
+    assert not gap_steps(line.distance_along()).any()
+    # A synthetic file's time zero is uncorrected; migration wants it near 0.
+    rg = line_record(line).replace(t0_ns=0.0)
+    out = migration.MigrateFk(0.1).apply(rg)
+    plain = Radargram(data=rg.data, dt_ns=rg.dt_ns, t0_ns=0.0, dx_m=1.0 / 60.0)
+    ref = migration.MigrateFk(0.1).apply(plain)
+    np.testing.assert_allclose(out.data, ref.data, rtol=0, atol=1e-9 * np.abs(ref.data).max())

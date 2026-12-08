@@ -374,11 +374,11 @@ def test_velocity_resolution_and_override(session, tmp_path):
     session.add_lines(_lines(tmp_path, 1))
     key = session.keys()[0]
     assert session.resolved_velocity(key) == VelocityModel.from_dielectric(14.0)
-    session.set_grid_velocity("A", VelocityModel.constant(0.09))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert session.resolved_velocity(key) == VelocityModel.constant(0.09)
-    session.set_line_velocity(key, VelocityModel.constant(0.07))
+    session.apply_line_velocity(key, VelocityModel.constant(0.07), None)
     assert session.resolved_velocity(key) == VelocityModel.constant(0.07)
-    session.set_line_velocity(key, None)
+    session.apply_line_velocity(key, None, None)
     assert session.resolved_velocity(key) == VelocityModel.constant(0.09)
 
 
@@ -545,9 +545,9 @@ def test_set_profiles_builds_the_radargram_exactly_once(session, tmp_path, monke
     build_calls: list[object] = []
     original_from_profile = session_module.Radargram.from_profile
 
-    def counting_from_profile(profile):
+    def counting_from_profile(profile, **kwargs):
         build_calls.append(profile)
-        return original_from_profile(profile)
+        return original_from_profile(profile, **kwargs)
 
     monkeypatch.setattr(
         session_module.Radargram, "from_profile", staticmethod(counting_from_profile)
@@ -647,8 +647,8 @@ def test_line_index_stays_correct_across_every_list_changing_operation(session, 
     session.add_lines(lines)
     a, b = session.keys()
 
-    # set_line_velocity swaps in a new Line object at the same key.
-    session.set_line_velocity(a, VelocityModel.constant(0.07))
+    # apply_line_velocity swaps in a new Line object at the same key.
+    session.apply_line_velocity(a, VelocityModel.constant(0.07), None)
     assert session.line_for_key(a).velocity == VelocityModel.constant(0.07)
     assert session.keys() == [a, b]
 
@@ -702,6 +702,44 @@ def test_close_site_emits_line_opened_empty_and_resets_allow_absolute_when_a_lin
     # own this reset rather than relying on always being followed by
     # _install().
     assert session._allow_absolute is False
+
+
+def test_close_site_says_no_line_is_current_while_the_site_is_still_readable(session, tmp_path):
+    # #12: close_site() used to tear the site down first and only then emit
+    # line_opened(""), so every slot that read the session while handling
+    # that "no line is current" signal found an already-closed site. The
+    # session settles this once for all slots: line_opened("") goes out with
+    # no line current or previewed but the site still open, and
+    # site_closed follows once it is gone.
+    session.add_grid(GRID)
+    session.add_lines(_lines(tmp_path, 2))
+    a, b = session.keys()
+    session.append_step(a, build_step("dewow"))
+    session.open_line(a)
+    session.set_preview(b)
+    seen: list = []
+
+    def on_line_opened(key):
+        seen.append(
+            (
+                "line_opened",
+                key,
+                session.is_open,
+                session.current_key,
+                session.preview_key,
+                session.display_key,
+                session.keys(),
+                len(session.stack_for(a, insert=False).entries),
+            )
+        )
+
+    session.line_opened.connect(on_line_opened)
+    session.site_closed.connect(lambda: seen.append(("site_closed", session.is_open)))
+    session.close_site()
+    assert seen == [
+        ("line_opened", "", True, None, None, None, [a, b], 1),
+        ("site_closed", False),
+    ]
 
 
 def test_new_site_refuses_an_occupied_folder_without_touching_what_is_there(qgis_app, tmp_path):
@@ -1652,7 +1690,7 @@ def test_moving_a_line_keeps_its_inset_and_joins_the_new_grid_at_the_end(session
     a, b = _zigzag(session, tmp_path)
     key = a[1]  # reversed, starts at 11.0 = its far edge
     session.append_step(key, build_step("dewow"))
-    session.set_line_velocity(key, VelocityModel.constant(0.07))
+    session.apply_line_velocity(key, VelocityModel.constant(0.07), None)
     fit_id = session.add_velocity_fit(
         key, StoredFit(20.0, 0.09, 0.004, 0.2, 30, ((30, 20.0), (15, 21.0)), "t")
     )
@@ -1805,7 +1843,7 @@ def test_a_width_change_moves_nothing_and_names_lines_left_outside(session, tmp_
 def test_a_velocity_only_grid_edit_moves_no_line_and_reports_nothing(session, tmp_path):
     a, _ = _zigzag(session, tmp_path)
     before = [session.line_for_key(k).placement for k in a]
-    session.set_grid_velocity("A", VelocityModel.constant(0.1))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.1), None)
     report = session.replace_grid(
         dataclasses.replace(session.grid("A"), velocity=VelocityModel.constant(0.09))
     )
@@ -1978,6 +2016,29 @@ def test_deleting_a_member_keeps_the_record_and_the_velocity(session, tmp_path):
     assert session.member_fit(m) is None
 
 
+def test_a_grid_record_survives_its_members_lines_moving_going_and_rezeroing(session, tmp_path):
+    # Spec 7.3: the record copies its members' numbers, so it holds "in every case".
+    a, _ = _zigzag(session, tmp_path)
+    members = []
+    for key in a[:3]:
+        members.append(_member(session, key, session.add_velocity_fit(key, _fit())))
+    source = VelocitySource.from_fits(members, "2026-11-12T00:00:00Z")
+    velocity = VelocityModel.constant(source.v_m_ns)
+    session.apply_grid_velocity("A", velocity, source)
+
+    session.move_lines([a[0]], "B")
+    session.remove_line(a[1])
+    session.append_step(a[2], build_step("time_zero", mode="sample", sample=51))
+
+    assert session.grid("A").velocity_source == source
+    assert session.grid("A").velocity == velocity
+    assert [session.member_state(m, "A") for m in members] == [
+        "line moved to grid B",
+        "line removed",
+        "present",
+    ]
+
+
 def test_a_bare_velocity_drops_the_record(session, tmp_path):
     session.add_grid(GRID)
     session.add_lines(_lines(tmp_path, 1))
@@ -1987,8 +2048,8 @@ def test_a_bare_velocity_drops_the_record(session, tmp_path):
     session.apply_line_velocity(key, VelocityModel.constant(0.09), source)
     session.apply_grid_velocity("A", VelocityModel.constant(0.09), source)
     assert session.grid("A").velocity_source == source
-    session.set_line_velocity(key, VelocityModel.constant(0.1))
-    session.set_grid_velocity("A", VelocityModel.constant(0.1))
+    session.apply_line_velocity(key, VelocityModel.constant(0.1), None)
+    session.apply_grid_velocity("A", VelocityModel.constant(0.1), None)
     assert session.line_for_key(key).velocity_source is None
     assert session.grid("A").velocity_source is None
     assert session.line_for_key(key).velocity == VelocityModel.constant(0.1)
@@ -2006,7 +2067,8 @@ def test_apply_sets_velocity_and_record_with_one_signal(session, tmp_path):
     assert session.line_for_key(key).velocity_source == source
     lines.calls.clear()
     session.apply_grid_velocity("A", VelocityModel.constant(0.09), source)
-    assert len(grids.calls) == 1  # replace_grid also announces lines, as set_grid_velocity does
+    assert len(grids.calls) == 1
+    assert len(lines.calls) == 1  # replace_grid always announces lines too, once
     assert session.grid("A").velocity == VelocityModel.constant(0.09)
     assert session.grid("A").velocity_source == source
     session.apply_line_velocity(key, None, None)

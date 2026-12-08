@@ -23,6 +23,9 @@ from test_plugin_cut_sections import (  # noqa: F401 -- fixtures
 )
 from test_plugin_slices_dock import _ready
 
+# Cube cuts: these read the slice cube, not the default lines (#215).
+pytestmark = pytest.mark.usefixtures("slice_cuts")
+
 
 def _profile_on(shown_parts):
     dock, session, sections = shown_parts
@@ -203,6 +206,15 @@ def test_the_depth_axis_uses_the_grid_depth_velocity(profile):
     assert pd.view._velocity == session.grid_depth_velocity("A")
 
 
+def test_a_cut_shows_its_velocity_as_rdp_too(profile):
+    pd, dock, session, sections = profile
+    key = session.add_cut("A", H)
+    session.open_line(key)
+    pd._set_velocity_quantity("rdp")
+    text = pd.velocity_label.text()
+    assert text.startswith("RDP = ") and text.endswith(" (cut velocity)")
+
+
 def test_a_section_change_redraws_the_shown_cut(profile, monkeypatch):
     pd, dock, session, sections = profile
     key = session.add_cut("A", H)
@@ -253,6 +265,25 @@ def test_a_cut_on_another_grid_draws_once_that_grid_is_shown(profile):
     _ready(dock)
     assert _shown_cut(pd)
     assert pd.windowTitle() == "nsgeo Profile · cut: Cut 1 · B · 4.0 m · Kriging"
+
+
+def test_a_target_held_on_a_message_is_used_when_the_section_arrives(profile):
+    """The cut is open and shows a message; the cursor goes to the aimed distance once it loads."""
+    pd, dock, session, sections = profile
+    key = session.add_cut("B", H)
+    session.open_line(key)
+    assert pd.view._message == NO_SOURCE_TEXT.format(name="Cut 1", grid="B")
+    pd.aim_at_cut_distance(key, 2.4)
+    assert session.current_trace == -1  # nothing to move on yet
+    moves = []
+    session.trace_changed.connect(
+        lambda k, i: moves.append((i, sections.column_at(key, 2.4), pd.view.transform.n_traces))
+    )
+    dock.grid_combo.setCurrentText("B")
+    _ready(dock)
+    assert _shown_cut(pd)
+    # It moved once the section came, to the column the cut's own rule gives at that moment.
+    assert moves and moves[0][0] == moves[0][1] and 0 <= moves[0][0] < moves[0][2], moves
 
 
 def test_a_cut_recovers_after_its_grid_is_shrunk_under_it(profile):
@@ -353,3 +384,24 @@ def test_a_cut_without_velocity_greys_1_to_1_and_still_reads_out(profile, monkey
     send_hover(v, QPoint(r.left() + r.width() // 2, r.top() + r.height() // 2))
     assert v.readout_text() != ""
     assert "deep" not in v.readout_text()
+
+
+def test_a_cut_gets_no_trace_axis(profile):
+    """M17c: only a GPS line has a trace axis; a cut draws as before."""
+    pd, dock, session, sections = profile
+    key = session.add_cut("A", [(5.0, 1.0), (1.0, 1.0)])
+    session.open_line(key)
+    assert pd.view.transform is not None and pd.view.transform.axis is None
+
+
+def test_a_cut_shown_after_a_trimmed_line_has_no_hatch_and_no_trimmed_readout(profile):
+    pd, dock, session, sections = profile
+    pd.view.set_trimmed([(0, 2)])  # what the line shown before left behind
+    key = session.add_cut("A", [(5.0, 1.0), (1.0, 1.0)])
+    session.open_line(key)
+    assert pd.view._image is not None
+    assert pd.view._trimmed == []
+    t = pd.view.transform
+    r = pd.view.image_rect()
+    send_hover(pd.view, QPoint(r.left() + int(t.x_of_trace(0.5)), r.top() + 20))
+    assert "trimmed" not in pd.view.readout_text()

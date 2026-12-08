@@ -96,7 +96,7 @@ def test_set_lines_velocity_is_one_change_and_keeps_fits(session):
     session.apply_line_velocity(
         A[0], VelocityModel.constant(0.09), VelocitySource.from_fits([member], None)
     )
-    session.set_line_velocity(A[2], MODEL)  # already at the model, no record
+    session.apply_line_velocity(A[2], MODEL, None)  # already at the model, no record
     session.save()
     spy = Spy(session.lines_changed)
     changed = session.set_lines_velocity(A, MODEL)
@@ -120,7 +120,7 @@ def test_set_lines_velocity_none_clears_and_is_silent_when_nothing_changes(sessi
     spy = Spy(session.lines_changed)
     assert session.set_lines_velocity(A, None) == []
     assert spy.calls == [] and not session.dirty
-    session.set_line_velocity(A[1], MODEL)
+    session.apply_line_velocity(A[1], MODEL, None)
     spy.calls.clear()
     assert session.set_lines_velocity(A, None) == [A[1]]
     assert len(spy.calls) == 1

@@ -43,6 +43,18 @@ def test_to_local_inverts_the_rotation():
     assert local[0, 1] == pytest.approx(5.0)
 
 
+def test_to_world_is_to_local_inverted_and_the_grids_own():
+    grid = Grid("G", (500000.0, 4000000.0), 30.0, 20.0, 5.0, "EPSG:32633", 0.5)
+    f = CubeFrame.for_grid(grid, 0.2)
+    local = np.array([[0.0, 0.0], [2.0, 5.0], [-1.5, 19.25]])
+    world = f.to_world(local)
+    np.testing.assert_array_equal(world, grid.to_world(local))
+    np.testing.assert_allclose(f.to_local(world), local, atol=1e-9)
+    np.testing.assert_array_equal(f.to_local(world), grid.to_local(world))
+    with pytest.raises(ValueError):
+        f.to_world(np.zeros(2))
+
+
 def test_for_grid_covers_the_whole_grid():
     g = Grid(
         id="A",
@@ -134,6 +146,29 @@ def test_cell_index_drops_non_finite_and_astronomically_large_coordinates():
     assert ids[2] == -1
     assert ids[0] >= 0
     assert ids[3] >= 0
+
+
+def test_local_cell_index_bins_frame_metres_and_keeps_the_far_edge():
+    """A line on the frame's far edge (a grid's last line, at its full width)
+    stays in the last cell, as `cell_index` keeps it; past the edge is -1."""
+    f = frame()
+    local = np.array([[0.0, 0.0], [1.0, 2.0], [4.0, 0.5], [0.5, 3.0], [4.5, 0.5], [-0.1, 0.5]])
+    assert f.local_cell_index(local).tolist() == [0, 9, 3, 8, -1, -1]
+
+
+def test_local_cell_index_drops_non_finite_and_astronomically_large_coordinates():
+    f = frame()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ids = f.local_cell_index(np.array([[np.nan, 0.5], [1e20, 0.5], [0.5, 0.5]]))
+    assert ids.tolist() == [-1, -1, 0]
+
+
+def test_cell_index_is_local_cell_index_after_to_local():
+    f = frame(origin=(512345.0, 4512345.0), azimuth=17.0, cell=0.25, nx=16, ny=16)
+    rng = np.random.default_rng(3)
+    world = f.to_world(rng.uniform(-0.5, 4.5, size=(200, 2)))
+    np.testing.assert_array_equal(f.cell_index(world), f.local_cell_index(f.to_local(world)))
 
 
 def test_for_points_rejects_an_empty_array():

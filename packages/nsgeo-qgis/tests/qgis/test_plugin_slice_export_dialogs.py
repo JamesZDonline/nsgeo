@@ -32,7 +32,7 @@ from plugin_testing import (
     synthetic_dzt,
     wait_for_export,
 )
-from qgis.core import Qgis, QgsVectorLayer
+from qgis.core import Qgis, QgsProject, QgsRasterLayer, QgsVectorLayer
 from qgis.PyQt.QtCore import QCoreApplication, QEvent
 from qgis.PyQt.QtWidgets import QFileDialog, QMessageBox
 
@@ -67,6 +67,12 @@ def plugin(fake_iface, tmp_path, answer_modal):
     yield plugin, s
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
     plugin.unload()
+    # unload() leaves the user's layers, and an export's GeoTIFF is one (#270).
+    # Only rasters: a site layer left behind is still the guard's to report.
+    project = QgsProject.instance()
+    project.removeMapLayers(
+        [i for i, layer in project.mapLayers().items() if isinstance(layer, QgsRasterLayer)]
+    )
     # The export dialog is deleted later; the session's QgsApplication goes right after
     # the last test, and a dialog still alive then is destroyed against a dead one.
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
@@ -120,11 +126,11 @@ def test_save_cube_with_dotted_names_produces_distinct_records(plugin, tmp_path,
     coordinator's own table. `Path("cube.v1").stem` is "cube" (pathlib
     treats ".v1" as the extension), so deriving the id from the RAW
     dialog string collided both saves onto "A__cube"; deriving it from
-    `Path(npz_path).stem` (the file `npz_path` actually wrote,
+    `written.stem` (the file `save_cube_npz` actually wrote,
     "cube.v1.npz") keeps them apart. A first version of this test typed
     the ".npz" suffix explicitly and passed against the pre-fix code too
     -- it never exercised the collision at all, since `path` and
-    `npz_path` were then identical regardless of which one plugin.py
+    `written` were then identical regardless of which one plugin.py
     read the stem from."""
     plugin, s = plugin
     _prepare(plugin)

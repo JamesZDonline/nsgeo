@@ -11,10 +11,11 @@ into the Destagger box and the status line.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
+import numpy as np
 from nsgeo.destagger import (
     AXIS_FAILED,
     NO_NEIGHBOUR,
@@ -28,7 +29,8 @@ from nsgeo.destagger import (
     one_way_result,
 )
 from nsgeo.geometry import GridPlacement
-from nsgeo.io import RadarFileError, RadarHeader, read_samples
+from nsgeo.io import RadarFileError, RadarHeader
+from nsgeo.model import Line, line_record
 
 #: Names listed per group in the summary before "and {n} more" (P12).
 MAX_NAMES = 6
@@ -41,6 +43,9 @@ class JobLine:
     path: Path
     header: RadarHeader
     placement: GridPlacement  # LineEdit.placed(frames) at press time
+    #: The line, for its trims: with it the job reads only the kept traces. Without it
+    #: the whole file is read, as for a line with none.
+    line: Line | None = None
 
 
 class MeasureJob:
@@ -58,6 +63,11 @@ class MeasureJob:
         #: (lines read, lines to read); replaced whole by the worker, read by the GUI.
         self.progress: tuple[int, int] = (0, todo)
 
+    @staticmethod
+    def _kept_of(line: JobLine) -> np.ndarray | None:
+        """The original numbers of the columns a line's bins hold, or None for every trace."""
+        return line.line.kept_index() if line.line is not None and line.line.trims else None
+
     def run(self, should_stop: Callable[[], bool]) -> None:
         if self._one_way is not None:
             self.result = self._one_way
@@ -69,15 +79,19 @@ class MeasureJob:
                 return
             try:
                 # P4: the first channel, as the spike measured.
-                samples = read_samples(line.path, line.header)[0]
+                # Through the gate: a trimmed trace is never measured.
+                own = Line.open(line.path, line.placement) if line.line is None else line.line
+                record = line_record(replace(own, placement=line.placement), channel=0)
+                if record.n_traces == 0:
+                    raise ValueError("every trace on this line is trimmed")
                 self.prepared[line.key] = envelope_bins(
-                    samples, line.header.dt_ns, line.header.position_ns
+                    record.data, line.header.dt_ns, line.header.position_ns
                 )
             except (OSError, RadarFileError, ValueError) as exc:
                 self.unreadable[line.key] = str(exc)
             self.progress = (i + 1, len(todo))
         measured = [
-            MeasureLine(ln.key, self.prepared[ln.key], ln.placement, ln.header)
+            MeasureLine(ln.key, self.prepared[ln.key], ln.placement, ln.header, self._kept_of(ln))
             for ln in self._lines
             if ln.key in self.prepared
         ]

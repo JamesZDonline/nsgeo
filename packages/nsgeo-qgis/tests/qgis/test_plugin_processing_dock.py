@@ -488,6 +488,37 @@ def test_migration_is_addable_to_a_stack_that_already_corrects_time_zero(opened)
     assert dialog.ok_button.isEnabled()
 
 
+def test_the_add_step_dialog_opens_and_validates_on_a_gps_line(qgis_app, tmp_path):
+    """A GPS line's record carries one distance per trace; the dialog's
+    one-trace probe must slice that axis too."""
+    from plugin_testing import CRS, LAT0, LON0, M_PER_DEG, open_gps, synthetic_gps_dzt
+
+    session = SiteSession()
+    dock = ProcessingDock(session)
+    session.new_site(tmp_path)
+    session.set_site_crs(CRS)
+    path = synthetic_gps_dzt(
+        tmp_path / "raw",
+        "FILE__001.DZT",
+        [(t, LAT0 + t * 0.1 / M_PER_DEG, LON0, 4) for t in (25, 175)],
+        n_traces=200,
+        traces_per_metre=10.0,
+    )
+    line = open_gps(path)
+    session.add_lines([line])
+    key = session.keys()[0]
+    session.set_profiles(key, line.load())
+    session.open_line(key)
+    assert session.stack_for(key).source.trace_x_m is not None
+
+    session.append_step(key, build_step("time_zero", mode="sample", sample=51))
+    dialog = dock.build_add_dialog("migrate_fk")
+    dialog.form.set_value("velocity_m_ns", "0.0733")
+
+    assert dialog.form.message.text() == ""
+    assert dialog.ok_button.isEnabled()
+
+
 def test_the_velocity_is_prefilled_from_the_line(opened):
     """`resolve_velocity`'s existing chain, so the prefill is the same
     number the depth axis and every pick already use. With no line
@@ -503,7 +534,7 @@ def test_the_velocity_is_prefilled_from_the_line(opened):
 def test_the_prefill_follows_a_line_velocity_override(opened):
     """A line that carries a measured velocity starts there instead."""
     session, dock, key = opened
-    session.set_line_velocity(key, VelocityModel.constant(0.0733))
+    session.apply_line_velocity(key, VelocityModel.constant(0.0733), None)
 
     dialog = dock.build_add_dialog("migrate_fk")
 
@@ -516,7 +547,7 @@ def test_the_prefill_is_a_seed_not_a_link(opened):
     session, dock, key = opened
     session.append_step(key, build_step("migrate_fk", velocity_m_ns=0.0733))
 
-    session.set_line_velocity(key, VelocityModel.constant(0.0900))
+    session.apply_line_velocity(key, VelocityModel.constant(0.0900), None)
 
     step, _ = session.stack_for(key).entries[0]
     assert step.params["velocity_m_ns"] == pytest.approx(0.0733)
@@ -606,12 +637,29 @@ def test_a_cut_shows_that_processing_does_not_apply(opened):
     assert not dock.list.isEnabled()
     assert dock.status.text() == PROCESSING_ON_CUT_TEXT
     assert PROCESSING_ON_CUT_TEXT == "Processing does not apply to a cut."
-    for w in (dock.add_button, dock.apply_button, dock.presets_button, dock.diff_button):
+    for w in (dock.add_button, dock.apply_button, dock.presets_button, dock.diff_action):
         assert not w.isEnabled()
     session.open_line(key)
     assert dock.list.isEnabled()
     assert dock.status.text() == ""
     assert dock.add_button.isEnabled()
+
+
+def test_a_visit_to_a_cut_keeps_the_selected_row(opened):
+    """Line, cut, line: the cut empties the list, and the row selected before it is
+    selected again on the way back (#171 §4)."""
+    session, dock, key = opened
+    dock.add_step("dewow")
+    dock.add_step("gain_agc")
+    dock.list.setCurrentRow(1)
+    got = []
+    dock.step_selected.connect(got.append)
+    cut = session.add_cut("A", [(1.0, 1.0), (6.0, 1.0)])
+    session.open_line(cut)
+    assert dock.list.currentRow() == -1
+    session.open_line(key)
+    assert dock.list.currentRow() == 1
+    assert got[-1] == 1
 
 
 # ---- a refusal that stays (#197) ------------------------------------------
@@ -899,10 +947,10 @@ def test_difference_on_an_early_step_checks_only_the_chain_it_shows(opened):
     session.append_step(key, build_step("dewow"))
     session.append_step(key, _refusing_bandpass())
     dock.list.setCurrentRow(0)
-    dock.diff_button.setChecked(True)
+    dock.diff_action.setChecked(True)
     assert dock.refusal() is None
     assert dock.warnings.entries() == ()
-    dock.diff_button.setChecked(False)
+    dock.diff_action.setChecked(False)
     assert dock.refusal().index == 1
     assert dock.refusal().title == "Bandpass"
     assert "(step 2)" in dock.warnings.entries()[0].text
@@ -914,7 +962,7 @@ def test_difference_checks_the_chain_up_to_the_row_it_is_aimed_at(opened):
     session.append_step(key, _refusing_bandpass())
     session.append_step(key, build_step("dewow"))
     dock.list.setCurrentRow(2)
-    dock.diff_button.setChecked(True)
+    dock.diff_action.setChecked(True)
     assert dock.refusal().index == 1  # the chain shown runs through step 2
     dock.list.setCurrentRow(0)
     assert dock.refusal() is None  # aimed at row 0: nothing refuses above it
@@ -925,7 +973,7 @@ def test_difference_on_a_row_below_a_refusal_names_that_step(opened):
     session.append_step(key, _refusing_bandpass())
     session.append_step(key, build_step("dewow"))
     dock.list.setCurrentRow(1)
-    dock.diff_button.setChecked(True)
+    dock.diff_action.setChecked(True)
     assert dock.refusal().index == 0
     assert "(step 1)" in dock.warnings.entries()[0].text
 
@@ -1020,6 +1068,59 @@ def test_switching_to_sample_with_no_arrival_keeps_the_row_and_says_so(qgis_app,
     assert step.params["mode"] == "sample" and step.params["sample"] == 0
     assert dock.form.message.text().startswith("Couldn't find the first break")
     assert "row 0" in dock.form.message.text()
+
+
+def _direct_wave_at(k, n=512, traces=40):
+    """A direct wave on every trace: a faint lobe, then a strong one of the
+    other sign starting between rows k - 1 and k, then the peak."""
+    import numpy as np
+
+    rows = np.arange(n, dtype=float) - (k - 0.4)
+    trace = 0.2 * np.exp(-(((rows + 3.0) / 1.5) ** 2))  # faint precursor
+    trace -= 0.7 * np.exp(-(((rows - 2.5) / 1.5) ** 2))  # first strong lobe
+    trace += 1.0 * np.exp(-(((rows - 7.0) / 1.5) ** 2))  # peak
+    return np.repeat((1_000_000 * trace).astype(np.int32)[:, None], traces, axis=1)
+
+
+def test_the_mode_field_offers_zero_crossing_and_first_break_stays_the_default(opened):
+    session, dock, key = opened
+    session.append_step(key, build_step("time_zero"))
+    dock.list.setCurrentRow(0)
+    combo = dock.form.editors["mode"]
+    assert [combo.itemData(i) for i in range(combo.count())] == [
+        "first_break",
+        "zero_crossing",
+        "sample",
+    ]
+    assert dock.form.values()["mode"] == "first_break"
+    assert "zero_crossing" in combo.toolTip()
+
+
+def test_switching_from_zero_crossing_to_sample_starts_at_the_crossing(qgis_app, tmp_path):
+    from nsgeo.processing import first_break_row_or_none, zero_crossing_row
+
+    session, dock, key, _ = _stepped_line(tmp_path, _direct_wave_at(37))
+    session.append_step(key, build_step("time_zero", mode="zero_crossing"))
+    dock.list.setCurrentRow(0)
+    source = session.stack_for(key).source
+    crossing = zero_crossing_row(source)
+    assert crossing != first_break_row_or_none(source, 0.2)
+    dock.form.set_value("mode", "sample")
+    step = session.stack_for(key).entries[0][0]
+    assert step.params["mode"] == "sample" and step.params["sample"] == crossing
+    assert dock.form.editors["sample"].value() == crossing
+
+
+def test_switching_from_zero_crossing_with_no_direct_wave_says_so(qgis_app, tmp_path):
+    import numpy as np
+
+    session, dock, key, _ = _stepped_line(tmp_path, np.zeros((512, 40), dtype=np.int32))
+    session.append_step(key, build_step("time_zero", mode="zero_crossing"))
+    dock.list.setCurrentRow(0)
+    dock.form.set_value("mode", "sample")
+    step = session.stack_for(key).entries[0][0]
+    assert step.params["mode"] == "sample" and step.params["sample"] == 0
+    assert dock.form.message.text().startswith("Couldn't find the zero crossing")
 
 
 def test_an_edit_that_stays_in_sample_mode_is_not_reseeded(qgis_app, tmp_path):

@@ -8,6 +8,7 @@ import pytest
 from nsgeo.destagger import AxisResult, DestaggerResult, LineResult, LineStatus
 from nsgeo.geometry import Grid, GridPlacement
 from nsgeo.model.survey import Line
+from nsgeo_qgis.line_edit import TrackEdit
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.edit_lines_dialog import (
     CHANGED,
@@ -19,11 +20,14 @@ from nsgeo_qgis.ui.edit_lines_dialog import (
     COL_OFFSET,
     COL_PICKS,
     COL_SCALE,
+    COL_SPACING,
     COL_START,
     COL_TRACES,
     GPS_SKIP,
     GPS_TIP,
     MEASURE_NO_TARGETS,
+    SPACING_SKIP,
+    SPACING_TIP,
     EditLinesDialog,
 )
 from plugin_testing import (
@@ -37,6 +41,7 @@ from plugin_testing import (
     synthetic_gps_dzt,
 )
 from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtGui import QColor
 
 GA = Grid("A", (0.0, 0.0), 0.0, 10.0, 15.0, CRS, 0.5)
 GB = Grid("B", (50.0, 0.0), 0.0, 8.0, 9.0, CRS, 0.5)
@@ -318,3 +323,227 @@ def test_measure_says_both_when_a_gps_row_and_a_moved_tape_row_are_selected(mixe
     d.measure()
     assert d.status.text() == f"{GPS_SKIP.format(n=1, what='Measure')} {MEASURE_NO_TARGETS}"
     assert not d._measurer.busy
+
+
+# ---- M17c (#134): a GPS row at 60 traces a metre -------------------------------------------------
+def _fine_gps(folder, name, lon=LON0):
+    """A GPS line at 60 traces a metre: its usual step is 1/60 m, so automatic is 0.17 m."""
+    path = synthetic_gps_dzt(
+        folder,
+        name,
+        [(t, LAT0 + t / 60.0 / M_PER_DEG, lon, 4) for t in (0, 199)],
+        n_traces=200,
+        traces_per_metre=60.0,
+    )
+    return open_gps(path, grid_id="A")
+
+
+@pytest.fixture
+def fine(qgis_app, tmp_path):
+    s = SiteSession()
+    s.new_site(tmp_path)
+    s.set_site_crs(CRS)
+    s.add_grid(GA)
+    raw = tmp_path / "raw"
+    s.add_lines([_tape(raw, "T1.DZT", 0), _fine_gps(raw, "G1.DZT")])
+    dialog = EditLinesDialog(s, "A")
+    yield s, dialog
+    dialog._measurer.shutdown()
+    dialog.hide()
+    dialog.deleteLater()
+
+
+def test_edit_lines_has_no_gap_over_column(fine):
+    s, d = fine
+    heads = [d.table.horizontalHeaderItem(c).text() for c in range(d.table.columnCount())]
+    assert heads == [
+        "Label",
+        "Offset (m)",
+        "Dir",
+        "Start (m)",
+        "Scale",
+        "Destagger (m)",
+        "Spacing",
+        "Grid",
+        "Along",
+        "Traces",
+        "Length (m)",
+        "Picks",
+        "Note",
+    ]
+    assert COL_SPACING == COL_DESTAGGER + 1
+    assert not hasattr(d, "gap_spin") and not hasattr(d, "set_gap_button")
+
+
+# ---- Spacing (W4): True distance or Even, per GPS line ----
+
+
+def _spacing_text(d, key):
+    return d.table.cellWidget(d.keys().index(key), COL_SPACING).currentText()
+
+
+def test_the_spacing_column_follows_destagger_with_a_tooltip(fine):
+    s, d = fine
+    assert COL_SPACING == COL_DESTAGGER + 1
+    head = d.table.horizontalHeaderItem(COL_SPACING)
+    assert head.text() == "Spacing" and head.toolTip() == SPACING_TIP
+    assert _spacing_text(d, _k("G1")) == "True distance"
+    r = d.keys().index(_k("T1"))
+    item = d.table.item(r, COL_SPACING)
+    assert item.text() == "—" and item.toolTip() == SPACING_TIP
+    assert not item.flags() & Qt.ItemFlag.ItemIsEditable
+    assert d.table.cellWidget(r, COL_SPACING) is None
+
+
+def test_picking_even_marks_the_cell_and_saves(fine):
+    s, d = fine
+    key = _k("G1")
+    r = d.keys().index(key)
+    d.table.cellWidget(r, COL_SPACING).setCurrentText("Even")
+    assert d.edit_for(key).even is True
+    assert CHANGED.name() in d.table.cellWidget(r, COL_SPACING).styleSheet()
+    d.accept()
+    assert s.line_for_key(key).placement.even is True
+    d2 = EditLinesDialog(s, "A")
+    try:
+        assert _spacing_text(d2, key) == "Even"
+        d2.table.cellWidget(d2.keys().index(key), COL_SPACING).setCurrentText("True distance")
+        d2.accept()
+    finally:
+        d2._measurer.shutdown()
+        d2.hide()
+        d2.deleteLater()
+    assert s.line_for_key(key).placement.even is False
+
+
+def test_bulk_spacing_acts_on_gps_rows_and_skips_tape_rows(mixed):
+    s, d = mixed
+    tape_before = {k: d.edit_for(_k(k)) for k in ("T1", "T2")}
+    _select(d, ["T1", "G1", "G2", "T2"])
+    d.even_spacing_button.click()
+    assert d.status.text() == SPACING_SKIP.format(n=2)
+    assert SPACING_SKIP == "Left {n} tape line(s) alone: Spacing applies to GPS lines only."
+    assert [d.edit_for(_k(n)).even for n in GPSES] == [True, True]
+    assert {k: d.edit_for(_k(k)) for k in tape_before} == tape_before
+    assert [_spacing_text(d, _k(n)) for n in GPSES] == ["Even", "Even"]
+    d.true_spacing_button.click()
+    assert [_spacing_text(d, _k(n)) for n in GPSES] == ["True distance"] * 2
+    _select(d, ["G1", "G2"])
+    d.even_spacing_button.click()
+    assert "tape" not in d.status.text()
+
+
+def test_even_spacing_reaches_the_profile_and_migration_and_back(qgis_app, tmp_path):
+    from nsgeo_qgis.ui.profile_dock import ProfileDock
+
+    s = SiteSession()
+    dock = ProfileDock(s)
+    dock.resize(900, 360)
+    dock.show()
+    s.new_site(tmp_path)
+    s.set_site_crs(CRS)
+    s.add_grid(GA)
+    metres = {0: 0.0, 99: 9.9, 100: 11.0, 199: 20.9}
+    track = [(t, LAT0 + m / M_PER_DEG, LON0, 4) for t, m in metres.items()]
+    path = synthetic_gps_dzt(tmp_path / "raw", "G1.DZT", track, n_traces=200, traces_per_metre=10.0)
+    line = open_gps(path, grid_id="A")
+    s.add_lines([line])
+    key = s.keys()[0]
+    s.open_line(key)
+    s.set_profiles(key, line.load())
+    assert dock.view.transform.axis is not None
+    assert s.stack_for(key).source.trace_x_m is not None
+    d = EditLinesDialog(s, "A")
+    try:
+        d.table.cellWidget(d.keys().index(key), COL_SPACING).setCurrentText("Even")
+        d.accept()
+        assert dock.view.transform.axis is None
+        assert s.stack_for(key).source.trace_x_m is None  # migration at the even dx
+    finally:
+        d._measurer.shutdown()
+        d.hide()
+        d.deleteLater()
+    d = EditLinesDialog(s, "A")
+    try:
+        d.table.cellWidget(d.keys().index(key), COL_SPACING).setCurrentText("True distance")
+        d.accept()
+        assert dock.view.transform.axis is not None
+        assert s.stack_for(key).source.trace_x_m is not None
+    finally:
+        d._measurer.shutdown()
+        d.hide()
+        d.deleteLater()
+        dock.hide()
+        dock.deleteLater()
+
+
+def test_even_spacing_survives_save_and_reopen(fine):
+    s, d = fine
+    key = _k("G1")
+    d.table.cellWidget(d.keys().index(key), COL_SPACING).setCurrentText("Even")
+    d.accept()
+    s.save()
+    again = SiteSession()
+    again.open_site(s.json_path)
+    assert again.line_for_key(key).placement.even is True
+    d3 = EditLinesDialog(again, "A")
+    try:
+        assert _spacing_text(d3, key) == "Even"
+    finally:
+        d3._measurer.shutdown()
+        d3.hide()
+        d3.deleteLater()
+
+
+def _spacing_rows(d):
+    return {
+        _k_name: d.table.cellWidget(r, COL_SPACING) is not None
+        for r, _k_name in enumerate(n.split("/")[-1].split(".")[0] for n in list(d.keys()))
+    }
+
+
+def test_spacing_boxes_follow_their_rows_when_a_row_moves(mixed):
+    s, d = mixed
+    assert _spacing_rows(d) == {"T1": False, "G1": True, "T2": False, "G2": True, "T3": False}
+    _select(d, ["G1"])
+    d.up_button.click()
+    assert d.keys()[0] == _k("G1")
+    assert _spacing_rows(d) == {"G1": True, "T1": False, "T2": False, "G2": True, "T3": False}
+    # setting Spacing on the moved GPS row changes that line, not a tape row
+    d.table.cellWidget(0, COL_SPACING).setCurrentText("Even")
+    assert d.edit_for(_k("G1")).even is True
+    assert d.edit_for(_k("G2")).even is None
+    assert all(not isinstance(d.edit_for(_k(n)), TrackEdit) for n in TAPES)
+    assert d.table.cellWidget(1, COL_SPACING) is None  # T1 now sits where G1 was
+    assert _spacing_text(d, _k("G1")) == "Even"
+    # and the other way, to the bottom
+    _select(d, ["G1"])
+    for _ in range(4):
+        d.down_button.click()
+    assert d.keys()[-1] == _k("G1")
+    assert _spacing_rows(d)["G1"] is True and sum(_spacing_rows(d).values()) == 2
+    assert _spacing_text(d, _k("G1")) == "Even"
+
+
+def _is_greyed(item) -> bool:
+    return (
+        not item.flags() & Qt.ItemFlag.ItemIsEditable
+        and item.foreground().color() == QColor(Qt.GlobalColor.gray)
+        and item.toolTip() != ""
+    )
+
+
+def test_tape_rows_grey_spacing_and_keep_it_when_rows_move(mixed):
+    s, d = mixed
+    for name in TAPES:
+        r = d.keys().index(_k(name))
+        item = d.table.item(r, COL_SPACING)
+        assert item.text() == "—" and _is_greyed(item)
+    # move a GPS row to the top, then to the bottom: every tape row stays greyed, GPS rows live
+    _select(d, ["G1"])
+    d.up_button.click()
+    for _ in range(4):
+        d.down_button.click()
+    for name in TAPES:
+        r = d.keys().index(_k(name))
+        assert _is_greyed(d.table.item(r, COL_SPACING))

@@ -867,6 +867,157 @@ def test_an_unreadable_style_starts_again_from_the_real_limit(mapped):
     assert len(seen) == 1
 
 
+def test_a_centre_shifts_the_palette_range(mapped):
+    sl, _, _, _ = mapped
+    sl.update_north_up(
+        _values(),
+        (500.0, 0.5, 0.0, 706.0, 0.0, -0.5),
+        "EPSG:32616",
+        limit=3.0,
+        centre=4.0,
+        colormap_name="grey_black_high",
+        unipolar=False,
+        subtitle="x",
+        name=slice_layer.MAG_LAYER_NAME,
+    )
+    assert sl.layer.name() == "Mag (live preview)"
+    renderer = sl.layer.renderer()
+    assert (renderer.classificationMin(), renderer.classificationMax()) == (4.0 - 3.0, 4.0 + 3.0)
+    items = build_shader(colormap("seismic"), 3.0, False, centre=4.0)
+    ramp = items.rasterShaderFunction().colorRampItemList()
+    assert (ramp[0].value, ramp[-1].value) == pytest.approx((1.0, 7.0))
+    # Unipolar ignores the centre.
+    flat = build_shader(colormap("amp_heat"), 3.0, True, centre=4.0)
+    ramp = flat.rasterShaderFunction().colorRampItemList()
+    assert (ramp[0].value, ramp[-1].value) == pytest.approx((0.0, 3.0))
+
+
+def test_own_colours_seed_around_the_centre(mapped):
+    sl, _, _, _ = mapped
+    sl.update_north_up(
+        _values(),
+        (500.0, 0.5, 0.0, 706.0, 0.0, -0.5),
+        "EPSG:32616",
+        limit=3.0,
+        centre=4.0,
+        colormap_name="seismic",
+        unipolar=False,
+        subtitle="x",
+        own=True,
+    )
+    assert _range(sl) == (1.0, 7.0)
+
+
+def _index_in_group(layers, sl):
+    group = layers.group
+    node = group.findLayer(sl.layer.id())
+    assert node is not None
+    return group.children().index(node)
+
+
+def _draw(sl, name=None):
+    if name is None:
+        sl.update(
+            _values(), FRAME, limit=10.0, colormap_name="amp_heat", unipolar=True, subtitle="x"
+        )
+        return
+    sl.update_north_up(
+        _values(),
+        (500.0, 0.5, 0.0, 706.0, 0.0, -0.5),
+        "EPSG:32616",
+        limit=10.0,
+        colormap_name="amp_heat",
+        unipolar=True,
+        subtitle="x",
+        name=name,
+    )
+
+
+def test_a_slice_layer_stays_directly_above_the_layer_it_is_told_to(mapped):
+    """The mag map sits at the bottom of the site group, the GPR slice above it,
+    whichever is drawn first and however often the slice is re-created."""
+    sl, session, layers, _ = mapped
+    session.add_grid(Grid("A", (0.0, 0.0), 0.0, 6.0, 6.0, "EPSG:32616", 0.5))
+    mag = SliceLayer(layers)
+    sl.above = mag
+    try:
+        _draw(mag, "Mag (live preview)")
+        _draw(sl)
+        assert _index_in_group(layers, sl) < _index_in_group(layers, mag)
+        assert _index_in_group(layers, sl) + 1 == _index_in_group(layers, mag)
+        sl.clear()
+        _draw(sl)
+        assert _index_in_group(layers, sl) + 1 == _index_in_group(layers, mag)
+        # The other order: slice first, mag second.
+        sl.clear()
+        mag.clear()
+        _draw(sl)
+        _draw(mag, "Mag (live preview)")
+        assert _index_in_group(layers, sl) < _index_in_group(layers, mag)
+        # Without a layer to stay above, nothing changes: it joins at the bottom.
+        sl.above = None
+        sl.clear()
+        _draw(sl)
+        assert _index_in_group(layers, sl) > _index_in_group(layers, mag)
+    finally:
+        mag.dispose()
+
+
+def test_insert_below_places_directly_below_or_at_the_bottom(mapped):
+    from nsgeo_qgis.slice_layer import insert_below
+    from qgis.core import QgsRasterLayer
+
+    sl, session, layers, project = mapped
+    session.add_grid(Grid("A", (0.0, 0.0), 0.0, 6.0, 6.0, "EPSG:32616", 0.5))
+    _draw(sl, "Anchor")
+    _draw_second = QgsRasterLayer("", "x", "gdal")
+    project.addMapLayer(_draw_second, False)
+    group = layers.group
+    insert_below(group, _draw_second, sl.layer)
+    assert (
+        group.children().index(group.findLayer(_draw_second.id()))
+        == group.children().index(group.findLayer(sl.layer.id())) + 1
+    )
+    stray = QgsRasterLayer("", "w", "gdal")
+    last = QgsRasterLayer("", "v", "gdal")
+    project.addMapLayer(last, False)
+    insert_below(group, last, stray)
+    assert group.children().index(group.findLayer(last.id())) == len(group.children()) - 1
+
+
+def test_insert_above_places_directly_above_or_at_the_bottom(mapped):
+    from nsgeo_qgis.slice_layer import insert_above
+    from qgis.core import QgsRasterLayer
+
+    sl, session, layers, project = mapped
+    session.add_grid(Grid("A", (0.0, 0.0), 0.0, 6.0, 6.0, "EPSG:32616", 0.5))
+    _draw(sl, "Anchor")
+    group = layers.group
+    other = QgsRasterLayer(
+        "", "x", "gdal"
+    )  # an invalid layer is enough for the tree: only the order is under test
+    project.addMapLayer(other, False)
+    insert_above(group, other, sl.layer)
+    assert group.children().index(group.findLayer(other.id())) + 1 == group.children().index(
+        group.findLayer(sl.layer.id())
+    )
+    third = QgsRasterLayer("", "y", "gdal")
+    project.addMapLayer(third, False)
+    insert_above(group, third, None)
+    assert group.children().index(group.findLayer(third.id())) == len(group.children()) - 1
+    fourth = QgsRasterLayer("", "z", "gdal")
+    project.addMapLayer(fourth, False)
+    insert_above(group, fourth, other)  # an anchor that is itself in the group
+    assert group.children().index(group.findLayer(fourth.id())) + 1 == group.children().index(
+        group.findLayer(other.id())
+    )
+    stray = QgsRasterLayer("", "w", "gdal")
+    fifth = QgsRasterLayer("", "v", "gdal")
+    project.addMapLayer(fifth, False)
+    insert_above(group, fifth, stray)  # an anchor not in the group: the bottom
+    assert group.children().index(group.findLayer(fifth.id())) == len(group.children()) - 1
+
+
 def test_the_slice_layer_is_not_a_temporary_layer_to_qgis(qgis_app, tmp_path, monkeypatch):
     """QGIS warns on a new project or on exit when `isTemporary()`; a file under the platform
     temp folder counts, so the previews live in the cache folder (Qt's test mode keeps that
@@ -943,3 +1094,43 @@ def test_without_a_cache_folder_the_temp_folder_is_used(monkeypatch):
 def test_the_real_pid_check_tells_this_process_from_a_dead_one():
     assert slice_layer._pid_alive(os.getpid()) is True
     assert slice_layer._pid_alive(2**22 + 12345) is False
+
+
+def test_the_layer_keeps_the_array_it_draws_and_forgets_it_on_clear(mapped):
+    """#239: the live ramp's histogram counts the slice the layer shows."""
+    sl, _, _, _ = mapped
+    assert sl.shown_array() is None
+    site = np.tile(np.linspace(-1.0, 3.0, 9, dtype=np.float32), (6, 1))
+    kwargs = {"limit": 4.0, "colormap_name": "seismic", "unipolar": False, "subtitle": ""}
+    sl.update_north_up(site, SITE_GT, "EPSG:32616", name=SITE_LAYER_NAME, own=True, **kwargs)
+    np.testing.assert_array_equal(sl.shown_array(), site)
+    sl.clear()
+    assert sl.shown_array() is None
+
+
+def test_refit_own_works_a_computed_rule_out_again_and_reports_it(mapped):
+    """#240: Reset range puts a computed rule back over typed
+    numbers; the range is then worked out for the slice on screen, and the
+    change is remembered like the user's own edit."""
+    from nsgeo_qgis.own_colours import range_rule, set_range_rule, set_typed_range
+    from qgis.core import QgsRasterMinMaxOrigin
+
+    sl, _, _, _ = mapped
+    assert not sl.refit_own(), "nothing drawn yet"
+    seen = []
+    sl.own_style_changed.connect(seen.append)
+    _own_tick(sl, _ramp(-1.0, 7.0))
+    _computed(sl, QgsRasterMinMaxOrigin.Limits.MinimumMaximum)
+    rule = range_rule(sl.layer)
+    set_typed_range(sl.layer, -3.0, 3.0)
+    set_range_rule(sl.layer, rule)
+    before = len(seen)
+    assert sl.refit_own()
+    assert _range(sl) == pytest.approx((-1.0, 7.0))
+    assert len(seen) == before + 1
+
+
+def test_refit_own_leaves_the_plugin_colours_alone(mapped):
+    sl, _, _, _ = mapped
+    _update(sl, 1.0)
+    assert not sl.refit_own()

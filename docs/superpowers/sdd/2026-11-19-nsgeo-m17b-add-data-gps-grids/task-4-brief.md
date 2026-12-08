@@ -14,23 +14,40 @@
 
 ```python
 GRID, GPS = "grid", "gps"
-MODE_KEY = "nsgeo/addDataMode"   # QgsSettings; absent means GRID (decision 15: Grid the first time)
+MODE_KEY = "nsgeo/addDataMode"  # QgsSettings; absent means GRID (decision 15: Grid the first time)
+
 
 class AddDataDialog(QDialog):
-    imported = pyqtSignal(list)   # list[tuple[str, bool]]: (text, is_warning), one batch per Import
-    def __init__(self, session: SiteSession, *, grid_id: str | None = None, mode: str | None = None,
-                 canvas: QgsMapCanvas | None = None, parent: QWidget | None = None) -> None: ...
+    imported = pyqtSignal(list)  # list[tuple[str, bool]]: (text, is_warning), one batch per Import
+
+    def __init__(
+        self,
+        session: SiteSession,
+        *,
+        grid_id: str | None = None,
+        mode: str | None = None,
+        canvas: QgsMapCanvas | None = None,
+        parent: QWidget | None = None,
+    ) -> None: ...
+
     grid_page: GridImportPage
     gps_page: GpsImportPage
-    grid_button: QPushButton; gps_button: QPushButton; gps_note: QLabel
+    grid_button: QPushButton
+    gps_button: QPushButton
+    gps_note: QLabel
     import_button: QPushButton
-    def mode(self) -> str: ...
-    def set_mode(self, mode: str) -> None: ...         # carries the file list across (below)
-    def add_files(self, paths: list[Path]) -> None: ... # to the current page
-    def retarget(self, grid_id: str) -> None: ...      # the current page's target, only while it has no files
-    def accept(self) -> None: ...                       # current page's import_lines(); closes when it returns True
 
-def opening_mode(session: SiteSession, grid_id: str | None) -> str: ...
+    def mode(self) -> str: ...
+    def set_mode(self, mode: str) -> None: ...  # carries the file list across (below)
+    def add_files(self, paths: list[Path]) -> None: ...  # to the current page
+    def retarget(
+        self, grid_id: str
+    ) -> None: ...  # the current page's target, only while it has no files
+    def accept(self) -> None: ...  # current page's import_lines(); closes when it returns True
+
+
+def opening_mode(session: SiteSession, grid_id: str | None) -> str:
+    ...
     # decision 15: a grid whose lines are all GPS → GPS, all tape → GRID; else (no grid, empty, mixed) the remembered mode
 ```
 

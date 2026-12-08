@@ -22,10 +22,12 @@ worse than the precedent.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
 
+from nsgeo.geometry.spacing import resample_even, sample_back, usual_step
 from nsgeo.processing._util import refuse_non_finite
 from nsgeo.processing.base import REQUIRED, ParamSpec, Radargram, register
 from nsgeo.velocity import C_M_PER_NS
@@ -33,10 +35,11 @@ from nsgeo.velocity import C_M_PER_NS
 #: How far from zero a time zero may sit and still be migrated, in ns.
 #:
 #: Expressed in time rather than in implied depth, deliberately. After a Time
-#: zero step `t0_ns` is exactly 0, so the guard now catches a record with no
-#: Time zero step: an uncorrected -11.09 ns is refused by 5.5x. A threshold
-#: that moved with the number in the velocity box would make the refusal
-#: depend on something unrelated to the fault it reports.
+#: zero step `t0_ns` is 0 (within a sample of it in the `zero_crossing` mode,
+#: which keeps the row just before its crossing), so the guard now catches a
+#: record with no Time zero step: an uncorrected -11.09 ns is refused by 5.5x.
+#: A threshold that moved with the number in the velocity box would make the
+#: refusal depend on something unrelated to the fault it reports.
 MAX_T0_NS = 2.0
 
 #: How many times the record's own length to transform over, in time.
@@ -231,6 +234,46 @@ def migrate_fk(
     return np.real(np.fft.ifft2(unsorted))[:n_samples, pad : pad + n_traces]
 
 
+# The most columns, as a multiple of the trace count, a line's even grid may have.
+MAX_EVEN_GROWTH = 4
+
+
+def _even_columns(x: np.ndarray) -> int:
+    """How many columns `resample_even` would give the line at its usual step."""
+    step = usual_step(x)
+    if not (math.isfinite(step) and step > 0):
+        return 0
+    return int(math.ceil(abs(float(x[-1]) - float(x[0])) / step)) + 1
+
+
+def _needs_resample(trace_x_m: np.ndarray | None) -> bool:
+    """True for a trace axis with a usable usual step whose steps are not even."""
+    if trace_x_m is None:
+        return False
+    steps = np.abs(np.diff(np.asarray(trace_x_m, dtype=float)))
+    if not steps.size:
+        return False
+    usual = usual_step(trace_x_m)
+    if not (math.isfinite(usual) and usual > 0):
+        return False
+    return bool(np.ptp(steps) > 1e-9 * usual)
+
+
+def _forced_gaps(rg: Radargram) -> np.ndarray | None:
+    """The steps of `rg` that must be gaps whatever their length, or None.
+
+    Traces trimmed out of the line leave a jump in `trace_index`: a gap, however
+    short. A carry is flagged in `gap_after`: on the wheel's distance it is one
+    step of about its own length, which the gap rule misses below about 18
+    traces per metre, so it is not found again but taken as flagged (#262).
+    """
+    forced = None if rg.trace_index is None else np.diff(rg.trace_index) > 1
+    if rg.gap_after is not None:
+        carries = np.asarray(rg.gap_after, dtype=bool)
+        forced = carries if forced is None else forced | carries
+    return forced
+
+
 @register
 class MigrateFk:
     """Stolt f-k migration as a processing step.
@@ -287,14 +330,32 @@ class MigrateFk:
         )
 
     def apply(self, rg: Radargram) -> Radargram:
-        migrated = migrate_fk(
-            rg.data,
-            dt_ns=rg.dt_ns,
-            dx_m=rg.dx_m,
-            velocity_m_ns=self.velocity_m_ns,
-            t0_ns=rg.t0_ns,
-            max_dip_deg=self.max_dip_deg,
-        )
+        x = rg.trace_x_m
+        if x is not None and _needs_resample(x) and _even_columns(x) <= MAX_EVEN_GROWTH * x.size:
+            # Traces not evenly spaced (a GPS line's carries on the wheel, or a
+            # trim): onto an even grid at the usual step (nothing in gaps),
+            # migrate, read each trace back. A line whose
+            # even grid would be more than MAX_EVEN_GROWTH times its trace count
+            # (a huge jump) takes the plain path below instead.
+            even, x0, step = resample_even(rg.data, x, gap_after=_forced_gaps(rg))
+            migrated = migrate_fk(
+                even,
+                dt_ns=rg.dt_ns,
+                dx_m=step,
+                velocity_m_ns=self.velocity_m_ns,
+                t0_ns=rg.t0_ns,
+                max_dip_deg=self.max_dip_deg,
+            )
+            migrated = sample_back(migrated, x0, step, x)
+        else:
+            migrated = migrate_fk(
+                rg.data,
+                dt_ns=rg.dt_ns,
+                dx_m=rg.dx_m,
+                velocity_m_ns=self.velocity_m_ns,
+                t0_ns=rg.t0_ns,
+                max_dip_deg=self.max_dip_deg,
+            )
         # replace(), not a new Radargram: dx_m and anything else the record
         # carries has to survive the step.
         return rg.replace(data=migrated)
