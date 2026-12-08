@@ -38,6 +38,17 @@ feature, not a hyperbola with its apex in the box; when they are too flat,
 their curvature lies inside the window that holds them to the lobe and the
 fit's sigma is far too small.
 
+A box whose top lies in the direct wave, within ``_DIRECT_WAVE_PERIODS`` of
+0 ns, holds its ringing, and the ringing rules the box: its period, the
+scan's curve (broad and nearly flat) and the lobe the dots follow (#297).
+There, a trace that fails, or whose fit is faster than real ground, is
+refused with one reason: the box's top is inside the direct wave; click
+the points by hand, or draw the top lower if the apex is below it. A box
+below it is traced as before, and so is one there whose trace holds. 0 ns
+is the line's own zero: the Time zero step's when the stack has one, else
+the header's, which on the lines measured lies within 0.7 ns of the direct
+wave's first break.
+
 This is not the Time zero step's default rule (0.2 of the direct wave's
 peak). Its ``zero_crossing`` mode reads this same edge on the direct wave
 (#210), with the lobe rule both share in ``nsgeo._lobes``. ``trace_hyperbola``
@@ -51,7 +62,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from nsgeo._lobes import _dominant_period_ns, _first_strong_lobe, _zero_at
-from nsgeo.velocity_fit import fit_hyperbola, hyperbola_time
+from nsgeo.velocity_fit import HyperbolaFit, fit_hyperbola, hyperbola_time
 
 __all__ = [
     "MAX_BOX_CELLS",
@@ -149,6 +160,29 @@ _APEX_OUTSIDE_SPACINGS = 3.0
 #: traced that hyperbola (0.07 and 0.20) gave 0.7 and 1.3 times what the
 #: other boxes around it gave.
 _MIN_MOVEOUT_PERIODS = 0.45
+#: The box's top lies in the direct wave when it is less than this many of the
+#: box's dominant periods below 0 ns. Measured on 205 boxes (the hand-fit
+#: test's five) around 41 hand fits on three sites: no width from 1.0 to 2.5
+#: refuses a box that traces well, since the rule refuses only a trace that
+#: fails or is flat; the width decides which failing boxes are given this
+#: reason. 1.25-1.5 gives it to the boxes whose hand apex lies in the ringing
+#: (and one whose top reaches a native 350 MHz line's 5 ns direct wave); 2.0
+#: also to eight around apexes 2.5-3 periods down, where it is false.
+_DIRECT_WAVE_PERIODS = 1.5
+#: A trace in the direct wave faster than this (m/ns) is the ringing's broad
+#: curve, not a hyperbola. On those boxes every trace that agreed with its
+#: hand fit is 0.166 m/ns or slower, and the wrong ones in the direct wave
+#: 0.228 or faster (and one at 0.163, which no bar can part from a good one).
+#: No ground is this fast; an antenna separation reads a shallow fit up to
+#: about 28% fast.
+_DIRECT_WAVE_V_MAX_M_NS = 0.2
+#: Said of the box, not the apex: a tall box whose top reaches 0 ns around a
+#: deeper hyperbola gets it too, and is traced once its top is drawn lower.
+_IN_DIRECT_WAVE = (
+    "The box's top is inside the direct wave near time zero, where the tracer cannot "
+    "follow a hyperbola. If the apex is inside it too, click its points by hand; if the "
+    "apex is lower, draw the box's top below the direct wave."
+)
 _TOO_FLAT = (
     "The traced points are too flat to give a velocity: draw the box further down "
     "the hyperbola's legs."
@@ -171,10 +205,13 @@ def _too_faint() -> ValueError:
     return ValueError("The hyperbola in the box is too faint to trace.")
 
 
-def _check_trust(x_m: np.ndarray, t_ns: np.ndarray, spacing_m: float, period_ns: float) -> None:
+def _check_trust(
+    x_m: np.ndarray, t_ns: np.ndarray, spacing_m: float, period_ns: float
+) -> HyperbolaFit:
     """Fit the dots about to be returned exactly as the panel will, the first
     as the apex guess, and refuse when that fit cannot be trusted (spec §4.3
-    step 4). Any ``fit_hyperbola`` refusal passes through unchanged."""
+    step 4). Any ``fit_hyperbola`` refusal passes through unchanged. Returns
+    the fit."""
     fit = fit_hyperbola(x_m, t_ns, float(x_m[0]))
     beyond = max(float(x_m.min()) - fit.apex_x_m, fit.apex_x_m - float(x_m.max()), 0.0)
     if beyond > _APEX_OUTSIDE_SPACINGS * spacing_m:
@@ -182,6 +219,7 @@ def _check_trust(x_m: np.ndarray, t_ns: np.ndarray, spacing_m: float, period_ns:
     far = x_m[int(np.argmax(np.abs(x_m - fit.apex_x_m)))]
     if float(hyperbola_time(fit, far)) - fit.t0_ns < _MIN_MOVEOUT_PERIODS * period_ns:
         raise ValueError(_TOO_FLAT)
+    return fit
 
 
 def _crossings(seg: np.ndarray, times: np.ndarray, sign: float) -> tuple[np.ndarray, np.ndarray]:
@@ -354,6 +392,30 @@ def trace_hyperbola(
     dt = float(np.median(np.diff(box_times)))
 
     period = _dominant_period_ns(box_data, dt)
+    in_direct_wave = top < _DIRECT_WAVE_PERIODS * period
+    try:
+        dots, v = _trace_in_box(box_data, box_times, x_box, dt, period, tr0, max_dots)
+    except ValueError as exc:
+        if in_direct_wave:
+            raise ValueError(_IN_DIRECT_WAVE) from exc
+        raise
+    if in_direct_wave and v > _DIRECT_WAVE_V_MAX_M_NS:
+        raise ValueError(_IN_DIRECT_WAVE)
+    return dots
+
+
+def _trace_in_box(
+    box_data: np.ndarray,
+    box_times: np.ndarray,
+    x_box: np.ndarray,
+    dt: float,
+    period: float,
+    tr0: int,
+    max_dots: int,
+) -> tuple[list[tuple[int, float]], float]:
+    """The scan onwards: (dots, the velocity of their fit), or ``ValueError``
+    with the plain reason."""
+    n_box_tr = box_data.shape[1]
     # Each row's mean across the box taken away: a layer flat across the box
     # goes, a hyperbola's curve stays.
     img = box_data - box_data.mean(axis=1, keepdims=True)
@@ -439,5 +501,5 @@ def trace_hyperbola(
     rest = sorted(chosen - {apex_i})
     order = [apex_i, *rest]
     spacing = float(np.median(np.abs(np.diff(x_box))))
-    _check_trust(x_e[order], edges[order], spacing, period)
-    return [(int(tr0 + cols[k]), float(edges[k])) for k in order]
+    trusted = _check_trust(x_e[order], edges[order], spacing, period)
+    return [(int(tr0 + cols[k]), float(edges[k])) for k in order], trusted.v_m_ns
