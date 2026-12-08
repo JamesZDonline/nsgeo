@@ -44,6 +44,7 @@ def test_keys_are_prefixed_and_never_a_dzt_path():
     # A line file whose name starts "cut:" is still a line, not a cut.
     assert not is_cut_key("cut:x.DZT")
     assert not is_cut_key("cut:x.dzt")
+    assert not is_cut_key("cut:x.DT1")  # any radar format's line, not only a DZT
     assert make().id != cut.id
 
 

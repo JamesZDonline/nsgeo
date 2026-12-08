@@ -51,7 +51,7 @@ from nsgeo.destagger.profiles import (
     usable_m,
 )
 from nsgeo.geometry import RuledLine
-from nsgeo.io.dzt import DztHeader
+from nsgeo.io.header import RadarHeader
 
 __all__ = [
     "AxisResult",
@@ -101,7 +101,7 @@ class MeasureLine:
     #: its carries whatever its Spacing: `replace(line, placement=replace(placement,
     #: travel_shift=0.0, even=False)).ruled(grid)`.
     ruled: RuledLine
-    header: DztHeader
+    header: RadarHeader
     #: Original trace number of each column of `bins`, when traces were trimmed out of the
     #: line; None means every trace. Trimmed traces have no distance and measure nothing.
     trace_index: np.ndarray | None = None

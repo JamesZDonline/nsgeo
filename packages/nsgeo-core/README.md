@@ -19,26 +19,45 @@ between minor releases.
 
 ### `nsgeo.io`
 
-DZT, DZX and DZG readers.
+Radar readers (GSSI DZT, Sensors & Software DT1, MALÅ and SEG-Y from RadExplorer, through one shared header), and the DZX and DZG readers.
 
 | Name | Purpose |
 |---|---|
+| `Dt1Error` | Raised when a Sensors & Software DT1 line or its .HD is missing, malformed or unsupported. |
+| `Dt1Header` | A DT1 line's header: a `RadarHeader` with the trace count, sample width, step, units and survey mode from its .HD. |
 | `DzgError` | Raised when a DZG's trace numbers cannot be trusted. |
 | `DzgFix` | One GPS fix: its DZT trace, time, position, quality, satellites, HDOP, altitude and geoid separation. |
 | `DzgLog` | The fixes of a DZG in file order, with counts of dropped and unpaired sentences. |
 | `DztError` | Raised when a DZT file is malformed or unsupported. |
-| `DztHeader` | The parsed DZT header. |
+| `DztHeader` | The parsed DZT header: a `RadarHeader` with the DZT reader's own fields. |
 | `DzxError` | Raised when a DZX sidecar exists but cannot be parsed. |
 | `DzxInfo` | What the DZX sidecar records: name, scan range, dielectric, system and marks. |
 | `DzxMark` | One marker from a DZX sidecar. |
+| `FORMATS` | The registered radar formats, in the order the import lists them. |
+| `MalaError` | Raised when a MALÅ line or its .rad is missing, malformed or unsupported (multichannel files included). |
+| `MalaHeader` | A MALÅ line's header: a `RadarHeader` with the trace count, sample width, trigger and distance interval from its .rad. |
+| `NO_GPS_FORMAT` | The reason given for a line whose format has no GPS source yet. |
+| `NoGpsLog` | Raised for a line whose format has a GPS source but which has no log. |
+| `QUALITY_UNKNOWN` | The quality given to a fix from a log that records none (-1). |
 | `RTK_FIXED` | The GGA fix quality of an RTK fixed solution (4). |
+| `RadarFileError` | Raised when a radar file is malformed, unsupported, or missing a companion file. |
+| `RadarFormat` | One registered format: its name, extensions, three readers, which of its files to prefer when a line has two, and its GPS log reader. |
+| `RadarHeader` | The header every radar format shares: sample axis, time zero, spacing, dielectric, antenna, import notes. |
+| `SegyError` | Raised when a SEG-Y file is malformed, or of a kind not read yet (any not from RadExplorer). |
+| `SegyHeader` | A SEG-Y line's header: a `RadarHeader` with the trace count, stored sample count, delay, largest static, trace step and jumps. |
+| `UnsupportedFormat` | Raised for a file whose extension no registered format reads. |
+| `companion` | The file beside a radar file with its stem and a given suffix, in the spelling on disk. |
 | `dzg_for` | The DZG beside a DZT, either case; None when there is none. |
+| `format_for` | The registered format that reads a path, by its extension in any case. |
+| `gps_formats` | The registered formats with a GPS source, in registry order. |
 | `read_dzg` | Parse a DZG into one fix per GGA sentence, checking trace numbers. |
 | `read_dzx` | Parse the sidecar for a DZT, or return None when there is none. |
-| `read_header` | Read only the header, cheaply. |
-| `read_samples` | Read all samples as (channels, samples, traces). |
+| `read_gps` | A line's GPS log as a `DzgLog`, by its format: a DZG, a MALÅ .cor, or a SEG-Y's trace positions. |
+| `read_header` | Read the header of any registered format, picked by the extension: cheaply, except a static-shifted SEG-Y, which is read whole. |
+| `read_samples` | Read all samples of any registered format as (channels, samples, traces). |
 | `sidecar_for` | The DZX beside a DZT, or the path itself if it is one; None when there is none. |
-| `trace_count` | Number of traces, from the file size. |
+| `supported_extensions` | Every registered extension, lower case with the dot. |
+| `trace_count` | Number of traces of any registered format, checked against the file size. |
 
 ### `nsgeo.mag`
 
@@ -103,15 +122,19 @@ Coordinate frames and trace placement.
 
 | Name | Purpose |
 |---|---|
+| `ANCHOR_ALL` | `TrackPlacement.anchor_on` for a line without RTK: every fix with a position places traces. |
+| `ANCHOR_RTK` | `TrackPlacement.anchor_on` for a line with RTK: only RTK-fixed fixes place traces (the default). |
 | `Grid` | A survey grid: origin, azimuth, size, CRS, default line spacing and an optional velocity model. |
 | `GridFit` | The result of fitting a grid to corner points. |
 | `GridPlacement` | A line positioned parametrically within a grid frame. |
 | `Placement` | How traces are positioned; the protocol placements satisfy. |
 | `fit_grid_from_corners` | Least-squares rigid fit of grid-local metres to world coordinates. |
-| `TrackPlacement` | A line placed along the RTK GPS track logged in its DZG. Only RTK-fixed fixes place traces; a dropout is bridged by a straight segment (`bridges`), the ends run on by wheel at the line's heading (`end_runs`), and `travel_shift` moves every trace forward along the walked path. |
+| `TrackPlacement` | A line placed along its GPS track. RTK-fixed fixes place traces, or every fix for a line without RTK (`anchor_on`), optionally smoothed (`smooth_m`); a dropout is bridged by a straight segment (`bridges`), the ends run on by wheel at the line's heading (`end_runs`), and `travel_shift` moves every trace forward along the walked path. |
 | `TrackFix` | One fix of a track: trace, projected x and y (NaN with no position), latitude and longitude as read, altitude, geoid height and quality. |
 | `Bridge` | A dropout: the anchor trace before and after it and the straight distance between them. |
-| `track_from_log` | Projects a `DzgLog` with an injected `to_xy(lon, lat)` into a `TrackPlacement`. Raises `ValueError` for no or one RTK-fixed position. |
+| `anchor_rule` | Whether a `DzgLog` places on its RTK fixes (two or more) or on all its fixes. |
+| `gps_length_note` | A note when a line's thinned GPS track and its wheel disagree on its length by more than 20 %. |
+| `track_from_log` | Projects a `DzgLog` with an injected `to_xy(lon, lat)` into a `TrackPlacement`, anchored by `anchor_rule`. Raises `ValueError` when there is no position, or only one. |
 | `ALONG_DEG` | 20 degrees: a line within this of the main direction runs along it. |
 | `MIN_VOTE_M` | 1 m: a line whose first-to-last chord is shorter does not vote for the main direction. |
 | `TrackFrame` | A fitted grid rectangle (origin, azimuth, `size_x`, `size_y`, `lined_up`); `as_grid(id, crs, spacing)` makes the `Grid`. |

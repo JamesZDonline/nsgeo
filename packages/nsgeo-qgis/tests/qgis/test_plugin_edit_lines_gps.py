@@ -544,6 +544,7 @@ def test_edit_lines_has_no_gap_over_column(fine):
         "Scale",
         "Destagger (m)",
         "Spacing",
+        "Smooth (m)",
         "Grid",
         "Along",
         "Traces",

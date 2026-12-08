@@ -21,7 +21,15 @@ from nsgeo_qgis.ui.import_dialog import (
 )
 from nsgeo_qgis.ui.preset_box import PRESET_GONE
 from nsgeo_qgis.ui.survey_dock import ROLE_ID, ROLE_KIND
-from plugin_testing import REAL_DZT, needs_real_data, synthetic_dzt
+from plugin_testing import (
+    REAL_DZT,
+    needs_real_data,
+    synthetic_dt1,
+    synthetic_dzt,
+    synthetic_mala,
+    synthetic_mala_pair,
+    synthetic_segy,
+)
 from qgis.PyQt.QtCore import QEvent, Qt
 from qgis.PyQt.QtWidgets import QFileDialog, QFormLayout, QMessageBox
 from tests.real_data import GRID2_LINES
@@ -342,6 +350,100 @@ def test_add_files_button_adds_the_chosen_files(session, tmp_path, answer_modal)
     d._choose_files()
     assert d.table.rowCount() == 2
     assert len(calls) == 1
+
+
+def test_add_files_offers_every_radar_format_and_imports_a_dzt_beside_a_dt1(
+    session, tmp_path, answer_modal
+):
+    files = [
+        synthetic_dzt(tmp_path / "raw", "FILE__001.DZT"),
+        synthetic_dt1(tmp_path / "raw", "LINE02.DT1", n_traces=40),
+    ]
+    calls = answer_modal(QFileDialog, "getOpenFileNames", ([str(p) for p in files], ""))
+    d_dlg = grid_dialog(session, grid_id="A")
+    d = d_dlg.grid_page
+    d._choose_files()
+    (args, _kwargs) = calls[0]
+    assert args[1] == "Select radar files"
+    assert args[3] == (
+        "All radar files (*.dzt *.DZT *.dt1 *.DT1 *.rd3 *.RD3 *.rd7 *.RD7 "
+        "*.sgy *.SGY *.segy *.SEGY);;"
+        "GSSI DZT (*.dzt *.DZT);;Sensors & Software DT1 (*.dt1 *.DT1);;"
+        "MALÅ (*.rd3 *.RD3 *.rd7 *.RD7);;SEG-Y (*.sgy *.SGY *.segy *.SEGY);;All files (*)"
+    )
+    assert [r.include for r in d.rows] == [True, True]
+    d_dlg.accept()
+    assert d.imported_keys == ["raw/FILE__001.DZT", "raw/LINE02.DT1"]
+    assert session.line_for_key("raw/LINE02.DT1").n_traces == 40
+
+
+def test_a_mala_pair_beside_a_dzt_and_a_dt1_imports_only_its_rd7(session, tmp_path, answer_modal):
+    raw = tmp_path / "raw"
+    rd7, rd3 = synthetic_mala_pair(raw, "DAT_0003", n_traces=20)
+    files = [
+        synthetic_dzt(raw, "FILE__001.DZT"),
+        synthetic_dt1(raw, "LINE02.DT1", n_traces=40),
+        rd3,
+        rd7,
+    ]
+    answer_modal(QFileDialog, "getOpenFileNames", ([str(p) for p in files], ""))
+    d_dlg = grid_dialog(session, grid_id="A")
+    d = d_dlg.grid_page
+    d._choose_files()
+    assert d.table.rowCount() == 4
+    included = {r.path.name: r.include for r in d.rows}
+    assert included == {
+        "FILE__001.DZT": True,
+        "LINE02.DT1": True,
+        "DAT_0003.rd3": False,
+        "DAT_0003.rd7": True,
+    }
+    lesser = [r.path.name for r in d.rows].index("DAT_0003.rd3")
+    item = d.table.item(lesser, COL_INCLUDE)
+    assert item.flags() & Qt.ItemFlag.ItemIsUserCheckable  # can still be ticked by hand
+    assert "the same traces as DAT_0003.rd7, which is also chosen: left unticked" in (
+        d.table.item(lesser, COL_NOTE).text()
+    )
+    d_dlg.accept()
+    assert sorted(d.imported_keys) == ["raw/DAT_0003.rd7", "raw/FILE__001.DZT", "raw/LINE02.DT1"]
+    assert session.line_for_key("raw/DAT_0003.rd7").n_traces == 20
+
+
+def test_a_segy_beside_a_dzt_a_dt1_and_a_mala_line_imports_with_them(
+    session, tmp_path, answer_modal
+):
+    raw = tmp_path / "raw"
+    files = [
+        synthetic_dzt(raw, "FILE__001.DZT"),
+        synthetic_dt1(raw, "LINE02.DT1", n_traces=40),
+        synthetic_mala(raw, "DAT_0003.rd7", n_traces=20),
+        synthetic_segy(raw, "LINE04.sgy", n_traces=30, statics_ns=[700] + [5] * 29),
+    ]
+    answer_modal(QFileDialog, "getOpenFileNames", ([str(p) for p in files], ""))
+    d_dlg = grid_dialog(session, grid_id="A")
+    d = d_dlg.grid_page
+    d._choose_files()
+    assert d.table.rowCount() == 4
+    assert all(r.include for r in d.rows)
+    d_dlg.accept()
+    assert sorted(d.imported_keys) == [
+        "raw/DAT_0003.rd7",
+        "raw/FILE__001.DZT",
+        "raw/LINE02.DT1",
+        "raw/LINE04.sgy",
+    ]
+    assert session.line_for_key("raw/LINE04.sgy").n_traces == 30
+
+
+def test_a_cmp_sounding_is_listed_but_cannot_be_ticked(session, tmp_path):
+    p = synthetic_dt1(tmp_path / "raw", "CMP01.DT1", survey_mode="CMP/WARR")
+    d_dlg = grid_dialog(session, grid_id="A")
+    d = d_dlg.grid_page
+    d.add_files([p])
+    item = d.table.item(0, COL_INCLUDE)
+    assert item.checkState() == Qt.CheckState.Unchecked
+    assert not (item.flags() & Qt.ItemFlag.ItemIsUserCheckable)
+    assert "a CMP/WARR velocity sounding, not a profile" in d.table.item(0, COL_NOTE).text()
 
 
 # ---- plugin wiring -----------------------------------------------------------

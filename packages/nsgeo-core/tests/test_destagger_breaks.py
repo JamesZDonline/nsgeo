@@ -46,6 +46,8 @@ HEADER = DztHeader(
     position_ns=0.0,
     epsr=9.0,
     antenna="",
+    notes=(),
+    not_a_profile="",
     zero=0,
 )
 
