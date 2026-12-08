@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 
 import pytest
@@ -391,8 +392,10 @@ def test_the_toolbar_opens_the_grid_page_on_no_grid_and_gps_on_new_grid(
     plugin.session.new_site(tmp_path / "site")
     plugin.session.add_grid(GRID_A)
     monkeypatch.setattr(plugin.survey_dock, "target_grid_id", lambda: "A")
+    QgsSettings().setValue(MODE_KEY, GPS)
     plugin.act_add_gpr.trigger()
     d = plugin._add_data_dialog
+    assert d.mode() == GPS
     assert d.grid_page.grid_combo.currentData() is None and d.gps_page.target() is None
     plugin.survey_dock.import_requested.emit("A")  # a grid's own Add GPR data…: that grid
     assert d.grid_page.grid_combo.currentData() == "A" and d.gps_page.target() == "A"
@@ -479,6 +482,36 @@ def test_a_second_new_gpr_grid_click_raises_its_own_dialog_without_a_message(plu
     assert plugin._grid_dialog is g and g.isVisible()
     assert shown == []
     g.reject()
+    d.reject()
+
+
+def test_a_slot_failure_on_new_gpr_grid_is_reported_not_raised(plugin, tmp_path, monkeypatch):
+    (tmp_path / "site").mkdir()
+    plugin.session.new_site(tmp_path / "site")
+    shown = []
+    plugin.message = lambda text, level=None, **kw: shown.append(text)  # type: ignore[method-assign]
+    plugin.open_add_data_dialog(None, GRID)
+    d = plugin._add_data_dialog
+
+    def boom(*_a, **_k):
+        raise RuntimeError("no suggestion")
+
+    monkeypatch.setattr(d, "size_suggestion", boom)
+    d.grid_page.new_grid_button.click()
+    assert any("no suggestion" in m for m in shown)
+    d.reject()
+
+
+def test_adopting_a_new_grid_ends_a_hand_on(session, tmp_path):
+    d, _ = handed_on_dialog(session, tmp_path)
+    d.accept()
+    page = d.grid_page
+    assert page.banner.isVisibleTo(d) and not page.first_offset.isVisibleTo(d)
+    session.add_grid(dataclasses.replace(GRID_A, id="N1"))
+    page.adopt_grid("N1")
+    assert not page.banner.isVisibleTo(d)
+    assert page.first_offset.isVisibleTo(d)
+    assert page.direction_alternate.isVisibleTo(d)
     d.reject()
 
 

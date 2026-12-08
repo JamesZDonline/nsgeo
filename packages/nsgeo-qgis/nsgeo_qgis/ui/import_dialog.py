@@ -493,7 +493,9 @@ class GridImportPage(QWidget):
     def adopt_grid(self, grid_id: str) -> None:
         """Select `grid_id` whatever the rows hold: the grid the user just made
         from this page's button. Unlike `retarget` it ignores the files already
-        here; the rows and their hand edits stay."""
+        here; the rows and their hand edits stay. A hand-on ends first: its
+        offsets were guessed from the GPS grid, not this one."""
+        self.end_hand_on()
         self.grid_combo.blockSignals(True)
         try:
             if self.grid_combo.findData(grid_id) < 0:
