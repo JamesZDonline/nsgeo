@@ -58,6 +58,7 @@ from nsgeo.velocity_source import (
 )
 from qgis.core import Qgis, QgsMessageLog
 from qgis.PyQt.QtCore import QEvent, QObject, Qt, pyqtSignal
+from qgis.PyQt.QtGui import QKeyEvent
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -122,6 +123,9 @@ _SET_BY_YOU = "set by you"
 _MIXED = "mixed"
 _MIXED_NOTE = "The lines' separations differ; Set puts one on every line."
 _SAME_ON_EVERY_LINE = "the same on every line"
+# The field shows millimetres, and lines are alike, or a value is new, to the
+# millimetre shown.
+_ANTSEP_DECIMALS = 3
 # Shown as "mixed": just below the field's range, never a separation.
 _MIXED_VALUE = -0.001
 
@@ -237,7 +241,7 @@ class VelocityDialog(QDialog):
         form.addRow("Velocity (m/ns)", box_row)
         self.antsep_spin = QDoubleSpinBox()
         self.antsep_spin.setRange(0.0, MAX_ANTSEP_M)
-        self.antsep_spin.setDecimals(3)
+        self.antsep_spin.setDecimals(_ANTSEP_DECIMALS)
         self.antsep_spin.setSingleStep(0.001)
         self.set_antsep_button = QPushButton("Set")
         self.set_antsep_button.setToolTip(
@@ -351,6 +355,7 @@ class VelocityDialog(QDialog):
         self.clear_button.clicked.connect(self._on_clear)
         self.delete_button.clicked.connect(self._on_delete)
         self.antsep_spin.valueChanged.connect(self._on_antsep_edited)
+        self.antsep_spin.installEventFilter(self)
         self.set_antsep_button.clicked.connect(self._on_set_antsep)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -726,7 +731,7 @@ class VelocityDialog(QDialog):
         mixed = False
         value = 0.0
         note = ""
-        if lines and len({round(line.fit_antsep_m, 6) for line in lines}) > 1:
+        if lines and len({round(line.fit_antsep_m, _ANTSEP_DECIMALS) for line in lines}) > 1:
             mixed = True
             note = _MIXED_NOTE
         elif lines:
@@ -780,10 +785,10 @@ class VelocityDialog(QDialog):
     def _antsep_target(self) -> float | None:
         """What Set would save: the field's value, or the header's offer to
         the last digit while the field shows it; None while it shows "mixed"."""
-        shown = round(self.antsep_spin.value(), 3)
+        shown = round(self.antsep_spin.value(), _ANTSEP_DECIMALS)
         if shown < 0.0:
             return None
-        if self._antsep_offer is not None and shown == round(self._antsep_offer, 3):
+        if self._antsep_offer is not None and shown == round(self._antsep_offer, _ANTSEP_DECIMALS):
             return self._antsep_offer
         return shown
 
@@ -794,7 +799,10 @@ class VelocityDialog(QDialog):
         lines = self._antsep_lines()
         useful = target is not None and (
             target == self._antsep_offer
-            or any(round(line.fit_antsep_m, 3) != round(target, 3) for line in lines)
+            or any(
+                round(line.fit_antsep_m, _ANTSEP_DECIMALS) != round(target, _ANTSEP_DECIMALS)
+                for line in lines
+            )
         )
         self.set_antsep_button.setEnabled(bool(lines) and useful)
 
@@ -966,8 +974,21 @@ class VelocityDialog(QDialog):
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
         """Note the column of a mouse press on the table, for the selection
-        it makes; never consumes the event."""
+        it makes, without consuming it. Enter in the separation field sets the
+        value typed, as Set does, and is consumed: it never reaches the
+        dialog's default button, Apply, which would close the dialog without
+        the separation."""
         try:
+            if (
+                watched is self.antsep_spin
+                and isinstance(event, QKeyEvent)
+                and event.type() == QEvent.Type.KeyPress
+                and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+            ):
+                self.antsep_spin.interpretText()
+                if self.set_antsep_button.isEnabled():
+                    self._on_set_antsep()
+                return True
             if watched is self.table.viewport():
                 kind = event.type()
                 if kind == QEvent.Type.MouseButtonPress:

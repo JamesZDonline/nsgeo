@@ -40,9 +40,12 @@ pytest.
    the bytes read** loads with the four fields None and no error (Task 3).
 3. **An existing saved project whose lines' headers carry ANTSEP opens with every line at
    None**, so no fit moves (Task 4).
-4. **Points that open upward, or that fit only with the reflector at depth 0, at a non-zero
-   separation** are refused with today's non-physical message, not a fit at a boundary
-   (Task 1).
+4. **Points that open upward at a non-zero separation** are refused with today's
+   non-physical message, not a fit at a boundary (Task 1). An apex whose best depth lies at
+   either end of the scan is ruled out. Points that fit only with the reflector at about
+   depth 0 can still fit at a neighbouring apex with a shallow depth inside the range; that
+   gives the right velocity, as the zero-offset fit does for them today, so it is not
+   refused (found in review).
 5. **An older build opening a file with a separation:** schema 6 makes it refuse the file
    rather than drop the value (Task 4).
 

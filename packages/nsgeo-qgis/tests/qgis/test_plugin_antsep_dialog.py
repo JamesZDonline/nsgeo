@@ -18,6 +18,8 @@ from nsgeo.velocity_fit import applied_fit_note, fit_at_zero
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.velocity_dialog import VelocityDialog
 from plugin_testing import hyperbola_stored_fit, synthetic_dzt, synthetic_metres
+from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtTest import QTest
 from qgis.PyQt.QtWidgets import QMessageBox
 
 CONVERTED = (
@@ -136,6 +138,29 @@ def test_a_named_antenna_not_set_says_so_and_is_hinted(session, tmp_path):
     assert dialog.antsep_note_text() == "set by you"
 
 
+@pytest.mark.parametrize("key_name", ["Key_Return", "Key_Enter"])
+def test_enter_in_the_separation_field_sets_it_and_never_closes_the_dialog(
+    session, tmp_path, key_name
+):
+    key = _add(session, tmp_path, "FILE__001.DZT", 1.0, converted=False)
+    session.apply_line_velocity(key, VelocityModel.constant(0.0777), None)
+    dialog = VelocityDialog(session, key)
+    dialog.show()
+    try:
+        assert dialog.apply_button.isEnabled()  # the default button Enter would press
+        dialog.antsep_spin.setFocus()
+        dialog.antsep_spin.selectAll()
+        QTest.keyClicks(dialog.antsep_spin, "0.23")
+        QTest.keyClick(dialog.antsep_spin, getattr(Qt.Key, key_name))
+        assert dialog.isVisible() and dialog.result() == 0
+        assert session.line_for_key(key).antenna_sep_m == pytest.approx(0.23)
+        assert session.line_for_key(key).velocity == VelocityModel.constant(0.0777)
+        QTest.keyClick(dialog.antsep_spin, getattr(Qt.Key, key_name))  # nothing left to set
+        assert dialog.isVisible()
+    finally:
+        dialog.close()
+
+
 def test_set_saves_at_once_and_cancel_keeps_it(session, tmp_path):
     key = _add(session, tmp_path, "FILE__001.DZT", 1.0, converted=False)
     dialog = VelocityDialog(session, key)
@@ -211,6 +236,19 @@ def test_an_unset_line_counts_as_0_m_against_a_line_set_to_0(session, tmp_path):
     dialog = VelocityDialog(session, grid_id="A")
     assert dialog.antsep_spin.text() != "mixed"
     assert dialog.antsep_spin.value() == 0.0
+
+
+def test_lines_alike_to_the_millimetre_shown_are_not_mixed(session, tmp_path):
+    """The field shows millimetres, and decides "mixed" and whether Set has
+    anything to do at the same precision."""
+    a = _add(session, tmp_path, "FILE__001.DZT", 1.0, converted=False)
+    b = _add(session, tmp_path, "FILE__002.DZT", 2.0, converted=False)
+    session.set_antenna_sep([a], 0.2286)
+    session.set_antenna_sep([b], 0.229)
+    dialog = VelocityDialog(session, grid_id="A")
+    assert dialog.antsep_spin.text() != "mixed"
+    assert dialog.antsep_spin.value() == pytest.approx(0.229)
+    assert not dialog.set_antsep_button.isEnabled()
 
 
 def test_the_grid_offers_its_files_shared_header_value_when_every_line_is_unset(session, tmp_path):

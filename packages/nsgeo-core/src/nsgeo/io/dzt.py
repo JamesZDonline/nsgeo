@@ -243,13 +243,14 @@ def parse_header(raw: bytes) -> DztHeader:
 
 def read_header(path: str | Path) -> DztHeader:
     """Read only the header. Cheap: reads 1024 bytes regardless of file size,
-    and more only for a header text block that runs past them (up to its end,
-    the start of the samples, or 64 KiB, whichever is first)."""
+    and more only for an unnamed antenna's header text block that runs past
+    them (up to its end, the start of the samples, or 64 KiB, whichever is
+    first): a named antenna's text is never read (`parse_header_text`)."""
     with open(path, "rb") as fh:
         raw = fh.read(MINHEADSIZE)
         end = _text_end(raw)
-        if end > len(raw):
-            limit = min(end, parse_header(raw).data_offset, _MAX_TEXT_END)
+        if end > len(raw) and not (first := parse_header(raw)).antenna_named:
+            limit = min(end, first.data_offset, _MAX_TEXT_END)
             if limit > len(raw):
                 raw += fh.read(limit - len(raw))
         return parse_header(raw)

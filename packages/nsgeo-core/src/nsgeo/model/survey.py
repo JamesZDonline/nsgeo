@@ -129,8 +129,10 @@ class Line:
     @classmethod
     def open(cls, path: Path, placement: Placement, velocity: VelocityModel | None = None) -> Line:
         """Read the header and derive the trace count. Reads 1024 bytes plus
-        a stat, regardless of file size. The antenna separation is the header's
-        own, when its text records one (a converted file), else not set."""
+        a stat, regardless of file size (more only for a converted file's header
+        text that runs past them: `read_header`). The antenna separation is the
+        header's own, when its text records one (a converted file), else not
+        set."""
         path = Path(path)
         header = read_header(path)
         return cls(

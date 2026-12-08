@@ -142,7 +142,7 @@ keeps its spacing rule (positions only; the times come from `hyperbola_time`).
   (m)" (0 to 5 m, mm steps), with a note saying where the value came from: "from the file's
   header" (it equals the header's `ANTSEP`), "set by you", or "0 m, not set". For a line not
   set whose header has `ANTSEP`, the field is filled with it and the note says "0.230 m from
-  the file's header — Apply to use it". The grid's velocity dialog has the same field for
+  the file's header — Set to use it". The grid's velocity dialog has the same field for
   every line on the grid. When the lines differ, it shows "mixed" and leaves them alone
   until a value is typed. A line with a named antenna at 0 m gets the hint "Set your
   antenna's transmitter–receiver separation from its manual to correct shallow fits." The
