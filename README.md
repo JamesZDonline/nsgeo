@@ -148,8 +148,12 @@ release's notes list everything in it.
   the velocity fit and migration follow. GPS lines in a grid share the
   grid's ruler, so reversed lines are mirrored like tape lines, and
   destagger's Measure works on them. **Plan A** (true distance, gaps and the
-  Spacing switch) is merged ([#260]). **Plan B** (shared rulers and Measure)
-  is built on its branch and awaits its walkthrough.
+  Spacing switch) is merged ([#260]). **Plan B: shared rulers**, walked
+  through on 2026-12-07 ([#300]): a GPS line in a grid is drawn on the
+  grid's ruler, each trace where its position falls along the grid axis, so
+  lines walked back are mirrored and share a held zoom with their
+  neighbours; Measure works on GPS lines, apart from tape lines, with each
+  carry a break; new fitted grids point +Y the way the first line was walked.
   **Plan C: Trim traces** ([#241]), walked through on 2026-12-02 ([#261]): a
   Trim traces button in the Profile panel finds the spin filler left where a cart
   was carried and spun, as suggestions you trim, mark Not filler or undo, or you
@@ -407,6 +411,7 @@ Grouped by area. The order within a group is not a priority.
 [#296]: https://github.com/JamesZDonline/nsgeo/issues/296
 [#297]: https://github.com/JamesZDonline/nsgeo/issues/297
 [#298]: https://github.com/JamesZDonline/nsgeo/pull/298
+[#300]: https://github.com/JamesZDonline/nsgeo/pull/300
 
 ## Why
 
