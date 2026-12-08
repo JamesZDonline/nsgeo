@@ -413,7 +413,7 @@ def test_new_gpr_grid_opens_a_gpr_grid_dialog_sized_from_the_files(plugin, tmp_p
     assert (g.size_x.value(), g.size_y.value()) == (1.0, 30.0)
     assert (
         g.files_hint.text()
-        == "From the files: longest line 29.6 m; 1 line(s) × 0.5 m = 0.5 m across"
+        == "From the files: longest line 29.60 m; 1 line(s) × 0.5 m = 0.50 m across"
     )
     g.reject()
     d.reject()
@@ -1148,9 +1148,9 @@ def test_the_size_suggestion_comes_from_the_ticked_rows(bare_session, tmp_path):
     )
     s = d.size_suggestion()
     assert (s.size_x, s.size_y, s.spacing) == (2.0, 30.0, 0.5)
-    assert s.text == "longest line 29.6 m; 3 line(s) × 0.5 m = 1.5 m across"
+    assert s.text == "longest line 29.60 m; 3 line(s) × 0.5 m = 1.50 m across"
     d.grid_page.set_include(0, False)  # a redone line
-    assert d.size_suggestion().text == "longest line 20.0 m; 2 line(s) × 0.5 m = 1.0 m across"
+    assert d.size_suggestion().text == "longest line 20.00 m; 2 line(s) × 0.5 m = 1.00 m across"
     d.reject()
 
 

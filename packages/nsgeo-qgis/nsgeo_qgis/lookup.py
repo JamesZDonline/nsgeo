@@ -378,12 +378,15 @@ def suggest_size(rows: Sequence[ImportRow], options: ImportOptions) -> SizeSugge
         return float(max(1, math.ceil(v - 1e-6)))
 
     if abs(across - n * options.spacing) < 1e-6:
-        text = f"{n} line(s) × {options.spacing:g} m = {across:.1f} m across"
+        text = f"{n} line(s) × {options.spacing:g} m = {across:.2f} m across"
     else:
-        text = f"{n} line(s) from {lo:.2f} to {hi:.2f} m = {across:.1f} m across"
+        text = f"{n} line(s) from {lo:.2f} to {hi:.2f} m = {across:.2f} m across"
     size_along, size_across = whole(along), whole(across)
     size_x, size_y = (size_across, size_along) if options.axis == "y" else (size_along, size_across)
-    return SizeSuggestion(size_x, size_y, options.spacing, f"longest line {max_len:.1f} m; {text}")
+    longest = f"longest line {max_len:.2f} m"
+    if options.start_along != 0 and not options.fit_to_grid:
+        longest += f" + start {options.start_along:.2f} m"
+    return SizeSuggestion(size_x, size_y, options.spacing, f"{longest}; {text}")
 
 
 def row_placement(row: ImportRow, options: ImportOptions) -> GridPlacement:
