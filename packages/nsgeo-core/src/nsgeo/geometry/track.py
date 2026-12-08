@@ -178,8 +178,8 @@ class TrackPlacement:
     `(first, last)` anchor traces the user rejected, the windows of a hatch they
     called "not a carry". A rejected window that is a carry window is placed
     evenly between its anchors, as if the GPS were right; a pair that is not an
-    anchor window of the track (`windows`), or any pair on a track without RTK,
-    changes nothing.
+    anchor window of the track (`windows`), or any pair on a track without RTK
+    or on a line with no wheel (`Line.carries`), changes nothing.
     """
 
     fixes: tuple[TrackFix, ...]

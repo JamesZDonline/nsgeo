@@ -159,9 +159,21 @@ class Line:
         if not isinstance(placement, TrackPlacement):
             return flags
         ordinary = np.zeros(flags.size, dtype=bool)
-        for first, last in placement.rejected_windows():
-            ordinary[max(first, 0) : max(last, 0)] = True
+        if self._has_rows():
+            for first, last in placement.rejected_windows():
+                ordinary[max(first, 0) : max(last, 0)] = True
         return gap_steps(distance, ordinary)
+
+    def _has_rows(self) -> bool:
+        """A GPS track with RTK and a wheel: the only line that has carry rows, and so
+        the only one a saved `not_carries` pair changes anything on."""
+        tpm = self.header.traces_per_metre
+        return (
+            isinstance(self.placement, TrackPlacement)
+            and self.placement.anchor_on != ANCHOR_ALL
+            and math.isfinite(tpm)
+            and tpm > 0
+        )
 
     def carries(self) -> tuple[Carry, ...]:
         """The rows of this line's carries, in trace order: one per hatch (#263).
@@ -175,16 +187,14 @@ class Line:
         """
         placement = self.placement
         tpm = self.header.traces_per_metre
-        if not isinstance(placement, TrackPlacement) or placement.anchor_on == ANCHOR_ALL:
+        if not isinstance(placement, TrackPlacement) or not self._has_rows():
             return ()
-        if not tpm > 0:
-            return ()
+        rejected = set(placement.rejected_windows())
         if placement.not_carries:
             placement = dataclasses.replace(placement, not_carries=())
         steps = gap_steps(placement.distance_along(self.n_traces, self.header))
         windows = placement.windows()
         anchors = {f.trace: f for f in placement.placed_anchors()}
-        rejected = set(self.placement.rejected_windows())
         real = set(self.real_carries)
         spans: list[tuple[int, int]] = []  # (first, last) indices into `windows`
         flagged = np.flatnonzero(steps)

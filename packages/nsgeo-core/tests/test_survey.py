@@ -453,6 +453,10 @@ def test_a_line_with_no_wheel_or_no_gps_has_no_rows(tmp_path):
     )
     line = Line.open(p, TrackPlacement(fixes=fixes, crs="LOCAL", not_carries=((20, 28),)))
     assert line.carries() == ()
+    # a pair saved on a line with no wheel changes nothing: its gap stays
+    unsaved = Line.open(p, TrackPlacement(fixes=fixes, crs="LOCAL"))
+    assert unsaved.gap_flags().any()
+    np.testing.assert_array_equal(line.gap_flags(), unsaved.gap_flags())
 
 
 def test_rejecting_every_row_closes_every_hatch(tmp_path):
