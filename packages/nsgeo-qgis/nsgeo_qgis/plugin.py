@@ -392,6 +392,9 @@ class NsgeoPlugin:
         self.act_panels: QAction | None = None
         self.panels_menu: QMenu | None = None
         self._grid_dialog: GridDialog | None = None
+        # The Add data dialog whose New GPR grid… opened self._grid_dialog, so a
+        # second click raises it instead of refusing. Cleared with _grid_dialog.
+        self._grid_dialog_owner: AddDataDialog | None = None
         #: The running map pick's instruction in the message bar, if any.
         #: Only one pick runs at a time (see `_arm_pick`).
         self._pick_message: QgsMessageBarItem | None = None
@@ -3329,7 +3332,11 @@ class NsgeoPlugin:
             # Fit to these tracks while another grid dialog is open: showing the
             # open one would drop this request, and its OK could then move the
             # wrong lines. Refuse, and leave the open dialog's own request alone.
+            # Show the open one too, so the user can see what to close.
             self.message("Close the open grid dialog first.", Qgis.MessageLevel.Warning)
+            self._grid_dialog.show()
+            self._grid_dialog.raise_()
+            self._grid_dialog.activateWindow()
             return
         if self._grid_dialog is not None:
             # Modeless means the toolbar and dock stay clickable while
@@ -3476,6 +3483,7 @@ class NsgeoPlugin:
                     # tool left in its scene (verified with gdb).
                     dialog.deleteLater()
                     self._grid_dialog = None
+                    self._grid_dialog_owner = None
 
         def clear_if_current() -> None:
             # Fix round 5, Finding 6: `finished` above is the only path
@@ -3496,6 +3504,7 @@ class NsgeoPlugin:
             # clearing unconditionally would wedge *that* one instead.
             if self._grid_dialog is dialog:
                 self._grid_dialog = None
+                self._grid_dialog_owner = None
             # The overlay's canvas item belongs to the canvas, not the
             # dialog, so a dialog destroyed without finished() must still
             # give it back (dispose() is idempotent). Held by a local
@@ -3831,6 +3840,14 @@ class NsgeoPlugin:
             d = self._add_data_dialog
             if d is None:
                 return
+            open_one = self._grid_dialog
+            if open_one is not None and self._grid_dialog_owner is d:
+                # Its own grid dialog is already open (perhaps hidden for a
+                # corner pick or behind Add data): bring it forward, quietly.
+                open_one.show()
+                open_one.raise_()
+                open_one.activateWindow()
+                return
             self.open_grid_dialog(
                 None,
                 instrument="gpr",
@@ -3838,6 +3855,8 @@ class NsgeoPlugin:
                 lock_instrument=True,
                 on_added=lambda gid, d=d: self._adopt_new_grid(d, gid),
             )
+            if open_one is None and self._grid_dialog is not None:
+                self._grid_dialog_owner = d
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             self.message(f"could not open the grid dialog: {exc}", Qgis.MessageLevel.Warning)
 
