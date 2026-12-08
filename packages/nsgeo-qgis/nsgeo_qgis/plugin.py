@@ -601,7 +601,7 @@ class NsgeoPlugin:
         self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.mag_dock)
         self.docks.append(self.mag_dock)
         self.mag_dock.hide()
-        self.survey_dock.mag_grid_selected.connect(self.show_mag_panel)
+        self.survey_dock.mag_grid_selected.connect(self._mag_grid_clicked)
         # M19b: choosing a mag grid (in Survey, or This grid) points the Processing panel at it.
         self.survey_dock.mag_grid_selected.connect(self._open_mag_grid)
         self.mag_dock.grid_chosen.connect(self._open_mag_grid)
@@ -1586,6 +1586,21 @@ class NsgeoPlugin:
                 self.session.open_mag_grid(grid_id)
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             self.message(f"could not show the grid's steps: {exc}", Qgis.MessageLevel.Warning)
+
+    def _mag_grid_clicked(self, grid_id: str) -> None:
+        """`mag_grid_selected`: a closed Mag panel opens in front on the grid; an open
+        one, even behind another tab, only takes the grid. The click also shows the
+        grid's steps in Processing (M19b walkthrough S2). A slot: never raises."""
+        try:
+            dock = self.mag_dock
+            if dock is None:
+                return
+            if dock.isHidden():
+                self.show_mag_panel(grid_id)
+            else:
+                dock.show_grid(grid_id)
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not show the Mag panel: {exc}", Qgis.MessageLevel.Warning)
 
     def show_mag_panel(self, grid_id: str) -> None:
         """Open the Mag panel, in front, on `grid_id` (an import calls this)."""

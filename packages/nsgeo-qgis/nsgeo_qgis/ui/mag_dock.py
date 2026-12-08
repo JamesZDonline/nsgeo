@@ -144,10 +144,10 @@ class MagDock(QgsDockWidget):
         self.grid_scope_button.setChecked(True)
         outer.addLayout(scope_row)
 
-        source = QGroupBox("Source")
+        source = self.source_group = QGroupBox("Source")  # This grid only: `_sync_source`
         source_form = QFormLayout(source)
         self.grid_combo = QComboBox()
-        self.grid_combo.setToolTip("Magnetometer grids only. Whole site ignores this choice.")
+        self.grid_combo.setToolTip("Magnetometer grids only.")
         self.file_label = QLabel("")
         self.missing_label = QLabel("")
         source_form.addRow("Grid", self.grid_combo)
@@ -289,7 +289,7 @@ class MagDock(QgsDockWidget):
             button.setChecked(True)
         finally:
             self._seeding = False
-        self._sync_cell_floor()
+        self._sync_source()
         self._remember()
         self.refresh()
 
@@ -526,7 +526,10 @@ class MagDock(QgsDockWidget):
         self._sync_source()
 
     def _sync_source(self) -> None:
-        """The File and Missing rows, and the Interpolation panel's spacing."""
+        """The Source box, and the Interpolation panel's spacing. The box shows in
+        This grid only: Whole site draws every grid, and nsgeo Survey shows each
+        file, its missing readings and Change setup… (M19b walkthrough X1)."""
+        self.source_group.setVisible(self._scope == "grid")
         mag = None
         grid_id = self.grid_combo.currentData()
         if self.session.is_open and grid_id is not None:
@@ -535,21 +538,32 @@ class MagDock(QgsDockWidget):
         if mag is None:
             self.file_label.setText("none")
             self.missing_label.setText("")
-            spacing = (
-                (self.session.mag_setup() or MagSetup()).spacing_m if self.session.is_open else None
-            )
-            self.finish_panel.set_spacing(spacing)
-            self._sync_cell_floor()
-            return
-        self.file_label.setText(mag.path.name)
-        try:
-            missing = int(np.isnan(mag.readings()).sum())
-        except Exception as exc:  # noqa: BLE001 -- the count is a courtesy
-            _log(f"could not count missing readings in {mag.path.name}: {exc}")
-            missing = 0
-        self.missing_label.setText(str(missing) if missing else "none")
-        self.finish_panel.set_spacing(mag.setup.spacing_m)
+        else:
+            self.file_label.setText(mag.path.name)
+            try:
+                missing = int(np.isnan(mag.readings()).sum())
+            except Exception as exc:  # noqa: BLE001 -- the count is a courtesy
+                _log(f"could not count missing readings in {mag.path.name}: {exc}")
+                missing = 0
+            self.missing_label.setText(str(missing) if missing else "none")
+        self.finish_panel.set_spacing(self._spacing(mag))
         self._sync_cell_floor()
+
+    def _spacing(self, chosen: MagFile | None) -> float | None:
+        """The line spacing the max distance's metres use. This grid: the chosen
+        grid's file's. Whole site: the one every file shown shares, else None (no one
+        number of metres is true). With no file, the site's setup."""
+        if not self.session.is_open:
+            return None
+        if self._scope == "site":
+            spacings = {mag.setup.spacing_m for mag, _grid, _steps in self._items()[0]}
+            if len(spacings) > 1:
+                return None
+            if spacings:
+                return spacings.pop()
+        elif chosen is not None:
+            return chosen.setup.spacing_m
+        return (self.session.mag_setup() or MagSetup()).spacing_m
 
     def _on_setup_clicked(self, *_: Any) -> None:
         try:
