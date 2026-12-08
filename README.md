@@ -152,8 +152,8 @@ release's notes list everything in it.
 - **M19b: magnetometer cleanup**, its first plan: Zero the grid, Destripe
   and Despike as steps in the Processing panel for a mag grid, added,
   repeated and reordered like a line's, saved per grid with presets, and
-  shown in the Difference view; the map and the export run them. Built on
-  its branch; no pull request yet.
+  shown in the Difference view; the map and the export run them. Main merged
+  in and pull request [#302] open; the walkthrough is next.
 
 ### Next, in order
 
@@ -395,6 +395,7 @@ Grouped by area. The order within a group is not a priority.
 [#298]: https://github.com/JamesZDonline/nsgeo/pull/298
 [#300]: https://github.com/JamesZDonline/nsgeo/pull/300
 [#301]: https://github.com/JamesZDonline/nsgeo/pull/301
+[#302]: https://github.com/JamesZDonline/nsgeo/pull/302
 
 ## Why
 
