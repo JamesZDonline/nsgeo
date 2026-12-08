@@ -556,12 +556,14 @@ class SurveyDock(QgsDockWidget):
 
     # ---- Trim traces badges (#241, spec §4.2) -----------------------------
     def follow_trim(self, profile_dock: Any) -> None:
-        """Show badges while `profile_dock`'s Trim traces is on: `{n}` for a line's
-        undecided suggestions, `{n} trimmed` in grey for a line with trims and none undecided."""
+        """Show badges while `profile_dock`'s Trim traces is on: `{n}` for a line's undecided
+        suggestions plus its undecided carry rows, `{n} trimmed` in grey for a line with trims and
+        none undecided."""
         self._trim_dock = profile_dock
         profile_dock.trim_mode_changed.connect(self._on_trim_mode)
         profile_dock.suggestions_ready.connect(self._show_badge)
         self.session.trims_changed.connect(self._show_badge)
+        self.session.carries_changed.connect(self._show_badge)
         self.session.line_opened.connect(self._on_line_opened_for_badges)
 
     def _trim_on(self) -> bool:
@@ -624,8 +626,11 @@ class SurveyDock(QgsDockWidget):
         except KeyError:
             return "", False
         found = self._trim_dock.suggestion_service.suggestions(key)
-        if found:
-            return str(len(found)), False
+        undecided = len(found or ()) + sum(
+            1 for c in line.carries() if not c.rejected and not c.real
+        )
+        if undecided:
+            return str(undecided), False
         # Nothing undecided, or nothing measured yet: the line's trims still count.
         if line.trims:
             return f"{len(line.trims)} trimmed", True

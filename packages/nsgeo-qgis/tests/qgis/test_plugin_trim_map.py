@@ -21,7 +21,7 @@ from nsgeo_qgis.map_link import MapLink
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.profile_dock import ProfileDock
 from nsgeo_qgis.ui.survey_dock import SurveyDock
-from plugin_testing import CRS, synthetic_dzt
+from plugin_testing import CRS, carried_line, synthetic_dzt
 from qgis.core import QgsPointXY, QgsProject
 from qgis.gui import QgsMapCanvas
 from qgis.PyQt.QtCore import QCoreApplication
@@ -139,6 +139,33 @@ def test_badge_reads_n_trimmed_before_the_suggestions_are_measured(rig, monkeypa
     assert _badge(survey, keys[0]) == ""  # no trims, nothing measured: nothing to say
     profile.set_trim_mode(False)
     assert item.text(1) == ""
+
+
+def test_badge_counts_undecided_carry_rows(rig, monkeypatch, tmp_path):
+    """A GPS line's carry rows still to judge count in its badge, with no suggestions measured
+    yet; Real carry takes the row out, Undo puts it back, and a tape line is unchanged."""
+    session, survey, profile, layers, link, canvas, keys = rig
+    monkeypatch.setattr(profile.suggestion_service, "suggestions", lambda key: None)
+    session.add_lines([carried_line(tmp_path)])
+    gps = session.keys()[-1]
+    profile.set_trim_mode(True)
+    QCoreApplication.processEvents()
+    assert _badge(survey, gps) == "1"
+    assert _badge(survey, keys[0]) == ""  # a tape line: nothing to say
+
+    session.set_real_carry(gps, 39, 40, True)
+    QCoreApplication.processEvents()
+    assert _badge(survey, gps) == ""
+    session.set_real_carry(gps, 39, 40, False)
+    QCoreApplication.processEvents()
+    assert _badge(survey, gps) == "1"
+
+    session.set_not_a_carry(gps, 39, 40, True)
+    QCoreApplication.processEvents()
+    assert _badge(survey, gps) == ""
+    assert _badge(survey, keys[0]) == ""
+    profile.set_trim_mode(False)
+    assert _badge(survey, gps) == ""
 
 
 def test_badges_fill_in_for_the_grid_in_the_background(rig):
