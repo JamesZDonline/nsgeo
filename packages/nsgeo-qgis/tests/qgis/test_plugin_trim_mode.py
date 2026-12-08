@@ -759,6 +759,19 @@ def test_an_outline_is_at_least_eight_pixels_wide(bare):
 # ---- the strip -------------------------------------------------------------------------
 
 
+def test_carry_rows_count_in_the_strip_before_suggestions_are_measured(bare, monkeypatch):
+    session, dock, tmp_path = bare
+    monkeypatch.setattr(dock.suggestion_service, "suggestions", lambda key: None)
+    key = _open(session, _carried(tmp_path))
+    dock.trim_button.click()
+    assert dock.trim_button.isChecked()
+    QCoreApplication.processEvents()
+    assert [w.row.state for w in dock.trim_strip.rows()] == ["carry"]
+    assert dock.trim_strip.count_label.text() == "1 to check"
+    session.set_real_carry(key, 39, 40, True)
+    assert dock.trim_strip.count_label.text() == ""
+
+
 def test_strip_rows_and_copy(bare):
     session, dock, tmp_path = bare
     key = _open(session, _tape(tmp_path))
@@ -1305,7 +1318,8 @@ def test_a_carry_outline_leaves_the_trim_outlines_to_their_clicks_and_drags(bare
     chosen = dock.trim_strip.rows()[dock.trim_strip.selected].row
     assert (chosen.first, chosen.last) == (50, 55)
     assert view.carry_outline is None
-    # With a carry row selected again, an edge drag of a trim still moves it.
+    # The carry row is listed before the trim: select it again, then an edge drag of the
+    # trim (which a click selects) still moves it.
     dock.trim_strip.trim_row_selected.emit(carry)
     QTest.mouseClick(view, LEFT, NO_MOD, _pos(view, centres[52], 100))
     lo, hi = t.axis.drawn()

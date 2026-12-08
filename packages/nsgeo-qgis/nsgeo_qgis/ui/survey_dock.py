@@ -23,6 +23,7 @@ rather than risk a half-built tree that looks complete but silently isn't.
 
 from __future__ import annotations
 
+import weakref
 from typing import Any
 
 import numpy as np
@@ -152,6 +153,10 @@ class SurveyDock(QgsDockWidget):
         self._captured_line_keys: list[str] = []
         # Trim traces (#241): the profile dock that owns the mode and the suggestions.
         self._trim_dock: Any = None
+        #: A line's carry rows, per `Line` object: an edit makes a new Line, so never stale.
+        self._carry_cache: weakref.WeakKeyDictionary[Any, tuple[Any, ...]] = (
+            weakref.WeakKeyDictionary()
+        )
 
         body = QWidget(self)
         layout = QVBoxLayout(body)
@@ -617,6 +622,14 @@ class SurveyDock(QgsDockWidget):
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             _log(f"could not show a trim badge: {exc}", Qgis.MessageLevel.Critical)
 
+    def _carries_of(self, line: Any) -> tuple[Any, ...]:
+        """`line.carries()`, worked out once per `Line` object."""
+        rows = self._carry_cache.get(line)
+        if rows is None:
+            rows = tuple(line.carries())
+            self._carry_cache[line] = rows
+        return rows
+
     def _badge_for(self, key: str) -> tuple[str, bool]:
         """(text, grey) for a line's badge; "" while Trim traces is off or nothing is to say."""
         if not self._trim_on():
@@ -627,7 +640,7 @@ class SurveyDock(QgsDockWidget):
             return "", False
         found = self._trim_dock.suggestion_service.suggestions(key)
         undecided = len(found or ()) + sum(
-            1 for c in line.carries() if not c.rejected and not c.real
+            1 for c in self._carries_of(line) if not c.rejected and not c.real
         )
         if undecided:
             return str(undecided), False
@@ -638,7 +651,11 @@ class SurveyDock(QgsDockWidget):
 
     def _set_badge(self, item: QTreeWidgetItem) -> None:
         key = self.key_of(item)
-        text, grey = self._badge_for(key) if key is not None else ("", False)
+        try:
+            text, grey = self._badge_for(key) if key is not None else ("", False)
+        except Exception as exc:  # noqa: BLE001 -- one bad line must not take the others down
+            _log(f"could not work out a line's trim badge: {exc}", Qgis.MessageLevel.Critical)
+            text, grey = "", False
         item.setText(1, text)
         item.setForeground(1, QBrush(QColor("#808080")) if grey else QBrush())
 

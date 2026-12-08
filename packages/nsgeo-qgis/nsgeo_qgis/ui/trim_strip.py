@@ -51,7 +51,8 @@ STATE_NAMES = {
     "real_carry": "Real carry",
     "not_carry": "Not a carry",
 }
-#: The states of a GPS carry row: listed in the strip, never outlined or dragged.
+#: The states of a GPS carry row: listed in the strip. A selected one is outlined on the
+#: profile, but the outline is inert: no handles, not a click target, never dragged.
 CARRY_STATES = ("carry", "real_carry", "not_carry")
 TRIM_BUTTON = "Trim"
 KEEP_BUTTON = "Not filler"

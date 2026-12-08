@@ -1236,7 +1236,8 @@ class ProfileView(QWidget):
     def _paint_trim_rows(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
         """The trim strip's stretches, the full record height: a suggestion dashed orange with
         its chip, a trim thin grey, a kept row dotted grey; the selected one solid orange with
-        a handle on each edge when its edges can move. Then a trim drag's band."""
+        a handle on each edge when its edges can move. A selected carry row gets a separate,
+        inert outline (no handles, not a click target). Then a trim drag's band."""
         if t.n_traces > 0:
             for i in range(len(self._trim_rows)):
                 self._paint_trim_row(p, r, t, i)

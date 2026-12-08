@@ -168,6 +168,52 @@ def test_badge_counts_undecided_carry_rows(rig, monkeypatch, tmp_path):
     assert _badge(survey, gps) == ""
 
 
+def test_badge_adds_suggestions_and_carry_rows(rig, monkeypatch, tmp_path):
+    session, survey, profile, layers, link, canvas, keys = rig
+    monkeypatch.setattr(profile.suggestion_service, "suggestions", lambda key: [FAKE])
+    session.add_lines([carried_line(tmp_path)])
+    gps = session.keys()[-1]
+    profile.set_trim_mode(True)
+    QCoreApplication.processEvents()
+    assert _badge(survey, gps) == "2"
+    session.set_real_carry(gps, 39, 40, True)
+    QCoreApplication.processEvents()
+    assert _badge(survey, gps) == "1"
+
+
+def test_carry_rows_are_cached_per_line_object_and_a_bad_line_is_skipped(
+    rig, monkeypatch, tmp_path
+):
+    session, survey, profile, layers, link, canvas, keys = rig
+    monkeypatch.setattr(profile.suggestion_service, "suggestions", lambda key: None)
+    session.add_lines([carried_line(tmp_path)])
+    gps = session.keys()[-1]
+    old = session.line_for_key(gps)
+    (row,) = survey._carries_of(old)
+    assert survey._carries_of(old) is survey._carries_of(old)
+    assert not row.real
+    session.set_real_carry(gps, 39, 40, True)
+    new = session.line_for_key(gps)
+    assert new is not old
+    (row,) = survey._carries_of(new)
+    assert row.real
+
+    profile.set_trim_mode(True)
+    QCoreApplication.processEvents()
+    assert _badge(survey, gps) == ""
+    session.set_real_carry(gps, 39, 40, False)
+
+    def boom(self):
+        raise RuntimeError("bad line")
+
+    assert _badge(survey, gps) == "1"
+    monkeypatch.setattr(type(new), "carries", boom)
+    survey._carry_cache.clear()
+    survey.rebuild()
+    assert survey.tree.topLevelItemCount() > 0
+    assert _badge(survey, gps) == ""
+
+
 def test_badges_fill_in_for_the_grid_in_the_background(rig):
     session, survey, profile, layers, link, canvas, keys = rig
     assert session.current_key == keys[0]

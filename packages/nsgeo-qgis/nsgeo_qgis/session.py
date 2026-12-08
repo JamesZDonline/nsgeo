@@ -1065,7 +1065,7 @@ class SiteSession(QObject):
         for key in reattached:
             self.stack_changed.emit(key)
 
-    def _carry_row_windows(self, line: Line, first: int, last: int) -> tuple[Any, ...]:
+    def _carry_row_windows(self, line: Line, first: int, last: int) -> tuple[tuple[int, int], ...]:
         """The anchor windows of the carry row `(first, last)` of `line`. A tape line raises
         `ValueError("{stem} is not a GPS line")`, a range that is no row
         `ValueError("traces {first}\u2013{last} are not a carry of {stem}")`."""

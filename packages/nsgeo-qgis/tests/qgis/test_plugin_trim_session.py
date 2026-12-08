@@ -491,8 +491,9 @@ def test_not_a_carry_rejects_and_restores_every_window_of_a_row(gps_session):
     assert seen[-1] == "carries_changed" and seen.count("lines_changed") == 1
     (rejected,) = session.line_for_key(key).carries()
     assert rejected.rejected
-    session.set_not_a_carry(key, row.first, row.last, True)  # again: nothing
     n = len(seen)
+    session.set_not_a_carry(key, row.first, row.last, True)  # again: nothing
+    assert len(seen) == n
     session.set_not_a_carry(key, row.first, row.last, False)
     assert session.line_for_key(key).placement.not_carries == ()
     assert seen[n:].count("carries_changed") == 1

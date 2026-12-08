@@ -405,6 +405,32 @@ def test_not_a_carry_on_a_row_closes_its_whole_hatch(tmp_path):
     assert (rejected.first, rejected.last, rejected.windows) == (20, 29, row.windows)
 
 
+def _bridge_line(tmp_path, **kw):
+    """RTK anchors at 20 and 24 with a non-RTK fix at 22 between them (a bridge): 4 traces over
+    1.0 m by the GPS, a hatch."""
+    from nsgeo.geometry.track import TrackFix, TrackPlacement
+
+    p = tmp_path / "bridge.DZT"
+    write_dzt(p, np.zeros((64, 45), dtype=np.int32), traces_per_metre=60.0)
+    marks = [(0, 0.0, 4), (20, 0.34, 4), (22, 0.60, 1), (24, 1.34, 4), (44, 1.34 + 20 / 60, 4)]
+    fixes = tuple(TrackFix(trace=t, x=x, y=0.0, lat=45.2, lon=10.5, quality=q) for t, x, q in marks)
+    return Line.open(p, TrackPlacement(fixes=fixes, crs="LOCAL", **kw))
+
+
+def test_a_bridges_hatch_is_a_row_like_any_other(tmp_path):
+    line = _bridge_line(tmp_path)
+    (bridge,) = line.placement.bridges()
+    assert (bridge.first_trace, bridge.last_trace) == (20, 24)
+    (row,) = line.carries()
+    assert (row.first, row.last) == (20, 24)
+    assert (20, 24) in row.windows
+    assert not row.rejected
+    closed = _bridge_line(tmp_path, not_carries=row.windows)
+    (rejected,) = closed.carries()
+    assert rejected.rejected and rejected.windows == row.windows
+    assert not closed.gap_flags()[20:24].any()
+
+
 def test_a_row_with_some_windows_saved_is_not_rejected(tmp_path):
     line = _carry_and_step_line(tmp_path, not_carries=((28, 29),))
     (row,) = line.carries()
