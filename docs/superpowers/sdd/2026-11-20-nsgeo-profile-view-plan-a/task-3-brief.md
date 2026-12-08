@@ -26,13 +26,13 @@
 **The algorithm** for `true_scale_window`. The spec fixes the rule, but not its arithmetic:
 
 ```python
-across = t.width / ((t.trace_hi - t.trace_lo) * metres_per_trace_unit)       # px per metre along
-span = t.height / across * ns_per_metre                                        # ns that make px/m equal
+across = t.width / ((t.trace_hi - t.trace_lo) * metres_per_trace_unit)  # px per metre along
+span = t.height / across * ns_per_metre  # ns that make px/m equal
 record = t.n_samples * t.dt_ns
 if span <= record:
     mid = (t.time_lo + t.time_hi) / 2
     return t.with_window(t.trace_lo, t.trace_hi, mid - span / 2, mid + span / 2)
-down = t.height / (record / ns_per_metre)                                      # px per metre down, whole record
+down = t.height / (record / ns_per_metre)  # px per metre down, whole record
 traces = t.width / down / metres_per_trace_unit
 mid = (t.trace_lo + t.trace_hi) / 2
 return t.with_window(mid - traces / 2, mid + traces / 2, t.t0_ns, t.t_end)
@@ -96,34 +96,47 @@ def test_true_scale_at_the_clamps_does_not_raise():          # Review Focus 5
 def test_true_scale_is_greyed_without_a_velocity(opened, monkeypatch):
     session, dock, key, line = opened
     assert dock.one_to_one_button.isEnabled()
-    monkeypatch.setattr(session, "resolved_velocity", lambda k: (_ for _ in ()).throw(KeyError("none")))
+    monkeypatch.setattr(
+        session, "resolved_velocity", lambda k: (_ for _ in ()).throw(KeyError("none"))
+    )
     dock._refresh_velocity()
     assert not dock.one_to_one_button.isEnabled()
 
-def test_true_scale_is_greyed_on_a_line_with_no_metres(opened):     # Review Focus 2
+
+def test_true_scale_is_greyed_on_a_line_with_no_metres(opened):  # Review Focus 2
     session, dock, key, line = opened
-    k2, _ = _add_line(session, "U1", GridPlacement("A", "y", 0.0, 0.0, 1, "U1"), traces_per_metre=0.0)
+    k2, _ = _add_line(
+        session, "U1", GridPlacement("A", "y", 0.0, 0.0, 1, "U1"), traces_per_metre=0.0
+    )
     session.open_line(k2)
     assert not dock.one_to_one_button.isEnabled()
     assert dock.view.metres_at_trace_units(10.0) is None
 
-def test_the_metre_helpers_are_the_only_road(view, monkeypatch):    # spec §4.7, for M17c
+
+def test_the_metre_helpers_are_the_only_road(view, monkeypatch):  # spec §4.7, for M17c
     v, rg = view
     calls = []
     real = ProfileView.metres_at_trace_units
-    monkeypatch.setattr(ProfileView, "metres_at_trace_units", lambda self, u: (calls.append(u), real(self, u))[1])
+    monkeypatch.setattr(
+        ProfileView, "metres_at_trace_units", lambda self, u: (calls.append(u), real(self, u))[1]
+    )
     v.grab_image()
-    assert calls                                    # the distance ticks went through it
+    assert calls  # the distance ticks went through it
+
 
 def test_the_metre_helpers_carry_the_held_window(ruled, monkeypatch):
     v = ruled
     fwd, back = [], []
     real_m, real_t = ProfileView.metres_at_trace_units, ProfileView.trace_units_at_metres
-    monkeypatch.setattr(ProfileView, "metres_at_trace_units", lambda self, u: (fwd.append(u), real_m(self, u))[1])
-    monkeypatch.setattr(ProfileView, "trace_units_at_metres", lambda self, m: (back.append(m), real_t(self, m))[1])
+    monkeypatch.setattr(
+        ProfileView, "metres_at_trace_units", lambda self, u: (fwd.append(u), real_m(self, u))[1]
+    )
+    monkeypatch.setattr(
+        ProfileView, "trace_units_at_metres", lambda self, m: (back.append(m), real_t(self, m))[1]
+    )
     lo, hi = v.window_m()
     v.set_window_m(lo + 0.5, hi - 0.5, v.transform.time_lo, v.transform.time_hi)
-    assert fwd and back                             # window_m and set_window_m both went through the pair
+    assert fwd and back  # window_m and set_window_m both went through the pair
 ```
 
 - [ ] **Step 5: Run and check that they fail.** Expected: FAIL (no `true_scale`, button enabled, no helpers).

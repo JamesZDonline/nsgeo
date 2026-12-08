@@ -142,13 +142,13 @@ def test_dragging_with_difference_on_keeps_it_off_and_writes_the_row(
         s.append_step(key, build_step("time_zero", mode="sample", sample=20))
         pd.add_step("dewow")
         pd.list.setCurrentRow(1)
-        pd.diff_button.setChecked(True)
+        pd.diff_action.setChecked(True)
         pd.list.setCurrentRow(0)
-        assert not pd.diff_button.isChecked()
+        assert not pd.diff_action.isChecked()
         dock = plugin.profile_dock
         rg = dock._shown_radargram
         dock.view.cutoff_dragged.emit(rg.t0_ns + 26 * rg.dt_ns)
-        assert not pd.diff_button.isChecked()
+        assert not pd.diff_action.isChecked()
         assert dock.difference_label.text() == ""
         assert _row_of(plugin, s, key) == 26
     finally:
@@ -164,11 +164,11 @@ def test_a_valid_difference_view_on_time_zero_draws_no_row_line(fake_iface, tmp_
         s.append_step(key, build_step("time_zero", mode="sample", sample=0))
         pd.list.setCurrentRow(0)
         assert plugin.profile_dock.view.cutoff_ns is not None
-        pd.diff_button.setChecked(True)
-        assert pd.diff_button.isChecked()
+        pd.diff_action.setChecked(True)
+        assert pd.diff_action.isChecked()
         assert plugin.profile_dock.difference_label.text() != ""
         assert plugin.profile_dock.view.cutoff_ns is None
-        pd.diff_button.setChecked(False)
+        pd.diff_action.setChecked(False)
         assert plugin.profile_dock.view.cutoff_ns is not None
     finally:
         _unload(plugin, answer_modal)

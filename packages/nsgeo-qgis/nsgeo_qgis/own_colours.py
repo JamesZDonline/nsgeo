@@ -14,6 +14,10 @@ instead does three small things here:
   display_range`), over the whole slice or the current canvas as chosen;
   "Updated canvas" is left to QGIS, which refits it as it draws. Only the two
   end values move: the colours and their spacing along the ramp stay.
+* `set_typed_range`, `range_rule` / `set_range_rule` and `range_rule_text`
+  serve the live ramp's Min and Max (#240): typing an end makes the range
+  "User defined", as on the Symbology page; the rule it had can be put back,
+  and the dialog says in a line what the range does now.
 * `style_text` / `apply_style_text` carry the style as QGIS style XML (the
   Symbology category only), which is how it is remembered with the survey and
   in a saved cube, and how it reaches an export's `.qml`.
@@ -27,7 +31,7 @@ import math
 from typing import Any
 
 import numpy as np
-from nsgeo.render import colormap, display_range, gradient_stops
+from nsgeo.render import colormap, display_range, fitted_stops, gradient_stops
 from qgis.core import (
     QgsColorRampShader,
     QgsGradientColorRamp,
@@ -77,12 +81,18 @@ _KINDS = {
 Extent = tuple[float, float, float, float]
 
 
-def seed_style(layer: QgsRasterLayer, colormap_name: str, limit: float, unipolar: bool) -> None:
+def seed_style(
+    layer: QgsRasterLayer,
+    colormap_name: str,
+    limit: float,
+    unipolar: bool,
+    centre: float = 0.0,
+) -> None:
     """Put the plugin's palette and limit on `layer` as an editable QGIS style.
 
     A pseudocolour renderer on band 1 whose source ramp is the palette as a
-    gradient, classified continuously from it, between `-limit` (or 0 for
-    unipolar data) and `limit`, held as user-defined numbers.
+    gradient, classified continuously from it, between `centre - limit` (or 0
+    for unipolar data) and `centre + limit` (or `limit`), held as user-defined numbers.
     """
     from nsgeo_qgis.slice_layer import apply_smooth_resampling
 
@@ -93,8 +103,8 @@ def seed_style(layer: QgsRasterLayer, colormap_name: str, limit: float, unipolar
         False,
         [QgsGradientStop(position, QColor(*rgb)) for position, rgb in stops[1:-1]],
     )
-    lo = 0.0 if unipolar else -float(limit)
-    hi = float(limit)
+    lo = 0.0 if unipolar else float(centre) - float(limit)
+    hi = float(limit) if unipolar else float(centre) + float(limit)
     function = QgsColorRampShader(lo, hi, ramp)
     function.setColorRampType(QgsColorRampShader.Type.Interpolated)
     function.classifyColorRamp()
@@ -176,12 +186,38 @@ def set_range(layer: QgsRasterLayer, lo: float, hi: float) -> bool:
     in proportion. A grey renderer's contrast stretch takes the new ends.
     Other renderers have no range to move (False).
     """
-    renderer = layer.renderer()
+    clone = _range_moved(layer.renderer(), lo, hi)
+    if clone is None:
+        return False
+    layer.setRenderer(clone)
+    return True
+
+
+def set_typed_range(layer: QgsRasterLayer, lo: float, hi: float) -> bool:
+    """Move the style's two ends to `lo` and `hi` as numbers typed in
+    ("User defined"), as typing them on the Symbology page does (#240): a
+    computed range stops being worked out again for each slice. The colours
+    keep their places along the ramp, as `set_range` keeps them. One renderer
+    change, so the edit is reported once. False when the style has no range
+    to move."""
+    clone = _range_moved(layer.renderer(), lo, hi)
+    if clone is None:
+        return False
+    origin = QgsRasterMinMaxOrigin(clone.minMaxOrigin())
+    origin.setLimits(LIMIT_TYPED)
+    clone.setMinMaxOrigin(origin)
+    layer.setRenderer(clone)
+    return True
+
+
+def _range_moved(renderer: Any, lo: float, hi: float) -> Any:
+    """A clone of `renderer` with its range moved, as `set_range` describes;
+    None when it has no range to move."""
     if isinstance(renderer, QgsSingleBandPseudoColorRenderer):
         clone = renderer.clone()
         function = clone.shader().rasterShaderFunction()
         if not isinstance(function, QgsColorRampShader):
-            return False
+            return None
         items = function.colorRampItemList()
         old = _item_range(clone)
         moved = []
@@ -201,15 +237,172 @@ def set_range(layer: QgsRasterLayer, lo: float, hi: float) -> bool:
         clone.shader().setMaximumValue(hi)
         clone.setClassificationMin(lo)
         clone.setClassificationMax(hi)
-        layer.setRenderer(clone)
-        return True
+        return clone
     if isinstance(renderer, QgsSingleBandGrayRenderer) and renderer.contrastEnhancement():
         clone = renderer.clone()
         clone.contrastEnhancement().setMinimumValue(lo)
         clone.contrastEnhancement().setMaximumValue(hi)
-        layer.setRenderer(clone)
-        return True
-    return False
+        return clone
+    return None
+
+
+def range_rule(layer: QgsRasterLayer | None) -> QgsRasterMinMaxOrigin | None:
+    """A copy of the style's min/max settings (#240): how its range is worked
+    out, or that it is typed. None with no layer or no renderer."""
+    renderer = layer.renderer() if layer is not None else None
+    if renderer is None:
+        return None
+    return QgsRasterMinMaxOrigin(renderer.minMaxOrigin())
+
+
+def set_range_rule(layer: QgsRasterLayer, rule: QgsRasterMinMaxOrigin) -> bool:
+    """Put min/max settings from `range_rule` back on the style (#240). The two
+    ends stay where they are until the range is next worked out (`refit`).
+    False when the style has no renderer."""
+    renderer = layer.renderer()
+    if renderer is None:
+        return False
+    clone = renderer.clone()
+    _keep_range(renderer, clone)
+    clone.setMinMaxOrigin(QgsRasterMinMaxOrigin(rule))
+    layer.setRenderer(clone)
+    return True
+
+
+def follows_each_slice(layer: QgsRasterLayer | None) -> bool:
+    """Whether the style's range is computed and worked out again for each new
+    slice (#240): Min/max, Cumulative cut or Mean ± SD over the whole slice or
+    the current canvas. "Updated canvas" is QGIS's to refit, not each slice's."""
+    return is_computed(range_rule(layer))
+
+
+def is_computed(rule: QgsRasterMinMaxOrigin | None) -> bool:
+    """Whether min/max settings from `range_rule` are worked out again for
+    each new slice, as `follows_each_slice` says of a layer's."""
+    return rule is not None and rule.limits() in _KINDS and rule.extent() != EXTENT_UPDATED
+
+
+def range_rule_text(layer: QgsRasterLayer | None) -> str:
+    """The live ramp's status line (#240): what the style's range does now."""
+    rule = range_rule(layer)
+    limits = rule.limits() if rule is not None else LIMIT_TYPED
+    if limits not in _KINDS:
+        return "Range: typed, the same at every depth"
+    if rule.extent() == EXTENT_UPDATED:
+        return "Range: fitted to the map view as it draws"
+    if limits == LIMIT_CUT:
+        lower, upper = rule.cumulativeCutLower() * 100.0, rule.cumulativeCutUpper() * 100.0
+        how = f"cumulative cut {_number(lower)}–{_number(upper)} %"
+    elif limits == LIMIT_STD_DEV:
+        how = f"mean ± {_number(rule.stdDevFactor())} SD"
+    else:
+        how = "min/max"
+    return f"Range: {how}, worked out again for each depth"
+
+
+def source_ramp(layer: QgsRasterLayer | None) -> QgsGradientColorRamp | None:
+    """A copy of the gradient the style's colours come from (#183), or None
+    when there is none to edit: not a pseudocolour renderer, or its ramp is
+    not a gradient (a preset or random ramp)."""
+    function = _ramp_function(layer.renderer() if layer is not None else None)
+    ramp = function.sourceColorRamp() if function is not None else None
+    if not isinstance(ramp, QgsGradientColorRamp):
+        return None
+    return ramp.clone()
+
+
+def set_ramp(layer: QgsRasterLayer, ramp: QgsGradientColorRamp) -> bool:
+    """Colour the style from `ramp`, keeping its range and min/max settings
+    (#183); False when the style has no ramp to replace.
+
+    Classes placed by the ramp ("Continuous") follow its stops, as QGIS's own
+    Classify does. Classes placed otherwise (equal interval, quantile, typed)
+    keep their values and take the ramp's colour at each.
+    """
+    renderer = layer.renderer()
+    if _ramp_function(renderer) is None:
+        return False
+    shown = _pseudocolour_range(renderer)
+    clone = renderer.clone()
+    function = clone.shader().rasterShaderFunction()
+    function.setSourceColorRamp(ramp.clone())
+    if shown is not None:
+        lo, hi = shown
+        function.setMinimumValue(lo)
+        function.setMaximumValue(hi)
+        clone.setClassificationMin(lo)
+        clone.setClassificationMax(hi)
+    if function.classificationMode() == QgsColorRampShader.ClassificationMode.Continuous:
+        function.classifyColorRamp()
+    else:
+        items = function.colorRampItemList()
+        span = (shown[1] - shown[0]) if shown is not None and shown[1] > shown[0] else None
+        recoloured = []
+        for index, item in enumerate(items):
+            if span is not None and math.isfinite(item.value):
+                share = (item.value - shown[0]) / span
+            else:
+                share = index / max(len(items) - 1, 1)
+            colour = ramp.color(min(max(share, 0.0), 1.0))
+            recoloured.append(QgsColorRampShader.ColorRampItem(item.value, colour, item.label))
+        function.setColorRampItemList(recoloured)
+    layer.setRenderer(clone)
+    return True
+
+
+def fewer_stops(ramp: QgsGradientColorRamp, count: int) -> QgsGradientColorRamp:
+    """A copy of `ramp` redrawn with `count` stops, ends included (#183): the
+    placing that strays least from it (`nsgeo.render.fitted_stops`). For a
+    ramp of hundreds of stops, such as QGIS's Turbo, cut down to a handful
+    to drag. Colours are fitted in red, green and blue; transparency is not
+    kept. The ramp given is not changed."""
+    table = np.array(
+        [ramp.color(i / 255.0).getRgb()[:3] for i in range(256)],
+        dtype=float,
+    )
+    stops = fitted_stops(table, count)
+    fewer = QgsGradientColorRamp(
+        QColor(*stops[0][1]),
+        QColor(*stops[-1][1]),
+        ramp.isDiscrete(),
+        [QgsGradientStop(position, QColor(*rgb)) for position, rgb in stops[1:-1]],
+    )
+    return fewer
+
+
+def wants_fewer_stops(ramp: QgsGradientColorRamp, most: int) -> bool:
+    """Whether Ramp… should cut `ramp` down as it opens (#294): more than
+    `most` stops, its two ends counted as the Fewer stops box counts them,
+    on a continuous ramp that is opaque throughout. Fewer stops would change
+    a discrete ramp's classes and drop transparency, so those are left as
+    they are."""
+    if ramp.isDiscrete() or len(ramp.stops()) + 2 <= most:
+        return False
+    colours = [ramp.color1(), ramp.color2(), *(stop.color for stop in ramp.stops())]
+    return all(colour.alpha() == 255 for colour in colours)
+
+
+def ramp_title(layer: QgsRasterLayer | None) -> str:
+    """The live ramp dialog's title (#183): which amplitudes the two ends of
+    its 0–1 strip stand for on the slice now."""
+    base = "Slice colours"
+    if layer is None or layer.renderer() is None:
+        return base
+    origin = layer.renderer().minMaxOrigin()
+    if origin.limits() in _KINDS and origin.extent() == EXTENT_UPDATED:
+        return f"{base} · fitted to the map view"
+    shown = style_range(layer)
+    if shown is None:
+        return base
+    return f"{base} · 0 is {shown[0]:.3g}, 1 is {shown[1]:.3g}"
+
+
+def _ramp_function(renderer: Any) -> QgsColorRampShader | None:
+    """A pseudocolour renderer's colour ramp shader, else None."""
+    if not isinstance(renderer, QgsSingleBandPseudoColorRenderer) or renderer.shader() is None:
+        return None
+    function = renderer.shader().rasterShaderFunction()
+    return function if isinstance(function, QgsColorRampShader) else None
 
 
 def style_range(layer: QgsRasterLayer) -> tuple[float, float] | None:
@@ -285,6 +478,21 @@ def _item_range(renderer: Any) -> tuple[float, float] | None:
     if shown is not None and shown[1] > shown[0]:
         return shown
     return None
+
+
+def _keep_range(renderer: Any, clone: Any) -> None:
+    """Put a pseudocolour renderer's range on its clone, which `clone()` does
+    not copy (see `_pseudocolour_range`)."""
+    if isinstance(renderer, QgsSingleBandPseudoColorRenderer):
+        shown = _pseudocolour_range(renderer)
+        if shown is not None:
+            clone.setClassificationMin(shown[0])
+            clone.setClassificationMax(shown[1])
+
+
+def _number(value: float) -> str:
+    """A percentage or factor as a person would write it: 2, 1.5, 97.5."""
+    return f"{round(value, 6):g}"
 
 
 def _label(value: float) -> str:

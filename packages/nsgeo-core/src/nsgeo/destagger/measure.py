@@ -88,6 +88,9 @@ class MeasureLine:
     bins: EnvelopeBins
     placement: GridPlacement  # as the table shows it now; travel_shift is ignored (C1)
     header: RadarHeader  # positions: replace(placement, travel_shift=0.0).distance_along(...)
+    #: Original trace number of each column of `bins`, when traces were trimmed out of the
+    #: line; None means every trace. Trimmed traces have no distance and measure nothing.
+    trace_index: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -208,9 +211,13 @@ def _measure_axis(
     kept = []
     for line in remaining:
         _check(should_stop)
-        along = replace(line.placement, travel_shift=0.0).distance_along(
-            line.bins.data.shape[1], line.header
-        )
+        placed = replace(line.placement, travel_shift=0.0)
+        if line.trace_index is None:
+            along = placed.distance_along(line.bins.data.shape[1], line.header)
+        else:
+            # Each kept column at the distance its original trace stood at.
+            numbers = np.asarray(line.trace_index, dtype=int)
+            along = placed.distance_along(int(numbers.max()) + 1, line.header)[numbers]
         if float(along.max() - along.min()) - 2 * END_TRIM_M < MIN_USABLE_M:
             exclude(line, TOO_SHORT)
         else:

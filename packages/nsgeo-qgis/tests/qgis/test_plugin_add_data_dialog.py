@@ -322,9 +322,10 @@ def test_the_toolbar_has_an_add_data_button_in_place_of_the_two_imports(
     assert isinstance(button, QToolButton) and button.text() == "Add data"
     assert button.popupMode() == QToolButton.ToolButtonPopupMode.InstantPopup
     assert button.toolTip() == (
-        "Add survey data to the site: GPR lines placed by a grid's tapes or by GPS."
+        "Add survey data to the site: GPR lines placed by a grid's tapes or by GPS, "
+        "or magnetometer grid files."
     )
-    assert [a.text() for a in button.menu().actions()] == ["GPR…"]
+    assert [a.text() for a in button.menu().actions()] == ["GPR…", "Magnetometer…"]
     actions = plugin.toolbar_actions
     assert actions.index(plugin.act_add_data) == actions.index(plugin.act_add_grid) + 1
     texts = [a.text() for a in plugin.toolbar.actions()]
@@ -338,6 +339,7 @@ def test_the_toolbar_has_an_add_data_button_in_place_of_the_two_imports(
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
     plugin.unload()
     assert plugin.act_add_data is None and plugin._add_data_dialog is None
+    assert plugin.act_add_mag is None and plugin._mag_import_dialog is None
 
 
 def test_gpr_opens_one_dialog_and_a_second_press_raises_it(plugin, tmp_path):
@@ -538,9 +540,9 @@ def cell(page, r, col):
     return page.table.item(r, col)
 
 
-def handed_on_dialog(session, tmp_path):
+def handed_on_dialog(session, tmp_path, canvas=None):
     batches: list[list] = []
-    d = AddDataDialog(session, mode=GPS)
+    d = AddDataDialog(session, mode=GPS, canvas=canvas)
     d.imported.connect(batches.append)
     d.add_files(survey(tmp_path / "raw"))
     d.gps_page.target_combo.setCurrentIndex(0)  # New grid
@@ -687,3 +689,302 @@ def test_a_dzt_that_cannot_be_read_stays_in_the_gps_summary_not_the_hand_on(sess
     texts = [t for t, _ in batches[0]]
     assert any(t.startswith("not imported: FILE__099.DZT (could not read it") for t in texts)
     assert not any("FILE__003" in t and "not imported" in t for t in texts)
+
+
+# ---- the Grid-mode preview (#230) -------------------------------------------------
+
+GRID_B = Grid("B", (500_020.0, 5_000_000.0), 30.0, 6.0, 9.0, "EPSG:32632", 0.5)
+
+
+@pytest.fixture
+def canvas(qgis_app):
+    from qgis.gui import QgsMapCanvas
+
+    c = QgsMapCanvas()
+    c.setDestinationCrs(QgsCoordinateReferenceSystem("EPSG:3857"))  # not the grid's
+    yield c
+    c.deleteLater()
+
+
+def expected_lines(d, canvas):
+    """Each ready row's ends, as Import would place them, in the canvas CRS."""
+    from nsgeo_qgis.lookup import preview_lines
+    from qgis.core import QgsCoordinateTransform, QgsPointXY
+
+    page = d.grid_page
+    grid = page._grid()
+    xform = QgsCoordinateTransform(
+        QgsCoordinateReferenceSystem(grid.crs),
+        canvas.mapSettings().destinationCrs(),
+        QgsProject.instance(),
+    )
+    return [
+        [xform.transform(QgsPointXY(float(x), float(y))) for x, y in ends]
+        for _, ends in preview_lines(page.rows, page.options(), grid)
+    ]
+
+
+def drawn(d):
+    return [points for points, _ in d.overlay.lines]
+
+
+def highlighted(d):
+    return [selected for _, selected in d.overlay.lines]
+
+
+def assert_lines(got, want):
+    assert len(got) == len(want)
+    for g_line, w_line in zip(got, want):
+        assert len(g_line) == len(w_line) == 2
+        for g, w in zip(g_line, w_line):
+            assert g.x() == pytest.approx(w.x(), abs=1e-6)
+            assert g.y() == pytest.approx(w.y(), abs=1e-6)
+
+
+def tape_files(tmp_path, n):
+    """`n` tape files, the i-th one (i + 1) * 60 traces long."""
+    return [
+        synthetic_dzt(tmp_path / "raw", f"FILE__00{i}.DZT", n_traces=60 * (i + 1)) for i in range(n)
+    ]
+
+
+def tape_dialog(session, canvas, tmp_path, n=3):
+    d = AddDataDialog(session, grid_id="A", mode=GRID, canvas=canvas)
+    d.add_files(tape_files(tmp_path, n))
+    return d
+
+
+def test_grid_mode_draws_each_ready_line_where_import_would_put_it(session, canvas, tmp_path):
+    d = AddDataDialog(session, grid_id="A", mode=GRID, canvas=canvas)
+    assert d.overlay.lines == []
+    d.add_files(tape_files(tmp_path, 3))
+    want = expected_lines(d, canvas)
+    assert len(want) == 3
+    assert_lines(drawn(d), want)
+    assert highlighted(d) == [False, False, False]
+    d.grid_page.set_include(1, False)
+    assert len(drawn(d)) == 2
+    assert_lines(drawn(d), expected_lines(d, canvas))
+    d.reject()
+
+
+def test_the_lines_of_the_selected_rows_are_highlighted(session, canvas, tmp_path):
+    d = tape_dialog(session, canvas, tmp_path)
+    table = d.grid_page.table
+    table.selectRow(1)
+    assert highlighted(d) == [False, True, False]
+    table.clearSelection()
+    assert highlighted(d) == [False, False, False]
+    d.grid_page.set_include(0, False)  # an excluded row is not drawn: the rest keep their rows
+    table.selectRow(2)
+    assert highlighted(d) == [False, True]
+    d.reject()
+
+
+def test_the_drawing_follows_the_cells_the_placement_and_the_target_grid(session, canvas, tmp_path):
+    session.add_grid(GRID_B)
+    d = tape_dialog(session, canvas, tmp_path)
+    page = d.grid_page
+    before = drawn(d)
+    page.set_offset(1, 3.25)
+    assert_lines(drawn(d), expected_lines(d, canvas))
+    assert drawn(d)[1][0].x() != pytest.approx(before[1][0].x(), abs=1e-3)
+    page.set_direction(0, -1)
+    assert_lines(drawn(d), expected_lines(d, canvas))
+    page.direction_reverse.click()
+    assert_lines(drawn(d), expected_lines(d, canvas))
+    page.first_offset.setValue(2.0)
+    assert_lines(drawn(d), expected_lines(d, canvas))
+    page.grid_combo.setCurrentIndex(page.grid_combo.findData("B"))
+    assert page._grid().id == "B"
+    assert_lines(drawn(d), expected_lines(d, canvas))
+    d.reject()
+
+
+def test_an_edit_to_the_target_grid_moves_the_drawing(session, canvas, tmp_path):
+    import dataclasses
+
+    d = tape_dialog(session, canvas, tmp_path)
+    before = drawn(d)
+    session.replace_grid(dataclasses.replace(GRID_A, origin=(500_010.0, 5_000_000.0)))
+    assert_lines(drawn(d), expected_lines(d, canvas))
+    assert drawn(d)[0][0].x() != pytest.approx(before[0][0].x(), abs=1e-3)
+    d.reject()
+
+
+def test_a_resized_target_grid_moves_a_reversed_line_as_import_would(session, canvas, tmp_path):
+    import dataclasses
+
+    from nsgeo_qgis.lookup import preview_lines, recompute_offsets
+    from qgis.core import QgsCoordinateTransform, QgsPointXY
+
+    d = tape_dialog(session, canvas, tmp_path, n=2)  # row 1 runs back from the far edge
+    session.replace_grid(dataclasses.replace(GRID_A, size_y=15.0))
+    page = d.grid_page
+    rows = [dataclasses.replace(r) for r in page.rows]
+    recompute_offsets(rows, page.options())  # what Import does before it writes
+    grid = page._grid()
+    xform = QgsCoordinateTransform(
+        QgsCoordinateReferenceSystem(grid.crs),
+        canvas.mapSettings().destinationCrs(),
+        QgsProject.instance(),
+    )
+    want = [
+        [xform.transform(QgsPointXY(float(x), float(y))) for x, y in ends]
+        for _, ends in preview_lines(rows, page.options(), grid)
+    ]
+    assert_lines(drawn(d), want)
+    d.reject()
+
+
+def test_a_removed_target_grid_draws_nothing_while_import_refuses(session, canvas, tmp_path):
+    session.add_grid(GRID_B)
+    d = tape_dialog(session, canvas, tmp_path)
+    assert d.overlay.lines
+    session.remove_grid("A")  # the combo falls back to B, which Import will not use
+    assert d.grid_page.grid_combo.currentData() == "B"
+    assert d.overlay.lines == []
+    d.grid_page.grid_combo.activated.emit(d.grid_page.grid_combo.currentIndex())  # a pick
+    assert len(d.overlay.lines) == 3
+    d.reject()
+
+
+def test_the_imported_lines_land_on_the_drawn_ends(session, canvas, tmp_path):
+    from nsgeo.io import read_header, trace_count
+    from qgis.core import QgsCoordinateTransform, QgsPointXY
+
+    d = tape_dialog(session, canvas, tmp_path)
+    d.grid_page.set_offset(1, 3.25)
+    d.grid_page.set_direction(2, 1)
+    shown = drawn(d)
+    d.accept()
+    assert d.result() == 1
+    frames = {g.id: g for g in session.site.grids}
+    xform = QgsCoordinateTransform(
+        QgsCoordinateReferenceSystem(GRID_A.crs),
+        canvas.mapSettings().destinationCrs(),
+        QgsProject.instance(),
+    )
+    lines = sorted(session.site.lines, key=lambda ln: ln.path.name)
+    assert len(lines) == len(shown) == 3
+    for line, ends in zip(lines, shown):
+        header = read_header(line.path)
+        n = trace_count(line.path, header)
+        xy = line.placement.trace_coords(n, header, frames)[[0, -1]]
+        want = [xform.transform(QgsPointXY(float(x), float(y))) for x, y in xy]
+        assert_lines([ends], [want])
+
+
+def test_a_crs_change_on_the_canvas_redraws_the_lines(session, canvas, tmp_path):
+    d = tape_dialog(session, canvas, tmp_path)
+    canvas.setDestinationCrs(QgsCoordinateReferenceSystem("EPSG:4326"))
+    assert_lines(drawn(d), expected_lines(d, canvas))
+    d.reject()
+
+
+def test_gps_mode_draws_no_lines_and_grid_mode_no_new_grid(session, canvas, tmp_path):
+    d = tape_dialog(session, canvas, tmp_path)
+    assert d.overlay.lines and d.overlay.grid is None
+    d.set_mode(GPS)
+    assert d.overlay.lines == []
+    d.set_mode(GRID)
+    assert len(d.overlay.lines) == 3
+    d.reject()
+
+
+def test_no_target_grid_draws_nothing(bare_session, canvas, tmp_path):
+    d = AddDataDialog(bare_session, mode=GRID, canvas=canvas)
+    d.add_files([synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")])
+    assert d.overlay.lines == []
+    d.reject()
+
+
+def test_the_hand_on_draws_the_guessed_lines(session, canvas, tmp_path):
+    d, _ = handed_on_dialog(session, tmp_path, canvas)
+    d.accept()
+    assert d.mode() == GRID
+    assert len(drawn(d)) == 2
+    assert_lines(drawn(d), expected_lines(d, canvas))
+    d.reject()
+
+
+def test_the_lines_are_painted_dashed_blue_and_the_selected_ones_magenta(real_canvas):
+    from nsgeo_qgis.ui.grid_overlay import GridOverlay
+    from qgis.core import QgsPointXY, QgsRectangle
+    from qgis.PyQt.QtGui import QColor, QImage, QPainter
+    from qgis.PyQt.QtWidgets import QStyleOptionGraphicsItem
+
+    canvas = real_canvas(
+        QgsCoordinateReferenceSystem("EPSG:32632"), QgsRectangle(0.0, 0.0, 10.0, 10.0)
+    )
+    overlay = GridOverlay(canvas)
+
+    def colours(lines):
+        overlay.set_lines(lines)
+        image = QImage(canvas.width(), canvas.height(), QImage.Format.Format_ARGB32)
+        image.fill(QColor(0, 0, 0, 0))
+        painter = QPainter(image)
+        overlay.item.paint(painter, QStyleOptionGraphicsItem(), None)
+        painter.end()
+        return {
+            image.pixelColor(x, y).name()
+            for x in range(image.width())
+            for y in range(image.height())
+            if image.pixelColor(x, y).alpha() == 255
+        }
+
+    a = [QgsPointXY(3.0, 2.0), QgsPointXY(3.0, 8.0)]
+    b = [QgsPointXY(6.0, 8.0), QgsPointXY(6.0, 2.0)]
+    plain = colours([(a, False), (b, False)])
+    assert "#0050ff" in plain and "#ff00ff" not in plain
+    picked = colours([(a, False), (b, True)])
+    assert "#0050ff" in picked and "#ff00ff" in picked
+    assert colours([]) == set()
+    overlay.dispose()
+
+
+@pytest.mark.parametrize("how", ["accept", "reject", "close"])
+def test_the_lines_leave_the_map_however_the_dialog_finishes(session, canvas, tmp_path, how):
+    d = tape_dialog(session, canvas, tmp_path)
+    d.show()  # as the plugin does: close() on a dialog never shown does not finish it
+    overlay = d.overlay
+    assert overlay.lines
+    getattr(d, how)()
+    assert overlay.disposed
+    if how == "accept":
+        assert len(session.site.lines) == 3
+
+
+# ---- M19a: magnetometer data from the same menu -----------------------------------
+
+
+def test_magnetometer_opens_the_mag_dialog_and_a_second_press_raises_it(plugin, mag_site):
+    from nsgeo_qgis.session import SURVEY_FILE
+
+    _, root = mag_site
+    plugin.act_add_mag.trigger()
+    assert plugin._mag_import_dialog is None  # no site: nothing opens
+    plugin.session.open_site(root / SURVEY_FILE)
+    plugin.act_add_mag.trigger()
+    first = plugin._mag_import_dialog
+    assert first is not None and first.isVisible()
+    assert first.windowTitle() == "Add magnetometer data"
+    plugin.act_add_mag.trigger()
+    assert plugin._mag_import_dialog is first
+    assert plugin._add_data_dialog is None  # GPR's dialog stays shut
+    first.reject()
+    assert plugin._mag_import_dialog is None
+
+
+def test_neither_gpr_page_offers_a_magnetometer_grid(mag_site):
+    """GPS lines never join a mag grid (decision 15), nor do tape lines (M19a);
+    a new grid's name still may not take a mag grid's."""
+    session, _ = mag_site
+    d = AddDataDialog(session, grid_id="M1", mode=GPS)
+    for combo in (d.gps_page.target_combo, d.grid_page.grid_combo):
+        assert combo.findData("G1") >= 0
+        assert combo.findData("M1") < 0 and combo.findData("M2") < 0
+    assert d.gps_page.target() is None  # New grid, not the mag grid it was opened for
+    name_it(d, "M2")
+    assert d.gps_page._name_problem() == "A grid named M2 already exists."
+    d.reject()

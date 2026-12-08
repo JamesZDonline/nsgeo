@@ -13,10 +13,13 @@ import numpy as np
 import pytest
 from nsgeo.model import is_cut_key
 from nsgeo.processing import time_base_of
+from nsgeo.slices import without_display_steps
 from nsgeo.velocity import VelocityModel
-from nsgeo_qgis.cut_sections import CutSection
+from nsgeo_qgis.cut_lines import left_out_titles
+from nsgeo_qgis.cut_sections import MODE_LINES, CutSection
 from nsgeo_qgis.map_link import CUT_GONE_TEXT
 from nsgeo_qgis.session import Pick
+from nsgeo_qgis.surface_plan import cut_pick_base
 from qgis.core import (
     NULL,
     QgsCoordinateReferenceSystem,
@@ -26,6 +29,9 @@ from qgis.core import (
 )
 from qgis.PyQt.QtWidgets import QMessageBox
 from test_plugin_cut_sections import H, site  # noqa: F401 -- fixtures
+
+# Cube cuts: these read the slice cube, not the default lines (#215).
+pytestmark = pytest.mark.usefixtures("slice_cuts")
 
 T = 12.5
 
@@ -217,10 +223,10 @@ def test_a_grid_velocity_change_rederives_depth_and_a_line_override_does_not(ope
     _pick_at(plugin, key, 12)
     (row,) = _rows(plugin)
     first, first_velocity = row["depth_m"], row["velocity_m_ns"]
-    session.set_line_velocity(session.keys()[0], VelocityModel.constant(0.2))
+    session.apply_line_velocity(session.keys()[0], VelocityModel.constant(0.2), None)
     (row,) = _rows(plugin)
     assert (row["depth_m"], row["velocity_m_ns"]) == (first, first_velocity)
-    session.set_grid_velocity("A", VelocityModel.constant(0.1))
+    session.apply_grid_velocity("A", VelocityModel.constant(0.1), None)
     (row,) = _rows(plugin)
     assert row["depth_m"] == pytest.approx(0.1 * T / 2.0)
     assert row["velocity_m_ns"] == pytest.approx(0.1)
@@ -304,6 +310,22 @@ def test_the_profile_overlays_cut_picks_at_their_columns(opened):
     ]
 
 
+def test_the_profile_places_every_cut_pick_from_one_source_lookup(opened, monkeypatch):
+    """Placing the picks resolves the cut's source once, not once per pick (#171 §5)."""
+    plugin, key = opened
+    for column in (5, 12, 30):
+        _pick_at(plugin, key, column)
+    sections = plugin.cut_sections
+    lookups = []
+    real = sections.source_for
+    monkeypatch.setattr(sections, "source_for", lambda g: lookups.append(g) or real(g))
+    points, _, other = plugin.profile_dock._cut_pick_rows(key)
+    assert other == 0
+    distances = [row["distance_m"] for row in _rows(plugin)]
+    assert sorted(points) == sorted((sections.column_at(key, d), T) for d in distances)
+    assert len(lookups) == 1 + len(distances)  # the one placement, then column_at above
+
+
 def test_a_preview_cannot_take_a_pick(opened):
     plugin, key = opened
     session = plugin.session
@@ -331,6 +353,34 @@ def test_add_cut_pick_refuses_a_line_key_and_clamps_the_distance(opened):
     assert isinstance(pick, Pick) and pick.distance_m == pytest.approx(4.0)
     assert pick.time_ns == T and pick.trace == 400
     assert is_cut_key(pick.line_key)
+    # A negative distance clamps to the cut's start, and a negative column to 0 (#171 §7).
+    start = session.add_cut_pick(key, -3, -2.0, T, "{}")
+    assert start.distance_m == 0.0 and start.trace == 0
+
+
+def test_write_pick_on_a_cut_that_is_gone_refuses_with_the_reason(opened):
+    """`write_pick`'s own guard, whatever its callers check first (#171 §7)."""
+    plugin, key = opened
+    plugin.session.remove_cut(key)
+    gone = Pick(key, 3, T, 1.0, None, None, "{}", note="", created="")
+    with pytest.raises(RuntimeError, match=f"no cut with key {key!r}"):
+        plugin.layers.write_pick(gone)
+    assert _rows(plugin) == []
+
+
+def test_a_pick_with_no_section_on_screen_says_why_on_the_message_bar(opened, monkeypatch):
+    """`_add_cut_pick` raises with the reason, and `_on_pick_requested` puts it on the
+    message bar rather than losing it (#171 §7)."""
+    plugin, key = opened
+    said = []
+    monkeypatch.setattr(plugin, "message", lambda text, level=None, **kw: said.append(text))
+    monkeypatch.setattr(plugin.profile_dock, "shown_cut_section", lambda k: None)
+    plugin._on_pick_requested(key, 5, T)
+    assert said == [
+        "could not author the pick: the profile shows no section for this cut, "
+        "so there is no column"
+    ]
+    assert _rows(plugin) == []
 
 
 def test_a_cut_pick_with_no_velocity_anywhere_has_no_depth(opened):
@@ -463,3 +513,142 @@ def test_a_line_stack_change_never_rezeroes_cut_picks(opened):
     assert (rows[key]["time_ns"], rows[key]["zero_ns"]) == before
     assert rows[line_key]["zero_ns"] == pytest.approx(session.line_zero(line_key))
     assert rows[line_key]["zero_ns"] != 0.0
+
+
+def test_the_profile_panel_reads_a_time_base_with_the_shared_reader(opened):
+    from nsgeo_qgis.ui import profile_dock
+
+    plugin, key = opened
+    session = plugin.session
+    profile = plugin.profile_dock
+    assert "_time_base_of_provenance" not in vars(profile_dock)
+    session.site.presets["radar"] = [{"step": "dewow", "params": {}, "enabled": True}]
+    session.presets_changed.emit()
+    _use_preset(plugin, "radar")
+    session.open_line(session.keys()[0])
+    session.open_line(key)
+    section = plugin.cut_sections.section(key, build_cube=True)
+    assert json.loads(section.provenance_json)["time_base"] == "radar"
+    # An empty `time_base` reads as "radar" (as in `cut_pick_base`), so on a radar cube it is
+    # drawn, not counted as on another clock.
+    session.add_cut_pick(key, 5, 1.0, T, json.dumps({"time_base": ""}))
+    assert cut_pick_base(session.picks_for(key)[-1]) == "radar"
+    assert len(profile.view._picks) == 1
+    assert "picks on another clock" not in profile.windowTitle()
+
+
+def _nearest_column(plugin, key, distance_m):
+    section = plugin.cut_sections.section(key, build_cube=True)
+    return int(np.argmin(np.abs(section.columns.distance_m - distance_m)))
+
+
+def test_aiming_at_a_cut_distance_moves_the_cursor_at_once_when_the_section_is_shown(opened):
+    plugin, key = opened
+    session = plugin.session
+    want = _nearest_column(plugin, key, 2.6)
+    assert session.current_trace != want
+    plugin.profile_dock.aim_at_cut_distance(key, 2.6)
+    assert session.current_trace == want
+    assert plugin.profile_dock.view._cursor == want
+
+
+def test_aiming_again_redraws_a_cursor_a_re_prepare_cleared(opened):
+    plugin, key = opened
+    want = _nearest_column(plugin, key, 2.6)
+    plugin.profile_dock.aim_at_cut_distance(key, 2.6)
+    assert plugin.profile_dock.view._cursor == want
+    plugin.profile_dock.view.set_cursor(-1)  # what a re-prepare's clear does to the view
+    plugin.profile_dock.aim_at_cut_distance(key, 2.6)  # the session's trace is already `want`
+    assert plugin.profile_dock.view._cursor == want
+
+
+def test_a_cut_pick_requested_by_the_surfaces_panel_aims_the_profile(opened):
+    plugin, key = opened
+    session = plugin.session
+    session.open_line(session.keys()[0])
+    plugin.surfaces_dock.cut_pick_requested.emit(key, 1.1)  # the cut is not on screen yet
+    session.open_line(key)
+    assert session.current_trace == _nearest_column(plugin, key, 1.1)
+
+
+def test_a_target_waits_for_its_cuts_section_and_is_used_once(opened):
+    plugin, key = opened
+    session = plugin.session
+    other = session.keys()[0]
+    session.open_line(other)
+    plugin.profile_dock.aim_at_cut_distance(key, 3.2)
+    assert session.current_trace != _nearest_column(plugin, key, 3.2)  # nothing moved yet
+    session.open_line(key)
+    want = _nearest_column(plugin, key, 3.2)
+    assert session.current_trace == want
+    session.set_trace(key, 0)
+    plugin.cut_sections.section_changed.emit(key)  # the section is shown again
+    assert session.current_trace == 0  # the target is spent
+
+
+def test_opening_another_line_first_drops_the_target(opened):
+    plugin, key = opened
+    session = plugin.session
+    first, second = session.keys()[:2]
+    session.open_line(first)
+    plugin.profile_dock.aim_at_cut_distance(key, 3.2)
+    session.open_line(second)
+    session.open_line(key)
+    assert session.current_trace == -1
+
+
+def test_a_preview_of_another_key_keeps_the_target(opened):
+    plugin, key = opened
+    session = plugin.session
+    first, second = session.keys()[:2]
+    session.open_line(first)
+    plugin.profile_dock.aim_at_cut_distance(key, 3.2)
+    session.set_preview(second, 0)
+    session.set_preview(None)
+    session.open_line(key)
+    assert session.current_trace == _nearest_column(plugin, key, 3.2)
+
+
+def test_closing_the_line_or_the_site_drops_the_target(opened):
+    plugin, key = opened
+    session = plugin.session
+    other = session.add_cut("B", [(1.0, 4.0), (4.0, 4.0)])
+    session.open_line(other)
+    plugin.profile_dock.aim_at_cut_distance(key, 3.2)
+    session.remove_cut(other)  # the working line closes
+    session.open_line(key)
+    assert session.current_trace == -1
+    session.open_line(session.keys()[0])
+    plugin.profile_dock.aim_at_cut_distance(key, 3.2)
+    plugin.profile_dock._clear()  # what the site closing runs
+    session.open_line(key)
+    assert session.current_trace == -1
+
+
+def test_a_pick_keeps_its_time_across_modes_and_a_lines_pick_says_lines(opened):
+    """A pick made on the cube is drawn at its time on the lines section, on the same
+    clock, and a pick made on the lines records what they were read with (#215)."""
+
+    plugin, key = opened
+    profile = plugin.profile_dock
+    first = _pick_at(plugin, key, 12)
+    assert json.loads(first["stack_json"])["mode"] == "slice"
+    profile.cut_mode_combo.setCurrentIndex(profile.cut_mode_combo.findData(MODE_LINES))
+    sections = plugin.cut_sections
+    section = sections.section(key, build_cube=True)
+    assert isinstance(section, CutSection) and section.mode == MODE_LINES
+    assert profile.view._picks == [(sections.column_at(key, first["distance_m"]), T)]
+    assert "picks on another clock" not in profile.windowTitle()
+    row = _pick_at(plugin, key, 30, 20.0)
+    doc = json.loads(row["stack_json"])
+    assert doc["mode"] == "lines" and doc["time_base"] == "time_zero"
+    kept, left_out = without_display_steps(section.source.engine.prepared_steps)
+    assert [s["step"] for s in doc["lines"]["steps"]] == [s["step"] for s in kept]
+    assert doc["lines"]["left_out"] == left_out_titles(left_out)
+    assert len(doc["lines"]["crossed"]) == section.crossed > 0
+    assert sorted(profile.view._picks) == sorted(
+        [
+            (sections.column_at(key, first["distance_m"]), T),
+            (sections.column_at(key, row["distance_m"]), 20.0),
+        ]
+    )

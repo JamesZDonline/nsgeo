@@ -45,6 +45,8 @@ from nsgeo.processing.timezero import (
     first_break_row_or_none,
     sets_time_zero,
     time_base_of,
+    zero_crossing_ns,
+    zero_crossing_row,
 )
 
 __all__ = [
@@ -73,4 +75,6 @@ __all__ = [
     "sets_time_zero",
     "step_title",
     "time_base_of",
+    "zero_crossing_ns",
+    "zero_crossing_row",
 ]

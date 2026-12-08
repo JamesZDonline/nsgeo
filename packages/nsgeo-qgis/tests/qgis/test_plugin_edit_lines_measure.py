@@ -11,6 +11,7 @@ from __future__ import annotations
 import threading
 import time
 
+import nsgeo.model.survey as survey_module
 import nsgeo_qgis.destagger_job as job_module
 import numpy as np
 import pytest
@@ -24,7 +25,7 @@ from nsgeo.destagger import (
 )
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
-from nsgeo.model.survey import Line
+from nsgeo.model.survey import Line, clear_profile_cache
 from nsgeo_qgis.destagger_job import measure_summary
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.edit_lines_dialog import (
@@ -318,13 +319,14 @@ def test_a_row_moved_to_another_grid_is_left_out(make):
 
 def test_measuring_twice_reads_each_file_once_and_gives_the_same_values(make, monkeypatch):
     calls: list = []
-    real = job_module.read_samples
+    clear_profile_cache()  # the gate reads through the model's cache
+    real = survey_module.read_samples
 
     def counting(path, header=None):
         calls.append(path)
         return real(path, header)
 
-    monkeypatch.setattr(job_module, "read_samples", counting)
+    monkeypatch.setattr(survey_module, "read_samples", counting)
     session, dialog = make(long=True)
     dialog.select_keys(dialog.keys())
     dialog.measure()
@@ -344,13 +346,14 @@ def test_measuring_twice_reads_each_file_once_and_gives_the_same_values(make, mo
 
 def test_a_one_way_grid_says_there_is_nothing_to_measure(make, monkeypatch):
     calls: list = []
-    real = job_module.read_samples
+    clear_profile_cache()  # the gate reads through the model's cache
+    real = survey_module.read_samples
 
     def counting(path, header=None):
         calls.append(path)
         return real(path, header)
 
-    monkeypatch.setattr(job_module, "read_samples", counting)
+    monkeypatch.setattr(survey_module, "read_samples", counting)
     session, dialog = make(long=True, shape=[(1, 0.0)] * N_LINES)
     dialog.select_keys(dialog.keys())
     dialog.measure()
@@ -446,7 +449,8 @@ def test_measure_with_nothing_selected_says_what_to_do(make):
 def test_progress_names_the_lines_read_and_then_the_comparison(make, monkeypatch):
     read_gate = threading.Event()
     reads: list = []
-    real = job_module.read_samples
+    clear_profile_cache()  # the gate reads through the model's cache
+    real = survey_module.read_samples
 
     def gated(path, header=None):
         reads.append(path)
@@ -454,7 +458,7 @@ def test_progress_names_the_lines_read_and_then_the_comparison(make, monkeypatch
             assert read_gate.wait(30), "the test never released the read"
         return real(path, header)
 
-    monkeypatch.setattr(job_module, "read_samples", gated)
+    monkeypatch.setattr(survey_module, "read_samples", gated)
     canned = Canned(gate=True)
     session, dialog = make(canned)
     try:

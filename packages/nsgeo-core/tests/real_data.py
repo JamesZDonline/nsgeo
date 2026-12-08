@@ -87,3 +87,14 @@ def real_radargram(path: Path) -> Radargram:
         t0_ns=header.position_ns,
         dx_m=1.0 / tpm if tpm > 0 else None,
     )
+
+
+def dat_files(folder: Path) -> list[Path]:
+    """The `.dat` files directly inside `folder`, sorted; [] when it is missing."""
+    if not folder.is_dir():
+        return []
+    return sorted(p for p in folder.iterdir() if p.suffix.lower() == ".dat")
+
+
+MAG_FILES = dat_files(DATA / "mag-data")
+"""The six Grad601 grid files for M19 (60 traverses of 240 readings); key them by name."""

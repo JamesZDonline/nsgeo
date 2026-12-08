@@ -1,10 +1,12 @@
 import numpy as np
 import pytest
+from nsgeo.velocity_display import VELOCITY_DECIMALS
 from nsgeo.velocity_fit import (
     StoredFit,
     applied_fit_note,
     fit_at_zero,
     fit_hyperbola,
+    fit_number,
     radar_clock_note,
     refit,
     unusable_fit_note,
@@ -32,6 +34,59 @@ def test_hyperbola_time_evaluates_the_fitted_curve():
     expected = np.sqrt(t0**2 + (4.0 / v**2) * (probe - x0) ** 2)
     assert hyperbola_time(fit, probe) == pytest.approx(expected, rel=1e-9)
     assert hyperbola_time(fit, probe)[2] == pytest.approx(t0)  # the apex time is t0
+
+
+def _fit(apex_m: float, t0: float, v: float):
+    from nsgeo.velocity_fit import HyperbolaFit
+
+    return HyperbolaFit(
+        apex_x_m=apex_m, t0_ns=t0, v_m_ns=v, v_stderr_m_ns=0.0, rms_ns=0.0, n_points=3
+    )
+
+
+def test_curve_samples_crowd_at_the_apex_and_include_it():
+    """#278: sampled evenly along the line, a narrow hyperbola on a long line
+    got two vertices on its bend and none at its peak. The numbers are the
+    author's narrowest hand fit: half-width v*t0/2 = 6.8 traces at 60
+    traces/m on a 1742-trace line, apex at trace 1100."""
+    from nsgeo.velocity_fit import hyperbola_sample_x, hyperbola_time
+
+    tpm, n = 60.0, 1742
+    a_m = 6.8 / tpm
+    t0 = 4.0
+    fit = _fit(1100 / tpm, t0, 2 * a_m / t0)
+    lo, hi = 0.0, (n - 1) / tpm
+    x = hyperbola_sample_x(fit, lo, hi, 200)
+    assert np.all(np.diff(x) > 0)
+    assert (x[0], x[-1]) == (lo, hi)
+    assert fit.apex_x_m in x  # the peak is a vertex, so nothing is cut off it
+    assert x.size == 201
+    # crowded at the bend, sparse along the straight legs
+    gaps = np.diff(x)
+    assert gaps.min() < a_m / 10 and gaps.max() > 50 * gaps.min()
+    # drawn through these points, the curve stays on the hyperbola near its peak
+    fine = np.linspace(fit.apex_x_m - 3 * a_m, fit.apex_x_m + 3 * a_m, 4001)
+    drawn = np.interp(fine, x, hyperbola_time(fit, x))
+    assert np.max(drawn - hyperbola_time(fit, fine)) < 0.01 * t0
+
+
+def test_curve_samples_are_even_in_the_hyperbolas_parameter():
+    from nsgeo.velocity_fit import hyperbola_sample_x
+
+    fit = _fit(5.0, 20.0, 0.1)
+    a = 0.1 * 20.0 / 2
+    x = hyperbola_sample_x(fit, 7.0, 30.0, 50)  # apex outside: no extra point
+    assert x.size == 50
+    u = np.arcsinh((x - 5.0) / a)
+    np.testing.assert_allclose(np.diff(u), np.diff(u)[0], rtol=1e-9)
+
+
+def test_curve_samples_without_a_bend_are_even():
+    """t0 = 0 is a V with no bend to crowd at: evenly spaced, as before."""
+    from nsgeo.velocity_fit import hyperbola_sample_x
+
+    x = hyperbola_sample_x(_fit(5.0, 0.0, 0.1), 0.0, 10.0, 11)
+    np.testing.assert_allclose(x, np.linspace(0.0, 10.0, 11))
 
 
 def test_a_wrong_apex_guess_is_recovered_by_the_search():
@@ -210,15 +265,132 @@ def test_refit_at_a_moved_zero_equals_a_fresh_fit_of_the_shifted_points():
     assert moved.t0_ns == pytest.approx(fresh.t0_ns, rel=1e-12)
 
 
-def test_fit_at_zero_returns_the_stored_fit_when_the_zero_is_unchanged():
+def test_fit_at_zero_at_its_own_zero_gives_its_numbers_and_at_a_moved_zero_refits():
     stored, distance, _, _ = _stored_on_the_radar_clock()
-    assert fit_at_zero(stored, distance, stored.zero_ns) is stored
+    same = fit_at_zero(stored, distance, stored.zero_ns)
+    assert same.v_m_ns == pytest.approx(stored.v_m_ns, rel=1e-12)
+    assert same.t0_ns == pytest.approx(stored.t0_ns, rel=1e-12)
+    assert same.points == stored.points
     moved = fit_at_zero(stored, distance, -2.0)
     assert moved.zero_ns == -2.0
     assert moved.points == stored.points
     assert moved.apex_trace == int(
         np.argmin(np.abs(distance - refit(stored, distance, -2.0).apex_x_m))
     )
+
+
+# A line 2 m long at 100 traces per metre; the wheel is the true ruler.
+_WHEEL = np.arange(200) / 100.0
+_CLICKS = np.arange(80, 121, 5)  # apex at trace 100, first click 0.2 m from it
+_TRUE_V = 0.1
+
+
+def _stored_on(distance, zero_ns=0.0):
+    """A fit of the clicks on a 20 ns, 0.1 m/ns diffraction (times true to the
+    wheel), measured and saved on `distance` as the plugin saves one."""
+    t = np.sqrt(20.0**2 + (4.0 / _TRUE_V**2) * (_WHEEL[_CLICKS] - _WHEEL[100]) ** 2)
+    x = distance[_CLICKS]
+    fitted = fit_hyperbola(x, t, float(x[0]))
+    return StoredFit(
+        fitted.t0_ns,
+        fitted.v_m_ns,
+        fitted.v_stderr_m_ns,
+        fitted.rms_ns,
+        int(np.argmin(np.abs(distance - fitted.apex_x_m))),
+        tuple((int(tr), float(ti + zero_ns)) for tr, ti in zip(_CLICKS, t)),
+        "2026-11-10T00:00:00+00:00",
+        zero_ns,
+    )
+
+
+def test_a_saved_gps_fit_reads_the_wheel_velocity():
+    squeezed = 0.4 * _WHEEL  # a GPS that lags: 0.4 m for every metre wheeled
+    fit = _stored_on(squeezed)
+    assert fit.v_m_ns == pytest.approx(0.4 * _TRUE_V, rel=0.01)
+    at = fit_at_zero(fit, _WHEEL, fit.zero_ns)
+    assert at.v_m_ns == pytest.approx(_TRUE_V, rel=0.01)
+    assert at.points == fit.points
+
+
+def test_a_tape_fit_is_unchanged():
+    fit = _stored_on(_WHEEL, zero_ns=-0.5)
+    at = fit_at_zero(fit, _WHEEL, fit.zero_ns)
+    assert at.v_m_ns == pytest.approx(fit.v_m_ns, abs=1e-9)
+    assert at.t0_ns == pytest.approx(fit.t0_ns, abs=1e-9)
+    assert at.apex_trace == fit.apex_trace
+    assert at.zero_ns == fit.zero_ns
+
+
+def test_a_scale_change_stretches_the_velocity_and_keeps_t0():
+    # #161: a grid line's Scale multiplies every distance by one factor, so a
+    # saved fit measured on the new spacing reads k times as fast, with the
+    # same t0 and apex trace. Close, not exact: the apex is searched on a grid
+    # of fixed metres around the first click, which does not stretch with k.
+    fit = _stored_on(_WHEEL, zero_ns=-0.5)
+    at = fit_at_zero(fit, 1.03 * _WHEEL, fit.zero_ns)
+    assert at.v_m_ns == pytest.approx(1.03 * fit.v_m_ns, rel=1e-3)
+    assert at.v_m_ns != pytest.approx(fit.v_m_ns, rel=1e-2)  # it did move
+    assert at.t0_ns == pytest.approx(fit.t0_ns, abs=1e-3)
+    assert at.apex_trace == fit.apex_trace
+    assert at.points == fit.points
+
+
+def _carry_after(trace):
+    carries = np.zeros(_WHEEL.size - 1, dtype=bool)
+    carries[trace] = True
+    return carries
+
+
+def test_a_saved_fit_across_a_carry_cannot_be_measured():
+    fit = _stored_on(_WHEEL)
+    carries = _carry_after(99)  # the cart was lifted between traces 99 and 100
+    with pytest.raises(ValueError, match="crosses a carry"):
+        fit_at_zero(fit, _WHEEL, fit.zero_ns, carries=carries)
+    with pytest.raises(ValueError, match="crosses a carry"):
+        refit(fit, _WHEEL, fit.zero_ns, carries=carries)
+
+
+def test_the_carry_refusal_is_the_shared_copy():
+    from nsgeo.velocity_fit import CROSSES_CARRY_FIT
+
+    assert CROSSES_CARRY_FIT == "crosses a carry, so it cannot be measured"
+    fit = _stored_on(_WHEEL)
+    with pytest.raises(ValueError) as caught:
+        fit_at_zero(fit, _WHEEL, fit.zero_ns, carries=_carry_after(99))
+    assert str(caught.value) == CROSSES_CARRY_FIT
+
+
+def test_a_carry_beside_the_fit_or_only_past_its_left_out_points_is_no_bar():
+    fit = _stored_on(_WHEEL)
+    # Beside the fit: the carry is after its last click.
+    beside = fit_at_zero(fit, _WHEEL, fit.zero_ns, carries=_carry_after(150))
+    assert beside.v_m_ns == pytest.approx(fit.v_m_ns, abs=1e-9)
+    # Between the last two clicks, but the last click is on a trimmed trace.
+    trimmed = fit_at_zero(fit, _WHEEL, fit.zero_ns, left_out={120}, carries=_carry_after(117))
+    assert trimmed.v_m_ns == pytest.approx(_TRUE_V, rel=0.01)
+    # No flags at all: as before.
+    assert fit_at_zero(fit, _WHEEL, fit.zero_ns, carries=None).v_m_ns == pytest.approx(
+        fit.v_m_ns, abs=1e-9
+    )
+
+
+def test_whether_a_fit_crosses_a_carry_needs_no_zero_and_follows_refit():
+    from nsgeo.velocity_fit import fit_crosses_carry
+
+    fit = _stored_on(_WHEEL)
+    assert fit_crosses_carry(fit, _carry_after(99))
+    assert not fit_crosses_carry(fit, _carry_after(150))  # beside the fit
+    assert not fit_crosses_carry(fit, _carry_after(117), left_out={120})  # past a left-out click
+    assert not fit_crosses_carry(fit, np.zeros(_WHEEL.size - 1, dtype=bool))
+
+
+def test_a_click_past_the_line_end_counts_as_the_end_trace_for_a_carry():
+    fit = _stored_on(_WHEEL)
+    short = _WHEEL[:110]  # the line now ends at trace 109: clicks past it clamp there
+    carries = np.zeros(short.size - 1, dtype=bool)
+    carries[-1] = True  # between traces 108 and 109
+    with pytest.raises(ValueError, match="crosses a carry"):
+        refit(fit, short, fit.zero_ns, carries=carries)
 
 
 def test_an_old_fit_reads_as_the_radar_clock():
@@ -244,8 +416,15 @@ def test_radar_clock_note_is_quiet_within_half_a_sample(fb, quiet):
 def test_radar_clock_note_names_the_first_break_and_the_corrected_velocity():
     text = radar_clock_note(-0.48, 0.2165, 0.0703, 0.0712)
     assert "first break is at -0.5 ns" in text
-    assert "0.0712 m/ns (+1.3%)" in text
+    assert f"{0.0712:.{VELOCITY_DECIMALS}f} m/ns (+1.3%)" in text  # as every strip readout
     assert text.endswith("Add a Time zero step to measure from it.")
+
+
+def test_radar_clock_note_names_the_corrected_rdp():
+    # RDP 18.19 at 0.0703 m/ns, 17.73 at 0.0712: the percent is the RDP's own change.
+    text = radar_clock_note(-0.48, 0.2165, 0.0703, 0.0712, quantity="rdp")
+    assert "this fit would be an RDP of 17.7 (-2.5%)." in text
+    assert "m/ns" not in text
 
 
 def test_radar_clock_note_without_velocities_has_no_middle_sentence():
@@ -254,10 +433,26 @@ def test_radar_clock_note_without_velocities_has_no_middle_sentence():
 
 def test_applied_fit_note_is_quiet_when_the_velocities_agree_at_4dp():
     assert applied_fit_note(0.07031, 0.07034) == ""
-    assert applied_fit_note(0.0703, 0.0712) == (
-        "applied 0.0703; measured from the current time zero 0.0712"
-    )
+    # Neutral about the cause: a new time zero, or a new ruler (#262).
+    assert applied_fit_note(0.0703, 0.0712) == "applied 0.0703; now measures 0.0712"
 
 
 def test_unusable_fit_note_carries_the_reason():
-    assert unusable_fit_note("too flat") == "cannot be fitted at this time zero: too flat"
+    # Neutral about the cause: fits always refit, so one can fail with no new time zero (#262).
+    assert unusable_fit_note("too flat") == "cannot be measured: too flat"
+
+
+@pytest.mark.parametrize(
+    ("fit_id", "n"),
+    [
+        ("fit-1", 1),
+        ("fit-12", 12),
+        ("fit-007", 7),
+        ("f7", 0),
+        ("fit-", 0),
+        ("fit-2b", 0),
+        ("xfit-3", 0),
+    ],
+)
+def test_fit_number_reads_n_of_a_fit_n_id_and_0_otherwise(fit_id, n):
+    assert fit_number(fit_id) == n

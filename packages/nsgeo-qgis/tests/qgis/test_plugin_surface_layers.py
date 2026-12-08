@@ -302,6 +302,25 @@ def test_deleting_a_cut_relabels_its_surface_stale_on_the_map(built_site, shown)
     )
 
 
+def test_a_trim_relabels_its_surface_stale_on_the_map(built_site, shown):
+    """`SiteSession.trim` emits `trims_changed` and no `lines_changed`: the map still
+    follows, and Undo brings the label back (#241)."""
+    from nsgeo.model import Trim
+
+    session, layers, surfaces, sl, project = shown
+    record, _made = _build(built_site)
+    sl.sync()
+    (layer,) = _by_feature(project, record.feature_id)
+    assert layer.name() == "Bowl"
+    key = session.keys()[0]
+    session.trim(key, Trim(2, 4))
+    assert spin_until(
+        lambda: _by_feature(project, record.feature_id)[0].name().endswith(STALE_SUFFIX)
+    )
+    session.undo_trim(key, 0)
+    assert spin_until(lambda: _by_feature(project, record.feature_id)[0].name() == "Bowl")
+
+
 def test_dispose_removes_its_layers_and_group_and_stops_listening(built_site, shown):
     session, layers, surfaces, sl, project = shown
     _build(built_site)

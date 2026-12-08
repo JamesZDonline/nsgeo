@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import math
+import shutil
 import threading
 import time
 import types
 import zlib
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 import numpy as np
 import pytest
 from nsgeo.geometry.grid import Grid
 from tests.real_data import CAMPUS_LINES
+
+if TYPE_CHECKING:
+    from nsgeo_qgis.session import SiteSession
 
 CORE_DIR = Path(__file__).resolve().parent.parent.parent / "nsgeo-core"
 LOCAL_DATA = CORE_DIR / "tests" / "data" / "local"
@@ -29,6 +34,27 @@ STEPS_ZERO = [
     {"step": "background_mean", "params": {}, "enabled": True},
 ]
 STEPS_RADAR = STEPS_ZERO[1:]
+
+
+def forbid(
+    monkeypatch: pytest.MonkeyPatch, cls: type, name: str, reason: str = "unexpected modal"
+) -> None:
+    """Make `cls.name` raise an AssertionError for the rest of the test.
+
+    The QGIS tier's `_no_unhandled_modals` guard (`tests/qgis/conftest.py`)
+    forbids each blocking call with this. Only `exec_` may be missing, as
+    PyQt6 has none; any other missing name is a misspelled entry, which
+    would forbid nothing, so it is an error (#54).
+    """
+    if not hasattr(cls, name):
+        if name == "exec_":
+            return
+        raise AssertionError(f"{cls.__name__} has no {name!r}: this guard would forbid nothing")
+
+    def _raise(*args: object, **kwargs: object) -> None:
+        raise AssertionError(f"{reason}: {cls.__name__}.{name}{args!r}")
+
+    monkeypatch.setattr(cls, name, staticmethod(_raise))
 
 
 class Dock:
@@ -122,6 +148,120 @@ def _mala_pattern(name: str, n_samples: int, n_traces: int) -> np.ndarray:
     return data.astype(np.int32) << 16
 
 
+_SYNTHETIC_METRES: dict[int, np.ndarray] = {}
+_HYPERBOLA_FITS: dict[tuple, Any] = {}
+
+
+def synthetic_metres(n_traces: int = 60) -> np.ndarray:
+    """The measuring axis of a `synthetic_dzt` line placed on a grid: the wheel,
+    exactly as `Line.measuring_axis()` gives it, so a fit measured on it
+    measures the same on any such line."""
+    if n_traces not in _SYNTHETIC_METRES:
+        import tempfile
+
+        from nsgeo.geometry.placement import GridPlacement
+        from nsgeo.model.survey import Line
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = synthetic_dzt(Path(folder), "FILE__001.DZT", n_traces=n_traces)
+            line = Line.open(path, GridPlacement("A", "y", 0.0, 0.0))
+            _SYNTHETIC_METRES[n_traces] = line.measuring_axis().metres.copy()
+    return _SYNTHETIC_METRES[n_traces].copy()
+
+
+def hyperbola_stored_fit(
+    metres: Any,
+    t0_ns: float,
+    v_m_ns: float,
+    sigma_m_ns: float,
+    *,
+    apex: int = 30,
+    n: int = 4,
+    spread: int = 6,
+    fitted_at: str = "2026-10-23T00:00:00+00:00",
+) -> Any:
+    """A saved fit whose clicked points are real: `n` points on a hyperbola
+    with its apex at trace `apex` (clicked first, then `spread` traces out
+    either side in turn), measured on `metres` from a zero of 0 ns, nudged by
+    a fixed wiggle so the fit has a σ. The hyperbola and the wiggle's size are
+    solved for so that measuring the points again (`fit_at_zero`) gives
+    `t0_ns`, `v_m_ns` and `sigma_m_ns` to within rounding; the fit returned
+    holds exactly those measured numbers, so on the same axis and zero it
+    measures as it was saved. Its rms is whatever the points give."""
+    import nsgeo.geometry  # noqa: F401 -- nsgeo.velocity_fit cannot be imported first
+    from nsgeo.velocity_fit import StoredFit, fit_at_zero
+
+    metres = np.asarray(metres, dtype=float)
+    # Solving takes a fraction of a second, and the tests ask for the same fits often.
+    cache_key = (metres.tobytes(), t0_ns, v_m_ns, sigma_m_ns, apex, n, spread, fitted_at)
+    if cache_key in _HYPERBOLA_FITS:
+        return _HYPERBOLA_FITS[cache_key]
+    offsets = [0] + [side * k for k in range(1, n) for side in (1, -1)][: n - 1]
+    traces = [apex + o * spread for o in offsets]
+    dx = metres[traces] - metres[apex]
+    # A fixed wiggle, less what the fit absorbs (t0, curvature, the apex).
+    absorbed = np.column_stack([np.ones(n), dx**2, dx])
+    wiggle = np.array([(-1.0) ** i * (1.0 + 0.37 * i) for i in range(n)])
+    wiggle -= absorbed @ np.linalg.lstsq(absorbed, wiggle, rcond=None)[0]
+    wiggle /= np.linalg.norm(wiggle) or 1.0
+    target = np.array([t0_ns, v_m_ns, sigma_m_ns])
+
+    def measured(p: np.ndarray) -> Any:
+        t0, v, size = p
+        t = np.sqrt(t0**2 + (4.0 / v**2) * dx**2) + size * wiggle
+        points = tuple((tr, float(ti)) for tr, ti in zip(traces, t, strict=True))
+        return fit_at_zero(StoredFit(t0, v, 0.0, 0.0, apex, points, fitted_at), metres, 0.0)
+
+    def miss(p: np.ndarray) -> np.ndarray:
+        f = measured(p)
+        return np.array([f.t0_ns, f.v_m_ns, f.v_stderr_m_ns]) - target
+
+    p = np.array([t0_ns, v_m_ns, 0.0])
+    if sigma_m_ns > 0:
+        p[2] = 0.01 * sigma_m_ns / measured(np.array([t0_ns, v_m_ns, 0.01])).v_stderr_m_ns
+    for _ in range(30):  # Newton's method; a few steps reach rounding
+        r = miss(p)
+        if np.all(np.abs(r) <= 1e-13 * np.maximum(1.0, np.abs(target))):
+            break
+        jac = np.empty((3, 3))
+        for k in range(3):
+            step = np.zeros(3)
+            step[k] = 1e-7 * max(abs(p[k]), 1e-6)
+            jac[:, k] = (miss(p + step) - r) / step[k]
+        if sigma_m_ns == 0:  # points on the curve: only t0 and v to solve
+            jac[:, 2] = 0.0
+            jac[2, :] = 0.0
+            jac[2, 2] = 1.0
+            r[2] = 0.0
+        p = p - np.linalg.solve(jac, r)
+    else:
+        raise AssertionError(f"no points measure as t0 {t0_ns}, v {v_m_ns}, σ {sigma_m_ns}")
+    _HYPERBOLA_FITS[cache_key] = measured(p)
+    return _HYPERBOLA_FITS[cache_key]
+
+
+def synthetic_grad601(
+    folder: Path,
+    name: str,
+    rows: int = 8,
+    readings: int = 32,
+    value: float = 5.0,
+    missing: tuple[tuple[int, int, int], ...] = (),
+) -> Path:
+    """A small Grad601 file written into `folder`: tab-separated, 2 decimals, CRLF.
+
+    Each row ramps by 0.1 per reading from `value`; `missing` holds
+    `(row, col0, n)` runs of zeros (the download's no-data marker)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    values = value + 0.1 * np.arange(readings)[None, :] + np.zeros((rows, 1))
+    for row, col0, n in missing:
+        values[row, col0 : col0 + n] = 0.0
+    lines = ["\t".join(f"{v:.2f}" for v in r) for r in values]
+    path = folder / name
+    path.write_bytes(("\r\n".join(lines) + "\r\n").encode("ascii"))
+    return path
+
+
 def apply_fit(session: Any, key: str, fit_id: str, applied_at: str | None = None) -> Any:
     """Set line `key`'s velocity from its stored fit `fit_id`, with a
     one-member record of it: what the strip's Apply to line does after Save
@@ -133,6 +273,15 @@ def apply_fit(session: Any, key: str, fit_id: str, applied_at: str | None = None
     record = fit_record(session, [(key, fit_id, fit)], applied_at=applied_at)
     session.apply_line_velocity(key, VelocityModel.constant(fit.v_m_ns), record)
     return record
+
+
+def override_every_line(session: Any, velocity: float = 0.12) -> None:
+    """The hazard input of grid velocity spec 10: every line, so the grid's
+    first line in survey order and the first prepared line too, carries an
+    override unlike the grid's velocity, which no slice may use."""
+    from nsgeo.velocity import VelocityModel
+
+    session.set_lines_velocity(session.keys(), VelocityModel.constant(velocity))
 
 
 def send_move_while_pressed(widget: Any, local_pos: Any, held_button: Any = None) -> None:
@@ -570,6 +719,75 @@ needs_sunnyside = pytest.mark.skipif(
     not SUNNYSIDE.exists(), reason="no Sunnyside survey in tests/data/local"
 )
 
+#: The M16 walkthrough site: a hand-fitted survey whose Grid1 has 40 lines and a float-tail
+#: Slices cell. Opening a copy migrates it in memory; the original is never written.
+WALK_SITE = LOCAL_DATA / "hand-fits" / "site-2.nsgeo.json"
+
+
+def _walk_site_ready() -> bool:
+    if not WALK_SITE.exists():
+        return False
+    try:
+        doc = json.loads(WALK_SITE.read_text())
+        first = next(
+            line["path"]
+            for line in doc["lines"]
+            if (line.get("placement") or {}).get("grid_id") == "Grid1"
+        )
+        return Path(first).exists()
+    except (OSError, ValueError, KeyError, StopIteration):
+        return False
+
+
+needs_walk_site = pytest.mark.skipif(
+    not _walk_site_ready(), reason="no M16 walkthrough site in tests/data/local"
+)
+
+
+def open_walk_site(tmp_path: Path, *, edit: Callable[[dict], None] | None = None) -> SiteSession:
+    """A `SiteSession` on a copy of the walkthrough site, in `tmp_path / "walk site"`.
+    `edit(doc)` may change the copy's json first."""
+    from nsgeo_qgis.session import SiteSession
+
+    folder = Path(tmp_path) / "walk site"
+    folder.mkdir()
+    copy = folder / "survey.nsgeo.json"
+    shutil.copyfile(WALK_SITE, copy)
+    if edit is not None:
+        doc = json.loads(copy.read_text())
+        edit(doc)
+        copy.write_text(json.dumps(doc))
+    session = SiteSession()
+    session.open_site(copy)
+    return session
+
+
+@contextlib.contextmanager
+def reopened(session: Any, layers: Any) -> Any:
+    """Reopen the saved site in a new session, as after quitting without Save site. Yields
+    `(again, dock2, export2, reopened)`; `export2.surfaces` is `reopened`, as the plugin does."""
+    from nsgeo_qgis.layers import SiteLayers
+    from nsgeo_qgis.paraview_export import ParaViewExport
+    from nsgeo_qgis.session import SiteSession
+    from nsgeo_qgis.surfaces import Surfaces
+    from qgis.core import QgsProject
+
+    layers.detach()
+    again = SiteSession()
+    layers2 = SiteLayers(again, project=QgsProject.instance())
+    dock2 = None
+    try:
+        again.open_site(session.json_path)
+        dock2 = Dock(again)
+        export2 = ParaViewExport(again, dock2)
+        surfaces2 = Surfaces(again, layers2, export_for=lambda: export2)
+        export2.surfaces = surfaces2
+        yield again, dock2, export2, surfaces2
+    finally:
+        layers2.detach()
+        if dock2 is not None:
+            dock2.dispose()
+
 
 # ---- the export dialog and the background export task -------------------------------
 
@@ -741,6 +959,65 @@ def open_gps(path, crs=CRS, travel_shift=0.0, grid_id=None):
     placement = track_from_log(log, lonlat_to_xy(QgsCoordinateReferenceSystem(crs)), crs)
     placement = dataclasses.replace(placement, travel_shift=travel_shift, grid_id=grid_id)
     return Line.open(path, placement)
+
+
+def walked_gps_line(folder, name, metres, *, n_traces, traces_per_metre, even=False, grid_id=None):
+    """A GPS line walked due north with a fix at each trace of `metres` ({trace: metres
+    north}), the GPS straight between them: a squeeze is a stretch where the fixes are
+    closer than the wheel says, a carry a step where they are far further. `even` sets
+    the line to Even."""
+    import dataclasses
+
+    track = [(t, LAT0 + m / M_PER_DEG, LON0, 4) for t, m in sorted(metres.items())]
+    path = synthetic_gps_dzt(
+        folder, name, track, n_traces=n_traces, traces_per_metre=traces_per_metre
+    )
+    line = open_gps(path, grid_id=grid_id)
+    if even:
+        line = dataclasses.replace(line, placement=dataclasses.replace(line.placement, even=True))
+    return line
+
+
+#: GPS lines for the velocity dialogs (#262): 120 traces at 60 a metre, walked due
+#: north, with a hyperbola at trace 60 made by the wheel (t0 20 ns, 0.1 m/ns).
+WALK_N = 120
+WALK_TPM = 60.0
+WALK_APEX = 60
+_STEP = 1.0 / WALK_TPM
+#: Over traces 20-100 the GPS covers 0.4 of the wheel's distance: a squeeze.
+SQUEEZED_WALK = {0: 0.0, 20: 20 * _STEP, 100: 20 * _STEP + 0.4 * 80 * _STEP}
+SQUEEZED_WALK[WALK_N - 1] = SQUEEZED_WALK[100] + 19 * _STEP
+#: Carried 1.5 m between traces 59 and 60 (one wheel step).
+CARRIED_WALK = {0: 0.0, 59: 59 * _STEP, 60: 59 * _STEP + 1.5, WALK_N - 1: 118 * _STEP + 1.5}
+#: Clicks either side of the apex; on CARRIED_WALK they lie either side of the carry.
+WALK_CLICKS = (WALK_APEX, 45, 75, 35, 85, 30, 90)
+
+
+def fit_saved_on(
+    ruler: Any, traces: Any = WALK_CLICKS, fitted_at: str = "2026-11-20T00:00:00Z"
+) -> Any:
+    """A fit saved before the wheel was the ruler: clicks on the wheel's
+    hyperbola (`WALK_*`), its numbers measured with `ruler` (metres at each
+    trace), as the profile measured them then -- the GPS for a line on True
+    distance, the plain wheel for one set to Even."""
+    import nsgeo.geometry  # noqa: F401 -- nsgeo.velocity_fit cannot be imported first
+    from nsgeo.velocity_fit import StoredFit, fit_hyperbola
+
+    traces = list(traces)
+    wheel = (np.array(traces, dtype=float) - WALK_APEX) * _STEP
+    t = np.sqrt(20.0**2 + (4.0 / 0.1**2) * wheel**2)
+    x = np.asarray(ruler, dtype=float)[traces]
+    fitted = fit_hyperbola(x, t, float(x[0]))
+    points = tuple((tr, float(ti)) for tr, ti in zip(traces, t, strict=True))
+    return StoredFit(
+        fitted.t0_ns,
+        fitted.v_m_ns,
+        fitted.v_stderr_m_ns,
+        fitted.rms_ns,
+        traces[0],
+        points,
+        fitted_at,
+    )
 
 
 def wheel_event(dy: int = -120) -> Any:

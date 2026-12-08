@@ -322,6 +322,49 @@ def test_dx_m_defaults_to_none_so_existing_constructions_are_untouched():
     assert Radargram(data=np.zeros((4, 4)), dt_ns=0.2, t0_ns=0.0).dx_m is None
 
 
+def _with_carry(n_traces=12, carry_after=5):
+    flags = np.zeros(n_traces - 1, dtype=bool)
+    flags[carry_after] = True
+    return rg(n_traces=n_traces).replace(gap_after=flags)
+
+
+def test_gap_after_defaults_to_none():
+    assert rg().gap_after is None
+
+
+def test_gap_after_needs_one_flag_per_step():
+    with pytest.raises(ValueError, match="one flag per step"):
+        rg(n_traces=4).replace(gap_after=np.zeros(4, dtype=bool))
+
+
+def test_replace_keeps_gap_after():
+    r = _with_carry()
+    assert r.replace(data=r.data * 2).gap_after is r.gap_after
+
+
+def test_compact_keeps_a_carry_between_kept_neighbours():
+    # The carry is the step 5 -> 6; traces 4-7 are trimmed out.
+    out = _with_carry().compact(np.r_[0:4, 8:12])
+    np.testing.assert_array_equal(out.trace_index, [0, 1, 2, 3, 8, 9, 10, 11])
+    assert out.gap_after.tolist() == [False, False, False, True, False, False, False]
+
+
+def test_compact_keeps_a_carry_when_none_of_its_traces_are_trimmed():
+    out = _with_carry().compact(np.r_[0:2, 4:12])
+    assert np.flatnonzero(out.gap_after).tolist() == [3]
+
+
+def test_compact_to_one_trace_or_none_leaves_no_steps():
+    r = _with_carry()
+    assert r.compact(np.array([0])).gap_after.shape == (0,)
+    assert r.compact(np.array([], dtype=int)).gap_after.shape == (0,)
+
+
+def test_expanded_drops_gap_after():
+    out = _with_carry().compact(np.r_[0:4, 8:12]).expanded(12)
+    assert out.gap_after is None
+
+
 def test_retime_ns_converts_between_clocks():
     assert retime_ns(10.0, -0.5, 0.0) == pytest.approx(9.5)
     assert retime_ns(10.0, 0.0, -0.5) == pytest.approx(10.5)

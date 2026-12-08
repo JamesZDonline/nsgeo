@@ -727,6 +727,19 @@ def test_selecting_one_line_makes_it_the_working_line(linked):
     assert session.current_key == keys[1]
 
 
+def test_selecting_a_line_still_navigates_after_a_project_read(linked, tmp_path):
+    """#78: reading a QGIS project with the site open reopens the site's
+    tables at once; the link follows them, not the layers the read dropped."""
+    link, session, layers, _canvas, keys = linked
+    saved = tmp_path / "map.qgs"
+    assert QgsProject.instance().write(str(saved))
+    assert QgsProject.instance().read(str(saved))
+
+    layers.layers["lines"].selectByIds([_feature_id(layers, keys[1])])
+
+    assert session.current_key == keys[1]
+
+
 def test_promotion_goes_through_open_line_so_it_cannot_diverge(linked):
     link, session, layers, _canvas, keys = linked
     opened = []
@@ -1045,7 +1058,7 @@ def test_a_refill_keeps_or_clears_the_lines_selection_as_measured(linked):
     fired = []
     layer.selectionChanged.connect(lambda *_: fired.append(1))
 
-    session.set_line_velocity(keys[0], VelocityModel([(0.0, 0.2)]))
+    session.apply_line_velocity(keys[0], VelocityModel([(0.0, 0.2)]), None)
 
     new_ids = sorted(_feature_id(layers, k) for k in keys)
     assert new_ids != old_ids

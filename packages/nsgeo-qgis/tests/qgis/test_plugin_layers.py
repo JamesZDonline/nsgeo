@@ -48,12 +48,14 @@ from qgis.core import (
     QgsPointXY,
     QgsProject,
     QgsProviderRegistry,
+    QgsRasterLayer,
     QgsSingleSymbolRenderer,
     QgsSymbol,
     QgsVectorFileWriter,
     QgsVectorLayer,
     QgsWkbTypes,
 )
+from qgis.PyQt import sip
 from qgis.PyQt.QtCore import QMetaType, Qt
 from qgis.PyQt.QtGui import QColor
 
@@ -350,7 +352,9 @@ def test_a_migrated_picks_table_comes_out_styled(qgis_app, tmp_path):
     renames it into place. A migrated (pre-M8-schema) package has no
     DURABLE style to preserve -- nothing before this fix ever called
     `saveStyleToDatabase` for `picks`, so every open until now showed
-    QGIS's own fresh-random default regardless of what came before.
+    QGIS's own fresh-random default regardless of what came before. The
+    style `new_site` just saved is deleted below to match, so this runs
+    the fallback rather than the carry of a saved style (#37).
     Styled the same as a brand new table, rather than left permanently
     unstyled: this migration runs once, exactly when the schema changes,
     so a package old enough to still need it is exactly the package that
@@ -368,6 +372,7 @@ def test_a_migrated_picks_table_comes_out_styled(qgis_app, tmp_path):
     package = session.gpkg_path
     layers.detach()
     project.clear()
+    _package_sql(package, "DELETE FROM layer_styles")  # a pre-M8 package had none
 
     old_spec = [
         (name, kind) for name, kind in TABLES["picks"][1] if name not in ("feature_id", "seq")
@@ -403,6 +408,133 @@ def test_a_migrated_picks_table_comes_out_styled(qgis_app, tmp_path):
     assert isinstance(renderer, QgsSingleSymbolRenderer)
     assert renderer.symbol().color().name() == PICK_COLOUR.name()
     layers2.detach()
+
+
+# --- #37: `renameVectorTable` rewrites `layer_styles.f_table_name`, so the
+# rename of `picks` out to the backup took its style row with it; the backup
+# was then dropped (leaving that row behind, orphaned) and `_style_picks`
+# painted nsgeo's style over the new table -- a style the user saved
+# themselves was gone after any CRS-driven rebuild. ---
+
+
+def _save_default_style(layer, colour, description="the user's own style"):
+    custom = QgsSymbol.defaultSymbol(QgsWkbTypes.GeometryType.PointGeometry)
+    custom.setColor(QColor(colour))
+    layer.setRenderer(QgsSingleSymbolRenderer(custom))
+    save_v2 = getattr(layer, "saveStyleToDatabaseV2", None)  # see _style_picks
+    if save_v2 is not None:
+        _, err = save_v2("default", description, True, "")
+    else:
+        err = layer.saveStyleToDatabase("default", description, True, "")
+    assert not err
+
+
+def _style_rows(package):
+    con = sqlite3.connect(package)
+    try:
+        return sorted(row[0] for row in con.execute("SELECT f_table_name FROM layer_styles"))
+    finally:
+        con.close()
+
+
+def _package_sql(package, sql):
+    conn = QgsProviderRegistry.instance().providerMetadata("ogr").createConnection(str(package), {})
+    conn.executeSql(sql)
+
+
+def test_a_crs_rebuild_keeps_the_users_own_saved_picks_style(populated):
+    session, layers, _ = populated
+    _save_default_style(layers.layers["picks"], "#00ff00")
+
+    session.replace_grid(Grid("A", (-86.8, 36.4), 0.0, 0.001, 0.001, "EPSG:4326", 0.5))
+
+    assert layers.layers["picks"].crs().authid() == "EPSG:4326"  # the rebuild really ran
+    assert layers.layers["picks"].renderer().symbol().color().name() == "#00ff00"
+    fresh = QgsVectorLayer(f"{session.gpkg_path}|layername=picks", "picks", "ogr")
+    assert fresh.renderer().symbol().color().name() == "#00ff00"
+
+
+def test_a_crs_rebuild_leaves_no_style_row_behind_for_the_dropped_backup(populated):
+    session, layers, _ = populated
+    assert _style_rows(session.gpkg_path) == ["picks"]  # the premise
+
+    session.replace_grid(Grid("A", (-86.8, 36.4), 0.0, 0.001, 0.001, "EPSG:4326", 0.5))
+    session.replace_grid(GRID)  # and back: two rebuilds, so a leak would accumulate
+
+    assert _style_rows(session.gpkg_path) == ["picks"]
+
+
+def test_an_orphan_style_row_from_an_earlier_rebuild_is_not_carried_onto_picks(populated):
+    # Packages rebuilt before this fix already hold an orphan row under the
+    # backup's name. It must be cleared, not moved onto `picks` beside the
+    # user's own style as a second default.
+    session, layers, _ = populated
+    path = str(session.gpkg_path)
+    _save_default_style(layers.layers["picks"], "#ff0000", "an earlier rebuild's style")
+    conn = QgsProviderRegistry.instance().providerMetadata("ogr").createConnection(path, {})
+    layers._drop_loaded_layer("picks")
+    conn.renameVectorTable("", "picks", _PICKS_BACKUP)
+    conn.dropVectorTable("", _PICKS_BACKUP)
+    assert _style_rows(path) == [_PICKS_BACKUP]  # the orphan, as #37 measured it
+    layers.ensure_tables()  # a fresh, unstyled-by-the-user picks table
+    _save_default_style(layers.layers["picks"], "#00ff00")
+
+    session.replace_grid(Grid("A", (-86.8, 36.4), 0.0, 0.001, 0.001, "EPSG:4326", 0.5))
+
+    assert layers.layers["picks"].crs().authid() == "EPSG:4326"
+    assert _style_rows(path) == ["picks"]
+    fresh = QgsVectorLayer(f"{path}|layername=picks", "picks", "ogr")
+    assert fresh.renderer().symbol().color().name() == "#00ff00"
+
+
+def test_a_style_stranded_under_the_backup_name_comes_back_to_picks(populated):
+    # A rebuild killed between its rename-in and its style carry leaves the
+    # user's style under the backup's name and `picks` with none. With no
+    # style of its own to keep, `picks` gets the stranded one back rather
+    # than nsgeo's.
+    session, layers, _ = populated
+    path = str(session.gpkg_path)
+    _save_default_style(layers.layers["picks"], "#00ff00")
+    conn = QgsProviderRegistry.instance().providerMetadata("ogr").createConnection(path, {})
+    layers._drop_loaded_layer("picks")
+    conn.renameVectorTable("", "picks", _PICKS_BACKUP)
+    conn.dropVectorTable("", _PICKS_BACKUP)
+    assert _style_rows(path) == [_PICKS_BACKUP]  # stranded
+    layers.ensure_tables()  # `picks` again, as `_recover_picks_backup` would leave it
+    _package_sql(path, "DELETE FROM layer_styles WHERE f_table_name = 'picks'")
+
+    session.replace_grid(Grid("A", (-86.8, 36.4), 0.0, 0.001, 0.001, "EPSG:4326", 0.5))
+
+    assert layers.layers["picks"].crs().authid() == "EPSG:4326"
+    assert _style_rows(path) == ["picks"]
+    fresh = QgsVectorLayer(f"{path}|layername=picks", "picks", "ogr")
+    assert fresh.renderer().symbol().color().name() == "#00ff00"
+
+
+def test_a_rebuild_of_picks_with_no_saved_style_gets_the_pick_colour(populated):
+    # The fallback: nothing to carry over, so nsgeo's style, as before.
+    session, layers, _ = populated
+    _package_sql(session.gpkg_path, "DELETE FROM layer_styles")
+
+    session.replace_grid(Grid("A", (-86.8, 36.4), 0.0, 0.001, 0.001, "EPSG:4326", 0.5))
+
+    fresh = QgsVectorLayer(f"{session.gpkg_path}|layername=picks", "picks", "ogr")
+    assert fresh.crs().authid() == "EPSG:4326"
+    assert fresh.renderer().symbol().color().name() == PICK_COLOUR.name()
+
+
+def test_a_rebuild_of_picks_in_a_package_with_no_style_table_gets_the_pick_colour(populated):
+    # A package that never had a style saved (pre-M8) has no `layer_styles`
+    # table at all; looking for a style to carry must not fail the rebuild.
+    session, layers, _ = populated
+    _package_sql(session.gpkg_path, "DROP TABLE layer_styles")
+    _package_sql(session.gpkg_path, "DELETE FROM gpkg_contents WHERE table_name = 'layer_styles'")
+
+    session.replace_grid(Grid("A", (-86.8, 36.4), 0.0, 0.001, 0.001, "EPSG:4326", 0.5))
+
+    fresh = QgsVectorLayer(f"{session.gpkg_path}|layername=picks", "picks", "ogr")
+    assert fresh.crs().authid() == "EPSG:4326"
+    assert fresh.renderer().symbol().color().name() == PICK_COLOUR.name()
 
 
 _MOVED_GRID = Grid("A", (501.0, 700.0), 12.0, 5.0, 11.0, "EPSG:32616", 0.5)
@@ -837,6 +969,66 @@ def test_a_short_migration_refuses_the_swap_rather_than_losing_picks(
     # The swap never began, so there is no renamed-out original either.
     backup = QgsVectorLayer(f"{session.gpkg_path}|layername={_PICKS_BACKUP}", _PICKS_BACKUP, "ogr")
     assert not backup.isValid()
+
+
+def test_a_failed_rebuild_leaves_no_table_that_stops_the_next_one(
+    populated, monkeypatch, message_log
+):
+    """A rebuild that fails after `_create_table` has made `_PICKS_REBUILD`
+    leaves that half-built table on disk (#25 item 7): nothing drops it on
+    the way out. That is harmless only because `_create_table` opens the
+    package with `CreateOrOverwriteLayer`, so the next rebuild replaces the
+    leftover instead of appending to it or refusing. This pins that: the
+    rebuild after a short migration must still go through, with every
+    pick and none of the leftover's rows. Under an append, the leftover's
+    row would join the migrated two and the row-count check would refuse
+    every rebuild from then on.
+    """
+    session, layers, _ = populated
+    picks = layers.layers["picks"]
+    feats = []
+    for i, time_ns in enumerate((11.0, 12.0)):
+        f = QgsFeature(picks.fields())
+        f.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(500.0 + i, 700.0 + i)))
+        f["line_key"] = f"raw/FILE__00{i + 1}.DZT"
+        f["time_ns"] = time_ns
+        feats.append(f)
+    assert picks.dataProvider().addFeatures(feats)[0]
+
+    real_layer_class = layers_module.QgsVectorLayer
+
+    def only_the_rebuild_table_writes_short(uri, name, provider):
+        layer = real_layer_class(uri, name, provider)
+        return ShortWritingLayer(layer) if name == _PICKS_REBUILD else layer
+
+    monkeypatch.setattr(layers_module, "QgsVectorLayer", only_the_rebuild_table_writes_short)
+    session.replace_grid(Grid("A", (-86.8, 36.4), 0.0, 0.001, 0.001, "EPSG:4326", 0.5))
+    # Only this patch is put back: `monkeypatch.undo()` would also lift the
+    # autouse guards (no real modals, no swallowed slot exceptions, settings
+    # in tmp) for the refresh below, which runs a whole rebuild.
+    monkeypatch.setattr(layers_module, "QgsVectorLayer", real_layer_class)
+    assert any("picks migration wrote 1 of 2 rows" in m for m in message_log), message_log
+    leftover = QgsVectorLayer(
+        f"{session.gpkg_path}|layername={_PICKS_REBUILD}", _PICKS_REBUILD, "ogr"
+    )
+    assert leftover.isValid()  # the precondition: the failed rebuild left it
+    assert sum(1 for _ in leftover.getFeatures()) == 1
+    del leftover
+    message_log.clear()
+
+    layers.refresh()  # picks is still in the old CRS, so this retries the rebuild
+
+    assert not [m for m in message_log if "picks migration" in m], message_log
+    on_disk = QgsVectorLayer(f"{session.gpkg_path}|layername=picks", "picks", "ogr")
+    assert on_disk.crs().authid() == "EPSG:4326"  # the retry really rebuilt it
+    rows = sorted((f["line_key"], f["time_ns"]) for f in on_disk.getFeatures())
+    assert rows == [
+        ("raw/FILE__001.DZT", pytest.approx(11.0)),
+        ("raw/FILE__002.DZT", pytest.approx(12.0)),
+    ]
+    # The retry's own working table was renamed into place, not left over.
+    gone = QgsVectorLayer(f"{session.gpkg_path}|layername={_PICKS_REBUILD}", _PICKS_REBUILD, "ogr")
+    assert not gone.isValid()
 
 
 # --- final review, Important 1: two related holes in the migration's
@@ -1406,7 +1598,9 @@ def test_detach_saves_buffered_pick_edits_rather_than_destroying_them(populated,
     rows = list(on_disk.getFeatures())
     assert len(rows) == 1
     assert rows[0]["note"] == "an hour of depth picks"
-    assert any("picks" in m for m in message_log)
+    assert any(
+        "saved 1 unsaved edit(s) to 'picks' while closing the site" in m for m in message_log
+    ), message_log
 
 
 def test_closing_the_site_saves_buffered_pick_edits(populated):
@@ -1447,6 +1641,85 @@ def test_pick_edits_that_cannot_be_saved_are_reported_at_critical(populated, mon
     critical = int(Qgis.MessageLevel.Critical)
     assert any("picks" in msg and "1" in msg and level == critical for msg, level in seen), seen
     assert layers.layers == {}  # still torn down; the site is closing regardless
+
+
+# --- #22: `_rebuild_picks` (a grid's CRS change, "Edit grid...") dropped the
+# loaded `picks` layer the way detach() used to, before I6: rows were read
+# off disk, so a pick still in the layer's edit buffer was never migrated,
+# and the layer holding it was then removed with no prompt and no log line.
+# The reviewer's reproduction: `picks on disk: ['committed pick']`. ---
+
+
+def test_a_crs_rebuild_carries_buffered_pick_edits_into_the_new_table(populated):
+    session, layers, project = populated
+    committed = QgsFeature(layers.layers["picks"].fields())
+    committed.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(500.0, 700.0)))
+    committed["line_key"] = "raw/FILE__001.DZT"
+    committed["note"] = "committed pick"
+    assert layers.layers["picks"].dataProvider().addFeatures([committed])[0]
+    _buffer_a_pick(layers, note="buffered pick")
+
+    seen: list[tuple[str, int]] = []
+    disconnect = connect_message_log(lambda msg, tag, level: seen.append((msg, level)))
+    try:
+        session.replace_grid(Grid("A", (-86.8, 36.4), 0.0, 0.001, 0.001, "EPSG:4326", 0.5))
+    finally:
+        disconnect()
+
+    on_disk = QgsVectorLayer(f"{session.gpkg_path}|layername=picks", "picks", "ogr")
+    assert on_disk.crs().authid() == "EPSG:4326"  # the rebuild really ran
+    assert sorted(f["note"] for f in on_disk.getFeatures()) == ["buffered pick", "committed pick"]
+    # Said, not silent -- and nothing at Critical: the commit must not set
+    # off `_on_picks_committed`'s follow_lines against a layer still in the
+    # old CRS mid-rebuild, which reports a CRS mismatch at Critical.
+    assert any("picks" in msg and "rebuild" in msg for msg, _ in seen), seen
+    critical = int(Qgis.MessageLevel.Critical)
+    assert not [msg for msg, level in seen if level == critical]
+
+
+def test_a_rebuild_whose_buffered_edits_cannot_be_saved_leaves_picks_alone(populated, monkeypatch):
+    # A rebuild, unlike a site close, can be refused: the edits stay in the
+    # buffer and `picks` stays in its old CRS until the next refresh retries,
+    # rather than the rebuild going ahead without them.
+    session, layers, project = populated
+    picks = _buffer_a_pick(layers, note="cannot be saved yet")
+    monkeypatch.setattr(QgsVectorLayer, "commitChanges", lambda self, *a, **kw: False)
+
+    seen: list[tuple[str, int]] = []
+    disconnect = connect_message_log(lambda msg, tag, level: seen.append((msg, level)))
+    try:
+        session.replace_grid(Grid("A", (-86.8, 36.4), 0.0, 0.001, 0.001, "EPSG:4326", 0.5))
+    finally:
+        disconnect()
+    monkeypatch.undo()
+
+    assert layers.layers["picks"] is picks  # not dropped
+    assert layers._bound_picks is picks  # and rebound after the refused rebuild
+    assert picks.isModified()
+    assert [f["note"] for f in picks.getFeatures()] == ["cannot be saved yet"]
+    on_disk = QgsVectorLayer(f"{session.gpkg_path}|layername=picks", "picks", "ogr")
+    assert on_disk.crs().authid() == "EPSG:32616"  # not rebuilt
+    critical = int(Qgis.MessageLevel.Critical)
+    assert any("picks" in msg and level == critical for msg, level in seen), seen
+
+
+def test_dropping_a_layer_with_buffered_edits_says_so_at_critical(populated):
+    # The backstop under every caller: whatever reaches `_drop_loaded_layer`
+    # with edits still buffered, the loss is reported rather than silent.
+    session, layers, project = populated
+    _buffer_a_pick(layers)
+
+    seen: list[tuple[str, int]] = []
+    disconnect = connect_message_log(lambda msg, tag, level: seen.append((msg, level)))
+    try:
+        layers._drop_loaded_layer("picks")
+    finally:
+        disconnect()
+
+    critical = int(Qgis.MessageLevel.Critical)
+    assert any(
+        "'picks'" in msg and "1 unsaved edit" in msg and level == critical for msg, level in seen
+    ), seen
 
 
 # --- M8 acceptance walkthrough, Finding A: the author's own words --
@@ -1632,7 +1905,10 @@ def test_detach_does_not_emit_picks_changed_from_its_own_commit(populated, messa
     layers.detach()
 
     assert seen == []
-    assert any("picks" in m for m in message_log)  # the edit was still saved, just quietly
+    # The edit was still saved, just quietly.
+    assert any(
+        "saved 1 unsaved edit(s) to 'picks' while closing the site" in m for m in message_log
+    ), message_log
 
 
 def test_the_picks_binding_survives_a_site_close_and_reopen(populated, tmp_path):
@@ -1751,6 +2027,34 @@ def _wal_only_rows(package):
         # A clean close checkpoints and removes the sidecars, which is
         # precisely the recovery the refusal below tells the user to do.
         con.close()
+
+
+def test_a_picks_rebuild_over_a_hot_journal_keeps_it_and_the_package_where_they_are(
+    populated, tmp_path
+):
+    """#23: the hazard is a *file*-level rename or move, which SQLite's
+    sidecars do not follow. `_rebuild_picks` renames and drops *tables*,
+    inside the database, so a hot journal is replayed by SQLite as on any
+    open and the package file itself never moves. Pinned, not reproduced:
+    there is no live loss here, and this keeps it that way."""
+    session, layers, project = populated
+    layers.write_pick(_a_pick(note="committed before the crash"))
+    session.save()
+    package = session.gpkg_path
+    session.close_site()
+    _leave_a_hot_wal(package)
+    session.open_site(tmp_path / SURVEY_FILE)
+
+    session.replace_grid(Grid("A", (-86.8, 36.4), 0.0, 0.001, 0.001, "EPSG:4326", 0.5))
+
+    assert session.gpkg_path == package
+    assert sorted(p.name for p in tmp_path.glob("*.gpkg")) == [package.name]
+    assert layers.layers["picks"].crs().authid() == "EPSG:4326"  # the rebuild really ran
+    assert [f["note"] for f in layers.layers["picks"].getFeatures()] == [
+        "committed before the crash"
+    ]
+    layers.detach()
+    assert _wal_only_rows(package) == ["the last hour of picks"]
 
 
 def test_a_legacy_package_with_a_hot_journal_is_used_where_it_is_and_adopted_later(
@@ -2637,11 +2941,11 @@ def test_a_group_the_user_deleted_comes_back_on_the_next_refresh(populated, qgis
     assert _names(layers.group) == ["picks", "marks", "cuts", "lines", "grids"]
 
 
-def test_a_saved_qgis_project_read_back_does_not_take_over_the_site_group(populated, tmp_path):
+def test_a_saved_qgis_project_read_back_holds_the_site_tables_once(populated, tmp_path):
     """A .qgz saved while the site is open keeps the group, token and all.
-    Read back in, that group is a snapshot from the file, not the live one:
-    the site's tables go into a group of their own, not alongside the
-    copies the file restored."""
+    Read back in, that group's tables are the file's snapshot, not the live
+    ones: they are replaced by the live tables, never left alongside them
+    (#78; the tests after `_site_tables_in_project` cover the rest)."""
     session, layers, project = populated
     saved = tmp_path / "map.qgs"
     assert project.write(str(saved))
@@ -2650,6 +2954,247 @@ def test_a_saved_qgis_project_read_back_does_not_take_over_the_site_group(popula
     session.add_grid(Grid("B", (600.0, 700.0), 0.0, 2.0, 2.0, "EPSG:32616", 0.5))
 
     assert _names(layers.group) == ["picks", "marks", "cuts", "lines", "grids"]
+
+
+# --- #78: a QGIS project saved with the site open brings back its group and
+# tables. Those copies are taken over, not doubled: one group, at the place the
+# file put it, holding the live tables once each. ---
+
+
+def _site_tables_in_project(project, session):
+    """Every layer in the project whose source is this site's package, by
+    table name, sorted: a table loaded twice shows up twice."""
+    package = Path(session.gpkg_path).resolve()
+    names = []
+    for layer in project.mapLayers().values():
+        parts = QgsProviderRegistry.instance().decodeUri("ogr", layer.source())
+        if parts.get("path") and Path(parts["path"]).resolve() == package:
+            names.append(parts.get("layerName"))
+    return sorted(names)
+
+
+def _site_groups(node):
+    found = []
+    for child in node.children():
+        if child.nodeType() == child.NodeType.NodeGroup:
+            if child.name().startswith("nsgeo · "):
+                found.append(child)
+            found.extend(_site_groups(child))
+    return found
+
+
+def _save_with_the_site_below_imagery(project, layers, saved):
+    """Imagery on top, the site's group under it, then write the project."""
+    root = project.layerTreeRoot()
+    project.addMapLayer(QgsVectorLayer("Polygon?crs=EPSG:32616", "imagery", "memory"))
+    drag_in_layers_panel(project, layers.group, root, len(root.children()))
+    assert project.write(str(saved))
+
+
+def _assert_one_live_copy(project, session, layers):
+    root = project.layerTreeRoot()
+    name = f"nsgeo · {session.site_name}"
+    assert [g.name() for g in _site_groups(root)] == [name]
+    assert _names(root) == ["imagery", name]  # where the file put it
+    assert _site_tables_in_project(project, session) == sorted(_SITE_ORDER)
+    assert _names(layers.group)[: len(_SITE_ORDER)] == list(_SITE_ORDER)
+    in_group = {child.layerId() for child in layers.group.findLayers()}
+    assert {layers.layers[n].id() for n in _SITE_ORDER} <= in_group
+    assert layers.feature_count("lines") == 3
+
+
+def test_a_project_read_while_the_site_is_open_holds_the_live_tables_at_once(populated, tmp_path):
+    session, layers, project = populated
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+
+    assert project.read(str(saved))
+
+    _assert_one_live_copy(project, session, layers)
+
+
+def test_a_project_read_while_the_site_is_open_leaves_one_group_after_a_refresh(
+    populated, tmp_path
+):
+    session, layers, project = populated
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+    assert project.read(str(saved))
+
+    session.add_grid(Grid("B", (600.0, 700.0), 0.0, 2.0, 2.0, "EPSG:32616", 0.5))
+
+    _assert_one_live_copy(project, session, layers)
+
+
+def test_a_project_read_before_the_site_is_opened_is_taken_over(populated, tmp_path):
+    """Across sessions: QGIS opens the .qgz, then the user opens the site."""
+    session, layers, project = populated
+    session.save()
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+    session.close_site()
+    project.clear()
+    assert project.read(str(saved))
+
+    session.open_site(tmp_path / SURVEY_FILE)
+
+    _assert_one_live_copy(project, session, layers)
+
+
+def test_a_project_read_over_a_reopened_site_is_taken_over(populated, tmp_path):
+    """The issue's second sequence: clear, open the site again, then read the file."""
+    session, layers, project = populated
+    session.save()
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+    session.close_site()
+    project.clear()
+    session.open_site(tmp_path / SURVEY_FILE)
+
+    assert project.read(str(saved))
+
+    _assert_one_live_copy(project, session, layers)
+
+
+def test_a_project_read_after_detach_does_not_build_the_tables_again(populated, tmp_path):
+    """`unload()` detaches with the session still holding the site. A project
+    read after that must not bring the torn-down layer set back."""
+    session, layers, project = populated
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+    layers.detach()
+
+    assert project.read(str(saved))
+
+    assert layers.layers == {}
+    assert layers.group is None
+
+
+def _write_geotiff(path):
+    from osgeo import gdal
+
+    ds = gdal.GetDriverByName("GTiff").Create(str(path), 2, 2, 1, gdal.GDT_Byte)
+    ds.SetGeoTransform((500.0, 1.0, 0.0, 702.0, 0.0, -1.0))
+    ds.GetRasterBand(1).Fill(7)
+    ds = None
+
+
+def test_an_exported_geotiff_in_the_restored_group_survives_the_takeover(populated, tmp_path):
+    session, layers, project = populated
+    tif = tmp_path / "slice_0p5m.tif"
+    _write_geotiff(tif)
+    raster = QgsRasterLayer(str(tif), "slice_0p5m")
+    assert raster.isValid()
+    project.addMapLayer(raster, False)
+    layers.group.addLayer(raster)
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+
+    assert project.read(str(saved))
+
+    _assert_one_live_copy(project, session, layers)
+    assert _names(layers.group) == [*_SITE_ORDER, "slice_0p5m"]
+
+
+def test_closing_the_site_after_a_takeover_leaves_no_site_group(populated, tmp_path):
+    session, layers, project = populated
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+    assert project.read(str(saved))
+    session.add_grid(Grid("B", (600.0, 700.0), 0.0, 2.0, 2.0, "EPSG:32616", 0.5))
+
+    session.close_site()
+
+    assert _site_groups(project.layerTreeRoot()) == []
+    assert _names(project.layerTreeRoot()) == ["imagery"]
+
+
+def _restored_picks(project, package):
+    package = Path(package).resolve()
+    for layer in project.mapLayers().values():
+        parts = QgsProviderRegistry.instance().decodeUri("ogr", layer.source())
+        if parts.get("layerName") == "picks" and Path(parts["path"]).resolve() == package:
+            return layer
+    raise AssertionError("the file brought back no picks layer")
+
+
+def _read_back_with_a_pick_in_the_buffer(populated, tmp_path, note):
+    """Save the project with the site open, close the site, read the file
+    back and start editing the `picks` copy it restored."""
+    session, layers, project = populated
+    session.save()
+    package = session.gpkg_path
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+    session.close_site()
+    project.clear()
+    assert project.read(str(saved))
+    stale = _restored_picks(project, package)
+    assert stale.startEditing()
+    feat = QgsFeature(stale.fields())
+    feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(500.0, 700.0)))
+    feat.setAttribute("line_key", "raw/FILE__001.DZT")
+    feat.setAttribute("note", note)
+    assert stale.addFeature(feat)
+    assert stale.isModified()
+    return stale
+
+
+def test_a_restored_picks_copy_being_edited_is_saved_before_it_is_dropped(populated, tmp_path):
+    session, layers, project = populated
+    _read_back_with_a_pick_in_the_buffer(populated, tmp_path, "dug before the site opened")
+
+    session.open_site(tmp_path / SURVEY_FILE)
+
+    _assert_one_live_copy(project, session, layers)
+    notes = [f["note"] for f in layers.layers["picks"].getFeatures()]
+    assert notes == ["dug before the site opened"]
+
+
+def test_a_restored_picks_copy_whose_edits_cannot_be_saved_is_left_in_place(
+    populated, tmp_path, monkeypatch, qgis_app
+):
+    session, layers, project = populated
+    stale = _read_back_with_a_pick_in_the_buffer(populated, tmp_path, "unsaveable")
+    monkeypatch.setattr(QgsVectorLayer, "commitChanges", lambda self, *a, **kw: False)
+    seen: list[tuple[str, int]] = []
+    disconnect = connect_message_log(lambda msg, tag, level: seen.append((msg, level)))
+    try:
+        session.open_site(tmp_path / SURVEY_FILE)
+    finally:
+        disconnect()
+
+    assert not sip.isdeleted(stale)
+    assert stale.id() in project.mapLayers()
+    assert stale.isModified()  # the buffered pick is still there to save
+    critical = int(Qgis.MessageLevel.Critical)
+    assert any("picks" in msg and level == critical for msg, level in seen), seen
+    # Its group is not the site's, so closing the site cannot take it (and
+    # its edits) away: removing a group drops its layers on a queued call.
+    session.close_site()
+    qgis_app.processEvents()
+    assert not sip.isdeleted(stale)
+    assert stale.id() in project.mapLayers()
+    assert project.layerTreeRoot().findLayer(stale.id()) is not None
+    stale.rollBack()
+
+
+def test_a_restored_copy_at_the_root_is_dropped_and_a_group_is_made(populated, tmp_path):
+    """A table the user dragged out of the group onto the root: dropped, but
+    the root is no group to take over."""
+    session, layers, project = populated
+    root = project.layerTreeRoot()
+    lines = root.findLayer(layers.layers["lines"].id())
+    drag_in_layers_panel(project, lines, root, len(root.children()))
+    saved = tmp_path / "map.qgs"
+    assert project.write(str(saved))
+    assert project.read(str(saved))
+
+    name = f"nsgeo · {session.site_name}"
+    assert [g.name() for g in _site_groups(root)] == [name]
+    assert _site_tables_in_project(project, session) == sorted(_SITE_ORDER)
+    assert root.customProperty(layers_module._GROUP_TOKEN) is None
+    assert layers.group is not root and layers.group.name() == name
 
 
 def test_lines_and_marks_hide_beyond_1_800_per_metre_of_line_spacing(populated, tmp_path):
@@ -2777,7 +3322,7 @@ def test_a_pick_on_a_line_with_no_distance_axis_keeps_its_place_but_follows_the_
         assert row.geometry().isEmpty()
         assert row["depth_m"] == pytest.approx(depth, abs=1e-12)
         assert row["velocity_m_ns"] == pytest.approx(velocity, abs=1e-12)
-        session.set_line_velocity(bad_key, VelocityModel.constant(0.07))
+        session.apply_line_velocity(bad_key, VelocityModel.constant(0.07), None)
     assert _rows(layers)[bad_key]["velocity_m_ns"] == pytest.approx(0.07)
     assert layers.follow_lines() == 0
     pt = rows["raw/FILE__001.DZT"].geometry().asPoint()
@@ -2790,10 +3335,10 @@ def test_a_picks_depth_and_velocity_follow_the_lines_velocity(populated, source)
     key = "raw/FILE__001.DZT"
     layers.write_pick(_a_pick(trace=7, time_ns=12.5))
     if source == "grid":
-        session.set_grid_velocity("A", VelocityModel.constant(0.07))
+        session.apply_grid_velocity("A", VelocityModel.constant(0.07), None)
         expected = 0.07
     elif source == "override":
-        session.set_line_velocity(key, VelocityModel.constant(0.11))
+        session.apply_line_velocity(key, VelocityModel.constant(0.11), None)
         expected = 0.11
     else:
         fit_id = session.add_velocity_fit(
@@ -2850,7 +3395,7 @@ def test_follow_lines_writes_only_the_picks_whose_fields_change(populated, monke
     real = layers.follow_lines
     counts: list[int] = []
     monkeypatch.setattr(layers, "follow_lines", lambda: counts.append(real()) or counts[-1])
-    session.set_line_velocity("raw/FILE__002.DZT", VelocityModel.constant(0.12))
+    session.apply_line_velocity("raw/FILE__002.DZT", VelocityModel.constant(0.12), None)
     assert counts == [1]
 
 
@@ -3044,6 +3589,10 @@ def test_cuts_table_has_the_declared_fields_and_is_read_only(populated):
     symbol = lyr.renderer().symbol()
     assert symbol.color().name() == "#e6550d"
     assert symbol.width() == pytest.approx(0.6)
+    # Solid, unlike the dashed survey lines (cut spec §4.8).
+    stroke = symbol.symbolLayer(0)
+    assert not stroke.useCustomDashPattern()
+    assert stroke.penStyle() == Qt.PenStyle.SolidLine
     assert lyr.labelsEnabled()
     assert lyr.labeling().settings().fieldName == "name"
 
@@ -3060,11 +3609,29 @@ def test_refill_cuts_places_a_cut_in_world_coordinates(populated):
     (feat,) = _cut_features(layers)
     assert (feat["cut_key"], feat["name"], feat["grid_id"]) == (key, "Cut 1", "A")
     assert feat["length_m"] == pytest.approx(5.0)
-    first = feat.geometry().asPolyline()[0]
-    expected = GRID.to_world([[1.0, 1.0]])[0]
-    assert (first.x(), first.y()) == pytest.approx(tuple(expected), abs=1e-6)
+    drawn = [(p.x(), p.y()) for p in feat.geometry().asPolyline()]
+    expected = GRID.to_world(np.asarray(_CUT, dtype=float))
+    assert len(drawn) == len(_CUT)
+    for point, want in zip(drawn, expected):
+        assert point == pytest.approx(tuple(want), abs=1e-6)
     session.remove_cut(key)
     assert layers.feature_count("cuts") == 0
+
+
+def test_adding_renaming_and_deleting_a_cut_refills_only_the_cuts(populated, monkeypatch):
+    """A cut changes no grid, line or mark and moves no pick, so `cuts_changed`
+    refills the cuts table alone (#171 §2)."""
+    session, layers, _ = populated
+    others = []
+    for name in ("refill_grids", "refill_lines", "refill_marks", "refill_rtk_gaps", "follow_lines"):
+        monkeypatch.setattr(layers, name, lambda name=name: others.append(name) or 0)
+    key = session.add_cut("A", _CUT)
+    assert [f["name"] for f in _cut_features(layers)] == ["Cut 1"]
+    session.rename_cut(key, "North")
+    assert [f["name"] for f in _cut_features(layers)] == ["North"]
+    session.remove_cut(key)
+    assert layers.feature_count("cuts") == 0
+    assert others == []
 
 
 def test_a_moved_grid_moves_its_cuts(populated):

@@ -2,7 +2,10 @@
 
 1. Regenerate per table, never per file: rebuilding `lines` truncates and
    refills that table; the file is never deleted, so picks survive and
-   Windows file locks never bite.
+   Windows file locks never bite. Nor does this module rename, move or copy
+   it as a single file: SQLite's `-wal`/`-shm`/`-journal` sidecars would not
+   follow it (#23; `SiteSession._resolve_package` is the one guarded rename,
+   behind `SiteSession._sqlite_journals`).
 2. All writes go through the loaded QGIS layer's data provider, never a
    second OGR handle on a package QGIS already has open.
 3. Derived tables (grids, lines, marks) are read-only in QGIS; the survey
@@ -50,6 +53,7 @@ from qgis.core import (
     QgsGeometry,
     QgsLayerTree,
     QgsMapLayer,
+    QgsMarkerSymbol,
     QgsMessageLog,
     QgsPalLayerSettings,
     QgsPointXY,
@@ -64,7 +68,7 @@ from qgis.core import (
     QgsWkbTypes,
 )
 from qgis.PyQt import sip
-from qgis.PyQt.QtCore import QMetaType, QObject, Qt
+from qgis.PyQt.QtCore import QMetaType, QObject, Qt, pyqtSignal
 from qgis.PyQt.QtGui import QColor
 
 from nsgeo_qgis.qtcompat import without_layer_flag
@@ -202,11 +206,30 @@ class PickRow:
     point: tuple[float, float] | None
 
 
+@dataclass(frozen=True)
+class PickSnapshot:
+    """A `picks` row as `SiteLayers.take_pick` took it out (#36): its fid, the pick read
+    from it, every attribute by field name (all but `fid`, raw, so a column the user
+    added in QGIS comes back too) and its geometry as WKB (None for a row with none)."""
+
+    fid: int
+    pick: Pick
+    attributes: dict[str, Any]
+    geometry_wkb: bytes | None
+
+
 # #68: the tables top to bottom in the site's group -- points over lines over
 # grid outlines, so a pick or mark on a line is never drawn under it. The
 # slice preview and exported GeoTIFFs join below them. A name here is where
 # the table goes when the site has it: `rtk_gaps` only with GPS lines.
 LEGEND_ORDER = ("picks", "marks", "cuts", "rtk_gaps", "lines", "grids")
+
+# Trim traces on the map (#241, spec C7): derived scratch layers over the same vertices as
+# `lines`, so the line layer keeps one vertex per original trace. Never saved.
+TRIMMED_LAYER_NAME = "nsgeo trimmed traces"
+SUGGESTED_LAYER_NAME = "nsgeo trim suggestions"
+TRIMMED_COLOUR = "#404040"
+SUGGESTION_COLOUR = "#e08a00"  # the profile's suggestion outline
 
 # One colour for every cut, and none of the grid colours (cut spec §4.8).
 CUT_COLOUR = "#e6550d"
@@ -306,6 +329,16 @@ def _fields(spec: list[tuple[str, str]]) -> QgsFields:
     for name, kind in spec:
         fields.append(QgsField(name, _KIND[kind]))
     return fields
+
+
+def _has_style_table(conn: Any) -> bool:
+    """Whether the GeoPackage behind `conn` has a `layer_styles` table yet;
+    QGIS creates it on the first style saved into the package."""
+    return bool(
+        conn.executeSql(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'layer_styles'"
+        )
+    )
 
 
 def _log(message: str, level: Qgis.MessageLevel = Qgis.MessageLevel.Warning) -> None:
@@ -408,6 +441,10 @@ def _as_opt_str(value: Any) -> str | None:
 
 
 class SiteLayers(QObject):
+    # #78: the site's tables were reopened by a QGIS project read, with no
+    # session signal to say so. MapLink rebinds to the new layers on it.
+    tables_reopened = pyqtSignal()
+
     def __init__(
         self,
         session: SiteSession,
@@ -433,6 +470,10 @@ class SiteLayers(QObject):
         self._refilling_lines = 0
         self._group: Any = None
         self._group_token = ""
+        # True from `detach` until the next site opens: the layer set is torn
+        # down, so a project read must not build it again. `unload()` calls
+        # `detach` with the session still holding the site (#78).
+        self._detached = False
         # Finding A: which `picks` QgsVectorLayer object `_on_picks_edited`
         # is currently connected to, tracked separately from
         # `self.layers.get("picks")` -- see `_bind_picks_signals` for why
@@ -445,15 +486,21 @@ class SiteLayers(QObject):
         # the project, so `detach` and `_on_layers_removed` leave it to us.
         self._features: QgsVectorLayer | None = None
         self._features_problem = ""
+        # Trim traces (#241): the scratch layers for trimmed stretches and suggestion circles,
+        # and the profile dock that owns the mode and the suggestions.
+        self._overlays: dict[str, QgsVectorLayer] = {}
+        self._trim_dock: Any = None
         session.site_opened.connect(self._on_site_opened)
         session.site_closed.connect(self.detach)
         session.grids_changed.connect(self.refresh)
         session.lines_changed.connect(self.refresh)
-        session.cuts_changed.connect(self.refresh)
+        session.cuts_changed.connect(self.refresh_cuts)
         # #97: a pick keeps its sample when its line's time zero moves.
         session.stack_changed.connect(self._on_stack_changed)
         session.line_opened.connect(self._on_line_opened)
         session.line_loaded.connect(self._on_line_loaded)
+        # Trimmed stretches are data, drawn whether or not Trim traces is on (#241, C7).
+        session.trims_changed.connect(self._on_trims_changed)
         # A layer removed from the legend by hand (or any other code) is
         # gone from QGIS but not from the GeoPackage: drop it from our
         # registry so the next refresh reopens it, rather than holding a
@@ -462,8 +509,11 @@ class SiteLayers(QObject):
         # Clearing the project (closing it, or reading another in) takes the
         # site's group with it. A group read back from a saved project still
         # carries the token, but it is the file's snapshot, not the live
-        # group: the next refresh makes a new one rather than adopting it.
+        # group: the next `ensure_tables` takes it over instead (#78, see
+        # `_take_over_restored_copies`), and with a site open that happens
+        # on the read itself, so the file's stale copies never linger.
         self.project.cleared.connect(self._forget_group)
+        self.project.readProject.connect(self._on_project_read)
         # Registered here, in the constructor, for the same reason the
         # session signals above are: this must be in place before the
         # first site_opened could fire, not whenever someone remembers.
@@ -472,6 +522,7 @@ class SiteLayers(QObject):
     # ---- lifecycle --------------------------------------------------------
     def _on_site_opened(self) -> None:
         self.detach()
+        self._detached = False
         self._report_follow = True
         try:
             self.refresh()
@@ -480,6 +531,17 @@ class SiteLayers(QObject):
 
     def _forget_group(self) -> None:
         self._group = None
+
+    def _on_project_read(self, *_args: Any) -> None:
+        """#78: a QGIS project read with a site open. Its copies of the
+        site's tables are taken over now, not on the next site change."""
+        if self.session.site is None or self._detached:
+            return
+        try:
+            self.refresh()
+        except Exception as exc:  # noqa: BLE001 -- a Qt slot must never raise
+            _log(f"could not refresh the site's tables after reading the project: {exc}")
+        self.tables_reopened.emit()
 
     def _on_layers_removed(self, ids: list[str]) -> None:
         gone = {
@@ -539,6 +601,7 @@ class SiteLayers(QObject):
             # could possibly raise may be allowed to skip the commit
             # right after it.
             self._unbind_picks_signals()
+        self._drop_overlays()
         if self.layers:
             self._commit_pending_edits()
             ids = [lyr.id() for lyr in self.layers.values() if not sip.isdeleted(lyr)]
@@ -553,6 +616,7 @@ class SiteLayers(QObject):
             if parent is not None:
                 parent.removeChildNode(group)
         self._group = None
+        self._detached = True
 
     def _commit_pending_edits(self) -> None:
         """Save anything still sitting in a layer's edit buffer.
@@ -644,6 +708,12 @@ class SiteLayers(QObject):
         Only ever used in a message, so it must not be the thing that
         raises: a provider with no edit buffer reports 0 rather than
         breaking the report it exists to fill in.
+
+        It counts the edit buffer before the commit, not what the commit
+        wrote. That is the same number only because `commitChanges()`
+        returning True means every buffered edit landed; if a path that
+        commits part of a buffer is ever added, its "saved N" message
+        needs its own count (#25).
         """
         buf = layer.editBuffer()
         if buf is None:
@@ -707,6 +777,8 @@ class SiteLayers(QObject):
             ("marks", self.refill_marks),
             ("cuts", self.refill_cuts),
             ("rtk_gaps", self.refill_rtk_gaps),
+            ("trimmed", self.refill_trimmed),
+            ("suggestions", self.refill_suggestions),
         ):
             try:
                 fn()
@@ -1010,6 +1082,10 @@ class SiteLayers(QObject):
         crs = self.crs()
         assert crs is not None
         gps = self._has_gps_lines()
+        if self.group is None:
+            # Before any table is prepared, so a picks rebuild never runs
+            # under a restored copy still holding the table open.
+            self._take_over_restored_copies(path)
         for name, (wkb, spec) in TABLES.items():
             if name == "rtk_gaps" and not gps:
                 continue  # only a site with GPS lines carries it
@@ -1067,6 +1143,100 @@ class SiteLayers(QObject):
         # when the bound object hasn't changed (unbind-then-rebind onto
         # the same layer nets one connection, same as before).
         self._bind_picks_signals()
+
+    def _take_over_restored_copies(self, path: str) -> None:
+        """#78: a QGIS project saved with the site open brings back the
+        site's group and its tables. Those copies are never refreshed or
+        styled, and opening the site beside them made a second group.
+
+        Every layer in the Layers panel showing one of this site's `TABLES`
+        that is not one of ours is dropped, wherever it sits. The group
+        holding the first of them, in tree order, becomes the site's group:
+        it keeps its name and place and gets a fresh `_GROUP_TOKEN`, and the
+        live tables open into it above anything else the user keeps there
+        (exported GeoTIFFs, their own layers), which is left alone.
+
+        A copy with unsaved edits is the same GeoPackage table, so its edits
+        are real: committed first, as `detach` does. One whose commit fails
+        stays where it is, reported at Critical, rather than being removed
+        with its edit buffer (`removeMapLayers` drops it without a word).
+        Its group is then not taken over: `detach` removes the site's group,
+        and the project drops a removed group's layers, edits and all.
+        """
+        package = Path(path).resolve()
+        live = {lyr.id() for lyr in self.layers.values() if not sip.isdeleted(lyr)}
+        copies = []
+        for node in self.project.layerTreeRoot().findLayers():  # tree order, any depth
+            layer = node.layer()
+            if layer is None or layer.id() in live:
+                continue
+            name = self._site_table_name(layer, package)
+            if name is not None:
+                parent = node.parent()
+                # The root is no group to take over. Compared by its having no
+                # parent, not by identity: the root's wrapper as a parent is a
+                # QgsLayerTreeGroup, not the QgsLayerTree `layerTreeRoot` gives.
+                group = parent if parent.parent() is not None else None
+                copies.append((name, layer, group))
+        kept = set()
+        for name, layer, group in copies:
+            try:
+                dropped = self._drop_restored_copy(name, layer)
+            except Exception as exc:  # noqa: BLE001 -- see rule 4 above
+                dropped = False
+                _log(
+                    f"could not remove the copy of {name!r} the QGIS project brought back: {exc}",
+                    Qgis.MessageLevel.Critical,
+                )
+            if not dropped and group is not None:
+                kept.add(sip.unwrapinstance(group))
+        taken = next(
+            (
+                group
+                for _, _, group in copies
+                if group is not None
+                and not sip.isdeleted(group)
+                and sip.unwrapinstance(group) not in kept
+            ),
+            None,
+        )
+        if taken is not None:
+            self._group_token = uuid.uuid4().hex
+            taken.setCustomProperty(_GROUP_TOKEN, self._group_token)
+            self._group = taken
+
+    @staticmethod
+    def _site_table_name(layer: QgsMapLayer, package: Path) -> str | None:
+        """The `TABLES` name `layer` shows from `package`, else None."""
+        if layer.providerType() != "ogr":
+            return None
+        parts = QgsProviderRegistry.instance().decodeUri("ogr", layer.source())
+        name = parts.get("layerName")
+        where = parts.get("path")
+        if name not in TABLES or not where or Path(where).resolve() != package:
+            return None
+        return name
+
+    def _drop_restored_copy(self, name: str, layer: QgsMapLayer) -> bool:
+        """Remove one restored copy: True if it is gone, False if kept."""
+        if isinstance(layer, QgsVectorLayer) and layer.isEditable() and layer.isModified():
+            pending = self._pending_edit_count(layer)
+            if not layer.commitChanges():
+                errors = "; ".join(layer.commitErrors()) or "no reason given"
+                _log(
+                    f"a copy of {name!r} brought back by the QGIS project has {pending} "
+                    f"unsaved edit(s) that could not be saved ({errors}); it is left in "
+                    "the Layers panel beside the site's own table so they are not lost",
+                    Qgis.MessageLevel.Critical,
+                )
+                return False
+            _log(
+                f"saved {pending} unsaved edit(s) to the copy of {name!r} brought back by "
+                "the QGIS project, before replacing it with the site's own",
+                Qgis.MessageLevel.Info,
+            )
+        self.project.removeMapLayer(layer.id())
+        return True
 
     def _ensure_features_table(self, path: str) -> None:
         """Create `features` only when it is absent, add any field an older
@@ -1173,9 +1343,10 @@ class SiteLayers(QObject):
             # above -- i.e. `picks` never existed in this package at
             # all. A table WITH rows already in it goes through
             # `_rebuild_picks` instead (the branch just above), which
-            # styles its own way once the migration is safely complete
-            # -- see that method's own comment for why a migrated
-            # package is styled too rather than left as-is.
+            # keeps the table's own saved style through the migration and
+            # styles it only when it had none -- see that method's own
+            # comment for why a migrated package is styled too rather
+            # than left as-is.
             self._style_new_picks_table(path)
 
     def _recover_picks_backup(self, path: str) -> bool:
@@ -1282,7 +1453,8 @@ class SiteLayers(QObject):
 
         Sequence: migrate every row into a fresh, differently-named table
         and confirm the row count matches exactly (the original `picks`
-        is untouched throughout this part); only then rename the
+        is untouched throughout this part, beyond first saving the loaded
+        layer's own buffered edits into it -- see below); only then rename the
         original out of the way, rename the migrated table into its
         place, and drop the renamed-out original. If the rename-in step
         itself fails, the original is renamed back before re-raising, so
@@ -1293,7 +1465,18 @@ class SiteLayers(QObject):
         absent and the pre-rebuild rows sit under the backup name until
         `_ensure_table`'s next call finds it missing and recovers it via
         `_recover_picks_backup` before this method runs again.
+
+        Every rename and drop here is a table operation inside the
+        database, so a hot SQLite journal beside the package is replayed
+        as on any open; the package file itself is never renamed or moved,
+        which is what would orphan it (#23, `SiteSession._sqlite_journals`).
+
+        Rows are read off disk, so anything still in the loaded layer's
+        edit buffer is saved first (`_save_picks_edits_before_rebuild`);
+        without that a pick digitised in editing mode and not yet saved
+        was never migrated, and its layer was then dropped with it (#22).
         """
+        self._save_picks_edits_before_rebuild()
         old_rows = self._read_picks_rows(path, existing_crs, crs)
 
         self._create_table(path, _PICKS_REBUILD, wkb, spec, crs)
@@ -1349,6 +1532,10 @@ class SiteLayers(QObject):
         # clear, and a real failure surfaces normally at the rename below
         # instead of being hidden here.
         self._drop_table_if_exists(conn, _PICKS_BACKUP)
+        # The dropped table's style rows stay behind under its name (#37);
+        # cleared too, unless "picks" has no style of its own for them to
+        # be carried over beside -- see `_clear_backup_style_rows`.
+        self._clear_backup_style_rows(conn)
         conn.renameVectorTable("", "picks", _PICKS_BACKUP)
         try:
             conn.renameVectorTable("", _PICKS_REBUILD, "picks")
@@ -1358,45 +1545,128 @@ class SiteLayers(QObject):
             # under a different name.
             conn.renameVectorTable("", _PICKS_BACKUP, "picks")
             raise
+        # #37: `renameVectorTable` rewrites `layer_styles.f_table_name`
+        # (verified against QGIS 3.44.7), so renaming the old "picks" out
+        # took its style rows -- possibly a style the user saved
+        # themselves -- out to the backup's name, and the table now named
+        # "picks" arrived with none. Carried back before the backup is
+        # dropped, since dropping a table does not remove its style rows.
+        # Only when there was no default style to carry does nsgeo style
+        # the table (Finding B: a migrated package is styled too, not
+        # left in QGIS's random default). After both renames, by the
+        # final name, for the reason just given.
+        carried = self._carry_backup_style_onto_picks(conn)
         conn.dropVectorTable("", _PICKS_BACKUP)
-        # Finding B: style a migrated package too, not just a brand new
-        # one -- this runs once, exactly when the schema or CRS actually
-        # changes, so skipping it here would mean the packages most in
-        # need of a style (the ones stale enough to still need a
-        # migration) never get one.
-        #
-        # The ordering below (style AFTER both renames) is REQUIRED, not
-        # merely defensible, and an earlier version of this comment had
-        # the reason backwards. It hedged that "a plain SQL table rename
-        # is not something to assume also rewrites [the layer_styles]
-        # reference" -- verified directly against this build (QGIS
-        # 3.44.7): `renameVectorTable` DOES rewrite
-        # `layer_styles.f_table_name`. That is exactly why this must run
-        # after both renames above, not before: renaming the OLD "picks"
-        # out to `_PICKS_BACKUP` carries ITS style reference out to the
-        # backup name along with it, so whatever ends up named "picks"
-        # next arrives with no style entry of its own -- restyling it,
-        # by that final name, after the swap is the only ordering that
-        # produces a styled table (this method also just hardcodes that
-        # name, so calling it any earlier would not even find the right
-        # table).
-        #
-        # The claim this comment used to make -- "a pre-M8 package has
-        # no durable style to preserve" -- is true only for a pre-M8
-        # package. It is false for any package created or migrated AFTER
-        # this fix landed: `_rebuild_picks` also runs on a CRS change
-        # (`replace_grid`, exposed by the survey dock) on a package of
-        # ANY schema vintage, including one that already carries a style
-        # from an earlier run of this same method -- possibly the
-        # user's own. Because of the rewrite-on-rename behaviour just
-        # described, that style is not carried into the new "picks"
-        # either -- it is left on the backup table, which is dropped a
-        # few lines above. Unconditionally restyling here therefore DOES
-        # discard a real, possibly user-saved style on a rebuild. Not
-        # fixed here -- filed as a known issue, since fixing it means
-        # reading a style off the backup before dropping it, inside the
-        # migration path, for a cosmetic property.
-        self._style_new_picks_table(path)
+        if not carried:
+            self._style_new_picks_table(path)
+
+    @staticmethod
+    def _clear_backup_style_rows(conn: Any) -> None:
+        """Best-effort: delete the `layer_styles` rows still under
+        `_PICKS_BACKUP`'s name, before the old "picks" is renamed onto that
+        name, so the carry after the swap moves only that table's own.
+
+        Only while "picks" has a default style of its own. Rows under the
+        backup's name are either the orphan each rebuild before #37's fix
+        left behind (and every such rebuild also styled "picks", so they
+        go), or a style stranded by a rebuild killed between its rename-in
+        and its carry -- possibly the user's own, and "picks" then has
+        none, so they are kept and carried back. Cosmetic, so a failure is
+        logged and the rebuild goes on.
+        """
+        try:
+            if _has_style_table(conn):
+                conn.executeSql(
+                    f"DELETE FROM layer_styles WHERE f_table_name = '{_PICKS_BACKUP}' "
+                    "AND EXISTS (SELECT 1 FROM layer_styles "
+                    "WHERE f_table_name = 'picks' AND useAsDefault)"
+                )
+        except Exception as exc:  # noqa: BLE001 -- see the docstring
+            _log(f"could not clear an old picks backup's saved style: {exc}")
+
+    @staticmethod
+    def _carry_backup_style_onto_picks(conn: Any) -> bool:
+        """Move `_PICKS_BACKUP`'s `layer_styles` rows onto "picks" (#37);
+        True when "picks" then has a default style.
+
+        Every row, not just the default: a style the user saved under
+        another name belongs to the same table. SQL on the OGR connection
+        the renames above already use, rather than reading a style off one
+        layer and saving it onto another: that would need its own
+        `saveStyleToDatabaseV2` detection (see `_style_picks`), would
+        carry only the default, and would still leave the backup's row to
+        delete. A package with no `layer_styles` table never had a style
+        saved, so there is nothing to carry. Cosmetic, so a failure is
+        logged and answered by nsgeo's own style, never by failing a
+        rebuild whose picks are already safely in place.
+        """
+        try:
+            if not _has_style_table(conn):
+                return False
+            conn.executeSql(
+                f"UPDATE layer_styles SET f_table_name = 'picks' "
+                f"WHERE f_table_name = '{_PICKS_BACKUP}'"
+            )
+        except Exception as exc:  # noqa: BLE001 -- see the docstring
+            _log(f"could not keep the picks layer's saved style through its rebuild: {exc}")
+            return False
+        try:
+            rows = conn.executeSql(
+                "SELECT COUNT(*) FROM layer_styles WHERE f_table_name = 'picks' AND useAsDefault"
+            )
+        except Exception as exc:  # noqa: BLE001 -- see the docstring
+            # The rows did move; styling now could overwrite a carried
+            # "default" with nsgeo's, so leave the table as carried.
+            _log(f"could not check the picks layer's carried style: {exc}")
+            return True
+        return bool(rows and rows[0] and rows[0][0])
+
+    def _save_picks_edits_before_rebuild(self) -> None:
+        """Commit the loaded `picks` layer's edit buffer before a rebuild
+        reads the table off disk (#22).
+
+        `_rebuild_picks` migrates what is on disk, then drops the loaded
+        layer: a pick added, moved or deleted in editing mode and not yet
+        saved was neither migrated nor kept, with no prompt and no log
+        line -- the same loss `detach()` had before I6 (see
+        `_commit_pending_edits`), on a grid's CRS change ("Edit grid...").
+        Committing is the recoverable direction for the same reason given
+        there: an unwanted pick stays visible and deletable, a discarded
+        one is gone.
+
+        Unlike a site close, a rebuild can be refused, so a commit that
+        fails raises instead of going on without the edits: `picks` is not
+        rebuilt and stays in its old CRS, whatever part of the commit did
+        not land stays in the buffer (a commit applies its stages in turn,
+        so an earlier stage may already be on disk), and `ensure_tables`
+        reports it at Critical; the rebuild is tried again on the next
+        refresh. Nothing is discarded either way.
+
+        The layer's own signals are unbound first, as `detach()` does:
+        the commit would otherwise reach `_on_picks_committed`, whose
+        `follow_lines` refuses -- at Critical -- to write into a layer
+        still in the old CRS. `ensure_tables` rebinds the new layer when
+        it finishes, and `refresh` follows the lines after that.
+        """
+        layer = self._picks_layer()
+        if layer is None or not (layer.isEditable() and layer.isModified()):
+            return
+        with contextlib.suppress(Exception):  # as in detach(): never skip the commit
+            self._unbind_picks_signals()
+        pending = self._pending_edit_count(layer)
+        if not layer.commitChanges():
+            errors = "; ".join(layer.commitErrors()) or "no reason given"
+            raise RuntimeError(
+                f"could not save {pending} unsaved edit(s) to 'picks' before rebuilding "
+                f"it, so it was not rebuilt; what did not save is still in the layer's "
+                f"edit buffer. Save or roll back the picks layer's edits, then reopen "
+                f"the site: {errors}"
+            )
+        _log(
+            f"saved {pending} unsaved edit(s) to 'picks' before rebuilding it for the "
+            "site's new CRS or fields",
+            Qgis.MessageLevel.Info,
+        )
 
     def _require_transform(
         self, source: QgsCoordinateReferenceSystem, target: QgsCoordinateReferenceSystem
@@ -1479,9 +1749,26 @@ class SiteLayers(QObject):
         return rows
 
     def _drop_loaded_layer(self, name: str) -> None:
+        """Remove the loaded layer `name` from the project.
+
+        `removeMapLayer` discards a layer's edit buffer without a word
+        (see `_commit_pending_edits`). The one caller that can reach here
+        with edits worth keeping, `_rebuild_picks`, saves them first; any
+        other path that still arrives with some is reported at Critical
+        rather than lost in silence (#22). Not committed here: on the
+        rebuild path the rows have already been read, so a commit now
+        would land in the table about to be dropped.
+        """
         layer = self.layers.pop(name, None)
-        if layer is not None and not sip.isdeleted(layer):
-            self.project.removeMapLayer(layer.id())
+        if layer is None or sip.isdeleted(layer):
+            return
+        if layer.isEditable() and layer.isModified():
+            _log(
+                f"removing {name!r} with {self._pending_edit_count(layer)} unsaved "
+                "edit(s) still in its edit buffer; they are lost",
+                Qgis.MessageLevel.Critical,
+            )
+        self.project.removeMapLayer(layer.id())
 
     def _create_table(
         self,
@@ -1630,7 +1917,9 @@ class SiteLayers(QObject):
         (a buffered commit made during teardown re-entrantly emitting
         `picks_changed` for a site the session has already forgotten).
 
-        Also called from `_bind_picks_signals` itself, to release
+        Also called from `_save_picks_edits_before_rebuild`, before it
+        commits the buffer ahead of a rebuild, for the reason given there,
+        and from `_bind_picks_signals` itself, to release
         whatever was bound before attaching to the (possibly different)
         layer object now in `self.layers`. One signal at a time, each
         guarded by its own `sip.isdeleted` check and
@@ -1752,9 +2041,10 @@ class SiteLayers(QObject):
         see `_style_picks` for the style itself and why it has to be
         saved into the GeoPackage rather than merely set on an in-memory
         layer object, and see this method's two call sites (`_ensure_table`
-        for a brand new table, `_rebuild_picks` for a migrated one) for
-        why both cases reach here but an ordinary reopen of an
-        already-current table never does.
+        for a brand new table, `_rebuild_picks` for a migrated one that
+        carried no default style of its own across, #37) for why both
+        cases reach here but an ordinary reopen of an already-current
+        table never does.
 
         Opened here only long enough to set and save the style, then
         closed (`del`) before `ensure_tables()`'s own loop opens the real
@@ -1881,10 +2171,11 @@ class SiteLayers(QObject):
         world = grid.to_world(np.asarray([cut.point_at(float(distance_m))], dtype=float))
         return self._points(world, grid.crs)[0]
 
-    def write_pick(self, pick: Pick) -> None:
+    def write_pick(self, pick: Pick) -> int:
         """Write one authored pick through the loaded layer's data
         provider (parent spec §4.3 rule 2: never a second OGR handle on a
         package QGIS already has open).
+        Returns the new row's fid, for the profile's undo history (#36).
 
         Raises rather than returning a flag. `picks` is the one table
         `survey.nsgeo.json` cannot regenerate, so a write that fails must
@@ -1892,11 +2183,8 @@ class SiteLayers(QObject):
         deliberately does not emit `picks_changed` if this raises, and
         `plugin.py`'s relay puts the message on the bar.
         """
-        layer = self._picks_layer()
-        if layer is None:
-            raise RuntimeError("the picks table is not open; no site is loaded")
-        target = self.crs()
-        # Mirrors `_refill`'s identical guard, and for the identical
+        layer = self._writable_picks_layer()
+        # `_writable_picks_layer` mirrors `_refill`'s identical guard, and for the identical
         # reason: `_pick_point` computes through `_line_points` ->
         # `_points`, which puts the point in `target`, so writing it into
         # a layer still declaring a stale CRS would silently mislabel it.
@@ -1906,12 +2194,6 @@ class SiteLayers(QObject):
         # open here. The derived tables recover on their next refresh;
         # `picks` never does, so it needs the check `_refill` already
         # has, not a milder one.
-        if target is not None and layer.crs() != target:
-            raise RuntimeError(
-                f"refusing to write to 'picks': its CRS ({layer.crs().authid()}) does not "
-                f"match the package CRS ({target.authid()}); its own preparation must have "
-                f"failed this cycle"
-            )
         try:
             point = self._pick_point(pick)
         except KeyError:
@@ -1963,13 +2245,87 @@ class SiteLayers(QObject):
         ):
             if name in names:
                 feature[name] = value  # None writes NULL
-        ok, _ = layer.dataProvider().addFeatures([feature])
+        ok, added = layer.dataProvider().addFeatures([feature])
         if not ok:
             raise RuntimeError(
                 f"could not write the pick: {_provider_reason(layer.dataProvider())}"
             )
         layer.updateExtents()
         layer.triggerRepaint()
+        return int(added[0].id())
+
+    def _writable_picks_layer(self) -> QgsVectorLayer:
+        """The picks layer, for a write: RuntimeError when no site is loaded, or when the
+        layer still declares a CRS other than the package's (see `write_pick`)."""
+        layer = self._picks_layer()
+        if layer is None:
+            raise RuntimeError("the picks table is not open; no site is loaded")
+        target = self.crs()
+        if target is not None and layer.crs() != target:
+            raise RuntimeError(
+                f"refusing to write to 'picks': its CRS ({layer.crs().authid()}) does not "
+                f"match the package CRS ({target.authid()}); its own preparation must have "
+                f"failed this cycle"
+            )
+        return layer
+
+    def take_pick(self, fid: int) -> PickSnapshot:
+        """Delete the committed row `fid` through the data provider and return what it
+        held, for `put_back` (#36). The row leaves the layer's selection. KeyError when
+        no committed row has that fid or it is not a readable pick; RuntimeError when the
+        delete fails, in which case the row is untouched."""
+        layer = self._picks_layer()
+        if layer is None:
+            raise RuntimeError("the picks table is not open; no site is loaded")
+        provider = layer.dataProvider()
+        request = QgsFeatureRequest().setFilterFids([int(fid)])
+        feature = next(iter(provider.getFeatures(request)), None)
+        row = None if feature is None else self._pick_row(feature)
+        if feature is None or row is None:
+            raise KeyError(f"no saved pick with id {fid}")
+        names = [f.name() for f in provider.fields() if f.name() != "fid"]
+        geometry = feature.geometry()
+        snapshot = PickSnapshot(
+            fid=int(fid),
+            pick=row.pick,
+            attributes={n: feature[n] for n in names},
+            geometry_wkb=None if geometry.isNull() else bytes(geometry.asWkb()),
+        )
+        if not provider.deleteFeatures([int(fid)]):
+            raise RuntimeError(f"could not delete the pick: {_provider_reason(provider)}")
+        layer.deselect(int(fid))
+        layer.updateExtents()
+        layer.triggerRepaint()
+        return snapshot
+
+    def put_back(self, snapshot: PickSnapshot) -> int:
+        """Write a row `take_pick` took out back into the table, with every attribute it
+        had, and return its new fid (#36). Placed where its line or cut puts it now, as a
+        new pick would be; the saved geometry only when it cannot be placed. A column
+        dropped since is skipped. RuntimeError when the write fails."""
+        layer = self._writable_picks_layer()
+        provider = layer.dataProvider()
+        feature = QgsFeature(provider.fields())
+        try:
+            point = self._pick_point(snapshot.pick)
+        except KeyError:  # its line or cut is gone: keep where it was
+            point = None
+        if point is not None:
+            feature.setGeometry(QgsGeometry.fromPointXY(point))
+        elif snapshot.geometry_wkb is not None:
+            geometry = QgsGeometry()
+            geometry.fromWkb(snapshot.geometry_wkb)
+            feature.setGeometry(geometry)
+        names = {f.name() for f in provider.fields()}
+        for name, value in snapshot.attributes.items():
+            if name in names:
+                feature[name] = value
+        ok, added = provider.addFeatures([feature])
+        if not ok:
+            raise RuntimeError(f"could not put the pick back: {_provider_reason(provider)}")
+        layer.updateExtents()
+        layer.triggerRepaint()
+        return int(added[0].id())
 
     def picks_for(self, key: str) -> list[Pick]:
         """Every pick on `key`, ordered by (trace, time).
@@ -1991,6 +2347,11 @@ class SiteLayers(QObject):
         consistency with its neighbour, not because a concrete failure
         was found here.
         """
+        return [pick for _, pick in self.pick_ids_for(key)]
+
+    def pick_ids_for(self, key: str) -> list[tuple[int, Pick]]:
+        """`picks_for` with each pick's fid, in the same order (#36). Read through the
+        layer, so a row added in QGIS's editing mode is here with its negative fid."""
         layer = self._picks_layer()
         if layer is None:
             return []
@@ -2000,8 +2361,8 @@ class SiteLayers(QObject):
                 continue
             pick = self._row_to_pick(feature, key)
             if pick is not None:
-                picks.append(pick)
-        picks.sort(key=lambda p: (p.trace, p.time_ns))
+                picks.append((int(feature.id()), pick))
+        picks.sort(key=lambda fp: (fp[1].trace, fp[1].time_ns))
         return picks
 
     def _row_to_pick(self, feature: QgsFeature, key: str) -> Pick | None:
@@ -2322,7 +2683,7 @@ class SiteLayers(QObject):
             f["file_name"] = line.path.name
             if isinstance(p, TrackPlacement):
                 # P12: the tape-only fields stay NULL; the length is walked.
-                walked = p.distance_along(line.n_traces, line.header)
+                walked = line.distance_along()
                 f["grid_id"] = p.grid_id or ""
                 f["length_m"] = float(walked[-1] - walked[0]) if len(walked) else 0.0
                 f["placed_by"] = "gps"
@@ -2399,7 +2760,7 @@ class SiteLayers(QObject):
             if not isinstance(p, TrackPlacement):
                 continue
             bridges = p.bridges()
-            start_m, end_m = p.end_runs(line.n_traces, line.header)
+            start_m, end_m = line.end_runs()
             long_start, long_end = start_m > END_LIMIT_M, end_m > END_LIMIT_M
             if not (bridges or long_start or long_end):
                 continue
@@ -2427,6 +2788,195 @@ class SiteLayers(QObject):
         self._refill("rtk_gaps", feats)
         self._style_rtk_gaps()
 
+    # ---- Trim traces on the map (#241, spec §4.1-§4.2, C7) ----------------
+    def follow_trim(self, profile_dock: Any) -> None:
+        """Circle the open line's suggestions while `profile_dock`'s Trim traces is on. The
+        dashed trimmed stretches follow `trims_changed` and are drawn on or off."""
+        self._trim_dock = profile_dock
+        profile_dock.trim_mode_changed.connect(self._on_trim_layers_changed)
+        profile_dock.suggestions_ready.connect(self._on_trim_layers_changed)
+        self.session.line_opened.connect(self._on_trim_layers_changed)
+
+    def _on_trims_changed(self, _key: str) -> None:
+        self._guarded(self.refill_trimmed)
+        self._guarded(self.refill_suggestions)
+
+    def _on_trim_layers_changed(self, *_: Any) -> None:
+        self._guarded(self.refill_suggestions)
+
+    @staticmethod
+    def _guarded(fn: Callable[[], None]) -> None:
+        try:
+            fn()
+        except Exception as exc:  # noqa: BLE001 -- see rule 4 above
+            _log(f"could not draw the trim layers: {exc}", Qgis.MessageLevel.Critical)
+
+    def refill_trimmed(self) -> None:
+        """One feature per trimmed stretch, on the line's own vertices `first..last`
+        (original trace numbers), drawn dashed over the line."""
+        site = self.session.site
+        if site is None or self.crs() is None:
+            self._drop_overlay(TRIMMED_LAYER_NAME)
+            return
+        feats: list[tuple[list[QgsPointXY], str, int, int]] = []
+        for key in self.session.keys():  # noqa: SIM118 -- SiteSession.keys()
+            line = self.session.line_for_key(key)
+            if not line.trims:
+                continue
+            coords = self._line_points(line, site.frames)
+            if coords is None:
+                continue
+            for t in line.trims:
+                part = coords[max(t.first, 0) : t.last + 1]
+                if len(part) >= 2:
+                    feats.append((part, key, t.first, t.last))
+                elif part:  # a single trace: a stub, so it still shows
+                    feats.append(([part[0], part[0]], key, t.first, t.last))
+        self._fill_overlay(
+            TRIMMED_LAYER_NAME,
+            "LineString",
+            [(QgsGeometry.fromPolylineXY(c), k, a, b) for c, k, a, b in feats],
+            self._style_trimmed,
+        )
+
+    def refill_suggestions(self) -> None:
+        """A circle at the middle of each undecided suggestion on the open line, while
+        Trim traces is on; none otherwise."""
+        site = self.session.site
+        dock = self._trim_dock
+        key = self.session.current_key
+        if (
+            site is None
+            or dock is None
+            or not dock.trim_mode
+            or not key
+            or is_cut_key(key)
+            or self.crs() is None
+        ):
+            self._drop_overlay(SUGGESTED_LAYER_NAME)
+            return
+        try:
+            line = self.session.line_for_key(key)
+        except KeyError:
+            self._drop_overlay(SUGGESTED_LAYER_NAME)
+            return
+        service = dock.suggestion_service  # re-fetched: a site close replaces it
+        found = service.suggestions(key)
+        if found is None:
+            service.request([key])  # may answer at once, and so come back through `ready`
+            found = service.suggestions(key)
+        coords = self._line_points(line, site.frames) if found else None
+        feats = []
+        if coords:
+            for s in found or []:
+                mid = min(max((s.first + s.last) // 2, 0), len(coords) - 1)
+                feats.append((QgsGeometry.fromPointXY(coords[mid]), key, s.first, s.last))
+        self._fill_overlay(SUGGESTED_LAYER_NAME, "Point", feats, self._style_suggested)
+
+    def _overlay_alive(self, name: str) -> QgsVectorLayer | None:
+        layer = self._overlays.get(name)
+        if layer is None:
+            return None
+        if sip.isdeleted(layer) or self.project.mapLayer(layer.id()) is None:
+            del self._overlays[name]
+            return None
+        return layer
+
+    def _fill_overlay(
+        self,
+        name: str,
+        kind: str,
+        feats: list[tuple[QgsGeometry, str, int, int]],
+        style: Callable[[QgsVectorLayer], None],
+    ) -> None:
+        if not feats:
+            self._drop_overlay(name)
+            return
+        crs = self.crs()
+        assert crs is not None
+        layer = self._overlay_alive(name)
+        if layer is None:
+            uri = (
+                f"{kind}?crs={crs.authid()}"
+                "&field=line_key:string&field=first_trace:integer&field=last_trace:integer"
+            )
+            options = QgsVectorLayer.LayerOptions()
+            options.skipCrsValidation = True
+            layer = QgsVectorLayer(uri, name, "memory", options)
+            if not layer.isValid():
+                raise RuntimeError(f"could not make the {name!r} layer")
+            if not crs.authid():
+                layer.setCrs(crs)
+            # Rebuilt from the trims on every refill: nothing to lose on exit.
+            layer.setCustomProperty("skipMemoryLayersCheck", 1)
+            layer.setReadOnly(True)
+            without_layer_flag(layer, QgsMapLayer.LayerFlag.Identifiable)
+            style(layer)
+            self.project.addMapLayer(layer, False)
+            self._insert_overlay(layer, top=name == SUGGESTED_LAYER_NAME)
+            self._overlays[name] = layer
+        provider = layer.dataProvider()
+        provider.truncate()
+        out = []
+        for geometry, key, first, last in feats:
+            f = QgsFeature(layer.fields())
+            f.setGeometry(geometry)
+            f["line_key"] = key
+            f["first_trace"] = int(first)
+            f["last_trace"] = int(last)
+            out.append(f)
+        provider.addFeatures(out)
+        layer.updateExtents()
+        layer.triggerRepaint()
+
+    def _insert_overlay(self, layer: QgsVectorLayer, *, top: bool) -> None:
+        """Circles on top of the site's group; the dashed stretches just above `lines`."""
+        group = self.group
+        if group is None:
+            self.project.layerTreeRoot().insertLayer(0, layer)
+            return
+        lines = self.layers.get("lines")
+        node = None if top or lines is None or sip.isdeleted(lines) else group.findLayer(lines.id())
+        if node is None or node.parent() is None:
+            group.insertLayer(0, layer)
+            return
+        parent = node.parent()
+        parent.insertLayer(parent.children().index(node), layer)
+
+    def _drop_overlay(self, name: str) -> None:
+        layer = self._overlays.pop(name, None)
+        if layer is not None and not sip.isdeleted(layer):
+            self.project.removeMapLayer(layer.id())
+
+    def _drop_overlays(self) -> None:
+        for name in list(self._overlays):
+            self._drop_overlay(name)
+
+    @staticmethod
+    def _style_trimmed(layer: QgsVectorLayer) -> None:
+        # Dashed (spec C7), heavier and darker than the survey lines it overlies, whose own
+        # dash is long; this one is short and close, so a trimmed stretch reads at a glance.
+        symbol = QgsSymbol.defaultSymbol(QgsWkbTypes.GeometryType.LineGeometry)
+        symbol.setColor(QColor(TRIMMED_COLOUR))
+        symbol.setWidth(0.6)
+        stroke = symbol.symbolLayer(0)
+        stroke.setUseCustomDashPattern(True)
+        stroke.setCustomDashVector([1.0, 0.8])  # mm on, mm off
+        layer.setRenderer(QgsSingleSymbolRenderer(symbol))
+
+    @staticmethod
+    def _style_suggested(layer: QgsVectorLayer) -> None:
+        symbol = QgsMarkerSymbol.createSimple(
+            {
+                "name": "circle",
+                "color": "0,0,0,0",
+                "outline_color": SUGGESTION_COLOUR,
+                "outline_width": "0.6",
+                "size": "5",
+            }
+        )
+        layer.setRenderer(QgsSingleSymbolRenderer(symbol))
+
     def _style_rtk_gaps(self) -> None:
         # Dotted and heavier than the survey lines, above them, in a colour no
         # grid or cut uses. Not identifiable and in no selection slot of
@@ -2443,6 +2993,29 @@ class SiteLayers(QObject):
         layer.setRenderer(QgsSingleSymbolRenderer(symbol))
         without_layer_flag(layer, QgsMapLayer.LayerFlag.Identifiable)
         layer.triggerRepaint()
+
+    def refresh_cuts(self) -> None:
+        """`cuts_changed`: refill the cuts table alone (#171 §2).
+
+        Adding, renaming or deleting a cut moves no grid, line, mark or pick,
+        so `refresh`'s other refills and its `follow_lines` over every pick
+        would be waste. Without a cuts table to refill (none made yet, or
+        removed from the legend by hand) the whole `refresh` runs instead,
+        which makes it. A grid removal that takes cuts with it also sends
+        `grids_changed`, whose `refresh` covers everything else.
+
+        A slot on a Qt signal: it reports rather than raises.
+        """
+        site = self.session.site
+        if site is None:
+            return
+        if "cuts" not in self.layers or self.crs() is None:
+            self.refresh()
+            return
+        try:
+            self.refill_cuts()
+        except Exception as exc:  # noqa: BLE001 -- see rule 4 above
+            _log(f"could not refill 'cuts': {exc}", Qgis.MessageLevel.Critical)
 
     def refill_cuts(self) -> None:
         site = self.session.site
