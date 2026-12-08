@@ -40,8 +40,8 @@ import traceback
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
-from nsgeo.io.dzt import DztHeader
-from nsgeo.model.survey import Line
+from nsgeo.io import DztHeader
+from nsgeo.model import Line
 from nsgeo.velocity import VelocityModel
 from nsgeo.velocity_fit import (
     CROSSES_CARRY_FIT,
