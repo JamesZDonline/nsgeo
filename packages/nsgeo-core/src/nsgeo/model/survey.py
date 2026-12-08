@@ -138,11 +138,30 @@ class Line:
     def distance_along(self) -> np.ndarray:
         return self.placement.distance_along(self.n_traces, self.header)
 
+    def gap_flags(self) -> np.ndarray:
+        """The gaps of this line's walked distance, one per step: the one source every
+        drawing and measure takes its carries from (#263).
+
+        A GPS line: `gap_steps(distance_along())`, with every step of a rejected carry
+        (`TrackPlacement.carries`) cleared. Any other line: all False. Raises `ValueError`
+        where `distance_along()` does.
+        """
+        distance = self.distance_along()
+        flags = np.zeros(max(distance.size - 1, 0), dtype=bool)
+        placement = self.placement
+        if not isinstance(placement, TrackPlacement):
+            return flags
+        flags = gap_steps(distance)
+        for carry in placement.carries(self.header):
+            if carry.rejected:
+                flags[max(carry.first, 0) : max(carry.last, 0)] = False
+        return flags
+
     def measuring_axis(self) -> MeasuringAxis:
         """Metres along the line as fits, the tracer and migration measure them (#262).
 
         A GPS line on True distance: the wheel, with each carry (a gap of
-        `distance_along()`) kept at its GPS length and flagged. A GPS line set to
+        `gap_flags()`) kept at its GPS length and flagged. A GPS line set to
         Even: the plain wheel from its first distance, the same way, no carries.
         A GPS line with no usable traces per metre: its GPS distance, gaps as
         carries, `by_gps`. Any other line: `distance_along()`, already the wheel.
@@ -154,13 +173,13 @@ class Line:
             return MeasuringAxis(distance, np.zeros(max(distance.size - 1, 0), dtype=bool))
         tpm = float(self.header.traces_per_metre)
         if not (math.isfinite(tpm) and tpm > 0):
-            return MeasuringAxis(distance, gap_steps(distance), by_gps=True)
+            return MeasuringAxis(distance, self.gap_flags(), by_gps=True)
         n = distance.size
         if placement.even:
             start = distance[0] if n else 0.0
             plain = start + walk_sign(distance) * np.arange(n) / tpm
             return MeasuringAxis(plain, np.zeros(max(n - 1, 0), dtype=bool))
-        wheel = wheel_with_carries(distance, tpm)
+        wheel = wheel_with_carries(distance, tpm, self.gap_flags())
         if wheel is None:  # under 2 traces, or a distance not finite: measured as placed
             return MeasuringAxis(distance, np.zeros(max(n - 1, 0), dtype=bool))
         metres, carries = wheel
@@ -172,7 +191,7 @@ class Line:
         A tape line: as placed (`grid` is not needed). A GPS line placed in `grid`: its
         traces' metres along the axis it runs along, kept from turning back
         (`monotonic_along`); None without that grid, with fewer than 2 traces, or at an
-        angle to both axes. Carries are those of the walked distance; a GPS line set to
+        angle to both axes. Carries are those of `gap_flags()`; a GPS line set to
         Even is spread evenly between its ends. Raises `ValueError` where
         `distance_along()` does.
         """
@@ -195,7 +214,7 @@ class Line:
             return None
         along = local[:, 1] if run.axis == "y" else local[:, 0]
         distance = monotonic_along(along, run.direction)
-        carries = gap_steps(self.distance_along())
+        carries = self.gap_flags()
         if placement.even:
             distance = np.linspace(distance[0], distance[-1], distance.size)
             carries = np.zeros(carries.size, dtype=bool)

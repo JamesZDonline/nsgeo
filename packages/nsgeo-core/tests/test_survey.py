@@ -260,3 +260,57 @@ def test_a_gps_line_with_no_site_crs_at_all_is_refused(tmp_path):
 
 def test_a_gps_line_in_the_sites_crs_validates(tmp_path):
     Site(lines=[_gps_line(tmp_path, "EPSG:32632")], crs="EPSG:32632").validate()
+
+
+# -- a rejected carry is no gap (#263) ---------------------------------------------
+
+
+def _anchored_line(tmp_path, anchors, n_traces, **kw):
+    from nsgeo.geometry.track import TrackFix, TrackPlacement
+
+    p = tmp_path / "carry.DZT"
+    write_dzt(p, np.zeros((64, n_traces), dtype=np.int32), traces_per_metre=60.0)
+    fixes = tuple(TrackFix(trace=t, x=x, y=0.0, lat=45.2, lon=10.5, quality=4) for t, x in anchors)
+    return Line.open(p, TrackPlacement(fixes=fixes, crs="LOCAL", **kw))
+
+
+def _carry_line(tmp_path, **kw):
+    """Anchors at traces 0, 20, 28, 48 at 60 traces/m: window 20-28 holds 8 traces over 2.1 m."""
+    anchors = [(0, 0.0), (20, 0.34), (28, 2.44), (48, 2.78)]
+    return _anchored_line(tmp_path, anchors, 49, **kw)
+
+
+def test_gap_flags_clear_a_rejected_carry_even_when_its_steps_stay_long(tmp_path):
+    from nsgeo.geometry.spacing import gap_steps
+
+    plain = _carry_line(tmp_path)
+    np.testing.assert_array_equal(plain.gap_flags(), gap_steps(plain.distance_along()))
+    assert plain.gap_flags()[27]
+    assert plain.gap_flags().shape == (48,)
+
+    rejected = _carry_line(tmp_path, not_carries=((20, 28),))
+    assert not rejected.gap_flags().any()
+    steps = np.diff(rejected.distance_along())
+    assert gap_steps(rejected.distance_along())[20:28].all()
+    assert steps[20:28].min() > 0.25 and np.median(steps) < 0.02
+
+
+def test_rejecting_one_of_two_carries_in_a_row_clears_only_its_own_steps(tmp_path):
+    anchors = [(0, 0.0), (20, 0.34), (22, 1.34), (24, 2.34), (44, 2.34 + 20 / 60)]
+    line = _anchored_line(tmp_path, anchors, 45, not_carries=((20, 22),))
+    flags = line.gap_flags()
+    assert not flags[20] and not flags[21]
+    assert flags[23]
+
+
+def test_a_saved_pair_over_no_carry_keeps_the_gap_flags(tmp_path):
+    plain = _carry_line(tmp_path).gap_flags()
+    saved = _carry_line(tmp_path, not_carries=((0, 20),)).gap_flags()
+    np.testing.assert_array_equal(saved, plain)
+    assert plain.any()
+
+
+def test_gap_flags_of_a_line_with_no_gps_are_all_false(tmp_path):
+    line = _line(tmp_path)
+    flags = line.gap_flags()
+    assert flags.shape == (line.n_traces - 1,) and not flags.any()

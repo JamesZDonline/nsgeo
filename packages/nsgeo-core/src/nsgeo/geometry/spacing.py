@@ -123,10 +123,12 @@ def walk_sign(distance: np.ndarray) -> float:
 
 
 def wheel_with_carries(
-    distance: Any, traces_per_metre: float
+    distance: Any, traces_per_metre: float, gaps: Any = None
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """`distance` laid out by the wheel, and its gap flags: each step `1 / traces_per_metre`,
-    except each gap step of `distance` (`gap_steps`), which keeps its length. It starts where
+    except each gap step, which keeps its length. `gaps` are the distance's gap flags (one a
+    step; `Line.gap_flags`): None works them out with `gap_steps`. Raises ValueError for
+    flags of the wrong shape. It starts where
     `distance` starts and runs the same way. Keep the flags with the positions: re-deriving
     them on the wheel would drop a gap step shorter than ten wheel steps. None without a
     usable traces per metre or distance."""
@@ -135,7 +137,12 @@ def wheel_with_carries(
         return None
     if d.ndim != 1 or d.size < 2 or not np.all(np.isfinite(d)):
         return None
-    gaps = gap_steps(d)
+    if gaps is None:
+        gaps = gap_steps(d)
+    else:
+        gaps = np.asarray(gaps, dtype=bool)
+        if gaps.shape != (d.size - 1,):
+            raise ValueError(f"{d.size - 1} gap flags are needed, got {gaps.shape}")
     steps = np.full(d.size - 1, 1.0 / traces_per_metre)
     steps[gaps] = np.abs(np.diff(d))[gaps]
     return d[0] + walk_sign(d) * np.concatenate(([0.0], np.cumsum(steps))), gaps
