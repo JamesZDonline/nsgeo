@@ -110,6 +110,19 @@ class ImportRow:
         return self.traces_per_metre > 0 and self.n_traces is not None and not self.not_a_profile
 
 
+@dataclass(frozen=True)
+class SizeSuggestion:
+    """The grid size a set of tape files suggests, and where it came from.
+
+    `text` says which numbers it was worked out from, so the user can judge
+    whether to trust it. Either size is None only where a caller has none."""
+
+    size_x: float | None
+    size_y: float | None
+    spacing: float
+    text: str
+
+
 def _read_sidecar(path: Path) -> tuple[DzxInfo | None, str]:
     """Best-effort .DZX read: a malformed sidecar becomes a row-level note,
     never a crash. A missing sidecar (the common case, e.g. FILE__010 in the
@@ -342,6 +355,35 @@ def recompute_offsets(rows: list[ImportRow], options: ImportOptions) -> None:
         row.note = _merge_note(row.note, "fitted to the grid's", fitted)
         row.note = _merge_note(row.note, "cannot be fitted", unfittable)
         slot += 1
+
+
+def suggest_size(rows: Sequence[ImportRow], options: ImportOptions) -> SizeSuggestion | None:
+    """The grid size the ticked, placeable rows suggest, or None without any.
+
+    Along is the longest line (plus `start_along` unless lines are fitted to
+    the grid); across is the first line's offset plus the last's, which is the
+    spread of the lines plus a margin at each end. Each is rounded up to a
+    whole metre, so every line fits."""
+    counted = [r for r in rows if r.include and r.placeable]
+    if not counted:
+        return None
+    max_len = max(r.length_m or 0.0 for r in counted)
+    along = max_len + (0.0 if options.fit_to_grid else options.start_along)
+    lo = min(r.offset for r in counted)
+    hi = max(r.offset for r in counted)
+    across = hi + lo
+    n = len(counted)
+
+    def whole(v: float) -> float:
+        return float(max(1, math.ceil(v - 1e-6)))
+
+    if abs(across - n * options.spacing) < 1e-6:
+        text = f"{n} line(s) × {options.spacing:g} m = {across:.1f} m across"
+    else:
+        text = f"{n} line(s) from {lo:.2f} to {hi:.2f} m = {across:.1f} m across"
+    size_along, size_across = whole(along), whole(across)
+    size_x, size_y = (size_across, size_along) if options.axis == "y" else (size_along, size_across)
+    return SizeSuggestion(size_x, size_y, options.spacing, f"longest line {max_len:.1f} m; {text}")
 
 
 def row_placement(row: ImportRow, options: ImportOptions) -> GridPlacement:

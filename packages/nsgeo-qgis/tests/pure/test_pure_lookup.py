@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -10,6 +11,7 @@ from nsgeo.io import Dt1Header
 from nsgeo_qgis.lookup import (
     CORNER_ROLES,
     ImportOptions,
+    ImportRow,
     compass_label,
     corner_frame,
     identity_curve,
@@ -22,6 +24,7 @@ from nsgeo_qgis.lookup import (
     rotate_roles,
     rows_to_lines,
     sort_files,
+    suggest_size,
     trailing_number,
     utm_epsg,
 )
@@ -799,3 +802,58 @@ def test_a_segy_from_other_software_is_listed_unticked_with_why(tmp_path):
     (row,) = plan_import([synthetic_segy(tmp_path, "OTHER.sgy", text=OTHER_TEXT)], OPTS)
     assert not row.include
     assert "cannot read header: not a RadExplorer SEG-Y, the only kind nsgeo reads yet" in row.note
+
+
+def _row(i, length, offset, include=True):
+    return ImportRow(
+        Path(f"L{i}.DZT"),
+        f"L{i}",
+        offset,
+        1,
+        0.0,
+        int(length * 10),
+        length,
+        10.0,
+        None,
+        include=include,
+    )
+
+
+def test_suggest_size_rounds_up_and_says_where_the_numbers_came_from():
+    rows = [_row(i, 29.6 if i == 3 else 28.0, 0.25 + 0.5 * i) for i in range(21)]
+    s = suggest_size(rows, ImportOptions(grid_id="", axis="y", spacing=0.5, first_offset=0.25))
+    assert (s.size_x, s.size_y, s.spacing) == (11.0, 30.0, 0.5)
+    assert s.text == "longest line 29.6 m; 21 line(s) × 0.5 m = 10.5 m across"
+
+
+def test_suggest_size_puts_along_on_x_when_the_lines_run_along_x():
+    rows = [_row(i, 29.6, 0.25 + 0.5 * i) for i in range(21)]
+    s = suggest_size(rows, ImportOptions(grid_id="", axis="x", spacing=0.5, first_offset=0.25))
+    assert (s.size_x, s.size_y) == (30.0, 11.0)
+
+
+def test_suggest_size_leaves_out_unticked_rows():
+    rows = [_row(0, 20.0, 0.25), _row(1, 50.0, 0.75, include=False), _row(2, 20.0, 0.75)]
+    s = suggest_size(rows, ImportOptions(grid_id="", axis="y", spacing=0.5, first_offset=0.25))
+    assert (s.size_x, s.size_y) == (1.0, 20.0)
+    assert s.text == "longest line 20.0 m; 2 line(s) × 0.5 m = 1.0 m across"
+
+
+def test_suggest_size_names_both_ends_when_the_margins_are_not_half_the_spacing():
+    rows = [_row(i, 20.0, 0.5 * i) for i in range(3)]  # lines on the edge: 0, 0.5, 1.0
+    s = suggest_size(rows, ImportOptions(grid_id="", axis="y", spacing=0.5, first_offset=0.0))
+    assert s.size_x == 1.0
+    assert s.text == "longest line 20.0 m; 3 line(s) from 0.00 to 1.00 m = 1.0 m across"
+
+
+def test_suggest_size_adds_start_along_unless_fitting():
+    rows = [_row(0, 20.0, 0.25)]
+    opts = ImportOptions(grid_id="", axis="y", spacing=0.5, first_offset=0.25, start_along=1.0)
+    assert suggest_size(rows, opts).size_y == 21.0  # a whole number rounds to itself
+    assert suggest_size(rows, dataclasses.replace(opts, fit_to_grid=True)).size_y == 20.0
+
+
+def test_suggest_size_is_none_without_a_ticked_row():
+    opts = ImportOptions(grid_id="", axis="y", spacing=0.5)
+    assert suggest_size([], opts) is None
+    assert suggest_size([_row(0, 20.0, 0.25, include=False)], opts) is None
