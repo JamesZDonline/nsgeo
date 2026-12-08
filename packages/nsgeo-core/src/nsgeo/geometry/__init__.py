@@ -19,12 +19,16 @@ from nsgeo.geometry.spacing import (
     wheel_with_carries,
 )
 from nsgeo.geometry.track import (
+    ANCHOR_ALL,
+    ANCHOR_RTK,
     END_LIMIT_M,
     Bridge,
     Carry,
     ToXY,
     TrackFix,
     TrackPlacement,
+    anchor_rule,
+    gps_length_note,
     track_from_log,
 )
 from nsgeo.geometry.track_fit import (
@@ -39,6 +43,8 @@ from nsgeo.geometry.track_fit import (
 
 __all__ = [
     "ALONG_DEG",
+    "ANCHOR_ALL",
+    "ANCHOR_RTK",
     "Bridge",
     "CARRY_RATIO",
     "Carry",
@@ -58,10 +64,12 @@ __all__ = [
     "TrackFix",
     "TrackFrame",
     "TrackPlacement",
+    "anchor_rule",
     "carry_windows",
     "fit_frame",
     "fit_grid_from_corners",
     "gap_steps",
+    "gps_length_note",
     "grid_run",
     "main_direction",
     "measure_spacing",

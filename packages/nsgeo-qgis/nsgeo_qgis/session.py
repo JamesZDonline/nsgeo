@@ -1593,10 +1593,19 @@ class SiteSession(QObject):
         call 16; grid velocity spec 10): the grid's own, else the HEADER
         velocity of the grid's first line in survey order. That line's own
         override is ignored: a line override must never move a cut pick or a
-        slice's depths. `KeyError` when the grid has neither."""
+        slice's depths. `KeyError` when the grid has neither, and when that
+        line's header has no dielectric to give one (a header without one,
+        such as a DT1's, carries epsr 0): every caller reads a `KeyError` as
+        "no velocity", and a time slice needs none."""
         key = self.grid_depth_line(grid_id)
         if key is not None:
-            return VelocityModel.from_dielectric(self.line_for_key(key).header.epsr)
+            epsr = self.line_for_key(key).header.epsr
+            if not epsr > 0.0:
+                raise KeyError(
+                    f"grid {grid_id!r} has no velocity, and its first line's header has no "
+                    "dielectric to take one from: set the grid's velocity"
+                )
+            return VelocityModel.from_dielectric(epsr)
         velocity = self.grid(grid_id).velocity
         assert velocity is not None  # grid_depth_line returns None only then
         return velocity

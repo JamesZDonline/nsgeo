@@ -31,7 +31,7 @@ from nsgeo.destagger import (
     one_way_result,
 )
 from nsgeo.geometry import GridPlacement, RuledLine, TrackPlacement
-from nsgeo.io import DztError, DztHeader
+from nsgeo.io import RadarFileError, RadarHeader
 from nsgeo.model import Line, line_record
 
 #: Names listed per group in the summary before "and {n} more" (P12).
@@ -48,7 +48,7 @@ class JobLine:
     key: str
     label: str
     path: Path
-    header: DztHeader
+    header: RadarHeader
     placement: GridPlacement | TrackPlacement  # as the table places it at press time
     #: The line on its grid's ruler at travel_shift 0, one place per trace (spec §4.4).
     ruled: RuledLine
@@ -117,7 +117,7 @@ class MeasureJob:
                 self.prepared[line.key] = envelope_bins(
                     record.data, line.header.dt_ns, line.header.position_ns
                 )
-            except (OSError, DztError, ValueError) as exc:
+            except (OSError, RadarFileError, ValueError) as exc:
                 self.unreadable[line.key] = str(exc)
             self.progress = (i + 1, len(todo))
         measured = [

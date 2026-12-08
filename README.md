@@ -4,11 +4,13 @@ Near-surface geophysics: survey processing, analysis, and visualisation.
 
 nsgeo processes GPR surveys inside QGIS, so each profile is seen and worked on in
 its map context. It is built as an independent core library with a thin QGIS
-plugin on top. Today it reads GSSI DZT files. The core is laid out so that other
-instruments, such as magnetometry, conductivity and resistivity, can be added later
-without touching the plugin.
+plugin on top. Today it reads GSSI DZT, Sensors & Software DT1 and MALÅ `.rd3`/`.rd7` files, and SEG-Y
+exported by RadExplorer. The core
+is laid out so that more radar formats, and other instruments such as
+magnetometry, conductivity and resistivity, can be added later without touching
+the plugin.
 
-> **Status: 0.4.0, experimental.** The QGIS plugin imports DZT files into grids
+> **Status: 0.4.0, experimental.** The QGIS plugin imports GPR files into grids
 > placed on the map, lets you fix, fit and destagger a line's placement after
 > import, links the map and the profile both ways, processes and migrates
 > profiles, shows a vertical section along any line you draw (a cut), records
@@ -145,13 +147,15 @@ release's notes list everything in it.
   shared header and DT1; **M21b:** MALÅ, where of a line chosen as both
   `.rd3` and `.rd7` only the `.rd7` is ticked; **M21c:** SEG-Y, read as
   recorded with the export's static shift undone; **M21d:** their GPS logs,
-  for GPS placement, with smoothing for a GPS line without RTK. All four are
-  built on their branches and await their walkthroughs.
+  for GPS placement, with smoothing for a GPS line without RTK. All four
+  walked through on 2026-12-07 ([#303]). The MALÅ and SEG-Y samples turned
+  out to be profile-only surveys, not grids; how nsgeo should handle those
+  is to be discussed.
 - **M19b: magnetometer cleanup**, its first plan: Zero the grid, Destripe
   and Despike as steps in the Processing panel for a mag grid, added,
   repeated and reordered like a line's, saved per grid with presets, and
-  shown in the Difference view; the map and the export run them. Built on
-  its branch; no pull request yet.
+  shown in the Difference view; the map and the export run them. Main merged
+  in and pull request [#302] open; the walkthrough is next.
 
 ### Next, in order
 
@@ -393,6 +397,8 @@ Grouped by area. The order within a group is not a priority.
 [#298]: https://github.com/JamesZDonline/nsgeo/pull/298
 [#300]: https://github.com/JamesZDonline/nsgeo/pull/300
 [#301]: https://github.com/JamesZDonline/nsgeo/pull/301
+[#302]: https://github.com/JamesZDonline/nsgeo/pull/302
+[#303]: https://github.com/JamesZDonline/nsgeo/pull/303
 
 ## Why
 
@@ -438,7 +444,11 @@ Each milestone's implementation plan is in
 
 Real `.DZT` and `.DZG` files are **never committed**. DZT headers can carry GPS,
 and DZG files contain per-trace coordinates; publishing archaeological site
-locations is not reversible. Local development data goes in
+locations is not reversible. The same holds for every other instrument's files
+(Sensors & Software `.DT1`, `.HD` and `.GPS`; MALÅ `.rd3`, `.rd7`, `.rad`,
+`.cor`, `.mrk` and `.srd`; SEG-Y, whose traces can carry GPS fixes inside the file), which the
+`.gitignore` excludes by extension anywhere
+in the tree. Local development data goes in
 `packages/nsgeo-core/tests/data/local/`, which is gitignored. Committed fixtures
 are synthetic, or truncated and coordinate-scrubbed after inspection.
 

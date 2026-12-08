@@ -101,6 +101,70 @@ def synthetic_dzt(folder: Path, name: str, n_traces: int = 60, n_samples: int = 
     return path
 
 
+def synthetic_dt1(folder: Path, name: str, n_traces: int = 60, n_samples: int = 500, **kw) -> Path:
+    """A small synthetic Sensors & Software DT1 (and its .HD) with a visible pattern.
+
+    `kw` goes to the core's `tests.dt1_data.write_dt1` (step, window_ns,
+    timezero_point, survey_mode, ...)."""
+    from tests.dt1_data import write_dt1
+
+    folder.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(zlib.crc32(name.encode()))
+    data = (rng.normal(size=(n_samples, n_traces)) * 3000).clip(-32768, 32767).astype(np.int16)
+    data[40:44, :] = 20_000  # a flat band, as synthetic_dzt has
+    kw.setdefault("window_ns", 100.0)  # 0.2 ns a sample at the default 500 samples
+    return write_dt1(folder / name, data, **kw)
+
+
+def synthetic_mala(folder: Path, name: str, n_traces: int = 60, n_samples: int = 500, **kw) -> Path:
+    """A small synthetic MALÅ .rd3 or .rd7 (and its .rad) with a visible pattern.
+
+    `kw` goes to the core's `tests.mala_data.write_mala` (frequency, interval,
+    distance_flag, ...)."""
+    from tests.mala_data import write_mala
+
+    folder.mkdir(parents=True, exist_ok=True)
+    data = _mala_pattern(name, n_samples, n_traces)
+    if Path(name).suffix.lower() == ".rd3":
+        data = data >> 16
+    kw.setdefault("frequency", 5000.0)  # 0.2 ns a sample
+    return write_mala(folder / name, data, **kw)
+
+
+def synthetic_mala_pair(
+    folder: Path, stem: str, n_traces: int = 60, n_samples: int = 500, **kw
+) -> tuple[Path, Path]:
+    """A synthetic MALÅ line written as both files: (`.rd7`, `.rd3`), one `.rad`."""
+    from tests.mala_data import write_mala_pair
+
+    folder.mkdir(parents=True, exist_ok=True)
+    kw.setdefault("frequency", 5000.0)
+    return write_mala_pair(folder / stem, _mala_pattern(stem, n_samples, n_traces), **kw)
+
+
+def synthetic_segy(folder: Path, name: str, n_traces: int = 60, n_samples: int = 500, **kw) -> Path:
+    """A small synthetic RadExplorer SEG-Y with a visible float pattern.
+
+    `kw` goes to the core's `tests.segy_data.write_segy` (statics_ns, x_mm,
+    delay_ps, text, ...). The pattern holds no exact zero, so a static shift
+    written with `statics_ns` is undone exactly."""
+    from tests.segy_data import write_segy
+
+    folder.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(zlib.crc32(Path(name).stem.encode()))
+    data = rng.normal(size=(n_samples, n_traces))
+    data = np.where(data == 0, 1e-3, data)
+    data[40:44, :] = 6.0  # a flat band, as synthetic_dzt has
+    return write_segy(folder / name, data.astype(np.float32), **kw)
+
+
+def _mala_pattern(name: str, n_samples: int, n_traces: int) -> np.ndarray:
+    rng = np.random.default_rng(zlib.crc32(Path(name).stem.encode()))
+    data = (rng.normal(size=(n_samples, n_traces)) * 3000).clip(-32768, 32767)
+    data[40:44, :] = 20_000  # a flat band, as synthetic_dzt has
+    return data.astype(np.int32) << 16
+
+
 _SYNTHETIC_METRES: dict[int, np.ndarray] = {}
 _HYPERBOLA_FITS: dict[tuple, Any] = {}
 
@@ -875,6 +939,26 @@ def synthetic_gps_dzt(
     path = synthetic_dzt(folder, name, n_traces=n_traces, **kw)
     write_dzg(path.with_suffix(".DZG"), list(track))
     return path
+
+
+def synthetic_gps_mala(folder: Path, name: str, rows: Any, n_traces: int = 200, **kw: Any) -> Path:
+    """A synthetic MALÅ line with a `.cor` beside it. `rows` are `(trace counted
+    from 1, lat, lon, quality)`, made up; `kw` goes to `synthetic_mala`."""
+    from tests.mala_data import write_cor
+
+    path = synthetic_mala(folder, name, n_traces=n_traces, **kw)
+    write_cor(path.with_suffix(".cor"), list(rows))
+    return path
+
+
+def synthetic_gps_segy(
+    folder: Path, name: str, positions: Any, n_traces: int = 200, **kw: Any
+) -> Path:
+    """A synthetic SEG-Y whose traces carry `positions`, (lon, lat) per trace,
+    made up; `kw` goes to `synthetic_segy`."""
+    return synthetic_segy(
+        folder, name, n_traces=n_traces, positions=np.asarray(positions, dtype=float), **kw
+    )
 
 
 CRS = "EPSG:32632"

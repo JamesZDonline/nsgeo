@@ -21,7 +21,8 @@ from nsgeo.geometry.placement import GridPlacement, Placement
 from nsgeo.geometry.ruled import RuledLine, grid_run, monotonic_along
 from nsgeo.geometry.spacing import MeasuringAxis, gap_steps, walk_sign, wheel_with_carries
 from nsgeo.geometry.track import TrackPlacement
-from nsgeo.io.dzt import DztHeader, read_header, read_samples, trace_count
+from nsgeo.io.formats import read_header, read_samples, trace_count
+from nsgeo.io.header import RadarHeader
 from nsgeo.mag import MagFile, MagSetup
 from nsgeo.model.cut import Cut
 from nsgeo.model.trim import Trim, kept_index
@@ -43,7 +44,7 @@ class Profile:
     concern, done with `np.testing`."""
 
     data: np.ndarray
-    header: DztHeader
+    header: RadarHeader
 
     @property
     def n_samples(self) -> int:
@@ -85,7 +86,7 @@ class Line:
     concern, done field by field."""
 
     path: Path
-    header: DztHeader
+    header: RadarHeader
     placement: Placement
     n_traces: int
     velocity: VelocityModel | None = None

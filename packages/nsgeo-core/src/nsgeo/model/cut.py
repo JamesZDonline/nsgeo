@@ -1,8 +1,8 @@
 """A cut: a path drawn on a grid, whose vertical section the cube gives (cut spec §3).
 
-A cut is not a `Line`. It has no DZT file, no placement and no processing, so
-it lives in `Site.cuts` and is keyed `cut:<id>`. Line keys are DZT paths, so
-the two key spaces cannot collide (plan call 2). Vertices are grid-local
+A cut is not a `Line`. It has no radar file, no placement and no processing, so
+it lives in `Site.cuts` and is keyed `cut:<id>`. Line keys are radar file paths,
+so the two key spaces cannot collide (plan call 2). Vertices are grid-local
 metres in drawn order, so a cut follows its grid if the grid is edited.
 """
 
@@ -13,6 +13,8 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from nsgeo.io.formats import supported_extensions
+
 CUT_KEY_PREFIX = "cut:"
 
 
@@ -21,9 +23,10 @@ def cut_key(cut_id: str) -> str:
 
 
 def is_cut_key(key: str) -> bool:
-    """Whether `key` names a cut. A line key is a DZT path, so one that happens to
-    start "cut:" (a file named `cut:x.DZT`) still ends in `.dzt` and is a line."""
-    return key.startswith(CUT_KEY_PREFIX) and not key.lower().endswith(".dzt")
+    """Whether `key` names a cut. A line key is a radar file's path, so one that
+    happens to start "cut:" (a file named `cut:x.DZT`) still ends in a radar
+    format's extension and is a line."""
+    return key.startswith(CUT_KEY_PREFIX) and not key.lower().endswith(supported_extensions())
 
 
 @dataclass(frozen=True)
