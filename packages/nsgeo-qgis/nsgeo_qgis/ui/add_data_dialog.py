@@ -97,9 +97,10 @@ class AddDataDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         """`grid_id` targets the Grid page, and the GPS page too unless
-        `gps_on_grid` is False: the toolbar passes the Survey panel's grid as
-        a default for tape lines only, and GPS lines then start on New grid
-        (walkthrough W5). A grid's own Add GPR data… targets both."""
+        `gps_on_grid` is False, which keeps `grid_id` off the GPS page only
+        (GPS lines then start on New grid, walkthrough W5). The toolbar no
+        longer uses either: it passes no grid, and the Grid page opens on "—".
+        A grid's own Add GPR data… targets both."""
         super().__init__(parent)
         self.session = session
         self.canvas = canvas
@@ -303,7 +304,7 @@ class AddDataDialog(QDialog):
     def retarget(self, grid_id: str, *, gps: bool = True) -> None:
         """Point the dialog at `grid_id`, but only while it has no files (or no
         grid yet: the files then wait for one). `gps` False leaves the GPS
-        page's target alone (the toolbar: see `__init__`)."""
+        page's target alone (no longer used by the toolbar: see `__init__`)."""
         if self._page().paths() and self.grid_page.grid_combo.currentData():
             return
         self.grid_page.retarget(grid_id)

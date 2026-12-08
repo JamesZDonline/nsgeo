@@ -467,9 +467,9 @@ class GridImportPage(QWidget):
         if self.rows and self.grid_combo.currentData():
             return
         if self.grid_combo.findData(grid_id) < 0:
-            # A grid added since the dialog opened. The refill moves the
-            # combo to its first grid, so an id still missing after it
-            # goes back to the dialog's own grid, never the first one.
+            # A grid added since the dialog opened. The refill leaves the
+            # combo on "—", so an id still missing after it goes back
+            # to the dialog's own choice, never a grid it did not make.
             current = self.grid_combo.currentData()
             self._fill_grid_combo()
             if self.grid_combo.findData(grid_id) < 0:

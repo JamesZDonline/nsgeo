@@ -3747,9 +3747,10 @@ class NsgeoPlugin:
             self.layers.project.layerTreeRoot().insertLayer(0, layer)
 
     def _add_data_from_toolbar(self, *_: Any) -> None:
-        # A slot (triggered). #61: tape lines into the grid the Survey panel
-        # points at, not always the first one; GPS lines into New grid
-        # (walkthrough W5); the mode is the remembered one.
+        # A slot (triggered). The Grid page opens on no grid ("—", the user
+        # picks or makes one with New GPR grid…); GPS lines start on New grid
+        # (walkthrough W5); the mode is the remembered one. #61's Survey-panel
+        # default (SurveyDock.target_grid_id) is no longer used here.
         try:
             self.open_add_data_dialog(None)
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
@@ -3903,7 +3904,8 @@ class NsgeoPlugin:
         """Add data ▸ GPR…: modeless and single-instance, open_grid_dialog()'s
         shape. An open dialog is raised, retargeted (only while its page has no
         files) and switched to `mode` when one is asked for. `gps_on_grid`
-        False keeps `grid_id` off the GPS page (AddDataDialog's docstring)."""
+        False keeps `grid_id` off the GPS page; the toolbar no longer uses it
+        (it opens with no grid at all: AddDataDialog's docstring)."""
         # Modeless -- see the module docstring and open_grid_dialog() above:
         # single-instance tracking on self._add_data_dialog, lifecycle on
         # dialog.finished rather than after a blocking exec(), deleteLater()
