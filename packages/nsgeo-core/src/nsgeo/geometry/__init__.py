@@ -21,6 +21,7 @@ from nsgeo.geometry.spacing import (
 from nsgeo.geometry.track import (
     END_LIMIT_M,
     Bridge,
+    Carry,
     ToXY,
     TrackFix,
     TrackPlacement,
@@ -40,6 +41,7 @@ __all__ = [
     "ALONG_DEG",
     "Bridge",
     "CARRY_RATIO",
+    "Carry",
     "END_LIMIT_M",
     "Grid",
     "GridFit",

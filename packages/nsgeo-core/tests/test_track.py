@@ -387,3 +387,50 @@ def test_a_window_under_the_minimum_excess_is_not_a_carry(tmp_path):
     t = _track([(0, 0.0, 0.0), (20, 0.34, 0.0), (28, 0.84, 0.0), (48, 1.18, 0.0)])
     pos = t.positions(49, header)
     np.testing.assert_allclose(pos[24], (0.34 + 0.25, 0.0), atol=1e-9)
+
+
+def test_carries_lists_each_window_with_its_distances(tmp_path):
+    from nsgeo.geometry.track import Carry
+
+    header = _header(tmp_path, 60.0)
+    (c,) = _carry_track().carries(header)
+    assert c == Carry(20, 28, pytest.approx(2.10), pytest.approx(8 / 60), False)
+
+
+def test_a_rejected_carry_is_placed_evenly_between_its_fixes(tmp_path):
+    header = _header(tmp_path, 60.0)
+    plain = _carry_track().positions(49, header)
+    t = _carry_track(not_carries=((20, 28),))
+    pos = t.positions(49, header)
+    for k in range(21, 28):
+        np.testing.assert_allclose(pos[k], (0.34 + (k - 20) / 8 * 2.1, 0.0), atol=1e-9)
+    assert t.carries(header)[0].rejected is True
+    outside = [k for k in range(49) if not 21 <= k <= 27]
+    np.testing.assert_allclose(pos[outside], plain[outside], atol=1e-12)
+
+
+def test_a_saved_pair_that_is_not_a_carry_changes_nothing(tmp_path):
+    header = _header(tmp_path, 60.0)
+    plain = _carry_track()
+    for pair in ((0, 20), (20, 24)):
+        t = _carry_track(not_carries=(pair,))
+        np.testing.assert_allclose(t.positions(49, header), plain.positions(49, header))
+        assert [(c.first, c.last, c.rejected) for c in t.carries(header)] == [(20, 28, False)]
+    pts = [(0, 0.0, 0.0), (20, 0.34, 0.0), (24, 1.0, 0.0, 1), (28, 2.44, 0.0), (48, 2.78, 0.0)]
+    bridge, saved = _track(pts), _track(pts, not_carries=((20, 28),))
+    np.testing.assert_allclose(saved.positions(49, header), bridge.positions(49, header))
+    assert saved.carries(header) == ()
+
+
+def test_not_carries_are_sorted_and_checked():
+    t = _carry_track(not_carries=((28, 48), (20, 28), (20, 28)))
+    assert t.not_carries == ((20, 28), (28, 48))
+    for bad in (((28, 20),), ((20, 20),), ((20,),), ((20.0, 28),), ((True, 28),)):
+        with pytest.raises(
+            ValueError, match="a rejected carry needs two trace numbers, the first below the second"
+        ):
+            _carry_track(not_carries=bad)
+
+
+def test_a_wheelless_line_lists_no_carries(tmp_path):
+    assert _carry_track().carries(_header(tmp_path, 0.0)) == ()

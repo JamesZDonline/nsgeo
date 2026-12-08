@@ -87,6 +87,17 @@ def _is_anchor(fix: TrackFix) -> bool:
 
 
 @dataclass(frozen=True)
+class Carry:
+    """One carry window, between the anchors at traces `first` and `last`."""
+
+    first: int
+    last: int
+    gps_m: float
+    wheel_m: float
+    rejected: bool
+
+
+@dataclass(frozen=True)
 class TrackPlacement:
     """A line placed along its RTK GPS track.
 
@@ -95,6 +106,9 @@ class TrackPlacement:
     metres, positive moving every trace forward along the way the line was
     walked. `even` draws and processes the line one column per
     trace, as before true-distance spacing: no gaps, nothing left out.
+    `not_carries` are the `(first, last)` anchor traces of carries the user
+    rejected: those windows are placed evenly between their anchors, as if the
+    GPS were right.
     """
 
     fixes: tuple[TrackFix, ...]
@@ -103,9 +117,18 @@ class TrackPlacement:
     label: str | None = None
     travel_shift: float = 0.0
     even: bool = False
+    not_carries: tuple[tuple[int, int], ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "fixes", tuple(self.fixes))
+        pairs: set[tuple[int, int]] = set()
+        for pair in self.not_carries:
+            if len(pair) != 2 or not all(type(v) is int for v in pair) or not pair[0] < pair[1]:
+                raise ValueError(
+                    "a rejected carry needs two trace numbers, the first below the second"
+                )
+            pairs.add((pair[0], pair[1]))
+        object.__setattr__(self, "not_carries", tuple(sorted(pairs)))
         for a, b in zip(self.fixes, self.fixes[1:]):
             if not b.trace > a.trace:
                 raise ValueError("trace numbers must rise along a GPS track")
@@ -191,20 +214,45 @@ class TrackPlacement:
             pos[after] = np.array([last.x, last.y]) - fwd[:, None] * last_dir
         return pos
 
-    def _place_carries(
-        self, pos: np.ndarray, a: tuple[TrackFix, ...], n_traces: int, header: DztHeader
-    ) -> None:
-        """A GPS carry: its traces sit by the wheel from the first anchor, toward the
-        second. The rest of the stretch is empty, one long step."""
+    def _carry_windows(self, a: tuple[TrackFix, ...], header: DztHeader) -> list[tuple[int, int]]:
         spans = {(b.first_trace, b.last_trace) for b in self.bridges()}
-        windows = carry_windows(
+        return carry_windows(
             [f.trace for f in a],
             [(f.x, f.y) for f in a],
             header.traces_per_metre,
             [(p.trace, q.trace) in spans for p, q in zip(a, a[1:])],
         )
+
+    def carries(self, header: DztHeader) -> tuple[Carry, ...]:
+        """Every carry window, in trace order, rejected or not. None on a line with no wheel."""
+        a = self.anchors()
         at = {f.trace: f for f in a}
-        for i, j in windows:
+        rejected = set(self.not_carries)
+        out = []
+        for i, j in self._carry_windows(a, header):
+            p, q = at[i], at[j]
+            out.append(
+                Carry(
+                    i,
+                    j,
+                    math.hypot(q.x - p.x, q.y - p.y),
+                    (j - i) / header.traces_per_metre,
+                    (i, j) in rejected,
+                )
+            )
+        return tuple(out)
+
+    def _place_carries(
+        self, pos: np.ndarray, a: tuple[TrackFix, ...], n_traces: int, header: DztHeader
+    ) -> None:
+        """A GPS carry: its traces sit by the wheel from the first anchor, toward the
+        second. The rest of the stretch is empty, one long step. A rejected carry is
+        left as `np.interp` placed it, evenly between its anchors."""
+        at = {f.trace: f for f in a}
+        rejected = set(self.not_carries)
+        for i, j in self._carry_windows(a, header):
+            if (i, j) in rejected:
+                continue
             p, q = at[i], at[j]
             v = np.array([q.x - p.x, q.y - p.y])
             unit = v / np.hypot(*v)

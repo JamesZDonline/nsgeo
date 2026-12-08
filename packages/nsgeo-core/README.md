@@ -104,6 +104,7 @@ Coordinate frames and trace placement.
 | `TrackPlacement` | A line placed along the RTK GPS track logged in its DZG. Only RTK-fixed fixes place traces; a dropout is bridged by a straight segment (`bridges`), the ends run on by wheel at the line's heading (`end_runs`), and `travel_shift` moves every trace forward along the walked path. |
 | `TrackFix` | One fix of a track: trace, projected x and y (NaN with no position), latitude and longitude as read, altitude, geoid height and quality. |
 | `Bridge` | A dropout: the anchor trace before and after it and the straight distance between them. |
+| `Carry` | One carry window: the anchor traces either side, the GPS and wheel distances between them, and whether the user rejected it. |
 | `track_from_log` | Projects a `DzgLog` with an injected `to_xy(lon, lat)` into a `TrackPlacement`. Raises `ValueError` for no or one RTK-fixed position. |
 | `ALONG_DEG` | 20 degrees: a line within this of the main direction runs along it. |
 | `MIN_VOTE_M` | 1 m: a line whose first-to-last chord is shorter does not vote for the main direction. |

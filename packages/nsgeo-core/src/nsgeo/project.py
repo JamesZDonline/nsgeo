@@ -186,6 +186,8 @@ def _placement_to_dict(placement: Any) -> dict[str, Any]:
             track["travel_shift"] = placement.travel_shift
         if placement.even:
             track["even"] = True
+        if placement.not_carries:
+            track["not_carries"] = [list(pair) for pair in placement.not_carries]
         track["fixes"] = [_fix_to_row(f) for f in placement.fixes]
         return track
     raise ProjectError(f"cannot serialise placement of type {type(placement).__name__}")
@@ -242,6 +244,7 @@ def _placement_from_dict(doc: dict[str, Any]) -> GridPlacement | TrackPlacement:
             label=doc.get("label"),
             travel_shift=float(doc.get("travel_shift", 0.0)),
             even=bool(doc.get("even", False)),
+            not_carries=tuple((int(a), int(b)) for a, b in doc.get("not_carries", ())),
         )
     if kind != "grid":
         raise ProjectError(f"unknown placement type {kind!r}")
