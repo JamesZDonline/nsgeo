@@ -97,3 +97,86 @@ distance and while trimming, the map line and a slice, a fit drawn across where 
 brings the gap back; save, reopen, still rejected. A longer carry (FILE__025 or FILE__034) rejected.
 On the first survey, the real carry confirmed by the operator mark left as a carry. Picks on a line
 whose carry is rejected move with their traces.
+
+## After the walk (2026-12-08)
+
+The walk passed, but its notes changed three things. These supersede the sections above where they
+disagree.
+
+- N2: "hard to tell which carry row belongs to which gap". FILE__026 shows three hatches and had two
+  rows.
+- N3: "Why is there a gap that is not a carry? I don't understand the distinction." The hatch and
+  the carry row came from two rules:
+  - The gap rule looks at traces.
+  - The carry rule looks at fixes: GPS at least 0.5 m past the wheel, and at least twice it.
+  - FILE__026's fixes 1493–1495 have GPS 0.52 m against a wheel of 0.03 m. They miss the carry rule
+    by 1 cm, yet they are hatched.
+  - The profile's fit and box messages already call every hatch "a carry, where the cart was lifted".
+- N13: "we may want a way of marking in the surveyor panel that there are things to check there".
+
+### 1. One row per hatch
+
+- **A row is a hatch, not a carry window.** A row is a run of gap steps (`gap_steps`) over the
+  line's walked distance, as the line is placed with no carry rejected.
+  - Each row spans the anchor windows its steps fall in: the pairs of consecutive anchors.
+  - Its range is the fixes either side, "traces i–j": the first window's first anchor to the last
+    window's last anchor.
+  - GPS is the sum of the straight distances between those anchors. The wheel is `(j − i)` over
+    the traces per metre.
+  - On the two surveys, rows match carries except in three places, each now a single row:
+    - FILE__026 1493–1495 (no carry before);
+    - FILE__026 1495–1498 (its first carry and the 0.46 m step after it);
+    - survey 1's FILE__017 around 1329–1331.
+  - FILE__050's row now spans its carry and the 0.70 m beyond it.
+- **Not a carry rejects every window of the row.** They are saved in `not_carries` in the same
+  `[[i, j], ...]` form.
+  - A rejected window that is a carry window is placed evenly, as before.
+  - Every step of a rejected window is an ordinary step in `Line.gap_flags()`, whether the window
+    is a carry window or not. This replaces "every step of a rejected carry".
+  - So the whole hatch closes, and nothing else changes.
+  - **Undo** removes the row's windows.
+  - A row reads rejected only when all its windows are saved. A file from before this change may
+    hold some windows of a row: that row reads as a carry, Not a carry adds the rest, and Undo
+    removes them all.
+- **A saved pair that is not an anchor window of the line changes nothing.** This replaces "not a
+  carry window".
+- **No rows** on a tape line, a GPS line with no wheel, or a track without RTK. The M21 rule stays:
+  a pair saved on such a track changes nothing.
+- **Still "Carry · GPS".** To the author every hatch is a carry, and the profile already says so.
+- **A bridge's hatch is a row like any other** (my call: the non-goal on bridges is dropped; the
+  author judges it).
+
+### 2. The selected row is outlined
+
+- While a carry row is selected in the strip, the profile outlines its range, fix to fix. Any state
+  of row counts.
+- The outline is drawn as a selected trim's is, solid orange, but it has no handles and is not a
+  hit target. A press in a hatch still starts a trim drag, and the view's outlines and their index
+  mapping are unchanged.
+
+### 3. Real carry, and counting what is left to check
+
+- **Each carry row has a second button, Real carry.** Its tooltip: "The cart was carried here:
+  keep the gap and stop asking".
+  - After Real carry, the row reads **Real carry · GPS**, keeps the hatch swatch, and has **Undo**.
+  - Nothing is drawn or placed differently.
+- **Undecided rows count.** A carry row still to judge (neither real nor rejected) counts in the
+  strip's "{n} to check" with the suggestions. It also counts in the Survey panel's badge, which
+  shows only while Trim traces is on, as now. This replaces "Carry rows are not counted".
+- **Where Real carry is saved.** It goes on the line, not the placement, as the row's windows:
+  `real_carries: [[i, j], ...]` in the line entry, written only when there is one, with no schema
+  bump.
+  - On the placement, it would change the spin suggestions' key and re-place the line for nothing.
+  - A pair that is no longer an anchor window is ignored.
+  - A row in both lists reads Not a carry.
+- **No heavy redraw.** Real carry marks the site dirty and emits a new session signal,
+  `carries_changed(key)`, which the strip and the Survey panel follow. Not a carry emits it too,
+  after `lines_changed`. Real carry re-places nothing, re-attaches nothing, and does not emit
+  `trims_changed`, which rebuilds slices.
+
+### Still not in scope
+
+- The carry rule's thresholds. The two windows the author would reject, FILE__025 and FILE__034,
+  have GPS 2.9 and 2.5 times the wheel; every other carry is 4.5 or more. This goes in an issue.
+- Rows on a track without RTK.
+- Clicking a hatch on the profile to select its row.
