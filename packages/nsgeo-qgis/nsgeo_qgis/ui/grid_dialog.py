@@ -204,6 +204,7 @@ class GridDialog(QDialog):
         self._filling = False  # the dialog is writing cells: not a user edit
         self._sizing = False  # the dialog is writing a size box: not "typed"
         self._typed = [False, False]
+        self._suggested = False  # the tape files' size is in the boxes (new grid)
         self._measured: tuple[float | None, float | None] | None = None
         self._fit_line = ""  # the last Fit's message; errors only cover it
         # What the map overlay could not draw this refresh, and the message
@@ -369,6 +370,7 @@ class GridDialog(QDialog):
                 self.spacing.setValue(suggested.spacing)
                 self.files_hint.setText("From the files: " + suggested.text)
                 self.files_hint.show()
+                self._suggested = True
         # What the velocity box opened with: OK compares with this, not with
         # the grid now, because the dialog is modeless (`velocity_unchanged`).
         self._opening_velocity = self.velocity.value()
@@ -403,7 +405,7 @@ class GridDialog(QDialog):
         # Typed sizes, and sizes a Fit measured from the corners, are the
         # user's: a switch never overwrites them.
         if self.existing is not None or (
-            not starting and (any(self._typed) or self._measured is not None)
+            not starting and (any(self._typed) or self._measured is not None or self._suggested)
         ):
             return
         self._sizing = True

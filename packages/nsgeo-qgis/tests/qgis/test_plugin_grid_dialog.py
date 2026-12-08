@@ -3028,3 +3028,10 @@ def test_corners_fitted_after_a_suggestion_win_and_the_hint_stays(session, proje
     d.fit_corners()
     assert (d.size_x.value(), d.size_y.value()) == pytest.approx((20.0, 20.0), abs=1e-3)
     assert not d.files_hint.isHidden()
+
+
+def test_an_instrument_switch_keeps_a_suggested_size(session):
+    d = GridDialog(session, suggested=SUGGESTED)
+    d.instrument_combo.setCurrentIndex(d.instrument_combo.findData("mag"))
+    assert (d.size_x.value(), d.size_y.value(), d.spacing.value()) == (11.0, 30.0, 0.25)
+    assert not d.files_hint.isHidden()
