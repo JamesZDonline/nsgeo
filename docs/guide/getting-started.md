@@ -259,10 +259,14 @@ single file with nothing beside it. Keeping the radar files inside the site fold
 
 ### Step 2: Place a grid
 
-nsgeo imports lines into a grid, so place the grid first. Click **Add grid…**
-(or right-click the site in **nsgeo Survey**). The **New grid** window opens. It
+nsgeo imports lines into a grid, so have a grid ready. Click **Add grid…**
+(or right-click the site in **nsgeo Survey**), or make one from Add data with
+**New GPR grid…** (see Step 3). The **New grid** window opens. It
 stays open while you work on the map, and the map shows what you have entered so
-far (see [What the map shows](#what-the-map-shows)).
+far (see [What the map shows](#what-the-map-shows)). A new grid given no
+corners is centred on the middle of the map view, square to north. That is only
+a stand-in: **Edit grid…** places it properly later, and its tape lines move
+with it.
 
 1. Type an **Id** for the grid.
 2. Fill the **Corners** table. It has four rows: **origin**, **+X**, **+X+Y** and
@@ -301,8 +305,9 @@ far (see [What the map shows](#what-the-map-shows)).
 4. Check the numbers, and change any you like. **off by** in the table shows, for
    each corner, how far in metres it is from the matching corner of the grid as
    the form describes it now. It is blank until that grid can be drawn: the
-   origin must not be (0, 0), both sizes must be above 0, and the CRS must be
-   usable there.
+   origin must not be (0, 0) (a grid opened over a map starts with one, in the
+   middle of the view), both sizes must be above 0, and the CRS must be usable
+   there.
 5. **Size.** A size you type is kept, and the grid extends from the origin by
    that amount. If the corners measure something different, a note under the size
    says so, for example `the corners measure 20.41 × 19.87 m · your size is kept`.
@@ -350,12 +355,17 @@ you move the group, it stays where you put it.
 ### Step 3: Import radar files
 
 Click **Add data ▾**, then **GPR…** (or right-click the grid, then **Add GPR
-data…**), and leave **Place lines by** on **Grid**. The toolbar button opens on
-the grid selected in **nsgeo Survey**, or the grid of the selected lines, or the
-grid of the line that is open. The dialog's title and its **Import** button name
-the grid the lines will go into. On a site with no grid yet the page says so;
-add a grid first, or place the lines by GPS. When some of the files have a GPS
-log beside them, a note beside the switch says how many.
+data…**), and leave **Place lines by** on **Grid**. From the toolbar, the Grid
+page opens on **—** (no grid), and the status reads "Choose a grid, or make one
+with New GPR grid…". A grid's own **Add GPR data…** in **nsgeo Survey** still
+opens on that grid. The dialog's title and its **Import** button name the grid
+the lines will go into. When some of the files have a GPS log beside them, a
+note beside the switch says how many.
+
+**New GPR grid…**, next to **Add files…**, opens the grid window sized from the
+ticked files, with a "From the files: …" line saying where the numbers came
+from. Corners you pick or fit win over that size. Click OK and the new grid
+becomes the page's target, even with files already in the table.
 
 1. Choose the **Target grid**, and say which way **Lines run along** (the grid's
    Y or X axis).
