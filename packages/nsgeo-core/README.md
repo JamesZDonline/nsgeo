@@ -27,7 +27,7 @@ DZT, DZX and DZG readers.
 | `DzgFix` | One GPS fix: its DZT trace, time, position, quality, satellites, HDOP, altitude and geoid separation. |
 | `DzgLog` | The fixes of a DZG in file order, with counts of dropped and unpaired sentences. |
 | `DztError` | Raised when a DZT file is malformed or unsupported. |
-| `DztHeader` | The parsed DZT header, with the frequency, antenna separation and start and end positions a converted file's header text records. |
+| `DztHeader` | The parsed DZT header, with the frequency, antenna separation and start and end positions a converted file's header text records, and whether it names the antenna. |
 | `DzxError` | Raised when a DZX sidecar exists but cannot be parsed. |
 | `DzxInfo` | What the DZX sidecar records: name, scan range, dielectric, system and marks. |
 | `DzxMark` | One marker from a DZX sidecar. |

@@ -11,9 +11,20 @@ velocity". `chosen_source()` is the record of where that number came from
 (spec §7.2): the record follows the last thing that filled the box, and only
 while the box still holds that value. A typed number has no source.
 
-Deleting a fit is the one thing here that does not wait for Apply: Apply also
-writes the spin box as the velocity, and opening the dialog only to delete a
-bad fit must not set a velocity on the way.
+Deleting a fit and setting the antenna separation are the two things here
+that do not wait for Apply: Apply also writes the spin box as the velocity,
+and opening the dialog only to delete a bad fit, or to give a grid with no
+velocity yet its lines' separation, must not set a velocity on the way. Cancel
+does not undo either, and Clear never touches the separation.
+
+The antenna separation (#296) is the line's, or every line's on the grid. The
+field shows it with where it came from: the file's header, the user, or not
+set (fits then use 0 m). A line not set whose converted file's header gives
+one is offered that value, and a grid whose lines are all unset is offered
+their headers' value when they agree; nothing changes until Set. A grid whose
+lines differ (an unset line counts as 0 m) shows "mixed". Set measures the
+listed fits again; an applied velocity keeps its number, and its fit's row
+says what it now measures.
 
 Fits are listed by line in survey order, then by t0 (shallowest first); a
 column header click sorts by that column. A pair whose velocities differ by
@@ -29,9 +40,12 @@ import traceback
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
+from nsgeo.io.dzt import DztHeader
+from nsgeo.model.survey import Line
 from nsgeo.velocity import VelocityModel
 from nsgeo.velocity_fit import (
     CROSSES_CARRY_FIT,
+    MAX_ANTSEP_M,
     StoredFit,
     applied_fit_note,
     unusable_fit_note,
@@ -98,9 +112,42 @@ _DISAGREE_WARNING = (
 )
 _WEIGHT_NOTE = "Weighted by each fit's ±: tighter fits count for more."
 
+# The antenna separation field (#296).
+_ANTSEP_HINT = (
+    "Set your antenna's transmitter\u2013receiver separation from its manual to "
+    "correct shallow fits."
+)
+_NOT_SET = "0 m, not set"
+_SET_BY_YOU = "set by you"
+_MIXED = "mixed"
+_MIXED_NOTE = "The lines' separations differ; Set puts one on every line."
+_SAME_ON_EVERY_LINE = "the same on every line"
+# Shown as "mixed": just below the field's range, never a separation.
+_MIXED_VALUE = -0.001
+
 
 def _plural(n: int, noun: str) -> str:
     return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
+
+
+def _antsep_kind(line: Line) -> str:
+    """Where a line's separation came from: "unset", "header" (it is its
+    file header's ANTSEP) or "user"."""
+    sep = line.antenna_sep_m
+    if sep is None:
+        return "unset"
+    header = line.header.antsep_m
+    if header is not None and round(sep, 6) == round(header, 6):
+        return "header"
+    return "user"
+
+
+def _antenna_description(header: DztHeader) -> str:
+    """The antenna as the header names it, with a converted file's frequency."""
+    text = header.antenna if header.antenna_named else "not specified"
+    if header.frequency_mhz is not None:
+        text += f", {header.frequency_mhz:g} MHz from the header text"
+    return text
 
 
 class _AllBox(QCheckBox):
@@ -153,13 +200,10 @@ class VelocityDialog(QDialog):
         # open in the Profile panel is read from its file to find its zero.
         self._at_zero: dict[Ref, StoredFit] = {}
         self._unusable: dict[Ref, str] = {}
-        fitted = [k for k in self._keys if session.line_for_key(k).velocity_fits]
-        if fitted:
-            with busy_cursor():
-                for k in fitted:
-                    fits, failed = fits_at_line_zero(session, k)
-                    self._at_zero.update({(k, i): f for i, f in fits.items()})
-                    self._unusable.update({(k, i): why for i, why in failed.items()})
+        self._measure_fits()
+        # The header value the separation field offers, exactly, while no line
+        # is set (#296); Set saves it to the last digit.
+        self._antsep_offer: float | None = None
         self._cleared = False
         self._selected: Ref | None = None
         self._quiet_select = False
@@ -191,6 +235,31 @@ class VelocityDialog(QDialog):
         box_row.addWidget(self.velocity_hint)
         box_row.addStretch()
         form.addRow("Velocity (m/ns)", box_row)
+        self.antsep_spin = QDoubleSpinBox()
+        self.antsep_spin.setRange(0.0, MAX_ANTSEP_M)
+        self.antsep_spin.setDecimals(3)
+        self.antsep_spin.setSingleStep(0.001)
+        self.set_antsep_button = QPushButton("Set")
+        self.set_antsep_button.setToolTip(
+            "Save this separation on every line on this grid now, and measure their fits "
+            "again with it. Cancel does not undo it."
+            if grid_id is not None
+            else "Save this separation on the line now, and measure its fits again with it. "
+            "Cancel does not undo it."
+        )
+        self._antsep_note = QLabel()
+        antsep_row = QHBoxLayout()
+        antsep_row.addWidget(self.antsep_spin)
+        antsep_row.addWidget(self.set_antsep_button)
+        antsep_row.addWidget(self._antsep_note)
+        antsep_row.addStretch()
+        form.addRow("Antenna separation (m)", antsep_row)
+        self._antenna_label = QLabel()
+        self._antenna_label.setWordWrap(True)
+        form.addRow("", self._antenna_label)
+        self._antsep_hint = QLabel()
+        self._antsep_hint.setWordWrap(True)
+        form.addRow("", self._antsep_hint)
         layout.addLayout(form)
 
         self._intro_label = QLabel(_GRID_INTRO if grid_id is not None else _LINE_INTRO)
@@ -268,6 +337,7 @@ class VelocityDialog(QDialog):
         self._refresh_average()
         self._refresh_note()
         self._refresh_starred()
+        self._refresh_antsep()
 
         self.spin.valueChanged.connect(self._validate)
         self._validate()
@@ -280,6 +350,8 @@ class VelocityDialog(QDialog):
         self.use_average_button.clicked.connect(self._on_use_average)
         self.clear_button.clicked.connect(self._on_clear)
         self.delete_button.clicked.connect(self._on_delete)
+        self.antsep_spin.valueChanged.connect(self._on_antsep_edited)
+        self.set_antsep_button.clicked.connect(self._on_set_antsep)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
 
@@ -315,6 +387,20 @@ class VelocityDialog(QDialog):
         if ref not in self._by_ref or self.session.member_state(member, self.grid_id) != "present":
             return None
         return ref
+
+    def _measure_fits(self) -> None:
+        """Each fit at its line's zero and with its separation, and why any
+        could not be. Read once per line that has fits (plan call P9): a line
+        not open in the Profile panel is read from its file to find its zero."""
+        self._at_zero.clear()
+        self._unusable.clear()
+        fitted = [k for k in self._keys if self.session.line_for_key(k).velocity_fits]
+        if fitted:
+            with busy_cursor():
+                for k in fitted:
+                    fits, failed = fits_at_line_zero(self.session, k)
+                    self._at_zero.update({(k, i): f for i, f in fits.items()})
+                    self._unusable.update({(k, i): why for i, why in failed.items()})
 
     # ---- the table ---------------------------------------------------------
     def _load_rows(self) -> None:
@@ -558,6 +644,15 @@ class VelocityDialog(QDialog):
     def starred_note_text(self) -> str:
         return self._starred_label.text()
 
+    def antsep_note_text(self) -> str:
+        return self._antsep_note.text()
+
+    def antsep_hint_text(self) -> str:
+        return self._antsep_hint.text()
+
+    def antenna_text(self) -> str:
+        return self._antenna_label.text()
+
     def _refresh_note(self) -> None:
         self._note_label.setText(self._note())
         self._note_label.setVisible(bool(self._note_label.text()))
@@ -617,6 +712,124 @@ class VelocityDialog(QDialog):
             f"* {', '.join(named[:-1])} and {named[-1]} have their own velocities. "
             "Apply doesn't change them."
         )
+
+    # ---- the antenna separation (#296) ---------------------------------------
+    def _antsep_lines(self) -> list[Line]:
+        return [self.session.line_for_key(k) for k in self._keys]
+
+    def _refresh_antsep(self) -> None:
+        """Show the scope's separation as it is now, where it came from, the
+        antenna, and whether Set has anything to do."""
+        lines = self._antsep_lines()
+        grid = self.grid_id is not None
+        self._antsep_offer = None
+        mixed = False
+        value = 0.0
+        note = ""
+        if lines and len({round(line.fit_antsep_m, 6) for line in lines}) > 1:
+            mixed = True
+            note = _MIXED_NOTE
+        elif lines:
+            value = lines[0].fit_antsep_m
+            kinds = {_antsep_kind(line) for line in lines}
+            offers = {line.header.antsep_m for line in lines}
+            offer = next(iter(offers))
+            if kinds == {"unset"} and len(offers) == 1 and offer is not None:
+                self._antsep_offer = value = offer
+                where = (
+                    "the files' headers \u2014 Set to use it on every line"
+                    if grid
+                    else "the file's header \u2014 Set to use it"
+                )
+                note = f"{offer:.3f} m from {where}"
+            elif len(kinds) > 1:
+                note = _SAME_ON_EVERY_LINE
+            else:
+                note = {
+                    "unset": _NOT_SET,
+                    "header": "from the files' headers" if grid else "from the file's header",
+                    "user": _SET_BY_YOU,
+                }[kinds.pop()]
+        self.antsep_spin.blockSignals(True)
+        try:
+            if mixed:
+                self.antsep_spin.setSpecialValueText(_MIXED)
+                self.antsep_spin.setMinimum(_MIXED_VALUE)
+                self.antsep_spin.setValue(_MIXED_VALUE)
+            else:
+                self.antsep_spin.setSpecialValueText("")
+                self.antsep_spin.setMinimum(0.0)
+                self.antsep_spin.setValue(value)
+        finally:
+            self.antsep_spin.blockSignals(False)
+        self.antsep_spin.setEnabled(bool(lines))
+        self._antsep_note.setText(note)
+        hinted = self._antsep_offer is None and any(
+            line.header.antenna_named and line.fit_antsep_m == 0.0 for line in lines
+        )
+        self._antsep_hint.setText(_ANTSEP_HINT if hinted else "")
+        self._antsep_hint.setVisible(hinted)
+        antennas = list(dict.fromkeys(_antenna_description(line.header) for line in lines))
+        if len(antennas) > 1:
+            self._antenna_label.setText(f"Antennas: {'; '.join(antennas)}")
+        else:
+            self._antenna_label.setText("".join(f"Antenna: {a}" for a in antennas))
+        self._antenna_label.setVisible(bool(antennas))
+        self._update_set_antsep()
+
+    def _antsep_target(self) -> float | None:
+        """What Set would save: the field's value, or the header's offer to
+        the last digit while the field shows it; None while it shows "mixed"."""
+        shown = round(self.antsep_spin.value(), 3)
+        if shown < 0.0:
+            return None
+        if self._antsep_offer is not None and shown == round(self._antsep_offer, 3):
+            return self._antsep_offer
+        return shown
+
+    def _update_set_antsep(self) -> None:
+        """Set is for a value that would change a line's fits, or adopts the
+        header's offer."""
+        target = self._antsep_target()
+        lines = self._antsep_lines()
+        useful = target is not None and (
+            target == self._antsep_offer
+            or any(round(line.fit_antsep_m, 3) != round(target, 3) for line in lines)
+        )
+        self.set_antsep_button.setEnabled(bool(lines) and useful)
+
+    def _on_antsep_edited(self, *_: object) -> None:
+        try:
+            self._update_set_antsep()
+        except Exception:  # noqa: BLE001 -- a slot must not raise into Qt
+            QgsMessageLog.logMessage(traceback.format_exc(), "nsgeo", Qgis.MessageLevel.Critical)
+
+    def _on_set_antsep(self) -> None:
+        """Save the separation on the scope's lines at once, and measure the
+        listed fits again with it. The ticks and the selected row stay; the
+        box goes back to the velocity in force, as after Delete fit, so an
+        untouched Apply still changes nothing."""
+        try:
+            target = self._antsep_target()
+            if target is None or not self._keys:
+                return
+            ticked = set(self.ticked_refs())
+            selected = self._selected
+            self.session.set_antenna_sep(self._keys, target)
+            self._measure_fits()
+            self._fill_kind = "none"
+            self._load_rows()
+            self._fill_table(ticked)
+            self._refresh_average()
+            self._refresh_note()
+            self._refresh_antsep()
+            if selected is not None and selected in self._by_ref:
+                self._select_quietly(selected)
+            else:
+                self._select_applied_fit()
+            self.spin.setValue(self._velocity_in_force())
+        except Exception:  # noqa: BLE001 -- a slot must not raise into Qt
+            QgsMessageLog.logMessage(traceback.format_exc(), "nsgeo", Qgis.MessageLevel.Critical)
 
     # ---- reading the dialog ------------------------------------------------
     def row_ref(self, row: int) -> Ref:

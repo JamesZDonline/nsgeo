@@ -54,6 +54,13 @@ def test_a_blank_or_unspecified_antenna_reads_the_text(tmp_path, antenna):
     assert _header(tmp_path, CONVERTED, antenna=antenna).antsep_m == pytest.approx(0.23)
 
 
+@pytest.mark.parametrize(
+    ("antenna", "named"), [("HS350US", True), ("", False), (" Not specified", False)]
+)
+def test_antenna_named_is_the_same_rule(tmp_path, antenna, named):
+    assert _header(tmp_path, None, antenna=antenna).antenna_named is named
+
+
 def test_a_header_without_text_has_none_of_the_fields(tmp_path):
     assert _fields(_header(tmp_path, None)) == NONE
 

@@ -82,6 +82,12 @@ class DztHeader:
     final_pos_m: float | None = None
 
     @property
+    def antenna_named(self) -> bool:
+        """Whether `antenna` names the antenna: neither blank nor "not
+        specified" (case and surrounding space ignored)."""
+        return _names_antenna(self.antenna)
+
+    @property
     def dt_ns(self) -> float:
         """Sample interval in nanoseconds."""
         return self.range_ns / self.n_samples
@@ -94,6 +100,10 @@ class DztHeader:
     def dtype(self) -> str:
         """The on-disk sample dtype (not the dtype `read_samples` returns)."""
         return _DTYPES[self.bits]
+
+
+def _names_antenna(antenna: str) -> bool:
+    return antenna.strip().lower() not in _UNNAMED_ANTENNAS
 
 
 def _key_number(text: str, key: str) -> float | None:
@@ -118,7 +128,7 @@ def parse_header_text(block: bytes, antenna: str) -> dict[str, float]:
     on its own. Never raises: anything unreadable gives no field.
     """
     try:
-        if antenna.strip().lower() not in _UNNAMED_ANTENNAS:
+        if _names_antenna(antenna):
             return {}
         text = block.split(b"\x00", 1)[0].decode("latin-1")
         fields: dict[str, float] = {}
