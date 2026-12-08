@@ -51,6 +51,8 @@ from nsgeo_qgis.ui.preset_box import _log
 if TYPE_CHECKING:
     from qgis.gui import QgsMapCanvas
 
+    from nsgeo_qgis.lookup import SizeSuggestion
+
 GRID, GPS = "grid", "gps"
 MODE_KEY = "nsgeo/addDataMode"  # QgsSettings; absent means GRID (decision 15)
 GPS_NOTE_MANY = "{n} of {m} files have a GPS log beside them."
@@ -81,6 +83,8 @@ def opening_mode(session: SiteSession, grid_id: str | None) -> str:
 class AddDataDialog(QDialog):
     #: One batch per Import: (text, is_warning). The first is plain news.
     imported = pyqtSignal(list)
+    #: The Grid page's New GPR grid... button, relayed for the plugin.
+    new_grid_requested = pyqtSignal()
 
     def __init__(
         self,
@@ -151,6 +155,7 @@ class AddDataDialog(QDialog):
         if grid_id and gps_on_grid:
             self.gps_page.retarget(grid_id)
         self.grid_page.changed.connect(self._page_changed)
+        self.grid_page.new_grid_requested.connect(self.new_grid_requested)
         self.gps_page.changed.connect(self._page_changed)
         self.grid_page.table.itemSelectionChanged.connect(self._update_preview)
         if canvas is not None:
@@ -304,6 +309,14 @@ class AddDataDialog(QDialog):
         self.grid_page.retarget(grid_id)
         if gps and not self.gps_page.paths():
             self.gps_page.retarget(grid_id)
+
+    def size_suggestion(self) -> SizeSuggestion | None:
+        return self.grid_page.size_suggestion()
+
+    def adopt_grid(self, grid_id: str) -> None:
+        """Target the grid just made from the Grid page's button, keeping its
+        files and edits. The GPS page is left alone."""
+        self.grid_page.adopt_grid(grid_id)
 
     # ---- import ------------------------------------------------------------------
     def accept(self) -> None:

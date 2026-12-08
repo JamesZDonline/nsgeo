@@ -1014,3 +1014,53 @@ def test_neither_gpr_page_offers_a_magnetometer_grid(mag_site):
     name_it(d, "M2")
     assert d.gps_page._name_problem() == "A grid named M2 already exists."
     d.reject()
+
+
+def test_the_grid_page_has_a_new_gpr_grid_button_beside_add_files(session):
+    d = AddDataDialog(session, mode=GRID)
+    page, seen = d.grid_page, []
+    assert page.new_grid_button.text() == "New GPR grid…"
+    assert (
+        page.new_grid_button.toolTip() == "Opens the grid dialog sized from the files in the table"
+    )
+    d.new_grid_requested.connect(lambda: seen.append(True))
+    page.new_grid_button.click()
+    assert seen == [True]
+    d.reject()
+
+
+def test_the_size_suggestion_comes_from_the_ticked_rows(bare_session, tmp_path):
+    d = AddDataDialog(bare_session, mode=GRID)
+    raw = tmp_path / "raw"
+    d.add_files(
+        [
+            synthetic_dzt(raw, "FILE__001.DZT", n_traces=296, traces_per_metre=10.0),
+            synthetic_dzt(raw, "FILE__002.DZT", n_traces=200, traces_per_metre=10.0),
+            synthetic_dzt(raw, "FILE__003.DZT", n_traces=200, traces_per_metre=10.0),
+        ]
+    )
+    s = d.size_suggestion()
+    assert (s.size_x, s.size_y, s.spacing) == (2.0, 30.0, 0.5)
+    assert s.text == "longest line 29.6 m; 3 line(s) × 0.5 m = 1.5 m across"
+    d.grid_page.set_include(0, False)  # a redone line
+    assert d.size_suggestion().text == "longest line 20.0 m; 2 line(s) × 0.5 m = 1.0 m across"
+    d.reject()
+
+
+def test_no_files_no_suggestion(bare_session):
+    d = AddDataDialog(bare_session, mode=GRID)
+    assert d.size_suggestion() is None
+    d.reject()
+
+
+def test_adopting_a_new_grid_targets_it_and_keeps_the_rows_and_their_edits(session, tmp_path):
+    d = AddDataDialog(session, grid_id="A", mode=GRID)
+    d.add_files([synthetic_dzt(tmp_path / "raw", f"FILE__00{i}.DZT") for i in (1, 2)])
+    d.grid_page.set_offset(1, 3.25)
+    session.add_grid(_grid("B", 600_000.0))
+    d.adopt_grid("B")
+    assert d.grid_page.grid_combo.currentData() == "B" and d.grid_page.rows[1].offset == 3.25
+    assert d.import_button.text() == "Import 2 line(s) into B"
+    assert d.windowTitle() == "Add GPR data into B"
+    assert d.gps_page.target() == "A"
+    d.reject()

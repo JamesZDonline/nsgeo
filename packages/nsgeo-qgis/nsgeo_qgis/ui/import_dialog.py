@@ -61,11 +61,13 @@ from nsgeo_qgis.gps_import import TapeGuess
 from nsgeo_qgis.lookup import (
     ImportOptions,
     ImportRow,
+    SizeSuggestion,
     plan_import,
     preview_lines,
     radar_file_filter,
     recompute_offsets,
     rows_to_lines,
+    suggest_size,
 )
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.gps_import_dialog import FLAG_BG, FLAG_FG
@@ -136,6 +138,8 @@ LOST_GRID = "Grid {gid} no longer exists. " + CHOOSE_GRID
 class GridImportPage(QWidget):
     #: The title, the Import button's text or its enabled state may have moved.
     changed = pyqtSignal()
+    #: The New GPR grid... button: the plugin opens the grid dialog.
+    new_grid_requested = pyqtSignal()
 
     def __init__(
         self, session: SiteSession, grid_id: str | None = None, parent: QWidget | None = None
@@ -229,13 +233,22 @@ class GridImportPage(QWidget):
         buttons_row = QHBoxLayout()
         self.add_button = QPushButton("Add files…")
         self.add_button.clicked.connect(self._choose_files)
+        self.new_grid_button = QPushButton("New GPR grid…")
+        self.new_grid_button.setToolTip("Opens the grid dialog sized from the files in the table")
+        self.new_grid_button.clicked.connect(self._new_grid_clicked)
         self.remove_button = QPushButton("Remove selected")
         self.remove_button.clicked.connect(self.remove_selected)
         self.up_button = QPushButton("↑")
         self.up_button.clicked.connect(lambda: self.move_selected(-1))
         self.down_button = QPushButton("↓")
         self.down_button.clicked.connect(lambda: self.move_selected(1))
-        for b in (self.add_button, self.remove_button, self.up_button, self.down_button):
+        for b in (
+            self.add_button,
+            self.new_grid_button,
+            self.remove_button,
+            self.up_button,
+            self.down_button,
+        ):
             buttons_row.addWidget(b)
         buttons_row.addStretch(1)
         layout.addLayout(buttons_row)
@@ -465,6 +478,33 @@ class GridImportPage(QWidget):
         if index >= 0:
             self._lost = None
             self.grid_combo.setCurrentIndex(index)
+
+    def _new_grid_clicked(self, *_: Any) -> None:
+        # A slot: guarded, see the module docstring.
+        try:
+            self.new_grid_requested.emit()
+        except Exception as exc:  # noqa: BLE001 -- a slot: see the module docstring
+            self.status.setText(f"could not open the grid dialog: {exc}")
+
+    def size_suggestion(self) -> SizeSuggestion | None:
+        """The grid size the ticked rows suggest, or None (see `suggest_size`)."""
+        return suggest_size(self.rows, self.options())
+
+    def adopt_grid(self, grid_id: str) -> None:
+        """Select `grid_id` whatever the rows hold: the grid the user just made
+        from this page's button. Unlike `retarget` it ignores the files already
+        here; the rows and their hand edits stay."""
+        self.grid_combo.blockSignals(True)
+        try:
+            if self.grid_combo.findData(grid_id) < 0:
+                self._fill_grid_combo()
+            index = self.grid_combo.findData(grid_id)
+            if index >= 0:
+                self.grid_combo.setCurrentIndex(index)
+        finally:
+            self.grid_combo.blockSignals(False)
+        self._lost = None
+        self._grid_changed()
 
     def _picked(self, *_: Any) -> None:
         self._lost = None
