@@ -3142,8 +3142,9 @@ class NsgeoPlugin:
         try:
             self.session.open_site(Path(path))
         except Exception as exc:  # noqa: BLE001 -- see new_site() above; a
-            # malformed survey file or an unreadable/corrupt referenced DZT
-            # can raise ProjectError, DztError, or a plain OSError, none of
+            # malformed survey file or an unreadable/corrupt referenced radar
+            # file can raise ProjectError, RadarFileError (a DZT's, or a DT1
+            # missing its .HD), or a plain OSError, none of
             # which install a session (open_site() only installs after
             # load_site() fully succeeds).
             self.message(f"could not open {path}: {exc}", Qgis.MessageLevel.Critical)
@@ -3990,9 +3991,14 @@ class NsgeoPlugin:
         try:
             assert self.session is not None
             crs = self.session.site_crs()
-            tracks = [self.session.line_for_key(k).trace_coords({}) for k in keys]
-            if not tracks:
+            if not keys:
                 return
+            # Site order, so the first file leads whatever order they were picked in.
+            order = {id(ln): i for i, ln in enumerate(self.session.site.lines)}
+            lines = sorted(
+                (self.session.line_for_key(k) for k in keys), key=lambda ln: order[id(ln)]
+            )
+            tracks = [ln.trace_coords({}) for ln in lines]
             if crs is None:
                 self.message("Fit a grid: the site has no CRS yet", Qgis.MessageLevel.Critical)
                 return

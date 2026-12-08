@@ -38,8 +38,16 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from nsgeo.destagger import EnvelopeBins
-from nsgeo.geometry import Grid, GridPlacement, TrackPlacement
+from nsgeo.destagger import GPS, TAPE, EnvelopeBins
+from nsgeo.geometry import (
+    ANCHOR_ALL,
+    MIN_VOTE_M,
+    Grid,
+    GridPlacement,
+    TrackPlacement,
+    grid_run,
+)
+from nsgeo.model import Line
 from nsgeo.project import ProjectError
 from qgis.core import Qgis, QgsMessageLog
 from qgis.PyQt.QtCore import Qt, QTimer
@@ -60,7 +68,13 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from nsgeo_qgis.destagger_job import JobLine, MeasureJob, box_value, measure_summary
+from nsgeo_qgis.destagger_job import (
+    JobLine,
+    MeasureJob,
+    box_value,
+    measure_summary,
+    tape_ruled,
+)
 from nsgeo_qgis.line_edit import (
     SAME_M,
     EditOutcome,
@@ -85,13 +99,14 @@ from nsgeo_qgis.ui.wheel_guard import guard_wheel
     COL_SCALE,
     COL_DESTAGGER,
     COL_SPACING,
+    COL_SMOOTH,
     COL_GRID,
     COL_ALONG,
     COL_TRACES,
     COL_LENGTH,
     COL_PICKS,
     COL_NOTE,
-) = range(13)
+) = range(14)
 HEADERS = [
     "Label",
     "Offset (m)",
@@ -100,6 +115,7 @@ HEADERS = [
     "Scale",
     "Destagger (m)",
     "Spacing",
+    "Smooth (m)",
     "Grid",
     "Along",
     "Traces",
@@ -108,7 +124,7 @@ HEADERS = [
     "Note",
 ]
 # Grid is a combo box in its cell, not an editable item.
-EDITABLE = {COL_LABEL, COL_OFFSET, COL_DIR, COL_START, COL_SCALE, COL_DESTAGGER}
+EDITABLE = {COL_LABEL, COL_OFFSET, COL_DIR, COL_START, COL_SCALE, COL_DESTAGGER, COL_SMOOTH}
 SCALE_TIP = (
     "Grid metres per metre the wheel recorded. Fit to grid edges sets it so the "
     "line's first and last traces sit on the grid's two edges. 1 leaves the line "
@@ -144,7 +160,14 @@ SPACING_TIP = (
 SPACING_CHOICES = ("True distance", "Even")
 SPACING_SKIP = "Left {n} tape line(s) alone: Spacing applies to GPS lines only."
 GPS_TIP = "A GPS line is placed by its track: Offset, Dir, Start and Scale do not apply."
+SMOOTH_TIP = (
+    "Lines placed without RTK only: averages each GPS fix with those within half this "
+    "distance along the track. 0 places them as recorded."
+)
+SMOOTH_NA_TIP = "Smoothing is for GPS lines placed without RTK."
 GPS_SKIP = "Left {n} GPS line(s) alone: {what} applies to tape lines only."
+AT_AN_ANGLE = "Left {n} GPS line(s) alone: they run at an angle to the grid's axes."
+TOO_SHORT_TO_RULE = "Left {n} GPS line(s) alone: too short to place on the grid's ruler."
 # The cells a GPS row cannot change: the track places it, not a tape.
 GPS_BLANK = (COL_OFFSET, COL_DIR, COL_START, COL_SCALE)
 MEASURE_PROGRESS_MS = 200
@@ -159,17 +182,28 @@ MEASURE_NO_TARGETS = "Select the lines to fill, then press Measure."
 CHANGED = QColor(255, 236, 179)
 
 
+def _too_short_to_rule(line: Line, frames: Mapping[str, Grid], grid: Grid) -> bool:
+    """Whether a GPS line has no ruler for being too short (fewer than 2 traces, or under
+    `MIN_VOTE_M` from its first trace to its last), rather than for its angle."""
+    if line.n_traces < 2:
+        return True
+    local = grid.to_local(line.trace_coords(frames))
+    if grid_run(local).axis is not None:
+        return False
+    return math.hypot(*(float(v) for v in local[-1] - local[0])) < MIN_VOTE_M
+
+
 @dataclasses.dataclass
 class _MeasureRun:
     """What Measure captured on the GUI thread when it was pressed."""
 
     site: object
-    snapshot: dict[str, GridPlacement]
+    snapshot: dict[str, GridPlacement | TrackPlacement]
     targets: list[str]
     labels: dict[str, str]
     job: MeasureJob
     paths: dict[str, str]  # row key -> resolved file path, the cache's key
-    gps_note: str = ""  # the GPS rows Measure left alone
+    gps_note: str = ""  # the GPS rows Measure left alone: at an angle, or too short
 
 
 class _PopupFocusCombo(QComboBox):
@@ -300,6 +334,7 @@ class EditLinesDialog(QDialog):
         self.table.horizontalHeaderItem(COL_SCALE).setToolTip(scale_tip)
         self.table.horizontalHeaderItem(COL_DESTAGGER).setToolTip(destagger_tip)
         self.table.horizontalHeaderItem(COL_SPACING).setToolTip(SPACING_TIP)
+        self.table.horizontalHeaderItem(COL_SMOOTH).setToolTip(SMOOTH_TIP)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._combos: list[QComboBox] = []
@@ -736,23 +771,50 @@ class EditLinesDialog(QDialog):
             site = self.session.site
             snapshot = self._measure_snapshot(frames)
             lines = []
+            angled: set[str] = set()
+            short: set[str] = set()
             for key, placement in snapshot.items():
                 line = self.session.line_for_key(key)
-                lines.append(
-                    JobLine(key, self._label_of(key), line.path, line.header, placement, line)
-                )
+                label = self._label_of(key)
+                if isinstance(placement, TrackPlacement):
+                    # Always the projected positions, Even or not: an Even ruling would give
+                    # equal steps and drop the carries (spec §4.4). The snapshot is at
+                    # travel_shift 0, as Measure reads a line (C1).
+                    flat = dataclasses.replace(placement, travel_shift=0.0, even=False)
+                    flat_line = dataclasses.replace(line, placement=flat)
+                    gps_ruled = flat_line.ruled(frames[self.grid_id])
+                    if gps_ruled is None:
+                        if _too_short_to_rule(flat_line, frames, frames[self.grid_id]):
+                            short.add(key)
+                        else:
+                            angled.add(key)
+                        continue
+                    lines.append(
+                        JobLine(key, label, line.path, line.header, placement, gps_ruled, line, GPS)
+                    )
+                else:
+                    ruled = tape_ruled(line, placement)
+                    lines.append(
+                        JobLine(key, label, line.path, line.header, placement, ruled, line, TAPE)
+                    )
         except (KeyError, ProjectError) as exc:
             self._say(self._unavailable(exc))
             return
-        gps = sum(isinstance(self._edits[k], TrackEdit) for k in targets)
-        gps_note = GPS_SKIP.format(n=gps, what="Measure") if gps else ""
-        tapes = [k for k in targets if not isinstance(self._edits[k], TrackEdit)]
-        targets = [k for k in tapes if k in snapshot]  # P6: not rows sent to another grid
+        selected = targets
+        at_angle = [k for k in selected if k in angled]
+        too_short = [k for k in selected if k in short]
+        left = at_angle + too_short
+        notes = [AT_AN_ANGLE.format(n=len(at_angle))] if at_angle else []
+        if too_short:
+            notes.append(TOO_SHORT_TO_RULE.format(n=len(too_short)))
+        gps_note = " ".join(notes)
+        measured = {ln.key for ln in lines}
+        targets = [k for k in selected if k in measured]  # P6: not rows sent to another grid
         if not targets:
-            # Nothing to fill: GPS rows are left alone, and any tape row now sits on
-            # another grid (or none was selected).
+            # Nothing to fill: the selected GPS rows run at an angle or are too short to
+            # rule, or the tape rows now sit on another grid (or none was selected).
             parts = [gps_note] if gps_note else []
-            if tapes or not gps_note:
+            if len(left) < len(selected) or not gps_note:
                 parts.append(MEASURE_NO_TARGETS)
             self._say(" ".join(parts))
             return
@@ -780,17 +842,21 @@ class EditLinesDialog(QDialog):
         edit = self._edits[key]
         return edit.label or edit.seen.label or Path(key).stem
 
-    def _measure_snapshot(self, frames: Mapping[str, Grid]) -> dict[str, GridPlacement]:
-        """Every row still on this grid, as the table would place it, without
-        the fields a measure ignores or an edit of which must not discard it."""
-        out: dict[str, GridPlacement] = {}
+    def _measure_snapshot(
+        self, frames: Mapping[str, Grid]
+    ) -> dict[str, GridPlacement | TrackPlacement]:
+        """Every row still on this grid, tape and GPS, as the table would place it, without
+        the fields a measure ignores or an edit of which must not discard it: the label,
+        the destagger and a GPS row's Spacing (Measure reads a GPS row at its projected
+        positions, Even or not)."""
+        out: dict[str, GridPlacement | TrackPlacement] = {}
         for key in self._order:
-            edit = self._edits[key]
-            if isinstance(edit, TrackEdit):
-                continue  # a GPS row is never handed to the measure
-            placed = self._live(edit, frames).placed(frames)
+            placed = self._live(self._edits[key], frames).placed(frames)
             if placed.grid_id == self.grid_id:
-                out[key] = dataclasses.replace(placed, travel_shift=0.0, label=None)
+                kept = dataclasses.replace(placed, travel_shift=0.0, label=None)
+                if isinstance(kept, TrackPlacement):
+                    kept = dataclasses.replace(kept, even=False)
+                out[key] = kept
         return out
 
     def _show_progress(self) -> None:
@@ -847,7 +913,7 @@ class EditLinesDialog(QDialog):
         result = job.result
         for key in run.targets:
             value = result.lines[key].destagger if key in result.lines else None
-            if value is not None and isinstance(self._edits[key], LineEdit):
+            if value is not None and isinstance(self._edits[key], (LineEdit, TrackEdit)):
                 edit = self._live(self._edits[key], frames)
                 self._edits[key] = dataclasses.replace(edit, travel_shift=round(value, 3))
         box = box_value(result)
@@ -963,6 +1029,7 @@ class EditLinesDialog(QDialog):
                     differs = {
                         COL_LABEL: p.label != seen.label,
                         COL_DESTAGGER: abs(p.travel_shift - seen.travel_shift) > SAME_M,
+                        COL_SMOOTH: abs(p.smooth_m - seen.smooth_m) > SAME_M,
                         COL_SPACING: p.even != seen.even,
                         COL_GRID: gone or p.grid_id != seen.grid_id,
                     }
@@ -970,6 +1037,7 @@ class EditLinesDialog(QDialog):
                         COL_LABEL: p.label or Path(key).stem,
                         **dict.fromkeys(GPS_BLANK, "—"),
                         COL_DESTAGGER: f"{p.travel_shift:.2f}",
+                        COL_SMOOTH: f"{p.smooth_m:.1f}" if p.anchor_on == ANCHOR_ALL else "—",
                         COL_SPACING: SPACING_CHOICES[1 if p.even else 0],
                         COL_GRID: edit.grid_id if gone else p.grid_id,
                         COL_ALONG: "GPS",
@@ -998,6 +1066,7 @@ class EditLinesDialog(QDialog):
                         COL_START: f"{p.start_along:.2f}",
                         COL_SCALE: f"{p.scale:.4f}",
                         COL_DESTAGGER: f"{p.travel_shift:.2f}",
+                        COL_SMOOTH: "—",
                         COL_SPACING: "—",
                         COL_GRID: edit.grid_id if gone else p.grid_id,
                         COL_ALONG: p.axis,
@@ -1009,15 +1078,19 @@ class EditLinesDialog(QDialog):
                     if self._mag:
                         values[COL_GRID] = p.grid_id
                 is_gps = isinstance(p, TrackPlacement)
+                smoothable = isinstance(p, TrackPlacement) and p.anchor_on == ANCHOR_ALL
                 for col, text in values.items():
                     item = QTableWidgetItem(text)
                     if (
                         col not in self._editable
                         or (is_gps and col in GPS_BLANK)
+                        or (col == COL_SMOOTH and not smoothable)
                         or (not is_gps and col == COL_SPACING)
                         or col == COL_SPACING
                     ):
                         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                    if col == COL_SMOOTH and not smoothable:
+                        item.setToolTip(SMOOTH_NA_TIP)
                     if is_gps and col in GPS_BLANK:
                         item.setToolTip(GPS_TIP)
                     if col == COL_SPACING:
@@ -1115,6 +1188,20 @@ class EditLinesDialog(QDialog):
             note = None
             if isinstance(edit, TrackEdit) and c in GPS_BLANK:
                 self._refresh()  # back to "—": a TrackEdit takes no tape cell
+                return
+            if c == COL_SMOOTH:
+                if not (isinstance(edit, TrackEdit) and edit.seen.anchor_on == ANCHOR_ALL):
+                    self._refresh()  # back to "—": smoothing is for lines without RTK
+                    return
+                try:
+                    smooth = float(text.replace(",", "."))
+                    if not math.isfinite(smooth) or smooth < 0:
+                        raise ValueError(text)
+                except ValueError:
+                    self._refresh(f"{item.text()!r} is not a smoothing of 0 m or more; unchanged")
+                    return
+                self._edits[key] = dataclasses.replace(edit, smooth_m=smooth)
+                self._refresh()
                 return
             if c == COL_LABEL:
                 edit = dataclasses.replace(edit, label=text or Path(key).stem)

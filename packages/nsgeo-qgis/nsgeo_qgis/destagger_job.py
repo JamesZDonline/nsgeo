@@ -3,7 +3,8 @@
 `MeasureJob` is a `RefineJob` for `nsgeo_qgis.refine.Refiner`: it reads the
 lines the dialog has not prepared yet, then measures them. It imports no Qt and
 touches no session, site or widget: the dialog captures everything it needs
-(paths, headers, placements) on the GUI thread when Measure is pressed.
+(paths, headers, placements, each line's place on its grid's ruler) on the GUI
+thread when Measure is pressed.
 `box_value` and `measure_summary` are the plain functions that turn the result
 into the Destagger box and the status line.
 """
@@ -19,6 +20,7 @@ import numpy as np
 from nsgeo.destagger import (
     AXIS_FAILED,
     NO_NEIGHBOUR,
+    AxisResult,
     DestaggerResult,
     EnvelopeBins,
     LineStatus,
@@ -28,12 +30,17 @@ from nsgeo.destagger import (
     measure_destagger,
     one_way_result,
 )
-from nsgeo.geometry import GridPlacement
-from nsgeo.io import DztError, DztHeader
+from nsgeo.geometry import GridPlacement, RuledLine, TrackPlacement
+from nsgeo.io import RadarFileError, RadarHeader
 from nsgeo.model import Line, line_record
 
 #: Names listed per group in the summary before "and {n} more" (P12).
 MAX_NAMES = 6
+#: How the summary names a kind of line, when the result holds both.
+_KIND_WORDS = {"tape": "tape lines", "gps": "GPS lines"}
+#: Said last when the result holds both kinds and the box took one's value (spec §4.4).
+BOX_KIND = "The Destagger box holds the {kind} lines' value."
+_KIND_NAMES = {"tape": "tape", "gps": "GPS"}
 
 
 @dataclass(frozen=True)
@@ -41,11 +48,32 @@ class JobLine:
     key: str
     label: str
     path: Path
-    header: DztHeader
-    placement: GridPlacement  # LineEdit.placed(frames) at press time
+    header: RadarHeader
+    placement: GridPlacement | TrackPlacement  # as the table places it at press time
+    #: The line on its grid's ruler at travel_shift 0, one place per trace (spec §4.4).
+    ruled: RuledLine
     #: The line, for its trims: with it the job reads only the kept traces. Without it
     #: the whole file is read, as for a line with none.
     line: Line | None = None
+    kind: str = "tape"  # "tape" or "gps": the kinds are measured apart
+
+
+def tape_ruled(line: Line, placement: GridPlacement) -> RuledLine:
+    """A tape row's place on its grid's ruler, as Measure reads it: `placement` is the
+    table's, at travel_shift 0 (C1). A line recorded on a timer has no distance; it is
+    given its trace numbers, which Measure never reads: it leaves the line out as
+    `NO_DISTANCE` first."""
+    try:
+        ruled = replace(line, placement=placement).ruled(None)
+    except ValueError:
+        ruled = None
+    if ruled is None:
+        n = line.n_traces
+        steps = np.zeros(max(n - 1, 0), dtype=bool)
+        return RuledLine(
+            placement.axis, placement.direction, placement.offset, np.arange(n, dtype=float), steps
+        )
+    return ruled
 
 
 class MeasureJob:
@@ -56,7 +84,9 @@ class MeasureJob:
         self.result: DestaggerResult | None = None
         self.stopped = False
         # A grid walked one way cannot be measured whatever its data, so it is not read.
-        self._one_way = one_way_result({ln.key: ln.placement for ln in self._lines})
+        self._one_way = one_way_result(
+            {ln.key: (ln.ruled.axis, ln.kind, ln.ruled.direction) for ln in self._lines}
+        )
         todo = sum(1 for ln in self._lines if ln.key not in self.prepared)
         if self._one_way is not None:
             todo = 0
@@ -87,11 +117,13 @@ class MeasureJob:
                 self.prepared[line.key] = envelope_bins(
                     record.data, line.header.dt_ns, line.header.position_ns
                 )
-            except (OSError, DztError, ValueError) as exc:
+            except (OSError, RadarFileError, ValueError) as exc:
                 self.unreadable[line.key] = str(exc)
             self.progress = (i + 1, len(todo))
         measured = [
-            MeasureLine(ln.key, self.prepared[ln.key], ln.placement, ln.header, self._kept_of(ln))
+            MeasureLine(
+                ln.key, self.prepared[ln.key], ln.ruled, ln.header, self._kept_of(ln), ln.kind
+            )
             for ln in self._lines
             if ln.key in self.prepared
         ]
@@ -101,13 +133,19 @@ class MeasureJob:
             self.stopped = True
 
 
-def box_value(result: DestaggerResult) -> float | None:
-    """The grid value of the axis with more lines behind it among the axes that
-    measured (C11, Ruling 14); None only when no axis measured."""
+def _box_axis(result: DestaggerResult) -> AxisResult | None:
+    """The group `box_value` takes its value from, or None when none measured."""
     measured = [a for a in result.axes.values() if a.destagger is not None]
     if not measured:
         return None
-    return max(measured, key=lambda a: a.lines_used).destagger
+    return max(measured, key=lambda a: a.lines_used)
+
+
+def box_value(result: DestaggerResult) -> float | None:
+    """The grid value of the group (axis and kind) with the most lines behind it among
+    those that measured (C11, Ruling 14); None only when none measured."""
+    chosen = _box_axis(result)
+    return None if chosen is None else chosen.destagger
 
 
 def _names(items: Sequence[str], sep: str, limit: int | None) -> str:
@@ -128,20 +166,24 @@ def measure_summary(
 ) -> str:
     """The status line after a measure. The groups describe only `filled`, the
     rows that were selected (P6). Each group names at most `limit` lines (P12);
-    `None` names them all, for the tooltip (Ruling 15)."""
+    `None` names them all, for the tooltip (Ruling 15). With tape and GPS lines
+    both in the result, each value names its kind, and the last sentence says which
+    kind's value went into the Destagger box (spec §4.4)."""
     parts: list[str] = []
     axes = list(result.axes.values())
     one = len(axes) == 1
+    kinds = len({a.kind for a in axes}) > 1
     if not axes:  # every file was unreadable, so there was nothing to measure
         parts.append("Could not measure: no line could be read. Nothing was changed.")
     for a in axes:
+        along = f"Along {a.axis}, {_KIND_WORDS[a.kind]}:" if kinds else f"Along {a.axis}:"
         if a.destagger is not None:
             numbers = f"{a.destagger:+.3f} m from {a.lines_used} lines (±{a.spread_m:.3f} m)."
-            parts.append(f"Measured {numbers}" if one else f"Along {a.axis}: measured {numbers}")
+            parts.append(f"Measured {numbers}" if one else f"{along} measured {numbers}")
         elif one:
             parts.append(f"Could not measure: {a.reason}. Nothing was changed.")
         else:
-            parts.append(f"Along {a.axis}: could not measure ({a.reason}); nothing changed there.")
+            parts.append(f"{along} could not measure ({a.reason}); nothing changed there.")
     # When every axis failed, the axis reasons already cover the lines that had no
     # neighbour or that went with their grid; the others are still named (Ruling 12).
     all_failed = bool(axes) and all(a.destagger is None for a in axes)
@@ -170,4 +212,7 @@ def measure_summary(
         parts.append(f"Left at the grid value: {_names(left, '; ', limit)}.")
     if skipped:
         parts.append(f"Not measured, left as they were: {_names(skipped, '; ', limit)}.")
+    boxed = _box_axis(result)
+    if kinds and boxed is not None:
+        parts.append(BOX_KIND.format(kind=_KIND_NAMES[boxed.kind]))
     return " ".join(parts)

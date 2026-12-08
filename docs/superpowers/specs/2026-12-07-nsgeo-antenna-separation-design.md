@@ -107,10 +107,11 @@ keeps its spacing rule (positions only; the times come from `hyperbola_time`).
   lead, refits with them, and records them on the fit it returns.
 - **`SourceFit.antsep_m` and `SourceFit.lead_ns`** (default 0.0): copied by
   `SourceFit.of`. Written only when non-zero, and read with default 0.0.
-- **Schema version 6** (`ANTENNA_SEP_SCHEMA_VERSION`): a site where any line has a non-zero
-  separation, or any stored fit or record member notes one, saves as 6. An older nsgeo then
+- **Schema version 7** (`ANTENNA_SEP_SCHEMA_VERSION`, chained after M21d's track-anchor
+  version 6, which reached main first): a site where any line has a non-zero
+  separation, or any stored fit or record member notes one, saves as 7. An older nsgeo then
   refuses the file instead of opening it at 0 m and dropping the separation on its next
-  save. Any other site saves as 1 to 5, as today.
+  save. Any other site saves as 1 to 6, as today.
 
 ## The header text
 

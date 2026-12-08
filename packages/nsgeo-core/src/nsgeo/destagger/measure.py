@@ -8,10 +8,16 @@ it, with its sign changed, is the destagger every line needs. Because the
 comparison is against the neighbours' mean, a feature running across the lines
 at an angle, or a baseline that is not square, cancels and is never "corrected".
 
-Each axis of a grid is measured as its own set of lines (design C11). The
-destagger already set on a line is ignored (C1): positions are computed with
-`travel_shift = 0`, so the result is a full value, and pressing Measure twice
-gives the same numbers.
+Each axis of a grid is measured as its own set of lines (design C11), and on
+each axis tape lines and GPS lines are measured apart: their lags differ, and a
+line's neighbours are the nearest lines of its own kind (M17c Plan B, spec §4.4).
+A line is read on its grid's ruler (`RuledLine`), which the caller builds at
+`travel_shift = 0`: the destagger already set on a line is ignored (C1), so the
+result is a full value, and pressing Measure twice gives the same numbers.
+
+Nothing is read across a break: a carry, or a step that skips trimmed traces.
+Each stretch between breaks is profiled as a line of its own and loses its own
+ends (`profiles.line_profiles`).
 
 A grid value that cannot be measured says why instead of guessing (C10), and a
 line that cannot be measured keeps the reason that stopped it. Lines clearly off
@@ -32,7 +38,6 @@ import numpy as np
 from nsgeo.destagger.per_line import per_line_values
 from nsgeo.destagger.prepare import EnvelopeBins
 from nsgeo.destagger.profiles import (
-    END_TRIM_M,
     PAIR_LAG_FACTOR,
     STEP_M,
     along_axis,
@@ -43,9 +48,10 @@ from nsgeo.destagger.profiles import (
     pair_curves,
     search_range_m,
     time_window,
+    usable_m,
 )
-from nsgeo.geometry import GridPlacement
-from nsgeo.io.dzt import DztHeader
+from nsgeo.geometry import RuledLine
+from nsgeo.io.header import RadarHeader
 
 __all__ = [
     "AxisResult",
@@ -82,15 +88,54 @@ class LineStatus(Enum):
     NOT_MEASURED = "not measured"
 
 
+TAPE = "tape"
+GPS = "gps"
+
+
 @dataclass(frozen=True)
 class MeasureLine:
     key: str
     bins: EnvelopeBins
-    placement: GridPlacement  # as the table shows it now; travel_shift is ignored (C1)
-    header: DztHeader  # positions: replace(placement, travel_shift=0.0).distance_along(...)
+    #: The line on its grid's ruler at travel_shift 0 (C1), one place per original trace.
+    #: A GPS line's is built with Even off as well, so it keeps the projected distance and
+    #: its carries whatever its Spacing: `replace(line, placement=replace(placement,
+    #: travel_shift=0.0, even=False)).ruled(grid)`.
+    ruled: RuledLine
+    header: RadarHeader
     #: Original trace number of each column of `bins`, when traces were trimmed out of the
     #: line; None means every trace. Trimmed traces have no distance and measure nothing.
     trace_index: np.ndarray | None = None
+    kind: str = TAPE  # TAPE or GPS: the kinds are measured apart
+
+    def __post_init__(self) -> None:
+        if self.kind not in (TAPE, GPS):
+            raise ValueError(f"{self.key}: kind must be {TAPE!r} or {GPS!r}, not {self.kind!r}")
+        n = self.ruled.distance.size
+        columns = self.bins.data.shape[1]
+        if self.trace_index is None:
+            if columns != n:
+                raise ValueError(f"{self.key}: {columns} columns for {n} traces on the ruler")
+        else:
+            numbers = np.asarray(self.trace_index)
+            if numbers.shape != (columns,) or (
+                numbers.size and (numbers.min() < 0 or numbers.max() >= n)
+            ):
+                raise ValueError(f"{self.key}: trace_index does not match its {n} traces")
+
+    def along(self) -> np.ndarray:
+        """Each column's metres on the ruler."""
+        if self.trace_index is None:
+            return self.ruled.distance
+        return self.ruled.distance[np.asarray(self.trace_index, dtype=int)]
+
+    def breaks(self) -> np.ndarray:
+        """(columns - 1,) True where the step to the next column is a break: a carry lies
+        between their original traces, or trimmed traces were skipped."""
+        if self.trace_index is None:
+            return self.ruled.carries.copy()
+        numbers = np.asarray(self.trace_index, dtype=int)
+        carried = np.concatenate(([0], np.cumsum(self.ruled.carries)))
+        return (np.diff(numbers) > 1) | (np.diff(carried[numbers]) > 0)
 
 
 @dataclass(frozen=True)
@@ -109,12 +154,19 @@ class AxisResult:
     spread_m: float  # half the width of the 95% bootstrap interval; nan when destagger is None
     lines_used: int  # lines with an opposite-direction neighbour that were measured
     reason: str = ""  # ONE_WAY, TOO_FEW or UNCLEAR when destagger is None
+    kind: str = TAPE  # the kind of line this value is for
 
 
 @dataclass(frozen=True)
 class DestaggerResult:
-    axes: dict[str, AxisResult]  # one per axis present among the lines
+    #: One per (axis, kind) present among the lines, by axis, tape before GPS.
+    axes: dict[tuple[str, str], AxisResult]
     lines: dict[str, LineResult]  # one per input line
+
+
+def _groups(keys: set[tuple[str, str]]) -> list[tuple[str, str]]:
+    """(axis, kind) in summary order: by axis, tape lines first."""
+    return sorted(keys, key=lambda g: (g[0], g[1] != TAPE, g[1]))
 
 
 class MeasureStopped(Exception):
@@ -124,37 +176,37 @@ class MeasureStopped(Exception):
 def measure_destagger(
     lines: Sequence[MeasureLine], should_stop: Callable[[], bool] = lambda: False
 ) -> DestaggerResult:
-    """The grid value for each axis among `lines`, and a result for every line."""
-    axes: dict[str, AxisResult] = {}
+    """The grid value for each axis and kind among `lines`, and a result for every line."""
+    axes: dict[tuple[str, str], AxisResult] = {}
     results: dict[str, LineResult] = {}
-    for axis in sorted({ln.placement.axis for ln in lines}):
-        group = [ln for ln in lines if ln.placement.axis == axis]
-        axes[axis], axis_lines = _measure_axis(axis, group, should_stop)
+    for axis, kind in _groups({(ln.ruled.axis, ln.kind) for ln in lines}):
+        group = [ln for ln in lines if (ln.ruled.axis, ln.kind) == (axis, kind)]
+        axes[(axis, kind)], axis_lines = _measure_axis(axis, kind, group, should_stop)
         results.update(axis_lines)
     return DestaggerResult(axes, {ln.key: results[ln.key] for ln in lines})
 
 
-def one_way_result(placements: Mapping[str, GridPlacement]) -> DestaggerResult | None:
-    """What `measure_destagger` gives when no axis among the lines was walked both
-    ways, worked out from the placements alone, so no line need be read; None when
-    some axis was, and the lines must be read and measured.
+def one_way_result(runs: Mapping[str, tuple[str, str, int]]) -> DestaggerResult | None:
+    """What `measure_destagger` gives when no axis and kind among the lines was walked
+    both ways, worked out from each line's (axis, kind, direction) alone, so no line need
+    be read; None when some group was, and the lines must be read and measured.
 
-    With every line on an axis walked the same way, no line has one walked the other
-    way beside it: each is NO_NEIGHBOUR and the axis ONE_WAY (TOO_FEW for a lone line),
+    With every line of a group walked the same way, no line has one walked the other
+    way beside it: each is NO_NEIGHBOUR and the group ONE_WAY (TOO_FEW for a lone line),
     whatever its data. Reading the files could only name lines that are also too
     short, unreadable or recorded differently, on a grid where nothing can be measured.
     """
-    axes: dict[str, AxisResult] = {}
+    axes: dict[tuple[str, str], AxisResult] = {}
     results: dict[str, LineResult] = {}
-    for axis in sorted({p.axis for p in placements.values()}):
-        group = [key for key, p in placements.items() if p.axis == axis]
-        if len({placements[key].direction for key in group}) > 1:
+    for axis, kind in _groups({(a, k) for a, k, _ in runs.values()}):
+        group = [key for key, (a, k, _) in runs.items() if (a, k) == (axis, kind)]
+        if len({runs[key][2] for key in group}) > 1:
             return None
         reason = ONE_WAY if len(group) >= 2 else TOO_FEW
-        axes[axis] = AxisResult(axis, None, math.nan, 0, reason)
+        axes[(axis, kind)] = AxisResult(axis, None, math.nan, 0, reason, kind)
         for key in group:
             results[key] = LineResult(key, axis, LineStatus.NOT_MEASURED, None, NO_NEIGHBOUR)
-    return DestaggerResult(axes, {key: results[key] for key in placements})
+    return DestaggerResult(axes, {key: results[key] for key in runs})
 
 
 def _check(should_stop: Callable[[], bool]) -> None:
@@ -176,21 +228,23 @@ def _common_time_settings(lines: Sequence[MeasureLine]) -> tuple[float, float]:
 
 
 def _measure_axis(
-    axis: str, group: Sequence[MeasureLine], should_stop: Callable[[], bool]
+    axis: str, kind: str, group: Sequence[MeasureLine], should_stop: Callable[[], bool]
 ) -> tuple[AxisResult, dict[str, LineResult]]:
+    """One axis's lines of one kind."""
     out: dict[str, LineResult] = {}
     # The same lines in any order give the same numbers: the bootstrap resamples
     # curve rows, so the rows are always in offset order.
-    group = sorted(group, key=lambda ln: (ln.placement.offset, ln.key))
+    group = sorted(group, key=lambda ln: (ln.ruled.offset, ln.key))
 
     def exclude(line: MeasureLine, reason: str) -> None:
         out[line.key] = LineResult(line.key, axis, LineStatus.NOT_MEASURED, None, reason)
 
     # Exclusions, in order: no distance axis, other time settings, too short, no neighbour.
+    # A GPS line has positions without a wheel, so only a tape line needs one.
     remaining = []
     for line in group:
         _check(should_stop)
-        if line.header.traces_per_metre > 0:
+        if line.kind != TAPE or line.header.traces_per_metre > 0:
             remaining.append(line)
         else:
             exclude(line, NO_DISTANCE)
@@ -208,25 +262,23 @@ def _measure_axis(
                 exclude(line, TIME_SETTINGS)
         remaining = kept
     alongs: dict[str, np.ndarray] = {}
+    breaks: dict[str, np.ndarray] = {}
     kept = []
     for line in remaining:
         _check(should_stop)
-        placed = replace(line.placement, travel_shift=0.0)
-        if line.trace_index is None:
-            along = placed.distance_along(line.bins.data.shape[1], line.header)
-        else:
-            # Each kept column at the distance its original trace stood at.
-            numbers = np.asarray(line.trace_index, dtype=int)
-            along = placed.distance_along(int(numbers.max()) + 1, line.header)[numbers]
-        if float(along.max() - along.min()) - 2 * END_TRIM_M < MIN_USABLE_M:
+        # Each kept column at the metre its original trace stands at on the ruler.
+        along = line.along()
+        cuts = line.breaks()
+        if along.size == 0 or usable_m(along, cuts) < MIN_USABLE_M:
             exclude(line, TOO_SHORT)
         else:
             alongs[line.key] = along
+            breaks[line.key] = cuts
             kept.append(line)
     remaining = kept
 
-    by_offset = sorted(range(len(remaining)), key=lambda i: remaining[i].placement.offset)
-    directions = [ln.placement.direction for ln in remaining]
+    by_offset = sorted(range(len(remaining)), key=lambda i: remaining[i].ruled.offset)
+    directions = [ln.ruled.direction for ln in remaining]
     neighbours = neighbour_indices(by_offset, directions)
     for i, line in enumerate(remaining):
         _check(should_stop)
@@ -237,7 +289,7 @@ def _measure_axis(
     def failed(reason: str) -> tuple[AxisResult, dict[str, LineResult]]:
         for line in measured:
             exclude(line, AXIS_FAILED)
-        return AxisResult(axis, None, math.nan, len(measured), reason), out
+        return AxisResult(axis, None, math.nan, len(measured), reason, kind), out
 
     if not remaining:  # every line was excluded above, each with its own reason
         return failed(NO_LINES)
@@ -247,8 +299,8 @@ def _measure_axis(
         return failed(TOO_FEW)
 
     # Re-index over the measured lines only (a line with no neighbour is nobody's neighbour).
-    local_dirs = [ln.placement.direction for ln in measured]
-    local_order = sorted(range(len(measured)), key=lambda j: measured[j].placement.offset)
+    local_dirs = [ln.ruled.direction for ln in measured]
+    local_order = sorted(range(len(measured)), key=lambda j: measured[j].ruled.offset)
     local_nb = neighbour_indices(local_order, local_dirs)
 
     n_bins = min(ln.bins.data.shape[0] for ln in measured)
@@ -274,6 +326,7 @@ def _measure_axis(
         local_dirs,
         PAIR_LAG_FACTOR * max_lag,
         check,
+        [breaks[ln.key] for ln in measured],
     )
     raw, normalised = line_curves(pairs, local_nb, local_dirs, max_lag, check)
     found = grid_peak(raw, normalised, BOOTSTRAP)
@@ -290,4 +343,4 @@ def _measure_axis(
             out[line.key] = LineResult(line.key, axis, LineStatus.NO_MATCH, grid)
         else:
             out[line.key] = LineResult(line.key, axis, LineStatus.GRID, grid)
-    return AxisResult(axis, grid, float(found.spread_m), len(measured)), out
+    return AxisResult(axis, grid, float(found.spread_m), len(measured), "", kind), out

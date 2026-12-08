@@ -88,35 +88,65 @@ def _moving_mean(x: np.ndarray, width: int) -> np.ndarray:
     ]
 
 
+def stretches(n: int, breaks: np.ndarray | None) -> list[slice]:
+    """The columns of a line of `n` between its breaks, in column order.
+
+    `breaks` (n - 1,) is True where the step from column j to j + 1 is a break; None
+    is no break, one stretch.
+    """
+    if breaks is None:
+        return [slice(0, n)]
+    cuts = np.flatnonzero(np.asarray(breaks, dtype=bool)) + 1
+    edges = [0, *cuts.tolist(), n]
+    return [slice(a, b) for a, b in zip(edges[:-1], edges[1:])]
+
+
+def usable_m(along: np.ndarray, breaks: np.ndarray | None) -> float:
+    """Metres of a line left to measure: each stretch's span less `END_TRIM_M` at each
+    end, never below zero, summed."""
+    return sum(
+        max(0.0, float(np.ptp(along[s])) - 2 * END_TRIM_M) for s in stretches(along.size, breaks)
+    )
+
+
 def line_profiles(
     data: np.ndarray,
     along: np.ndarray,
     axis: np.ndarray,
     gain: np.ndarray,
     window: np.ndarray,
+    breaks: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """One line's profiles (len(window), len(axis)) and its valid mask over `axis`.
 
     `data` is the line's (n_bins, n_traces) envelope, `along` its trace positions, `gain`
-    the per-bin median, `window` the bin indices used. The valid part leaves out the
-    line's own ends. Each bin is resampled, low-passed and high-passed; the valid part is
-    then normalised jointly over all bins, and zero outside it.
+    the per-bin median, `window` the bin indices used. `breaks` (n_traces - 1,) is True
+    where the step from one column to the next is a break (a carry, or trimmed traces
+    skipped); None is none. Each stretch between breaks is a line of its own: each bin
+    is resampled, low-passed and high-passed from that stretch's traces alone, the
+    stretch's own ends are left out, and its valid part is normalised jointly over all
+    bins. So no filter reads across a break, and a stretch too short to keep anything
+    adds nothing. Zero outside the valid part.
     """
-    order = np.argsort(along, kind="stable")
-    a = along[order]
-    valid = (axis >= a[0] + END_TRIM_M) & (axis <= a[-1] - END_TRIM_M)
-    sel = data[window][:, order].astype(float) / gain[window][:, None]
-    f = np.array([np.interp(axis, a, row) for row in sel])
     lp = int(round(LOWPASS_M / STEP_M)) | 1
     hp = int(round(HIGHPASS_M / STEP_M))
-    f = _moving_mean(f, lp)
-    f = f - _moving_mean(f, hp)
-    out = np.zeros_like(f)
-    if valid.any():
-        v = f[:, valid]
+    out = np.zeros((window.size, axis.size))
+    valid = np.zeros(axis.size, dtype=bool)
+    for part in stretches(along.size, breaks):
+        order = np.argsort(along[part], kind="stable")
+        a = along[part][order]
+        mine = (axis >= a[0] + END_TRIM_M) & (axis <= a[-1] - END_TRIM_M)
+        if not mine.any():
+            continue
+        sel = data[window][:, part][:, order].astype(float) / gain[window][:, None]
+        f = np.array([np.interp(axis, a, row) for row in sel])
+        f = _moving_mean(f, lp)
+        f = f - _moving_mean(f, hp)
+        v = f[:, mine]
         sd = v.std()
         if sd > 0:
-            out[:, valid] = (v - v.mean(axis=1, keepdims=True)) / sd
+            out[:, mine] = (v - v.mean(axis=1, keepdims=True)) / sd
+        valid |= mine
     return out, valid
 
 
@@ -198,12 +228,14 @@ def pair_curves(
     directions: Sequence[int],
     lags: int,
     check: Callable[[], None] = lambda: None,
+    breaks: Sequence[np.ndarray | None] | None = None,
 ) -> PairCurves:
     """Profile every line and compare each with the next in `order` when it runs the other way.
 
-    `datas[k]` is line k's (n_bins, n_traces) envelope and `alongs[k]` its trace positions;
-    `gain` and `window` are as for `line_profiles`. Lines are visited in `order` (by offset),
-    so only the previous line's transforms are held. `check` is called once per line.
+    `datas[k]` is line k's (n_bins, n_traces) envelope, `alongs[k]` its trace positions and
+    `breaks[k]` its breaks (None, or None for every line: no breaks); `gain` and `window`
+    are as for `line_profiles`. Lines are visited in `order` (by offset), so only the
+    previous line's transforms are held. `check` is called once per line.
     """
     n = axis.size
     nfft = 1 << int(np.ceil(np.log2(2 * n)))
@@ -220,7 +252,9 @@ def pair_curves(
     previous: tuple[int, list[np.ndarray]] | None = None
     for k in order:
         check()
-        f, _ = line_profiles(datas[k], alongs[k], axis, gain, window)
+        f, _ = line_profiles(
+            datas[k], alongs[k], axis, gain, window, None if breaks is None else breaks[k]
+        )
         energy[k] = (f * f).sum(axis=1) / n
         half_energy[k] = [(f[:, mask] ** 2).sum() / n for mask in masks]
         ffts = [np.fft.rfft(f, nfft, axis=-1)]

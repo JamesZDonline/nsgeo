@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import nsgeo_qgis.destagger_job as job_module
 import numpy as np
 import pytest
-from nsgeo.destagger import AxisResult, DestaggerResult, LineResult, LineStatus
-from nsgeo.geometry import Grid, GridPlacement
+from nsgeo.destagger import GPS, AxisResult, DestaggerResult, LineResult, LineStatus
+from nsgeo.geometry import Grid, GridPlacement, fit_frame, track_from_log
+from nsgeo.io import dzg_for, read_dzg, read_header, trace_count
 from nsgeo.model.survey import Line
 from nsgeo_qgis.line_edit import TrackEdit
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.edit_lines_dialog import (
+    AT_AN_ANGLE,
     CHANGED,
     COL_ALONG,
     COL_DESTAGGER,
@@ -25,23 +29,30 @@ from nsgeo_qgis.ui.edit_lines_dialog import (
     COL_TRACES,
     GPS_SKIP,
     GPS_TIP,
-    MEASURE_NO_TARGETS,
+    MEASURE_DISCARDED,
     SPACING_SKIP,
     SPACING_TIP,
+    TOO_SHORT_TO_RULE,
     EditLinesDialog,
 )
 from plugin_testing import (
+    CARRIED_WALK,
     CRS,
     LAT0,
     LON0,
     M_PER_DEG,
+    WALK_N,
+    WALK_TPM,
     open_gps,
     spin_until,
     synthetic_dzt,
     synthetic_gps_dzt,
+    walked_gps_line,
 )
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QColor
+from tests.dzg_data import local_xy
+from tests.real_data import GPS_LINES
 
 GA = Grid("A", (0.0, 0.0), 0.0, 10.0, 15.0, CRS, 0.5)
 GB = Grid("B", (50.0, 0.0), 0.0, 8.0, 9.0, CRS, 0.5)
@@ -238,34 +249,200 @@ def test_moving_a_gps_row_up_and_down_changes_the_survey_order(mixed):
 class Canned:
     def __init__(self):
         self.seen = []
+        self.lines = []
 
     def __call__(self, lines, should_stop):
         self.seen.append([ln.key for ln in lines])
-        results = {ln.key: LineResult(ln.key, "y", LineStatus.GRID, 0.12) for ln in lines}
-        return DestaggerResult({"y": AxisResult("y", 0.12, 0.01, len(lines))}, results)
+        self.lines.extend(lines)
+        results = {}
+        axes = {}
+        for ln in lines:
+            results[ln.key] = LineResult(ln.key, "y", LineStatus.GRID, 0.12)
+            axes[("y", ln.kind)] = AxisResult("y", 0.12, 0.01, 1, kind=ln.kind)
+        return DestaggerResult(axes, results)
 
 
-def test_measure_reads_the_tape_rows_only_and_names_the_gps_skip(mixed, monkeypatch):
+def test_measure_reads_gps_rows_and_fills_their_destagger(mixed, monkeypatch):
     s, d = mixed
     canned = Canned()
     monkeypatch.setattr(job_module, "measure_destagger", canned)
-    _select(d, ["T1", "G1", "T2"])
+    _select(d, ["T1", "G1", "G2", "T2"])
     d.measure()
     assert spin_until(lambda: not d._measurer.busy)
-    assert canned.seen == [_keys(TAPES)]
+    assert sorted(canned.seen[0]) == sorted(_keys(ORDER))  # every row on the grid is read
+    gps = [ln for ln in canned.lines if ln.key in _keys(GPSES)]
+    assert [ln.kind for ln in gps] == [GPS] * 2
+    assert [ln.ruled.axis for ln in gps] == ["y", "y"]
+    assert [d.edit_for(_k(n)).travel_shift for n in GPSES] == [0.12, 0.12]
     assert d.edit_for(_k("T1")).travel_shift == 0.12
-    assert d.edit_for(_k("G1")).travel_shift is None
-    assert GPS_SKIP.format(n=1, what="Measure") in d.status.text()
+    assert "GPS line(s) alone: Measure" not in d.status.text()
+    assert GPS_SKIP.format(n=1, what="Measure") not in d.status.text()
 
 
-def test_measure_with_only_gps_rows_selected_starts_nothing(mixed, monkeypatch):
+def test_measure_with_only_gps_rows_selected_reads_them(mixed, monkeypatch):
     s, d = mixed
     canned = Canned()
     monkeypatch.setattr(job_module, "measure_destagger", canned)
     _select(d, ["G1", "G2"])
     d.measure()
-    assert GPS_SKIP.format(n=2, what="Measure") in d.status.text()
-    assert not d._measurer.busy and canned.seen == []
+    assert spin_until(lambda: not d._measurer.busy)
+    assert sorted(canned.seen[0]) == sorted(_keys(ORDER))
+    assert [d.edit_for(_k(n)).travel_shift for n in GPSES] == [0.12, 0.12]
+    assert d.edit_for(_k("T1")).travel_shift is None  # not selected
+
+
+def test_an_even_gps_row_is_measured_on_its_true_distance(mixed, tmp_path, monkeypatch):
+    s, d0 = mixed
+    kw = {"n_traces": WALK_N, "traces_per_metre": WALK_TPM, "grid_id": "A"}
+    s.add_lines(
+        [
+            walked_gps_line(tmp_path / "raw", "C1.DZT", CARRIED_WALK, **kw),
+            walked_gps_line(tmp_path / "raw", "C2.DZT", CARRIED_WALK, even=True, **kw),
+        ]
+    )
+    d = EditLinesDialog(s, "A")
+    try:
+        assert d.edit_for(_k("C2")).seen.even is True
+        canned = Canned()
+        monkeypatch.setattr(job_module, "measure_destagger", canned)
+        _select(d, ["C1", "C2"])
+        d.measure()
+        assert spin_until(lambda: not d._measurer.busy)
+        by_key = {ln.key: ln for ln in canned.lines}
+        true_line, even_line = by_key[_k("C1")], by_key[_k("C2")]
+        assert true_line.ruled.carries.any()  # the carry is there to be dropped
+        assert np.array_equal(even_line.ruled.distance, true_line.ruled.distance)
+        assert np.array_equal(even_line.ruled.carries, true_line.ruled.carries)
+    finally:
+        d._measurer.shutdown()
+        d.hide()
+        d.deleteLater()
+
+
+def _angled_gps(folder, name):
+    # 30 degrees off the grid's y axis: a lon degree is shorter than a lat degree by cos(lat)
+    east = 0.1 * np.tan(np.radians(30.0)) / np.cos(np.radians(LAT0)) / M_PER_DEG
+    path = synthetic_gps_dzt(
+        folder,
+        name,
+        [(t, LAT0 + t * 0.1 / M_PER_DEG, LON0 + t * east, 4) for t in (25, 175)],
+        n_traces=200,
+        traces_per_metre=10.0,
+    )
+    return open_gps(path, grid_id="A")
+
+
+def test_gps_rows_at_an_angle_are_left_alone_with_a_note(mixed, tmp_path, monkeypatch):
+    s, d0 = mixed
+    s.add_lines([_angled_gps(tmp_path / "raw", "G3.DZT")])
+    d = EditLinesDialog(s, "A")
+    try:
+        assert s.line_for_key(_k("G3")).ruled(s.site.frames["A"]) is None
+        canned = Canned()
+        monkeypatch.setattr(job_module, "measure_destagger", canned)
+        _select(d, ["G1", "G3"])
+        d.measure()
+        assert spin_until(lambda: not d._measurer.busy)
+        assert _k("G3") not in canned.seen[0] and _k("G1") in canned.seen[0]
+        assert AT_AN_ANGLE.format(n=1) in d.status.text()
+        assert d.edit_for(_k("G3")).travel_shift is None
+    finally:
+        d._measurer.shutdown()
+        d.hide()
+        d.deleteLater()
+
+
+def _short_gps(folder, name):
+    """Eight traces, 0.6 m north from the first to the last: under `MIN_VOTE_M`."""
+    path = synthetic_gps_dzt(
+        folder,
+        name,
+        [(0, LAT0, LON0, 4), (7, LAT0 + 0.6 / M_PER_DEG, LON0, 4)],
+        n_traces=8,
+        traces_per_metre=10.0,
+    )
+    return open_gps(path, grid_id="A")
+
+
+def test_a_gps_row_too_short_for_the_ruler_is_named_apart_from_one_at_an_angle(
+    mixed, tmp_path, monkeypatch
+):
+    s, d0 = mixed
+    s.add_lines([_angled_gps(tmp_path / "raw", "G3.DZT"), _short_gps(tmp_path / "raw", "G4.DZT")])
+    d = EditLinesDialog(s, "A")
+    try:
+        assert s.line_for_key(_k("G4")).ruled(s.site.frames["A"]) is None
+        canned = Canned()
+        monkeypatch.setattr(job_module, "measure_destagger", canned)
+        _select(d, ["G1", "G3", "G4"])
+        d.measure()
+        assert spin_until(lambda: not d._measurer.busy)
+        assert _k("G4") not in canned.seen[0] and _k("G1") in canned.seen[0]
+        text = d.status.text()
+        assert AT_AN_ANGLE.format(n=1) in text
+        assert TOO_SHORT_TO_RULE.format(n=1) in text
+        assert d.edit_for(_k("G4")).travel_shift is None
+        assert d.edit_for(_k("G1")).travel_shift == 0.12
+    finally:
+        d._measurer.shutdown()
+        d.hide()
+        d.deleteLater()
+
+
+def test_only_a_too_short_gps_row_selected_says_so(mixed, tmp_path, monkeypatch):
+    s, d0 = mixed
+    s.add_lines([_short_gps(tmp_path / "raw", "G4.DZT")])
+    d = EditLinesDialog(s, "A")
+    try:
+        _select(d, ["G4"])
+        d.measure()
+        assert not d._measurer.busy
+        assert d.status.text() == TOO_SHORT_TO_RULE.format(n=1)
+        assert "angle" not in d.status.text()
+    finally:
+        d._measurer.shutdown()
+        d.hide()
+        d.deleteLater()
+
+
+def test_spacing_toggled_while_measuring_keeps_the_result(mixed, monkeypatch):
+    """Measure reads a GPS row at its projected positions whatever its Spacing, so a
+    Spacing change mid-measure does not discard what it found."""
+    s, d = mixed
+    monkeypatch.setattr(job_module, "measure_destagger", Canned())
+    _select(d, ["G1", "G2"])
+    d.measure()
+    assert d._measurer.busy
+    d.table.cellWidget(d.keys().index(_k("G1")), COL_SPACING).setCurrentText("Even")
+    assert d.edit_for(_k("G1")).even is True
+    assert spin_until(lambda: not d._measurer.busy)
+    assert d.status.text() != MEASURE_DISCARDED
+    assert [d.edit_for(_k(n)).travel_shift for n in GPSES] == [0.12, 0.12]
+    assert d.edit_for(_k("G1")).even is True  # the toggle is kept too
+
+
+def test_a_gps_row_moved_to_another_grid_discards_the_result(mixed, monkeypatch):
+    s, d = mixed
+    canned = Canned()
+    monkeypatch.setattr(job_module, "measure_destagger", canned)
+    _select(d, ["G1", "G2"])
+    d.measure()
+    d.select_keys([_k("G2")])
+    d.move_to("B")
+    assert spin_until(lambda: not d._measurer.busy)
+    assert d.status.text() == MEASURE_DISCARDED
+    assert d.edit_for(_k("G1")).travel_shift is None
+
+
+def test_applying_the_table_sets_the_gps_lines_destagger(mixed, monkeypatch):
+    s, d = mixed
+    monkeypatch.setattr(job_module, "measure_destagger", Canned())
+    _select(d, ["G1", "G2"])
+    d.measure()
+    assert spin_until(lambda: not d._measurer.busy)
+    d.accept()
+    for n in GPSES:
+        assert s.line_for_key(_k(n)).placement.travel_shift == pytest.approx(0.12)
 
 
 def test_a_destagger_set_elsewhere_skips_that_row_and_applies_the_rest(mixed):
@@ -314,15 +491,18 @@ def test_typing_into_a_gps_rows_read_only_cell_goes_back_to_the_dash(mixed):
     assert d.status.text() == ""
 
 
-def test_measure_says_both_when_a_gps_row_and_a_moved_tape_row_are_selected(mixed, monkeypatch):
+def test_measure_with_a_moved_tape_row_and_a_gps_row_reads_the_gps_row(mixed, monkeypatch):
     s, d = mixed
-    monkeypatch.setattr(job_module, "measure_destagger", Canned())
+    canned = Canned()
+    monkeypatch.setattr(job_module, "measure_destagger", canned)
     d.select_keys([_k("T1")])
     d.move_to("B")
     _select(d, ["T1", "G1"])
     d.measure()
-    assert d.status.text() == f"{GPS_SKIP.format(n=1, what='Measure')} {MEASURE_NO_TARGETS}"
-    assert not d._measurer.busy
+    assert spin_until(lambda: not d._measurer.busy)
+    assert _k("T1") not in canned.seen[0] and _k("G1") in canned.seen[0]
+    assert d.edit_for(_k("G1")).travel_shift == 0.12
+    assert d.edit_for(_k("T1")).travel_shift is None
 
 
 # ---- M17c (#134): a GPS row at 60 traces a metre -------------------------------------------------
@@ -364,6 +544,7 @@ def test_edit_lines_has_no_gap_over_column(fine):
         "Scale",
         "Destagger (m)",
         "Spacing",
+        "Smooth (m)",
         "Grid",
         "Along",
         "Traces",
@@ -547,3 +728,35 @@ def test_tape_rows_grey_spacing_and_keep_it_when_rows_move(mixed):
     for name in TAPES:
         r = d.keys().index(_k(name))
         assert _is_greyed(d.table.item(r, COL_SPACING))
+
+
+@pytest.mark.skipif(len(GPS_LINES) != 60, reason="needs Grid 1 in tests/data/local/with-dzg")
+def test_measure_on_a_gps_grid_real(qgis_app, tmp_path):
+    to_xy = None
+    lines = []
+    for path in GPS_LINES:
+        header = read_header(path)
+        log = read_dzg(dzg_for(path), trace_count(path, header))
+        if to_xy is None:
+            to_xy = local_xy(*next((f.lat, f.lon) for f in log.fixes if f.quality == 4))
+        placement = dataclasses.replace(track_from_log(log, to_xy, CRS), grid_id="g")
+        lines.append(Line.open(path, placement))
+    tracks = [ln.trace_coords({}) for ln in lines]
+    grid = fit_frame(tracks, 0.5).as_grid("g", CRS, 0.5)
+    session = SiteSession()
+    session.new_site(tmp_path)
+    session.set_site_crs(CRS)
+    session.add_grid(grid)
+    session.add_lines(lines)
+    dialog = EditLinesDialog(session, "g")
+    try:
+        dialog.table.selectAll()
+        dialog.measure()
+        assert spin_until(lambda: not dialog._measurer.busy, 120_000), dialog.status.text()
+        assert 0.1 <= dialog.destagger_spin.value() <= 0.4, dialog.status.text()
+        rows = dialog.keys()
+        assert all(dialog.edit_for(k).travel_shift is not None for k in rows)
+    finally:
+        dialog._measurer.shutdown()
+        dialog.hide()
+        dialog.deleteLater()

@@ -17,7 +17,7 @@ from nsgeo.velocity import VelocityModel
 from nsgeo.velocity_fit import applied_fit_note, fit_at_zero
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.velocity_dialog import VelocityDialog
-from plugin_testing import hyperbola_stored_fit, synthetic_dzt, synthetic_metres
+from plugin_testing import hyperbola_stored_fit, synthetic_dt1, synthetic_dzt, synthetic_metres
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtTest import QTest
 from qgis.PyQt.QtWidgets import QMessageBox
@@ -135,6 +135,28 @@ def test_a_named_antenna_not_set_says_so_and_is_hinted(session, tmp_path):
     dialog.set_antsep_button.click()
 
     assert dialog.antsep_hint_text() == ""
+    assert dialog.antsep_note_text() == "set by you"
+
+
+def test_a_line_in_another_format_starts_unset_with_no_offer_and_can_be_set(session, tmp_path):
+    path = synthetic_dt1(tmp_path / "raw", "LINE01.DT1", step=0.1)
+    # A DT1 header carries no dielectric, so the line gets a velocity of its own.
+    velocity = VelocityModel.constant(0.1)
+    line = Line.open(path, GridPlacement("A", "y", 2.0, 0.0, 1, "LINE01"), velocity)
+    session.add_lines([line])
+    key = session.keys()[-1]
+    session.set_profiles(key, line.load())
+    dialog = VelocityDialog(session, key)
+    assert dialog.antsep_spin.value() == 0.0
+    assert dialog.antsep_note_text() == "0 m, not set"
+    assert dialog.antenna_text() == "Antenna: 100 MHz"
+    assert dialog.antsep_hint_text() == HINT
+    assert not dialog.set_antsep_button.isEnabled()
+
+    dialog.antsep_spin.setValue(0.25)
+    dialog.set_antsep_button.click()
+
+    assert session.line_for_key(key).antenna_sep_m == 0.25
     assert dialog.antsep_note_text() == "set by you"
 
 

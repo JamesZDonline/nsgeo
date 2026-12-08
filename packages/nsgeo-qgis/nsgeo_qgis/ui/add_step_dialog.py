@@ -12,20 +12,22 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-from nsgeo.io import DztHeader
+from nsgeo.io import DztHeader, RadarHeader
 from nsgeo.processing import Radargram, Step, nyquist_mhz, step_title
 from qgis.PyQt.QtWidgets import QDialog, QDialogButtonBox, QLabel, QVBoxLayout, QWidget
 
 from nsgeo_qgis.ui.param_form import ParamForm
 
 
-def header_facts(header: DztHeader) -> str:
+def header_facts(header: RadarHeader) -> str:
     nyquist = nyquist_mhz(header.dt_ns)
     antenna = header.antenna or "?"
-    if header.frequency_mhz is not None:  # from a converted file's header text (#296)
+    # A converted DZT's header text gives the frequency (#296); no other format's header does yet.
+    if isinstance(header, DztHeader) and header.frequency_mhz is not None:
         antenna += f", {header.frequency_mhz:g} MHz"
     return (
-        f"From this file's header: antenna {antenna} · sample interval "
+        f"From this file's header: {header.format_name} · antenna {antenna} · "
+        f"sample interval "
         f"{header.dt_ns:.4f} ns · Nyquist {nyquist:.0f} MHz · {header.n_samples} samples"
     )
 
@@ -34,7 +36,7 @@ class AddStepDialog(QDialog):
     def __init__(
         self,
         step_name: str,
-        header: DztHeader | None = None,
+        header: RadarHeader | None = None,
         radargram: Radargram | None = None,
         params: dict[str, Any] | None = None,
         parent: QWidget | None = None,

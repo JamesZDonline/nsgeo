@@ -13,8 +13,11 @@ import re
 import struct
 from dataclasses import dataclass
 from pathlib import Path
+from typing import ClassVar
 
 import numpy as np
+
+from nsgeo.io.header import RadarFileError, RadarHeader, names_antenna
 
 MINHEADSIZE = 1024
 
@@ -42,10 +45,6 @@ TRACE_HEADER_SAMPLES = 2
 #: runs past the first 1024 bytes. Never past the start of the samples either.
 _MAX_TEXT_END = 65536
 
-#: Antenna names that say nothing about the antenna, so the header text is read
-#: for what it records. A pulseEKKO export writes "not specified".
-_UNNAMED_ANTENNAS = ("", "not specified")
-
 #: The largest antenna separation read from header text, in metres; one above
 #: it is dropped. Equal to `nsgeo.velocity_fit.MAX_ANTSEP_M` (a test holds them
 #: equal); not imported, because this reader imports nothing of the rest.
@@ -56,23 +55,23 @@ _UNIT_METRES = {"m": 1.0, "meter": 1.0, "meters": 1.0, "metre": 1.0, "metres": 1
 _UNIT_FEET = {"ft": 0.3048, "foot": 0.3048, "feet": 0.3048}
 
 
-class DztError(Exception):
+class DztError(RadarFileError):
     """Raised when a DZT file is malformed or uses an unsupported variant."""
 
 
 @dataclass(frozen=True)
-class DztHeader:
+class DztHeader(RadarHeader):
+    """A DZT header: the shared fields (`RadarHeader`) plus what this reader needs.
+
+    `notes` is always empty and `not_a_profile` always "": nothing in a DZT
+    header calls for either yet."""
+
+    format_name: ClassVar[str] = "GSSI DZT"
+
     tag: int
-    n_samples: int
     bits: int
-    n_channels: int
     data_offset: int
     samples_per_second: float
-    traces_per_metre: float
-    range_ns: float
-    position_ns: float
-    epsr: float
-    antenna: str
     zero: int
     #: Read from the header's free text when the antenna is unnamed (a
     #: pulseEKKO export: `parse_header_text`), else None. Distances in metres.
@@ -82,17 +81,6 @@ class DztHeader:
     final_pos_m: float | None = None
 
     @property
-    def antenna_named(self) -> bool:
-        """Whether `antenna` names the antenna: neither blank nor "not
-        specified" (case and surrounding space ignored)."""
-        return _names_antenna(self.antenna)
-
-    @property
-    def dt_ns(self) -> float:
-        """Sample interval in nanoseconds."""
-        return self.range_ns / self.n_samples
-
-    @property
     def bytes_per_sample(self) -> int:
         return self.bits // 8
 
@@ -100,10 +88,6 @@ class DztHeader:
     def dtype(self) -> str:
         """The on-disk sample dtype (not the dtype `read_samples` returns)."""
         return _DTYPES[self.bits]
-
-
-def _names_antenna(antenna: str) -> bool:
-    return antenna.strip().lower() not in _UNNAMED_ANTENNAS
 
 
 def _key_number(text: str, key: str) -> float | None:
@@ -128,7 +112,7 @@ def parse_header_text(block: bytes, antenna: str) -> dict[str, float]:
     on its own. Never raises: anything unreadable gives no field.
     """
     try:
-        if _names_antenna(antenna):
+        if names_antenna(antenna):
             return {}
         text = block.split(b"\x00", 1)[0].decode("latin-1")
         fields: dict[str, float] = {}
@@ -236,6 +220,8 @@ def parse_header(raw: bytes) -> DztHeader:
         position_ns=position,
         epsr=epsr,
         antenna=antenna,
+        notes=(),
+        not_a_profile="",
         zero=zero,
         **text_fields,
     )

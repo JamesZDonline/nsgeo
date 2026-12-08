@@ -46,7 +46,7 @@ pytest.
    depth 0 can still fit at a neighbouring apex with a shallow depth inside the range; that
    gives the right velocity, as the zero-offset fit does for them today, so it is not
    refused (found in review).
-5. **An older build opening a file with a separation:** schema 6 makes it refuse the file
+5. **An older build opening a file with a separation:** schema 7 makes it refuse the file
    rather than drop the value (Task 4).
 
 ---
@@ -222,23 +222,24 @@ rms = sqrt(mean((t - (g/v - lead))^2))
 - Produces:
   - `Line.antenna_sep_m: float | None = None` (after `kept`).
   - `Line.fit_antsep_m -> float` (property: `antenna_sep_m or 0.0`).
-  - `Line.open` sets `antenna_sep_m=header.antsep_m`.
-  - `project.ANTENNA_SEP_SCHEMA_VERSION = MAG_SCHEMA_VERSION + 1` (6), added to
+  - `Line.open` sets `antenna_sep_m=header.antsep_m` for a DZT header, None for any other format.
+  - `project.ANTENNA_SEP_SCHEMA_VERSION = TRACK_ANCHOR_SCHEMA_VERSION + 1` (7: 6 until M21d's
+    track-anchor version reached main first), added to
     `READABLE_SCHEMA_VERSIONS`.
 
 - [ ] **Step 1: Write the failing tests** (synthetic DZTs written with converted-style text):
   - `test_a_new_line_takes_its_header_separation`: `Line.open(...)` → 0.23; on a named-antenna file → None.
   - `test_a_saved_line_without_the_key_opens_unset_even_with_a_header_separation`: a hand-written entry without the key → `antenna_sep_m is None`, `fit_antsep_m == 0.0`.
-  - `test_the_separation_round_trips_and_saves_as_version_6`: line set to 0.23 → `"antenna_sep_m": 0.23` in the entry, `schema_version == 6`, loads back 0.23.
+  - `test_the_separation_round_trips_and_saves_as_version_7`: line set to 0.23 → `"antenna_sep_m": 0.23` in the entry, `schema_version == 7`, loads back 0.23.
   - `test_an_explicit_zero_saves_without_a_new_version`: 0.0 saves the key and keeps the version as today.
   - `test_a_site_without_separation_saves_as_today`: entries hold no `antenna_sep_m`; the version equals the one origin/main writes for that site (1).
-  - `test_a_recorded_separation_on_a_fit_or_a_record_saves_as_version_6`: line None, but a stored fit or a source member with `antsep_m` 0.23 → 6.
-  - `test_version_6_is_readable`.
+  - `test_a_recorded_separation_on_a_fit_or_a_record_saves_as_version_7`: line None, but a stored fit or a source member with `antsep_m` 0.23 → 7.
+  - `test_version_7_is_readable`.
 
 - [ ] **Step 2: Run; they fail.**
 - [ ] **Step 3: Implement.** In `save_site`, write `entry["antenna_sep_m"]` when it is not
   None. `has_antsep` = any line `fit_antsep_m > 0`, any stored fit `antsep_m > 0`, or any line
-  or grid record member `antsep_m > 0`. When set, it names version 6 ahead of mag. In
+  or grid record member `antsep_m > 0`. When set, it names version 7 ahead of the track anchor and mag. In
   `load_site`, read the key (finite number from 0 to `MAX_ANTSEP_M`, else `ProjectError`)
   and pass it in `dataclasses.replace(..., antenna_sep_m=…)`, None when absent.
 - [ ] **Step 4: Run the whole core tier** (`runcore packages/nsgeo-core/tests -q`). All pass.

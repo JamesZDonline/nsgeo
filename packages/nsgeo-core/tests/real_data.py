@@ -21,11 +21,16 @@ from nsgeo.processing.base import Radargram
 DATA = Path(__file__).parent / "data" / "local"
 
 
-def dzt_files(folder: Path) -> list[Path]:
-    """The DZT files directly inside `folder`, sorted; [] when it is missing."""
+def radar_files(folder: Path, suffix: str) -> list[Path]:
+    """Files directly in `folder` with `suffix` in any case, sorted; [] when it is missing."""
     if not folder.is_dir():
         return []
-    return sorted(p for p in folder.iterdir() if p.suffix.lower() == ".dzt")
+    return sorted(p for p in folder.iterdir() if p.suffix.lower() == suffix.lower())
+
+
+def dzt_files(folder: Path) -> list[Path]:
+    """The DZT files directly inside `folder`, sorted; [] when it is missing."""
+    return radar_files(folder, ".dzt")
 
 
 CAMPUS_LINES = dzt_files(DATA)
@@ -38,6 +43,32 @@ GRID2_LINES = dzt_files(DATA / "grid2")
 """The sixty lines of the second GPS survey, Grid 2 (29.96 m), links to the raw files.
 
 Grid 1 is `GPS_LINES`. Added for #159, whose per-line tests need a second survey."""
+
+DT1_A = radar_files(DATA / "dt1-a", ".dt1")
+"""A Sensors & Software survey for M21: LINE00-LINE04 (pulseEKKO PRO, 100 MHz,
+1000 samples) and a CMP sounding, each .DT1 with its .HD."""
+
+DT1_B = radar_files(DATA / "dt1-b", ".dt1")
+"""A second Sensors & Software survey for M21: yyline3 (a merge of two lines,
+500 samples) with its .HD, and a CMP.DT1 kept without its .HD on purpose."""
+
+MALA = radar_files(DATA / "mala", ".rd7")
+"""A MALÅ survey for M21b: eight lines DAT_0320-DAT_0330 (GX450 HDR, 1511 samples),
+each as .rd7 and .rd3 with one .rad (and .cor, .mrk, .srd, which nothing reads yet)."""
+
+MALA_RD3 = radar_files(DATA / "mala", ".rd3")
+"""The same eight MALÅ lines' .rd3 files."""
+
+MALA_EDGE = DATA / "mala-edge"
+"""Copies of two MALÅ lines for edge cases: DAT_0328.rd7 without its .rad, and
+DAT_0327 (.rd3 and .rd7) with its .rad spelled .RAD."""
+
+SEGY_DIR = DATA / "segy"
+SEGY = radar_files(SEGY_DIR, ".sgy")
+"""A RadExplorer SEG-Y survey for M21c: eighteen lines renamed LINE01-LINE18 in
+the order of their original names (which carry the site), each with the
+RadExplorer display settings beside it as LINE01.sgy.vm and so on. Static-shifted
+exports: 344 recorded samples a trace in LINE01-07, 424 in LINE08-18."""
 
 
 HAND_FIT_SITES = (

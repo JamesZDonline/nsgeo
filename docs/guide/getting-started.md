@@ -107,7 +107,7 @@ stay exactly where they are.
 | **Open site…** | Opens an existing site by its `survey.nsgeo.json` file. |
 | **Save site** | Saves the site (see [Where your data lives](#4-where-your-data-lives)). |
 | **Add grid…** | Places a new grid on the map. |
-| **Add data ▾** | Adds survey data to the site. **GPR…** opens one dialog with a **Place lines by: Grid \| GPS** switch: DZT files placed by a grid's tapes (see [Step 3](#step-3-import-dzt-files)), or placed along their RTK GPS tracks (see [Step 3a](#step-3a-import-gps-lines)). **Magnetometer…** adds Bartington Grad601 grid files to magnetometer grids (see [Step 11](#step-11-magnetometer-grids)). |
+| **Add data ▾** | Adds survey data to the site. **GPR…** opens one dialog with a **Place lines by: Grid \| GPS** switch: GPR files placed by a grid's tapes (see [Step 3](#step-3-import-radar-files)), or placed along their GPS tracks (see [Step 3a](#step-3a-import-gps-lines)). **Magnetometer…** adds Bartington Grad601 grid files to magnetometer grids (see [Step 11](#step-11-magnetometer-grids)). |
 | **Pick** | Turns pick mode on and off. Click the profile to make a pick. |
 | **Velocity** | Turns velocity mode on and off. Click a diffraction hyperbola on the profile, or drag a box around it to trace it, to measure the radar velocity from it. Ctrl+click (Cmd+click on a Mac) does the same with velocity mode off. |
 | **Cut** | Turns cut mode on and off. Click points on a grid to draw a line, and the profile shows the vertical section beneath it (see [Step 8](#step-8-draw-a-cut)). |
@@ -250,6 +250,8 @@ step dialog show the frequency (`Antenna: not specified, 500 MHz from the header
 text`), and a line you import takes its separation from the header. Lines that
 were already in a site keep 0 m, so no saved velocity moves; their dialog offers
 the header's value instead (`0.230 m from the file's header — Set to use it`).
+Lines in the other formats (DT1, MALÅ, SEG-Y) start unset: set their separation
+in the dialog.
 
 With a **Time zero** step, 0 ns is the direct wave, which crosses the
 separation to the receiver a little after the pulse leaves. The fit adds that
@@ -279,9 +281,12 @@ processing, a pick and slices.
 Click **New site…** and choose the empty folder. nsgeo writes `survey.nsgeo.json`
 into it, and the site appears in **nsgeo Survey** under the folder's name.
 
-Now copy your DZT files into the site folder. A subfolder is fine. Keep each
-file's DZX file beside it, so its marks are read too. Keeping the DZT files inside
-the site folder lets the whole site move as one folder (see
+Now copy your radar files into the site folder. A subfolder is fine. Keep each
+DZT's DZX file beside it, so its marks are read too. Keep each DT1's HD file
+beside it as well: the HD is the DT1's header, and nsgeo cannot read a DT1
+without it. The same goes for a MALÅ line's RAD file, beside its RD3 or RD7, and its COR
+file, which holds its GPS positions. A SEG-Y line is a
+single file with nothing beside it. Keeping the radar files inside the site folder lets the whole site move as one folder (see
 [Where your data lives](#4-where-your-data-lives)).
 
 ### Step 2: Place a grid
@@ -374,7 +379,7 @@ site folder's name. The group goes in at the top of the Layers panel, above any
 imagery already open, with picks over marks over lines over grid outlines. If
 you move the group, it stays where you put it.
 
-### Step 3: Import DZT files
+### Step 3: Import radar files
 
 Click **Add data ▾**, then **GPR…** (or right-click the grid, then **Add GPR
 data…**), and leave **Place lines by** on **Grid**. The toolbar button opens on
@@ -396,15 +401,35 @@ log beside them, a note beside the switch says how many.
    wheel read long or short; it greys out **Start along**, because a fitted line starts
    on the grid's edge. It is off by default, so lines run long or short on
    purpose stay as recorded.
-3. Click **Add files…** and choose the DZT files. Each file gets a row, with
-   nsgeo's guess at its offset and direction.
+3. Click **Add files…** and choose the radar files: GSSI DZT files,
+   Sensors & Software DT1 files (each with its HD beside it), or MALÅ RD3 or
+   RD7 files (each with its RAD beside it), or SEG-Y files exported by
+   RadExplorer (`.sgy` or `.segy`). The file list shows every kind at
+   once, or one kind at a time. Each file gets a row, with nsgeo's guess at its
+   offset and direction. A MALÅ instrument records each line twice, as an RD3
+   and an RD7 holding the same traces; the RD7 keeps more detail. If you choose
+   both, only the RD7 is ticked, and the RD3's row says why. Either one imports
+   on its own. SEG-Y written by software other than RadExplorer is listed
+   unticked, with the reason: its times and fields mean other things, and nsgeo
+   does not guess.
 4. Correct the table where the field day did not go to plan. Untick the box at
    the left of a row to leave out an abandoned line, and edit a row's **Label**,
    **Offset (m)** or **Dir**. Use **↑** and **↓** to fix the order. Leaving out
    a redone line moves the later files up into its place, unless you have edited
    them by hand. The **Note** column flags a file whose header dielectric is
    outside 1–81, which no soil has. Such a line still imports, but its depths
-   need a grid or line velocity.
+   need a grid or line velocity. A DT1's header has no dielectric at all, so
+   every DT1 row says so. The column also passes on anything else the file's
+   header says, such as a DT1 with no time zero in it. A MALÅ line always
+   comes in without a time zero, because its header does not give one that
+   matches the data: add a **Time zero** step before anything that measures
+   depth. RadExplorer can shift each trace down by a static correction when it
+   exports SEG-Y. nsgeo undoes that shift, so a SEG-Y line comes in as
+   it was recorded, with time zero at the direct wave, and its row says so. If
+   the survey wheel jumped partway along a SEG-Y line, the line is still placed
+   with its traces evenly spaced, and its row says where the jump was. A CMP sounding (a DT1
+   whose header calls it CMP or WARR) is listed but cannot be ticked: it
+   measures velocity at one place, so it is not a line to place.
 5. Click **Import**. The lines appear on the map and under the grid in **nsgeo
    Survey**. They are drawn as thin dashed lines in the grid's colour, and are
    hidden when you zoom out far enough that they would run together (beyond
@@ -434,20 +459,24 @@ edge. The message bar tells you how many moved.
 
 A GPS line can be in the table too. It is placed by its track, so its **Offset**,
 **Dir**, **Start** and **Scale** read **—** and cannot change; only its **Label**,
-**Destagger**, **Spacing** and **Grid** can. On a tape line the **Spacing** cell is
-greyed and cannot be typed in. A change to a whole selection and **Measure** leave GPS rows
-alone and say so: "Left 3 GPS line(s) alone: Offset applies to tape lines only." The
+**Destagger**, **Spacing**, **Grid** and, for a line placed without RTK, **Smooth (m)**
+can. On a tape line the **Spacing** cell is
+greyed and cannot be typed in. A change to a whole selection leaves GPS rows alone and
+says so: "Left 3 GPS line(s) alone: Offset applies to tape lines only." **Measure** works
+on GPS rows too (see [Step 3a](#step-3a-import-gps-lines)). The
 **Spacing** row under **Destagger** has a **True distance** and an **Even** button that act
 on the selected GPS rows, leave tape rows alone and say so.
 
 When the cart is carried over an obstacle, the radar records nothing, so only a few traces
 lie between the two GPS fixes either side of the carry. nsgeo places those traces by the
 wheel from the first fix and leaves the rest of the carry empty, so it draws as one hatched
-gap. Point at the gap and the read-out says "(gap)". The traces the crew spun the wheel for
+gap. Point at the gap and the read-out says "(gap)". A line placed without RTK has no
+carries: its fixes scatter by metres, enough to outrun the wheel by chance, so its traces
+stay on the fixes. The traces the crew spun the wheel for
 afterwards are filler, not ground: **Trim traces** cuts them out. To see every trace one per
-column, set the line's **Spacing** to **Even**: **True distance** draws each trace at its
-distance along the GPS track, with gaps where the cart was carried, and **Even** draws one
-column per trace, with no gaps.
+column, set the line's **Spacing** to **Even**: **True distance** draws each trace where
+the GPS put it along the grid, with gaps where the cart was carried, and **Even** spreads
+the traces evenly between the line's two ends, with no gaps.
 
 A wheel on rough ground, or one that is slightly out of calibration, makes a
 line read longer or shorter than the grid. **Scale** is the number that corrects
@@ -498,19 +527,25 @@ reason. While it runs the button reads **Stop**, and pressing it changes nothing
 
 ### Step 3a: Import GPS lines
 
-Some surveys were walked with an RTK GPS on the cart. The radar then writes a
+Some surveys were walked with a GPS on the cart. A GSSI radar then writes a
 **DZG** file beside each DZT: a text log of the GPS sentences, each tied to the
-trace being recorded when it arrived. If your lines have DZG files, you can
-place them by where the cart really went instead of by tapes and a grid.
+trace being recorded when it arrived. A MALÅ radar writes a **COR** file beside
+each RD3 or RD7, and RadExplorer keeps the positions inside each SEG-Y file. If
+your lines have one of these, you can place them by where the cart really went
+instead of by tapes and a grid.
 
 Click **Add data ▾**, then **GPR…**, and switch **Place lines by** to **GPS**. It
 needs an open site; it does not need a grid yet, because the lines can make
 their own. Switching keeps the files you have added, so you do not add them
 again.
 
-1. Click **Add files…** and choose the DZT files. Each needs its DZG beside it,
-   with the same name. A row shows the number of traces, how many fixes were RTK
-   fixed, and how long the track runs without one (**Without RTK**).
+1. Click **Add files…** and choose the radar files: DZT files with their DZG
+   beside them, MALÅ RD7 or RD3 files with their COR beside them, or SEG-Y files
+   exported by RadExplorer. A Sensors & Software DT1 file added here is refused
+   with **no GPS log read for this format yet**; place it by Grid instead. If you
+   choose both the RD3 and the RD7 of a MALÅ line, only the RD7 is placed. A row
+   shows the number of traces, how many fixes were RTK fixed, and how long the
+   track runs without one (**Without RTK**).
 2. If the site has no coordinate system yet, nsgeo picks one from where the
    first line lies, and the dialog says which. Every later import goes into that
    system. A file that cannot be placed in it is refused, with the reason in its
@@ -526,7 +561,9 @@ again.
    * With **New grid**, nsgeo fits a rectangle around the tracks, turned to the
      direction the lines share. Its sides sit half a **Spacing** outside the outer
      lines, or further where a line wanders past that, and its ends at the
-     furthest traces along the lines, so every trace is inside the grid. The
+     furthest traces along the lines, so every trace is inside the grid. Its
+     **+Y** points the way the first line in the list was walked, so that line is
+     drawn forward and the lines walked back are mirrored (below). The
      spacing is measured from the tracks and shown so you can type over it; with
      one line, or lines that share no direction, there is nothing to measure and
      you type one. **Fitted** says the size and angle, and while the dialog is
@@ -534,11 +571,25 @@ again.
      stretches it: the grid is made from the ready rows only.
 4. Set **Destagger (m)** if you already know it. It applies to every line in
    the import, and you can change it per line afterwards (below).
-5. Click **Import**. The button names what it will do, for example **Import 60
+5. A line whose log never reached an RTK fix (every MALÅ and SEG-Y line so far,
+   and any DZT whose GPS never fixed) is placed on its GPS fixes as recorded, and
+   its **Status** says so: *ready · no RTK fix: placed on its 283 GPS fixes as
+   recorded*. Ordinary GPS scatters by a metre or two, so such a line can
+   zig-zag. **Smooth (m)** evens it out: each fix is averaged with the fixes
+   within half that distance along the track. It applies to every line placed
+   without RTK in the import, and you can change it per line afterwards in
+   **Edit lines** (below). 0 leaves the fixes as recorded, and they are always
+   kept, so smoothing can be changed or undone.
+6. A row also says when the GPS and the survey wheel disagree on how long the
+   line is by more than a fifth, for example *its GPS track is 176 m but its
+   wheel says 83 m: check which is right*. nsgeo does not choose: GPS placement
+   uses the GPS, and Grid placement uses the wheel. Look at the line on the map
+   against something you know.
+7. Click **Import**. The button names what it will do, for example **Import 60
    line(s) into new grid North**. A new grid is made and the lines are added in
    one step; if adding the lines fails, the new grid is taken away again.
 
-Files GPS cannot place (no DZG beside them, or no RTK-fixed position) are not
+Files GPS cannot place (no GPS log, or fewer than two positions in it) are not
 dropped. After the GPS lines go in, the dialog stays open, switched to **Grid**
 on the same grid, holding only those files. Each one's **Offset** and **Dir**
 are guessed from the GPS lines either side of it in file order and shown in
@@ -551,7 +602,7 @@ then click **Import** to place them by the tapes, or
 when the lines either side do not run along one of the grid's axes.
 
 The lines are drawn along the walk, in their grid's colour, so the turns at
-the line ends show. Only RTK-fixed positions place a line. Past the first and
+the line ends show. A line with RTK fixes is placed by those alone. Past the first and
 last of them, the line carries on in a straight line by the wheel. If the log
 loses its RTK fix part way, the traces in between are spread along the straight
 stretch between the two good fixes, and that stretch is a **bridge**. The
@@ -561,11 +612,22 @@ that part of the line. It also draws any run past a line's end that is longer
 than 2 m.
 
 **nsgeo Survey** shows a GPS line as its label, **GPS**, its walked length and
-any **without RTK** length. Its profile draws each trace at its true distance
-along the line, so a stretch walked fast or slow is not stretched or squeezed.
-When the cart is carried over an obstacle, the profile shows one hatched gap
-where it was carried; pointing at it reads "(gap)". A GPS
-line, in a grid or not, has no ruler.
+any **without RTK** length. Its profile draws each trace at its true distance,
+so a stretch walked fast or slow is not stretched or squeezed. When the cart is
+carried over an obstacle, the profile shows one hatched gap where it was carried;
+pointing at it reads "(gap)".
+
+A GPS line in a grid is drawn on the grid's ruler, as a tape line is. Each trace
+sits at the metre where its position falls along the grid axis the line runs
+along, which is where the slices put it. A line walked toward the low end is
+mirrored, and the caption reads "m along grid · walked ←". So lines walked out
+and back show the same ground at the same metres, and a zoom holds as you move
+between them, tape and GPS lines alike. Where the GPS turns back for a moment,
+the traces there are spread evenly so the profile never runs backwards. A pick's
+**distance_m** is its metre on the ruler. A line more than 20° from both of the
+grid's axes, one under 1 m from end to end, or one in no grid, has no ruler and
+is drawn at its distance along the GPS track. Lengths and carries still come from
+the distance walked.
 
 On a GPS line, velocity fits, the box tracer and migration measure by the wheel:
 one wheel step a trace, as on a tape line. The GPS can lag behind the cart for a
@@ -590,16 +652,32 @@ its GPS, and while you fit, the Profile panel says "Measured by the GPS: this li
 has no traces per metre."
 
 To set the destagger later, right-click a GPS line (or select several) and
-choose **Set destagger…**. The map, the marks and the picks move with it. nsgeo
-cannot yet measure the destagger from GPS lines; that comes later.
+choose **Set destagger…**. The map, the marks and the picks move with it.
+
+To measure it, right-click the grid, choose **Edit lines…**, select the rows and
+press **Measure**, as for tape lines (see
+[Fixing lines after import](#fixing-lines-after-import)). GPS lines are compared
+with their GPS neighbours and tape lines with tape lines, so a grid that has both
+gets a value for each, for example "Along y, tape lines: measured +0.150 m …" and
+"Along y, GPS lines: measured +0.246 m …", and the status line says which kind's
+value went into the **Destagger** box: the kind with more lines. A carry is a
+break: the stretches either side of it are compared on their own, and 2 m at each
+side of it is left out, as at a line's ends. A line on **Even** is measured by
+where the GPS put its traces all the same. A line at an angle to the grid's axes,
+or too short to place on its ruler, is left alone, and the status line says so.
 
 To put lines that have no grid (or the wrong one) into a grid fitted around
 them, select only GPS lines in **nsgeo Survey**, right-click, and choose **Fit
 a grid to these tracks…** (or **Fit a grid to this track…** for one line). **Add
 grid** opens with the fitted rectangle and spacing filled in and the **Id**
 blank. Type an Id and click OK: the grid is added and the lines move into it,
-their tracks unchanged. With one line there is no spacing to measure, so the
-dialog starts from its usual spacing.
+their tracks unchanged. As with **New grid**, its **+Y** points the way the
+first of those lines in the site was walked. With one line there is no spacing
+to measure, so the dialog starts from its usual spacing.
+
+A grid's frame is never turned for you once it exists, since that would move its
+slices. On a grid fitted by an earlier nsgeo, the first line may run toward −Y,
+so it is the one drawn mirrored.
 
 **Move to grid** works for GPS lines too. It changes only the grid: the line
 stays where its track put it, so a grid the track does not cross leaves it outside.
@@ -763,7 +841,9 @@ While **Trim traces** is on:
   can see the filler and where it starts and stops. Each carry stays a hatched gap at
   its real length, as with **Trim traces** off, so you can still see what lines up with
   what across it. The metres along the bottom are then the wheel's, plus the carries.
-  Only the drawing changes. Processing still uses the line's **Spacing**, so the picture
+  On a line drawn on its grid's ruler, the wheel starts at the line's first metre there
+  and runs the same way, so a mirrored line stays mirrored; it can end a metre or two
+  short of or past where the GPS ends. Only the drawing changes. Processing still uses the line's **Spacing**, so the picture
   does not change when you turn **Trim traces** on or off. A tape line, and a GPS line
   on **Even**, are drawn one column per trace, as they always are.
 - nsgeo's suggestions are dashed orange outlines over the profile, the full height of

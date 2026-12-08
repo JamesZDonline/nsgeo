@@ -32,7 +32,7 @@ def test_the_match_strength_does_not_depend_on_line_length():
     either half along it: strength is normalised by the lines' own energy, not by the
     axis length, so a half is not read as half as strong."""
     (ln,) = lines_for(GPS_LINES[:1], GRID1_LENGTH)
-    along = ln.placement.distance_along(ln.bins.data.shape[1], ln.header)
+    along = ln.along()
     gain = bin_medians([ln.bins])
     window = time_window(ln.bins.t_ns, gain)
     data = ln.bins.data

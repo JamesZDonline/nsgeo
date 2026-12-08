@@ -14,8 +14,8 @@ from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line, Site
 from nsgeo.project import (
     ANTENNA_SEP_SCHEMA_VERSION,
-    MAG_SCHEMA_VERSION,
     READABLE_SCHEMA_VERSIONS,
+    TRACK_ANCHOR_SCHEMA_VERSION,
     ProjectError,
     load_site,
     save_site,
@@ -24,6 +24,7 @@ from nsgeo.velocity import VelocityModel
 from nsgeo.velocity_fit import StoredFit
 from nsgeo.velocity_source import SourceFit, VelocitySource
 
+from tests.dt1_data import write_dt1
 from tests.synthetic import write_dzt
 
 CONVERTED = (
@@ -95,10 +96,12 @@ def test_a_saved_line_without_the_key_opens_unset_even_with_a_header_separation(
     assert back.fit_antsep_m == 0.0
 
 
-def test_the_separation_round_trips_and_saves_as_version_6(tmp_path):
+def test_the_separation_round_trips_and_saves_as_version_7(tmp_path):
     doc = _save(tmp_path, _line(tmp_path))
     assert doc["lines"][0]["antenna_sep_m"] == pytest.approx(0.23)
-    assert doc["schema_version"] == ANTENNA_SEP_SCHEMA_VERSION == MAG_SCHEMA_VERSION + 1 == 6
+    assert (
+        doc["schema_version"] == ANTENNA_SEP_SCHEMA_VERSION == TRACK_ANCHOR_SCHEMA_VERSION + 1 == 7
+    )
     back = load_site(tmp_path / "survey.nsgeo.json").lines[0]
     assert back.antenna_sep_m == pytest.approx(0.23)
 
@@ -119,14 +122,14 @@ def test_a_site_without_separation_saves_as_before(tmp_path):
     assert all("antenna_sep_m" not in entry for entry in doc["lines"])
 
 
-def test_a_fit_noting_a_separation_saves_as_version_6(tmp_path):
+def test_a_fit_noting_a_separation_saves_as_version_7(tmp_path):
     line = dataclasses.replace(
         _line(tmp_path), antenna_sep_m=None, velocity_fits={"fit-1": _fit(antsep_m=0.23)}
     )
     assert _save(tmp_path, line)["schema_version"] == ANTENNA_SEP_SCHEMA_VERSION
 
 
-def test_a_record_noting_a_separation_saves_as_version_6(tmp_path):
+def test_a_record_noting_a_separation_saves_as_version_7(tmp_path):
     member = SourceFit.of("data/L0.DZT", "fit-1", "L0", _fit(antsep_m=0.23, lead_ns=0.77))
     line = dataclasses.replace(
         _line(tmp_path),
@@ -137,7 +140,7 @@ def test_a_record_noting_a_separation_saves_as_version_6(tmp_path):
     assert _save(tmp_path, line)["schema_version"] == ANTENNA_SEP_SCHEMA_VERSION
 
 
-def test_a_grids_record_noting_a_separation_saves_as_version_6(tmp_path):
+def test_a_grids_record_noting_a_separation_saves_as_version_7(tmp_path):
     member = SourceFit.of("data/L0.DZT", "fit-1", "L0", _fit(antsep_m=0.23))
     grid = dataclasses.replace(
         GRID,
@@ -150,7 +153,7 @@ def test_a_grids_record_noting_a_separation_saves_as_version_6(tmp_path):
     assert json.loads(out.read_text())["schema_version"] == ANTENNA_SEP_SCHEMA_VERSION
 
 
-def test_version_6_is_readable():
+def test_version_7_is_readable():
     assert ANTENNA_SEP_SCHEMA_VERSION in READABLE_SCHEMA_VERSIONS
 
 
@@ -162,3 +165,16 @@ def test_a_bad_saved_separation_is_refused_by_name(tmp_path, bad):
     out.write_text(json.dumps(doc))
     with pytest.raises(ProjectError, match="antenna separation"):
         load_site(out)
+
+
+@pytest.mark.parametrize(("frequency", "named"), [(100.0, True), (None, False)])
+def test_a_line_in_another_format_opens_unset_and_names_its_antenna_by_the_same_rule(
+    tmp_path, frequency, named
+):
+    """Only a converted DZT's header text gives a separation: a DT1 line opens
+    with none, as on main. Whether a header names its antenna is one rule for
+    every format (a DT1 names it by its frequency)."""
+    path = write_dt1(tmp_path / "L.DT1", np.zeros((80, 12), dtype=np.int16), frequency=frequency)
+    line = Line.open(path, GridPlacement("G1", "y", 0.0, 0.0, 1, "L"))
+    assert (line.antenna_sep_m, line.fit_antsep_m) == (None, 0.0)
+    assert line.header.antenna_named is named

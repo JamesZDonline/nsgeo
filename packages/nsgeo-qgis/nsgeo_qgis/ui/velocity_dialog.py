@@ -40,7 +40,7 @@ import traceback
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
-from nsgeo.io import DztHeader
+from nsgeo.io import DztHeader, RadarHeader
 from nsgeo.model import Line
 from nsgeo.velocity import VelocityModel
 from nsgeo.velocity_fit import (
@@ -140,16 +140,22 @@ def _antsep_kind(line: Line) -> str:
     sep = line.antenna_sep_m
     if sep is None:
         return "unset"
-    header = line.header.antsep_m
+    header = _header_antsep(line.header)
     if header is not None and round(sep, 6) == round(header, 6):
         return "header"
     return "user"
 
 
-def _antenna_description(header: DztHeader) -> str:
-    """The antenna as the header names it, with a converted file's frequency."""
+def _header_antsep(header: RadarHeader) -> float | None:
+    """The separation a converted DZT's header text records; None for any
+    other header, since no other format's reader gives one yet."""
+    return header.antsep_m if isinstance(header, DztHeader) else None
+
+
+def _antenna_description(header: RadarHeader) -> str:
+    """The antenna as the header names it, with a converted DZT's frequency."""
     text = header.antenna if header.antenna_named else "not specified"
-    if header.frequency_mhz is not None:
+    if isinstance(header, DztHeader) and header.frequency_mhz is not None:
         text += f", {header.frequency_mhz:g} MHz from the header text"
     return text
 
@@ -737,7 +743,7 @@ class VelocityDialog(QDialog):
         elif lines:
             value = lines[0].fit_antsep_m
             kinds = {_antsep_kind(line) for line in lines}
-            offers = {line.header.antsep_m for line in lines}
+            offers = {_header_antsep(line.header) for line in lines}
             offer = next(iter(offers))
             if kinds == {"unset"} and len(offers) == 1 and offer is not None:
                 self._antsep_offer = value = offer
