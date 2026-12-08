@@ -169,6 +169,12 @@ def fit_frame(tracks: Sequence[np.ndarray], spacing: float) -> TrackFrame:
     if found is not None:
         main, idx = found
         az = _fold(main)
+        # Turn the grid half a turn when the first along track runs toward -Y, so
+        # file 1 is drawn on the grid's ruler going forward (M17c Plan B).
+        y_hat = Grid("", (0.0, 0.0), az, 1.0, 1.0, "", 1.0).axes()[1]
+        lead = clean[idx[0]]
+        if float((lead[-1] - lead[0]) @ y_hat) < 0.0:
+            az = _mod(az + 180.0, 360.0)
         c0, c1, smin, smax = _extents(allpts, az)
         means = _cross_means(clean, idx, az)
         # Half a spacing outside the outer along lines, further where any trace

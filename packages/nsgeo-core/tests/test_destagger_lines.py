@@ -43,7 +43,7 @@ def line(result, name):
 
 
 def grid_value(result):
-    return result.axes["y"].destagger
+    return result.axes[("y", "tape")].destagger
 
 
 def share_not_own(result):
