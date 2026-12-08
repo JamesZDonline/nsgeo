@@ -87,3 +87,50 @@ def test_the_facts_line_names_the_format(dt1_site):
     )
     d = AddStepDialog("bandpass", header=line.header)
     assert "Sensors & Software DT1" in d.facts.text()
+
+
+# ---- a grid whose headers carry no dielectric (walkthrough A3) ----
+
+
+def test_a_grid_whose_header_has_no_dielectric_has_no_depth_velocity(dt1_site):
+    # A DT1 header has no dielectric (epsr 0), so with no grid velocity the
+    # grid has none to give: the KeyError every caller reads as "no velocity",
+    # as for a grid with no lines, not the ValueError of epsr 0 itself.
+    session, *_ = dt1_site
+    assert session.site.lines[0].header.epsr == 0.0
+    with pytest.raises(KeyError, match="no velocity"):
+        session.grid_depth_velocity("A")
+
+
+def test_a_dt1_grid_with_no_velocity_prepares_its_slices(qgis_app, tmp_path):
+    from nsgeo_qgis.ui.slices_dock import SlicesDock
+    from plugin_testing import connect_message_log
+    from qgis.PyQt.QtCore import QCoreApplication
+
+    session = SiteSession()
+    session.new_site(tmp_path)
+    session.add_grid(GRID)
+    lines = []
+    for i in range(3):
+        p = synthetic_dt1(tmp_path / "raw", f"LINE0{i}.DT1", n_traces=60)
+        lines.append(Line.open(p, GridPlacement("A", "y", 1.0 + i, 0.0, 1, p.stem)))
+    session.add_lines(lines)
+    session.site.presets["p"] = [{"step": "dewow", "params": {}, "enabled": True}]
+    session.presets_changed.emit()
+    logged: list[str] = []
+    disconnect = connect_message_log(lambda message, tag, level: logged.append(message))
+    dock = SlicesDock(session)
+    try:
+        assert dock.engine.wait_for_preparation(20_000)
+        QCoreApplication.processEvents()
+        # It used to stop at "preparing… 3 of 3": the finished preparation's
+        # status read the grid's depth velocity, and epsr 0 raised.
+        assert dock.source_status.text() == "prepared · 3 lines"
+        assert not [m for m in logged if "could not" in m]
+    finally:
+        disconnect()
+        dock.refiner.shutdown()
+        dock.fill_worker.shutdown()
+        dock.engine.wait_for_preparation(20_000)
+        dock.engine.dispose()
+        dock.deleteLater()
