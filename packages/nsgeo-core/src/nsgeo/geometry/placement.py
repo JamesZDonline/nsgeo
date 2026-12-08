@@ -15,19 +15,19 @@ from typing import Protocol
 import numpy as np
 
 from nsgeo.geometry.grid import Grid
-from nsgeo.io.dzt import DztHeader
+from nsgeo.io.header import RadarHeader
 
 
 class Placement(Protocol):
     """How traces are positioned. Consumers use only these two methods and
     never learn which implementation they received."""
 
-    def distance_along(self, n_traces: int, header: DztHeader) -> np.ndarray:
+    def distance_along(self, n_traces: int, header: RadarHeader) -> np.ndarray:
         """(n_traces,) metres along the line."""
         ...
 
     def trace_coords(
-        self, n_traces: int, header: DztHeader, frames: Mapping[str, Grid]
+        self, n_traces: int, header: RadarHeader, frames: Mapping[str, Grid]
     ) -> np.ndarray:
         """(n_traces, 2) world coordinates."""
         ...
@@ -42,7 +42,7 @@ class GridPlacement:
     ("line 12") and is never used for geometry.
 
     `scale` is grid metres per metre the wheel recorded: 1.0 places the line
-    as recorded, 0.95 compresses it toward its start. The DZT header is left
+    as recorded, 0.95 compresses it toward its start. The file's header is left
     as recorded, so the correction is reversible (#3; placement corrections
     plan, call 1). `travel_shift` is metres, moving every trace forward along
     the line's own direction of travel. It is stored apart from `start_along`
@@ -83,7 +83,7 @@ class GridPlacement:
         return np.column_stack([along, cross])
 
     @staticmethod
-    def _per_metre(header: DztHeader) -> float:
+    def _per_metre(header: RadarHeader) -> float:
         spm = header.traces_per_metre
         if not spm > 0:
             raise ValueError(
@@ -93,15 +93,15 @@ class GridPlacement:
             )
         return spm
 
-    def distance_along(self, n_traces: int, header: DztHeader) -> np.ndarray:
+    def distance_along(self, n_traces: int, header: RadarHeader) -> np.ndarray:
         return self.along(n_traces, self._per_metre(header))
 
-    def trace_local(self, n_traces: int, header: DztHeader) -> np.ndarray:
+    def trace_local(self, n_traces: int, header: RadarHeader) -> np.ndarray:
         """(n_traces, 2) grid-local metres: what `trace_coords` takes to the world."""
         return self.local(n_traces, self._per_metre(header))
 
     def trace_coords(
-        self, n_traces: int, header: DztHeader, frames: Mapping[str, Grid]
+        self, n_traces: int, header: RadarHeader, frames: Mapping[str, Grid]
     ) -> np.ndarray:
         if self.grid_id not in frames:
             raise KeyError(f"no grid frame named {self.grid_id!r}")

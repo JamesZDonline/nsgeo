@@ -21,7 +21,7 @@ from typing import Any
 
 from nsgeo.geometry.grid import INSTRUMENTS, Grid
 from nsgeo.geometry.placement import GridPlacement
-from nsgeo.geometry.track import TrackFix, TrackPlacement
+from nsgeo.geometry.track import ANCHOR_RTK, TrackFix, TrackPlacement
 from nsgeo.mag import MagFile, MagSetup
 from nsgeo.model.cut import Cut
 from nsgeo.model.survey import Line, Site
@@ -57,12 +57,19 @@ TRACK_SCHEMA_VERSION = VELOCITY_SOURCE_SCHEMA_VERSION + 1
 #: (M19a spec C17; numbered 3 on its branch until it met main). A site
 #: without mag still saves as 1 to 4.
 MAG_SCHEMA_VERSION = TRACK_SCHEMA_VERSION + 1
+#: A site with any GPS line placed without RTK (`anchor_on` "all") or smoothed
+#: saves as 6, so a build that predates them refuses the file instead of failing
+#: to place the line. A site whose GPS lines are all RTK-anchored still saves as
+#: 4, or 5 with mag (radar formats spec §16). M19's magnetometer version merged
+#: first, so this one chains from it.
+TRACK_ANCHOR_SCHEMA_VERSION = MAG_SCHEMA_VERSION + 1
 READABLE_SCHEMA_VERSIONS = (
     SCHEMA_VERSION,
     CUTS_SCHEMA_VERSION,
     VELOCITY_SOURCE_SCHEMA_VERSION,
     TRACK_SCHEMA_VERSION,
     MAG_SCHEMA_VERSION,
+    TRACK_ANCHOR_SCHEMA_VERSION,
 )
 
 
@@ -184,6 +191,10 @@ def _placement_to_dict(placement: Any) -> dict[str, Any]:
         track["label"] = placement.label
         if placement.travel_shift != 0.0:
             track["travel_shift"] = placement.travel_shift
+        if placement.anchor_on != ANCHOR_RTK:
+            track["anchor_on"] = placement.anchor_on
+        if placement.smooth_m != 0.0:
+            track["smooth_m"] = placement.smooth_m
         if placement.even:
             track["even"] = True
         track["fixes"] = [_fix_to_row(f) for f in placement.fixes]
@@ -241,6 +252,8 @@ def _placement_from_dict(doc: dict[str, Any]) -> GridPlacement | TrackPlacement:
             grid_id=doc.get("grid_id"),
             label=doc.get("label"),
             travel_shift=float(doc.get("travel_shift", 0.0)),
+            anchor_on=str(doc.get("anchor_on", ANCHOR_RTK)),
+            smooth_m=float(doc.get("smooth_m", 0.0)),
             even=bool(doc.get("even", False)),
         )
     if kind != "grid":
@@ -449,11 +462,18 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
     has_record = any(g.velocity_source is not None for g in site.grids) or any(
         ln.velocity_source is not None for ln in site.lines
     )
+    anchored = any(
+        isinstance(ln.placement, TrackPlacement)
+        and (ln.placement.anchor_on != ANCHOR_RTK or ln.placement.smooth_m != 0.0)
+        for ln in site.lines
+    )
     has_trims = any(ln.trims or ln.kept for ln in site.lines)
     has_mag = bool(site.mag_files) or any(g.instrument == "mag" for g in site.grids)
     # The highest feature the site holds names the version, so a build that
     # cannot read that feature refuses the file instead of dropping it.
-    if has_mag:
+    if anchored:
+        version = TRACK_ANCHOR_SCHEMA_VERSION
+    elif has_mag:
         version = MAG_SCHEMA_VERSION
     elif has_gps or has_trims:
         version = TRACK_SCHEMA_VERSION
