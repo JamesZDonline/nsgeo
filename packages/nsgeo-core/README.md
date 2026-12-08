@@ -66,13 +66,19 @@ Bartington Grad601 magnetometer files: reading them, marking missing data, and p
 | Name | Purpose |
 |---|---|
 | `DEFAULT_CELL_M` | The default map cell, 0.125 m. |
+| `Despike` | Mag step: replaces a reading far from its along-traverse window's median (in MADs) with that median; never touches a missing reading. |
+| `Destripe` | Mag step: sets each sensor-and-direction group's median (or each traverse's) to zero. |
+| `MAG_STEPS` | The mag step names in the order a new grid starts in: Zero the grid, Destripe, Despike. |
 | `MISSING_RUN` | The default run of consecutive 0.00 readings (4) that counts as missing data. |
-| `MagFile` | One Grad601 file on a mag grid: cached readings, per-traverse `scales` and `shifts`, `local_points(grid)` in grid-local metres and `points(grid)` in world coordinates. |
+| `MagFile` | One Grad601 file on a mag grid: cached readings, per-traverse `scales` and `shifts`, `local_points(grid, readings=None)` in grid-local metres and `points(grid)` in world coordinates. |
 | `MagFileError` | Raised, naming the file and row, for a file that does not look like a Grad601 grid file. |
+| `MagReadings` | A mag grid's readings in stored row order, with its `MagSetup` and the notes the steps wrote; what a mag stack runs on. |
 | `MagSetup` | How a download was walked: traverse axis and starting corner, spacing, readings per metre, sensors, zigzag, flipped. `to_dict` and `from_dict` give the survey-JSON form. |
 | `Traverse` | One file row with its `GridPlacement`, and whether its stored order is the reverse of walked. |
+| `ZeroGrid` | Mag step: moves the whole grid's median to zero. |
 | `bin_readings` | A frame's cells as the mean of the readings in each; NaN where none. |
 | `clear_mag_cache` | Empties the cache of files read. |
+| `default_mag_stack` | The step dicts a new mag grid starts with: Zero the grid on, Destripe and Despike off. |
 | `display_centre` | The median of the finite values, 0.0 when none: the centre of a mag display range. |
 | `fit_problems` | What does not fit between a file's shape and its grid, as sentences; empty when it fits. |
 | `grid_map` | A mag grid's finished map: readings binned onto a frame, then filled as a GPR slice is. |
@@ -80,6 +86,7 @@ Bartington Grad601 magnetometer files: reading them, marking missing data, and p
 | `missing_summary` | One sentence naming the traverses that hold missing readings. |
 | `mosaic` | Several grid maps on one north-up lattice, overlaps averaged, NaN off every grid. |
 | `read_grad601` | A file as a float64 array of traverses by readings, as written. |
+| `sensor_direction_groups` | A group id per row: rows share one when they share a sensor and a walked direction. |
 | `traverses` | Every row placed in its grid, with optional per-traverse scales and shifts. |
 | `walked_direction` | Which way a row was walked, +1 or -1, from the setup. |
 
@@ -183,6 +190,7 @@ User-ordered processing steps. Nothing runs automatically.
 | `required_params` | Parameters that must be collected before a step can be built. |
 | `retime_ns` | A time on one clock, read on another: `t + (from_zero_ns - to_zero_ns)`. The one conversion rule between clocks. |
 | `sets_time_zero` | Whether a list of step dicts has an enabled Time zero step. |
+| `step_instrument` | Which instrument a step is for: `"gpr"` unless it says `"mag"`. |
 | `step_title` | The human title a front end shows for a step. |
 | `time_base_of` | `TIME_BASE_TIME_ZERO` when a list of step dicts sets a time zero, else `TIME_BASE_RADAR`. |
 

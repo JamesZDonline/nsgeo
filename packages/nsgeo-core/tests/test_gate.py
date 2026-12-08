@@ -10,9 +10,9 @@ from nsgeo.geometry import GridPlacement, TrackPlacement
 from nsgeo.geometry.track import TrackFix
 from nsgeo.model import Line, Trim
 from nsgeo.model.gate import kept_radargram, line_record
-from nsgeo.processing import Radargram, available_steps, build_step, default_params, required_params
+from nsgeo.processing import Radargram, build_step, default_params, required_params
 
-from tests.synthetic import write_dzt
+from tests.synthetic import gpr_steps, write_dzt
 from tests.test_measuring_axis import CARRY_AT
 from tests.test_measuring_axis import _gps as _lagging_gps
 from tests.test_measuring_axis import _line as _axis_line
@@ -202,7 +202,7 @@ def test_every_step_preserves_trace_index():
     base = Radargram(data=rng.normal(size=(64, 12)), dt_ns=0.5, t0_ns=0.0, dx_m=0.1)
     rg = base.compact(np.array([0, 1, 2, 5, 6, 9, 10, 11]))
     want = rg.trace_index
-    for name in available_steps():
+    for name in gpr_steps():
         assert set(required_params(name)) <= set(REQUIRED_VALUES), name
         params = {p: REQUIRED_VALUES[p] for p in required_params(name)}
         step = build_step(name, **{**default_params(name), **params})

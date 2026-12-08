@@ -182,6 +182,44 @@ def test_a_survey_click_on_a_mag_grid_shows_the_panel_and_leaves_the_site_saved(
     assert shown_plugin.session.mag_view() == {}
 
 
+def _mag_behind_processing(plugin, root, grid_id):
+    """The Mag panel open on `grid_id`, tabbed with Processing, Processing in front."""
+    _open_mag_site(plugin, root)
+    plugin.show_mag_panel(grid_id)
+    plugin.iface.mainWindow().tabifyDockWidget(plugin.processing_dock, plugin.mag_dock)
+    _wait_for(lambda: _bar_of(plugin.mag_dock) is not None, "Mag tabbed onto Processing")
+    plugin.processing_dock.raise_()
+    _wait_for(lambda: _in_front(plugin.processing_dock), "Processing in front")
+    assert not _in_front(plugin.mag_dock)
+
+
+def test_a_survey_click_leaves_processing_in_front_of_an_open_mag_panel(shown_plugin, mag_site):
+    """M19b walkthrough S2: a click on a mag grid shows its steps in Processing, so
+    an open Mag panel takes the grid without coming in front of Processing."""
+    _, root = mag_site
+    _mag_behind_processing(shown_plugin, root, "M2")
+    shown_plugin.survey_dock.mag_grid_selected.emit("M1")
+    QCoreApplication.processEvents()
+    assert _in_front(shown_plugin.processing_dock)
+    assert not shown_plugin.mag_dock.isHidden()
+    assert shown_plugin.mag_dock.grid_combo.currentData() == "M1"
+
+
+def test_the_map_follows_a_survey_click_while_the_mag_panel_is_behind_a_tab(shown_plugin, mag_site):
+    from nsgeo_qgis.slice_layer import MAG_LAYER_NAME
+    from qgis.core import QgsProject, QgsRectangle
+
+    _, root = mag_site
+    _mag_behind_processing(shown_plugin, root, "M2")  # M2 holds no file: nothing drawn
+    assert QgsProject.instance().mapLayersByName(MAG_LAYER_NAME) == []
+    shown_plugin.survey_dock.mag_grid_selected.emit("M1")
+    QCoreApplication.processEvents()
+    assert not _in_front(shown_plugin.mag_dock)
+    layers = QgsProject.instance().mapLayersByName(MAG_LAYER_NAME)
+    assert len(layers) == 1
+    assert layers[0].extent().contains(QgsRectangle(100.0, 100.0, 104.0, 104.0))
+
+
 def test_the_mag_panel_draws_its_layer_through_the_plugin_and_closing_the_site_clears_it(
     shown_plugin, mag_site
 ):

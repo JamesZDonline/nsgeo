@@ -1862,3 +1862,80 @@ def test_an_ill_formed_real_carries_entry_refuses_the_file(tmp_path, bad):
     out.write_text(json.dumps(doc))
     with pytest.raises(ProjectError, match="real_carries"):
         load_site(out)
+
+
+def _mag_steps_site(tmp_path):
+    from nsgeo.mag import default_mag_stack
+
+    site, _, _ = _mag_site(tmp_path)
+    stack = default_mag_stack()
+    stack[1]["enabled"] = True
+    stack.append({"step": "mag_despike", "params": {"window_m": 1.0}, "enabled": True})
+    site.mag_stacks = {"M": stack}
+    site.mag_presets = {"clean": default_mag_stack()}
+    return site, stack
+
+
+def test_mag_steps_and_presets_round_trip(tmp_path):
+    site, stack = _mag_steps_site(tmp_path)
+    path = tmp_path / "survey.nsgeo.json"
+    save_site(site, path)
+    doc = json.loads(path.read_text())
+    assert doc["schema_version"] == 5
+    assert "mag_steps" in doc and "mag_presets" in doc
+    back = load_site(path)
+    assert back.mag_stacks == site.mag_stacks
+    assert back.mag_presets == site.mag_presets
+    assert back.presets == {}
+    assert back.load_notes == []
+
+
+def test_a_step_of_the_other_instrument_is_left_out_with_a_note(tmp_path, site):
+    gpr = site
+    site, _ = _mag_steps_site(tmp_path)
+    site.grids = [*gpr.grids, *site.grids]
+    site.lines = gpr.lines
+    path = tmp_path / "survey.nsgeo.json"
+    save_site(site, path)
+    doc = json.loads(path.read_text())
+    zero = {"step": "mag_zero", "params": {}, "enabled": True}
+    dewow = {"step": "dewow", "params": {}, "enabled": True}
+    doc["presets"] = {"p": [zero]}
+    doc["mag_steps"]["M"] = [dewow, *doc["mag_steps"]["M"]]
+    doc["mag_presets"]["clean"] = [dewow]
+    line_name = Path(doc["lines"][0]["path"]).name
+    doc["lines"][0]["stack"] = [dewow, zero]
+    path.write_text(json.dumps(doc))
+    back = load_site(path)
+    assert back.presets == {"p": []}
+    assert back.mag_stacks["M"] == site.mag_stacks["M"]
+    assert [d["step"] for s in back.stacks.values() for d in s.to_dicts()] == ["dewow"]
+    assert any(
+        f"Line {line_name}" in n and "Zero the grid is a magnetometer step" in n
+        for n in back.load_notes
+    )
+    assert back.mag_presets == {"clean": []}
+    assert "Preset 'p': Zero the grid is a magnetometer step and was left out." in back.load_notes
+    assert "Mag grid 'M': Dewow is a GPR step and was left out." in back.load_notes
+    assert "Mag preset 'clean': Dewow is a GPR step and was left out." in back.load_notes
+
+
+def test_mag_steps_on_a_gpr_grid_are_refused(tmp_path):
+    site, stack = _mag_steps_site(tmp_path)
+    site.mag_stacks = {"G": stack}
+    site.grids.append(Grid("G", (50.0, 50.0), 0.0, 5.0, 5.0, "EPSG:32616", 1.0))
+    with pytest.raises(ValueError, match="'G'"):
+        site.validate()
+
+
+def test_a_site_with_only_a_mag_preset_saves_at_the_mag_schema(tmp_path):
+    from nsgeo.mag import default_mag_stack
+
+    site, _, _ = _mag_site(tmp_path)
+    site.mag_files = {}
+    site.mag_stacks = {}
+    site.grids = [g for g in site.grids if g.instrument != "mag"]
+    site.mag_presets = {"clean": default_mag_stack()}
+    path = tmp_path / "survey.nsgeo.json"
+    save_site(site, path)
+    assert json.loads(path.read_text())["schema_version"] == MAG_SCHEMA_VERSION

@@ -4,9 +4,10 @@ import nsgeo.processing  # noqa: F401
 import numpy as np
 import pytest
 from nsgeo.processing.background import BackgroundSliding
-from nsgeo.processing.base import Radargram, available_steps, build_step
+from nsgeo.processing.base import Radargram, build_step
 
 from tests.real_data import DATA, real_radargram
+from tests.synthetic import gpr_steps
 
 
 def file7_with(bad, row=100, trace=300):
@@ -151,7 +152,7 @@ def test_none_of_the_steps_mutate_their_input(name):
     """Every registered step, not just the three background ones: a step
     that overwrote rg.data in place would corrupt every other consumer of
     the same Radargram (e.g. an earlier cached stack entry)."""
-    assert set(_STEP_PARAMS) == set(available_steps())
+    assert set(_STEP_PARAMS) == set(gpr_steps())
     rng = np.random.default_rng(0)
     # dx_m set, so migration can run here too: the point is that no step
     # writes into the array it was handed.

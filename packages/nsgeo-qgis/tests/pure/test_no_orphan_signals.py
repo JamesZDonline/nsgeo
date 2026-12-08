@@ -121,6 +121,9 @@ SHADOWED = {
     # emitted from the view's press) is relayed by ProfileDock's own. The dock
     # connects the view's; the plugin connects the dock's.
     "velocity_mode_requested": {"declared": 2, "connects": 2},
+    # M19b Task 3: MagStepsPage.difference_toggled joins ProcessingDock's own. The
+    # plugin connects the dock's, and (Task 4) the page's to the Mag panel.
+    "difference_toggled": {"declared": 2, "connects": 2},
 }
 
 

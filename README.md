@@ -131,6 +131,8 @@ release's notes list everything in it.
 | | The profile and velocity: delete a pick with a right-click and undo with Ctrl+Z ([#36], [#292]); show velocity or relative permittivity (RDP), chosen by clicking the velocity ([#289], [#290]); a Spectrum view of each trace's frequency content, from the Processing panel's View menu ([#34], [#293]); a zero-crossing Time zero mode on the tracer's edge ([#210], [#282]); a fit's curve drawn smooth, its points crowded at the bend ([#278], [#279]); the tracer says when a box reaches into the direct wave instead of returning a wrong fit ([#297], [#298]); selecting a fit in a velocity dialog shows it on the profile, previewing its line ([#185], [#291]) | next release |
 | | Sites and the map: Open site… and New site move the map onto the site ([#205], [#287]); the hover cache keeps loaded lines under a 512 MB budget ([#32], [#285]); Add data's Grid mode draws each ready line where Import would put it ([#230], [#288]); Add magnetometer data keeps its message in view and greys out Import on an empty list ([#268], [#280]) | next release |
 | M17c | True-distance profiles, M17's third part, in four plans ([#134]): a GPS line's profile draws each trace at its true distance, with a gap where the cart was carried and a Spacing switch ([#260]); Trim traces finds the spin filler left where a cart was carried and spun, as suggestions you trim or mark Not filler, and trimmed traces leave the profile, slices, cuts, the 3D view, ParaView and surfaces, the DZT never changed ([#241], [#261]); velocity fits, the box tracer and migration measure a GPS line by the wheel, each carry a break a fit does not cross ([#262], [#264]); a GPS line in a grid is drawn on the grid's ruler, so lines walked back are mirrored and share a held zoom with their neighbours, destagger's Measure works on GPS lines, and new fitted grids point +Y the way the first line was walked ([#300]). A site with trims saves in a newer schema, which 0.4.0 cannot open | next release |
+| M21 | Radar formats beyond GSSI, in four plans: Sensors & Software DT1, MALÅ `.rd3`/`.rd7` and RadExplorer SEG-Y lines open the way a DZT does, imported onto a grid, drawn, processed, sliced and cut, through one shared header and a reader per format, so each new format is one module; of a MALÅ line chosen as both `.rd3` and `.rd7` only the `.rd7` is ticked, and SEG-Y reads as recorded with the export's static shift undone; their GPS logs place them in GPS mode, a track without RTK on its fixes with optional smoothing and no carries. A site with such a track saves as schema 6, which 0.4.0 cannot open ([#303]) | next release |
+| M19b Plan A | Magnetometer cleanup, M19b's first plan: Zero the grid, Destripe and Despike as steps in the Processing panel for a mag grid, added, repeated and reordered like a line's, saved per grid with presets kept apart from the GPR ones, and Apply to mag grids…; Difference on the Mag map shows what a step removed; the map and the export run each grid's steps, never changing the `.dat` file. A click on a mag grid in nsgeo Survey keeps Processing in front, and Whole site has no Source box ([#302]) | next release |
 
 ### In progress
 
@@ -140,22 +142,6 @@ release's notes list everything in it.
 - **M17: Not a carry** ([#263]), M17c's last follow-up, from the Trim traces
   walkthrough: a carry the GPS invented, rejected line by line, so its traces
   are placed by the GPS instead of leaving a gap. Being designed.
-- **M21: radar formats beyond GSSI**, in four plans. Open Sensors & Software
-  `.DT1`, MALÅ `.rd3`/`.rd7` and RadExplorer SEG-Y lines the way a DZT opens:
-  imported onto a grid, drawn, processed and sliced, with one shared header
-  and a reader per format, so each new format is one module. **M21a:** the
-  shared header and DT1; **M21b:** MALÅ, where of a line chosen as both
-  `.rd3` and `.rd7` only the `.rd7` is ticked; **M21c:** SEG-Y, read as
-  recorded with the export's static shift undone; **M21d:** their GPS logs,
-  for GPS placement, with smoothing for a GPS line without RTK. All four
-  walked through on 2026-12-07 ([#303]). The MALÅ and SEG-Y samples turned
-  out to be profile-only surveys, not grids; how nsgeo should handle those
-  is to be discussed.
-- **M19b: magnetometer cleanup**, its first plan: Zero the grid, Destripe
-  and Despike as steps in the Processing panel for a mag grid, added,
-  repeated and reordered like a line's, saved per grid with presets, and
-  shown in the Difference view; the map and the export run them. Main merged
-  in and pull request [#302] open; the walkthrough is next.
 
 ### Next, in order
 
@@ -179,8 +165,8 @@ than reworking M16–M17 afterwards.
    the Processing panel (zero, destripe, despike) and Edit lines (destagger),
    joined into one map with the grids levelled to each other, and a mag strip
    above the radargram on lines and cuts. Designed, in three parts. The first,
-   M19a, is done (above); M19b's first plan, the cleanup steps, is built
-   (above); levelling across grids and Measure on a magnetometer grid follow.
+   M19a, and M19b's first plan, the cleanup steps, are done (above); M19b's
+   Plan B, levelling across grids and Measure on a magnetometer grid, is next.
 
 Not yet placed in the order:
 
@@ -198,7 +184,13 @@ Grouped by area. The order within a group is not a priority.
   lines alone hides its lines when you zoom out, as a tape site does
   ([#222]); choose the coordinate system in GPS mode rather than only take
   the suggested one ([#231]); balancing lines walked in different directions
-  (the second half of [#47]).
+  (the second half of [#47]); profile-only surveys, lines not walked as a
+  grid, such as the MALÅ and SEG-Y samples M21 was walked on: how nsgeo
+  should handle them is to be discussed.
+- **Radar formats:** after M21, a pulseEKKO `.GPS` reader when a file
+  arrives; marks per format; and more formats as files arrive: the `.gpr`
+  files once their instrument is known, ReflexW, IDS `.dt`, Impulse Radar,
+  Utsi and other SEG-Y flavours.
 - **Velocity:** a layered velocity from fits at several depths
   ([#187]); exports record where the grid's velocity came from ([#188]); show
   migration's velocity beside a traced one, as a second, independent number
