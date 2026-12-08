@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import threading
 import time
+from dataclasses import replace
 
 import nsgeo.model.survey as survey_module
 import nsgeo_qgis.destagger_job as job_module
@@ -125,13 +126,13 @@ class Canned:
             assert self.gate.wait(30), "the test never released the measure"
         results = {}
         for i, line in enumerate(lines):
-            axis = line.placement.axis
+            axis = line.ruled.axis
             if self.values is not None and i in self.values:
                 status, value = self.values[i]
             else:
                 status, value = LineStatus.GRID, 0.12
             results[line.key] = LineResult(line.key, axis, status, value)
-        axes = self.axes or {"y": AxisResult("y", 0.12, 0.011, len(lines))}
+        axes = self.axes or {("y", "tape"): AxisResult("y", 0.12, 0.011, len(lines))}
         self.result = DestaggerResult(dict(axes), results)
         return self.result
 
@@ -195,11 +196,19 @@ def test_measure_uses_the_tables_pending_placement(make):
     dialog.fit_to_edges()
     frames = session.site.frames
     keys = dialog.keys()
-    expected = [dialog.edit_for(k).placed(frames).scale for k in keys]
-    assert expected[0] > 1.5
+    placed = [dialog.edit_for(k).placed(frames) for k in keys]
+    assert placed[0].scale > 1.5
+    # Each line is read on its ruler as the table places it, at travel_shift 0 (C1).
+    expected = [
+        replace(p, travel_shift=0.0).distance_along(line.n_traces, line.header)
+        for p, line in zip(placed, map(session.line_for_key, keys))
+    ]
     dialog.measure()
     _finish(dialog)
-    assert [ln.placement.scale for ln in canned.seen[0]] == pytest.approx(expected)
+    assert [ln.key for ln in canned.seen[0]] == keys
+    for ln, want in zip(canned.seen[0], expected):
+        np.testing.assert_allclose(ln.ruled.distance, want)
+        assert ln.kind == "tape"
 
 
 def test_an_edit_while_measuring_discards_the_results(make):
@@ -371,15 +380,15 @@ def test_two_axes_fill_each_row_from_its_own_axis(qgis_app, tmp_path, monkeypatc
         results = {
             ln.key: LineResult(
                 ln.key,
-                ln.placement.axis,
+                ln.ruled.axis,
                 LineStatus.GRID,
-                0.30 if ln.placement.axis == "x" else 0.10,
+                0.30 if ln.ruled.axis == "x" else 0.10,
             )
             for ln in lines
         }
         axes = {
-            "x": AxisResult("x", 0.30, 0.02, 3),
-            "y": AxisResult("y", 0.10, 0.01, 4),
+            ("x", "tape"): AxisResult("x", 0.30, 0.02, 3),
+            ("y", "tape"): AxisResult("y", 0.10, 0.01, 4),
         }
         return DestaggerResult(axes, results)
 
@@ -415,7 +424,7 @@ def test_results_land_in_the_rows_selected_when_measure_was_pressed(make):
 
 
 def test_values_are_rounded_to_the_boxs_precision(make):
-    axes = {"y": AxisResult("y", 0.12345, 0.011, 6)}
+    axes = {("y", "tape"): AxisResult("y", 0.12345, 0.011, 6)}
     canned = Canned({0: (LineStatus.OWN, 0.12345)}, axes=axes)
     session, dialog = make(canned)
     dialog.select_keys(dialog.keys())

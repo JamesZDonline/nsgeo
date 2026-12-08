@@ -18,12 +18,12 @@ from pathlib import Path
 
 import numpy as np
 from nsgeo.geometry import (
-    ALONG_DEG,
     END_LIMIT_M,
-    MIN_VOTE_M,
     Bridge,
     Grid,
+    GridRun,
     ToXY,
+    grid_run,
     metres_outside,
     track_from_log,
 )
@@ -285,29 +285,8 @@ class TapeGuess:
     note: str
 
 
-@dataclass(frozen=True)
-class _Placed:
-    axis: str | None  # the grid axis the line runs within ALONG_DEG of, if any
-    offset: float  # mean local cross coordinate
-    direction: int  # sign of the local along change
-
-
-def _placed_line(coords: np.ndarray, grid: Grid) -> _Placed:
-    local = grid.to_local(np.asarray(coords, dtype=float))
-    step = local[-1] - local[0]
-    if math.hypot(float(step[0]), float(step[1])) < MIN_VOTE_M:
-        # too short to say which way it runs (and atan2(0, 0) would say "along Y")
-        return _Placed(None, float(local[:, 0].mean()), 1)
-    dev_y = math.degrees(math.atan2(abs(step[0]), abs(step[1])))
-    if dev_y <= ALONG_DEG:
-        axis: str | None = "y"
-    elif 90.0 - dev_y <= ALONG_DEG:
-        axis = "x"
-    else:
-        axis = None
-    if axis == "x":
-        return _Placed(axis, float(local[:, 1].mean()), 1 if step[0] >= 0 else -1)
-    return _Placed(axis, float(local[:, 0].mean()), 1 if step[1] >= 0 else -1)
+def _placed_line(coords: np.ndarray, grid: Grid) -> GridRun:
+    return grid_run(grid.to_local(np.asarray(coords, dtype=float)))
 
 
 def _spacings(k: int) -> str:

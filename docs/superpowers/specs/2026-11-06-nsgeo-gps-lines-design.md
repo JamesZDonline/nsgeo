@@ -567,7 +567,8 @@ Each gets its own plan (3–6 tasks), build and walkthrough on its own QGIS prof
   every trace at its true distance, with a visible gap where the cart was lifted; picks, the
   velocity-fit curve, hover, mirroring, the gain strip and the Difference view follow. The velocity
   fit uses each trace's true distance; migration re-samples a GPS line to even spacing, migrates and
-  maps back. Tape lines, being evenly spaced, look exactly as before. **Also, moved from M17d at the
+  maps back. (Changed by Plan D, #262: the velocity fit and migration measure by the wheel, with
+  carries as breaks.) Tape lines, being evenly spaced, look exactly as before. **Also, moved from M17d at the
   M17b walkthrough (the user, 2026-11-20):** shared rulers (decision 8, C8), so a GPS line in a
   grid is drawn on the grid's ruler and a reversed line is mirrored like a reversed tape line (W11:
   "It makes interpretation much harder when lines aren't consistent like that"); and destagger's
@@ -800,5 +801,6 @@ Measured on both GPS surveys (120 lines, positions in local metres only).
 - **Plan B** (after Plan A's walkthrough): shared rulers for GPS lines in a grid (decision 8, C8),
   with distance projected onto the grid axis the line runs within 20° of and kept monotonic, and
   Measure (#159) for GPS lines in a grid. The profile draws a GPS line on a ruler at its projected
-  distance; the velocity fit and migration keep the walked distance.
+  distance; the velocity fit and migration measure by the wheel since Plan D (#262, #264).
+  Designed in `2026-12-03-nsgeo-gps-shared-rulers-design.md`.
 

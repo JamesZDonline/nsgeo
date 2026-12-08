@@ -79,3 +79,15 @@ def test_the_second_survey_fits_too():
     assert frame.lined_up
     grid = frame.as_grid("G", "LOCAL", s)
     assert every_trace_inside(grid, tracks)
+
+
+@pytest.mark.parametrize("files", [GPS_LINES, GRID2_LINES], ids=["with-dzg", "grid2"])
+def test_file_one_runs_up_the_fitted_grid(files):
+    if not files:
+        pytest.skip("no real survey in tests/data/local")
+    tracks = survey_tracks(files)
+    s = measure_spacing(tracks)
+    grid = fit_frame(tracks, s).as_grid("G", "LOCAL", s)
+    first = grid.to_local(tracks[0])
+    first = first[np.isfinite(first).all(axis=1)]
+    assert first[-1, 1] > first[0, 1]

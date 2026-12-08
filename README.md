@@ -127,14 +127,18 @@ release's notes list everything in it.
 | M18 | Issue cleanup, the batches so far: changing a grid's coordinate system keeps unsaved picks and your own picks style; a saved QGIS project takes over the site's restored layer group instead of doubling it; saved velocity fits follow a line's Scale; a grid velocity change keeps a cut's solve, and adding, renaming or deleting a cut refills only the cuts; clearer Whole site wording while it places grids or after a Cancel; closing a site tells the panels before it goes; a sturdier release build; the display stretch starts on “this slice”, and a change that rescales the values shows the slice's own range until the shared one lands; GPR slices binned in grid-local metres, so lines on cell boundaries of a rotated grid stay in one row; the grid velocity follow-ups; the cut code split into smaller modules; plugin.py's slot guards swept; and tests and developer tools tightened from earlier reviews ([#245], [#246], [#247], [#248], [#249], [#250], [#251], [#253], [#254], [#255], [#256], [#257], [#258], [#259], [#265], [#266], [#271], [#273], [#274], [#286]) | next release |
 | M19a | Magnetometer grids on the map, M19's first part: Bartington Grad601 files added onto magnetometer grids with Add data ▾ ▸ Magnetometer…, mapped in a new Mag panel one grid at a time or the whole site beside the GPR; missing readings left blank; a typed destagger and stretch per traverse in Edit lines; a file's setup changed after import; the mag map exported as a GeoTIFF in nT. A site with magnetometer data saves as schema 5, which 0.4.0 cannot open ([#267]) | next release |
 | | Lines cuts: a cut shows a signed section by default, read from the lines it crosses: a column at each crossing with the slice preset's steps but not AGC or an amplitude transform, and one smooth gain shared by the grid's lines, drawn like a line; a **Section from** choice on the profile goes back to what the slice shows ([#215], [#284]) | next release |
-| | The profile and velocity: delete a pick with a right-click and undo with Ctrl+Z ([#36], [#292]); show velocity or relative permittivity (RDP), chosen by clicking the velocity ([#289], [#290]); a Spectrum view of each trace's frequency content, from the Processing panel's View menu ([#34], [#293]); a zero-crossing Time zero mode on the tracer's edge ([#210], [#282]); a fit's curve drawn smooth, its points crowded at the bend ([#278], [#279]); the tracer says when a box reaches into the direct wave instead of returning a wrong fit ([#297], [#298]) | next release |
+| | The profile and velocity: delete a pick with a right-click and undo with Ctrl+Z ([#36], [#292]); show velocity or relative permittivity (RDP), chosen by clicking the velocity ([#289], [#290]); a Spectrum view of each trace's frequency content, from the Processing panel's View menu ([#34], [#293]); a zero-crossing Time zero mode on the tracer's edge ([#210], [#282]); a fit's curve drawn smooth, its points crowded at the bend ([#278], [#279]); the tracer says when a box reaches into the direct wave instead of returning a wrong fit ([#297], [#298]); selecting a fit in a velocity dialog shows it on the profile, previewing its line ([#185], [#291]) | next release |
 | | Sites and the map: Open site… and New site move the map onto the site ([#205], [#287]); the hover cache keeps loaded lines under a 512 MB budget ([#32], [#285]); Add data's Grid mode draws each ready line where Import would put it ([#230], [#288]); Add magnetometer data keeps its message in view and greys out Import on an empty list ([#268], [#280]) | next release |
+| M17c | True-distance profiles, M17's third part, in four plans ([#134]): a GPS line's profile draws each trace at its true distance, with a gap where the cart was carried and a Spacing switch ([#260]); Trim traces finds the spin filler left where a cart was carried and spun, as suggestions you trim or mark Not filler, and trimmed traces leave the profile, slices, cuts, the 3D view, ParaView and surfaces, the DZT never changed ([#241], [#261]); velocity fits, the box tracer and migration measure a GPS line by the wheel, each carry a break a fit does not cross ([#262], [#264]); a GPS line in a grid is drawn on the grid's ruler, so lines walked back are mirrored and share a held zoom with their neighbours, destagger's Measure works on GPS lines, and new fitted grids point +Y the way the first line was walked ([#300]). A site with trims saves in a newer schema, which 0.4.0 cannot open | next release |
 
 ### In progress
 
 - **M18: issue cleanup**, in small batches, each its own pull request (the
-  batches so far are in Done above). Open now: selecting a fit in a velocity
-  dialog shows it on the profile, previewing its line ([#291], [#185]).
+  batches so far are in Done above). Open now: the antenna separation in the
+  hyperbola model, read from pulseEKKO-converted DZT headers ([#301], [#296]).
+- **M17: Not a carry** ([#263]), M17c's last follow-up, from the Trim traces
+  walkthrough: a carry the GPS invented, rejected line by line, so its traces
+  are placed by the GPS instead of leaving a gap. Being designed.
 - **M21: radar formats beyond GSSI**, in four plans. Open Sensors & Software
   `.DT1`, MALÅ `.rd3`/`.rd7` and RadExplorer SEG-Y lines the way a DZT opens:
   imported onto a grid, drawn, processed and sliced, with one shared header
@@ -144,25 +148,6 @@ release's notes list everything in it.
   recorded with the export's static shift undone; **M21d:** their GPS logs,
   for GPS placement, with smoothing for a GPS line without RTK. All four are
   built on their branches and await their walkthroughs.
-- **M17c: true-distance profiles** ([#134]). A GPS line's profile draws each
-  trace at its true distance, with a gap where the cart was lifted; picks,
-  the velocity fit and migration follow. GPS lines in a grid share the
-  grid's ruler, so reversed lines are mirrored like tape lines, and
-  destagger's Measure works on them. **Plan A** (true distance, gaps and the
-  Spacing switch) is merged ([#260]). **Plan B** (shared rulers and Measure)
-  is built on its branch and awaits its walkthrough.
-  **Plan C: Trim traces** ([#241]), walked through on 2026-12-02 ([#261]): a
-  Trim traces button in the Profile panel finds the spin filler left where a cart
-  was carried and spun, as suggestions you trim, mark Not filler or undo, or you
-  drag out your own; carries stay as gaps while you trim; trimmed traces leave the profile, slices, cuts, the 3D view, ParaView and
-  surfaces, and the DZT is never changed; a GPS carry is drawn empty by itself. A
-  site with trims saves in a newer schema, which 0.4.0 cannot open.
-  **Plan D: the wheel as the ruler** ([#262]), walked through on 2026-12-03
-  ([#264]): on a GPS line, velocity fits, the box tracer and migration
-  measure by the wheel, with each carry a break that a fit or box does not
-  cross; the profile is still drawn at true distance. Saved fits are measured
-  again from their traces, and an applied velocity is never rewritten, only
-  flagged where a fit now gives another value.
 - **M19b: magnetometer cleanup**, its first plan: Zero the grid, Destripe
   and Despike as steps in the Processing panel for a mag grid, added,
   repeated and reordered like a line's, saved per grid with presets, and
@@ -180,8 +165,9 @@ than reworking M16–M17 afterwards.
    into grids (M17b), both merged above; **M17c**, profiles at true distance,
    with GPS lines drawn on their grid's ruler (reversed lines mirrored, as
    tape lines are) and their destagger measured, both moved up from M17d at
-   the M17b walkthrough; and **M17d**,
-   outlines with holes and Place by GPS. M17c is in progress (above).
+   the M17b walkthrough, merged above; and **M17d**, outlines with holes and
+   Place by GPS. Not a carry ([#263]), M17c's last follow-up, is in progress
+   (above); M17d comes next.
 2. **M18: issue cleanup.** Work through the backlog of open bugs and review
    follow-ups in the [issues](https://github.com/JamesZDonline/nsgeo/issues).
    In progress (above).
@@ -208,16 +194,14 @@ Grouped by area. The order within a group is not a priority.
   ([#130]; the outline and its slice mask come with M17d); a site of GPS
   lines alone hides its lines when you zoom out, as a tape site does
   ([#222]); choose the coordinate system in GPS mode rather than only take
-  the suggested one ([#231]); a carry the GPS invented, rejected with Not a
-  carry ([#263]); balancing lines walked in different directions (the second
-  half of [#47]).
+  the suggested one ([#231]); balancing lines walked in different directions
+  (the second half of [#47]).
 - **Velocity:** a layered velocity from fits at several depths
   ([#187]); exports record where the grid's velocity came from ([#188]); show
   migration's velocity beside a traced one, as a second, independent number
   ([#195]); warn when a grid's velocity from fits is on another clock than its
   slices ([#201]); the hyperbola tracer's known limits on layered ground and
-  on very wide boxes ([#209]); the antenna separation in the hyperbola model,
-  read from pulseEKKO-converted DZT headers ([#296]).
+  on very wide boxes ([#209]).
 - **Processing and the profile:** deconvolution, with ways to see whether a
   real reflection hides in a multiple ([#214]).
 - **Sites and the Survey panel:** more than one site in a QGIS project
@@ -408,6 +392,8 @@ Grouped by area. The order within a group is not a priority.
 [#296]: https://github.com/JamesZDonline/nsgeo/issues/296
 [#297]: https://github.com/JamesZDonline/nsgeo/issues/297
 [#298]: https://github.com/JamesZDonline/nsgeo/pull/298
+[#300]: https://github.com/JamesZDonline/nsgeo/pull/300
+[#301]: https://github.com/JamesZDonline/nsgeo/pull/301
 
 ## Why
 

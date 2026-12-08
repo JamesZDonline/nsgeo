@@ -412,8 +412,9 @@ edge. The message bar tells you how many moved.
 A GPS line can be in the table too. It is placed by its track, so its **Offset**,
 **Dir**, **Start** and **Scale** read **—** and cannot change; only its **Label**,
 **Destagger**, **Spacing** and **Grid** can. On a tape line the **Spacing** cell is
-greyed and cannot be typed in. A change to a whole selection and **Measure** leave GPS rows
-alone and say so: "Left 3 GPS line(s) alone: Offset applies to tape lines only." The
+greyed and cannot be typed in. A change to a whole selection leaves GPS rows alone and
+says so: "Left 3 GPS line(s) alone: Offset applies to tape lines only." **Measure** works
+on GPS rows too (see [Step 3a](#step-3a-import-gps-lines)). The
 **Spacing** row under **Destagger** has a **True distance** and an **Even** button that act
 on the selected GPS rows, leave tape rows alone and say so.
 
@@ -422,9 +423,9 @@ lie between the two GPS fixes either side of the carry. nsgeo places those trace
 wheel from the first fix and leaves the rest of the carry empty, so it draws as one hatched
 gap. Point at the gap and the read-out says "(gap)". The traces the crew spun the wheel for
 afterwards are filler, not ground: **Trim traces** cuts them out. To see every trace one per
-column, set the line's **Spacing** to **Even**: **True distance** draws each trace at its
-distance along the GPS track, with gaps where the cart was carried, and **Even** draws one
-column per trace, with no gaps.
+column, set the line's **Spacing** to **Even**: **True distance** draws each trace where
+the GPS put it along the grid, with gaps where the cart was carried, and **Even** spreads
+the traces evenly between the line's two ends, with no gaps.
 
 A wheel on rough ground, or one that is slightly out of calibration, makes a
 line read longer or shorter than the grid. **Scale** is the number that corrects
@@ -505,7 +506,9 @@ again.
    * With **New grid**, nsgeo fits a rectangle around the tracks, turned to the
      direction the lines share. Its sides sit half a **Spacing** outside the outer
      lines, or further where a line wanders past that, and its ends at the
-     furthest traces along the lines, so every trace is inside the grid. The
+     furthest traces along the lines, so every trace is inside the grid. Its
+     **+Y** points the way the first line in the list was walked, so that line is
+     drawn forward and the lines walked back are mirrored (below). The
      spacing is measured from the tracks and shown so you can type over it; with
      one line, or lines that share no direction, there is nothing to measure and
      you type one. **Fitted** says the size and angle, and while the dialog is
@@ -540,11 +543,22 @@ that part of the line. It also draws any run past a line's end that is longer
 than 2 m.
 
 **nsgeo Survey** shows a GPS line as its label, **GPS**, its walked length and
-any **without RTK** length. Its profile draws each trace at its true distance
-along the line, so a stretch walked fast or slow is not stretched or squeezed.
-When the cart is carried over an obstacle, the profile shows one hatched gap
-where it was carried; pointing at it reads "(gap)". A GPS
-line, in a grid or not, has no ruler.
+any **without RTK** length. Its profile draws each trace at its true distance,
+so a stretch walked fast or slow is not stretched or squeezed. When the cart is
+carried over an obstacle, the profile shows one hatched gap where it was carried;
+pointing at it reads "(gap)".
+
+A GPS line in a grid is drawn on the grid's ruler, as a tape line is. Each trace
+sits at the metre where its position falls along the grid axis the line runs
+along, which is where the slices put it. A line walked toward the low end is
+mirrored, and the caption reads "m along grid · walked ←". So lines walked out
+and back show the same ground at the same metres, and a zoom holds as you move
+between them, tape and GPS lines alike. Where the GPS turns back for a moment,
+the traces there are spread evenly so the profile never runs backwards. A pick's
+**distance_m** is its metre on the ruler. A line more than 20° from both of the
+grid's axes, one under 1 m from end to end, or one in no grid, has no ruler and
+is drawn at its distance along the GPS track. Lengths and carries still come from
+the distance walked.
 
 On a GPS line, velocity fits, the box tracer and migration measure by the wheel:
 one wheel step a trace, as on a tape line. The GPS can lag behind the cart for a
@@ -569,16 +583,32 @@ its GPS, and while you fit, the Profile panel says "Measured by the GPS: this li
 has no traces per metre."
 
 To set the destagger later, right-click a GPS line (or select several) and
-choose **Set destagger…**. The map, the marks and the picks move with it. nsgeo
-cannot yet measure the destagger from GPS lines; that comes later.
+choose **Set destagger…**. The map, the marks and the picks move with it.
+
+To measure it, right-click the grid, choose **Edit lines…**, select the rows and
+press **Measure**, as for tape lines (see
+[Fixing lines after import](#fixing-lines-after-import)). GPS lines are compared
+with their GPS neighbours and tape lines with tape lines, so a grid that has both
+gets a value for each, for example "Along y, tape lines: measured +0.150 m …" and
+"Along y, GPS lines: measured +0.246 m …", and the status line says which kind's
+value went into the **Destagger** box: the kind with more lines. A carry is a
+break: the stretches either side of it are compared on their own, and 2 m at each
+side of it is left out, as at a line's ends. A line on **Even** is measured by
+where the GPS put its traces all the same. A line at an angle to the grid's axes,
+or too short to place on its ruler, is left alone, and the status line says so.
 
 To put lines that have no grid (or the wrong one) into a grid fitted around
 them, select only GPS lines in **nsgeo Survey**, right-click, and choose **Fit
 a grid to these tracks…** (or **Fit a grid to this track…** for one line). **Add
 grid** opens with the fitted rectangle and spacing filled in and the **Id**
 blank. Type an Id and click OK: the grid is added and the lines move into it,
-their tracks unchanged. With one line there is no spacing to measure, so the
-dialog starts from its usual spacing.
+their tracks unchanged. As with **New grid**, its **+Y** points the way the
+first of those lines in the site was walked. With one line there is no spacing
+to measure, so the dialog starts from its usual spacing.
+
+A grid's frame is never turned for you once it exists, since that would move its
+slices. On a grid fitted by an earlier nsgeo, the first line may run toward −Y,
+so it is the one drawn mirrored.
 
 **Move to grid** works for GPS lines too. It changes only the grid: the line
 stays where its track put it, so a grid the track does not cross leaves it outside.
@@ -742,7 +772,9 @@ While **Trim traces** is on:
   can see the filler and where it starts and stops. Each carry stays a hatched gap at
   its real length, as with **Trim traces** off, so you can still see what lines up with
   what across it. The metres along the bottom are then the wheel's, plus the carries.
-  Only the drawing changes. Processing still uses the line's **Spacing**, so the picture
+  On a line drawn on its grid's ruler, the wheel starts at the line's first metre there
+  and runs the same way, so a mirrored line stays mirrored; it can end a metre or two
+  short of or past where the GPS ends. Only the drawing changes. Processing still uses the line's **Spacing**, so the picture
   does not change when you turn **Trim traces** on or off. A tape line, and a GPS line
   on **Even**, are drawn one column per trace, as they always are.
 - nsgeo's suggestions are dashed orange outlines over the profile, the full height of
