@@ -485,6 +485,34 @@ def test_a_grid_made_after_add_data_closed_is_added_and_retargets_nothing(plugin
     reopened.reject()
 
 
+def test_a_failed_switch_still_adds_the_grid_and_warns(plugin, tmp_path, monkeypatch):
+    from qgis.core import Qgis
+
+    (tmp_path / "site").mkdir()
+    plugin.session.new_site(tmp_path / "site")
+    plugin.open_add_data_dialog(None, GRID)
+    d = plugin._add_data_dialog
+
+    def boom(grid_id):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(d, "adopt_grid", boom)
+    shown = []
+    plugin.message = lambda text, level=None, **kw: shown.append((text, level))  # type: ignore[method-assign]
+    d.grid_page.new_grid_button.click()
+    g = plugin._grid_dialog
+    g.id_edit.setText("G2")
+    g.accept()
+    assert plugin.session.grid("G2") is not None
+    assert (
+        "grid G2 was added, but Add data could not switch to it: boom",
+        Qgis.MessageLevel.Warning,
+    ) in shown
+    assert not [t for t, lvl in shown if lvl == Qgis.MessageLevel.Critical]
+    assert not [t for t, _ in shown if "could not save the grid" in t]
+    d.reject()
+
+
 def test_imported_batches_reach_the_message_bar(plugin, tmp_path):
     from qgis.core import Qgis
 
