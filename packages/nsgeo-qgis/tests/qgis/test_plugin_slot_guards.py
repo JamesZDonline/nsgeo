@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from nsgeo.geometry.grid import Grid
 from qgis.core import QgsCoordinateReferenceSystem
-from qgis.PyQt.QtCore import QEvent, QObject, pyqtSignal
+from qgis.PyQt.QtCore import QEvent, pyqtSignal
 from qgis.PyQt.QtWidgets import QApplication, QDialog, QMessageBox
 
 KABOOM = "kaboom"
@@ -122,18 +122,19 @@ def test_edit_lines_ok_reports_an_unexpected_failure(plugin, message_log):
     assert "A" not in plugin._edit_lines_dialogs
 
 
-class _VelocityDialogStub(QObject):
-    """Enough of a VelocityDialog for `_run_velocity_dialog`: its `exec()`
-    lights a saved fit, as a click on a fit row does while it is open."""
+class _VelocityDialogStub(QDialog):
+    """Enough of a VelocityDialog for `_run_velocity_dialog`: shown, it lights
+    a saved fit, as a click on a fit row does while it is open, and is
+    cancelled."""
 
     fit_highlighted = pyqtSignal(object)
 
     def highlighted_ref(self) -> None:
         return None
 
-    def exec(self) -> int:
+    def show(self) -> None:
         self.fit_highlighted.emit(("FILE__001", "fit 1"))
-        return QDialog.DialogCode.Rejected
+        self.reject()
 
 
 def test_lighting_a_fit_from_the_velocity_dialog_reports_a_failure(

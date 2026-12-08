@@ -630,6 +630,14 @@ class ProfileDock(QgsDockWidget):
         self._remeasured: tuple[Any, list[StoredFit | None]] | None = None
         # (line key, fit id) the velocity dialog has selected, drawn bold.
         self._highlighted_fit: tuple[str, str] | None = None
+        # The fit a velocity dialog is reviewing (#185): its line's saved fits are
+        # drawn even on a preview, and the view is framed on it once its picture
+        # is drawn (`_frame_pending`). The working line and its view as the review
+        # began, and the windows held per ruler then, put back when it ends.
+        self._review: tuple[str, str] | None = None
+        self._frame_pending = False
+        self._review_snapshot: tuple[str | None, ViewTransform | None] | None = None
+        self._review_held: dict[Any, Any] | None = None
         self._working_key: str | None = None
         self._shown_placement: Any = None  # the placement `_show_line` last drew
         self._axes_key: str | None = None  # the line the view's axes were last set for
@@ -2464,15 +2472,17 @@ class ProfileDock(QgsDockWidget):
     # re-derives them: a GPS line is measured by its wheel (#262).
     _CURVE_SAMPLES = 200
 
-    def _velocity_axis(self) -> MeasuringAxis:
-        """The working line's measuring axis: metres at each trace, and its
-        carries. Raises `ValueError` for no open line (or site), a cut, a line
-        with no distance calibration, and one too short to have a trace spacing."""
-        if self._working_key is None or not self.session.is_open:
+    def _velocity_axis(self, key: str | None = None) -> MeasuringAxis:
+        """The measuring axis of line `key` (the working line by default):
+        metres at each trace, and its carries. Raises `ValueError` for no open
+        line (or site), a cut, a line with no distance calibration, and one too
+        short to have a trace spacing."""
+        key = self._working_key if key is None else key
+        if key is None or not self.session.is_open:
             raise ValueError("no line is open")
-        if is_cut_key(self._working_key):
+        if is_cut_key(key):
             raise ValueError("a cut has no velocity fit")
-        axis = self.session.line_for_key(self._working_key).measuring_axis()
+        axis = self.session.line_for_key(key).measuring_axis()
         if len(axis.metres) < 2:
             raise ValueError("this line has fewer than two traces, so it has no trace spacing")
         return axis
@@ -2500,12 +2510,14 @@ class ProfileDock(QgsDockWidget):
         )
         return x_m, t_ns
 
-    def _line_zero(self) -> float:
-        """The radar-clock time the working line's own stack calls 0 (0.0
-        when it is not known, as for a line with no time zero step)."""
-        if self._working_key is None or not self.session.is_open:
+    def _line_zero(self, key: str | None = None) -> float:
+        """The radar-clock time line `key`'s own stack calls 0 (the working
+        line by default; 0.0 when it is not known, as for a line with no time
+        zero step)."""
+        key = self._working_key if key is None else key
+        if key is None or not self.session.is_open:
             return 0.0
-        zero = self.session.line_zero(self._working_key)
+        zero = self.session.line_zero(key)
         return 0.0 if zero is None else zero
 
     def _curve_traces(self, fit: HyperbolaFit, distance: Any) -> Any:
@@ -2523,17 +2535,21 @@ class ProfileDock(QgsDockWidget):
         return np.sort(np.clip(traces, 0.0, float(last)))
 
     def velocity_curve_points(
-        self, fit: HyperbolaFit, distance: Any = None, zero: float | None = None
+        self,
+        fit: HyperbolaFit,
+        distance: Any = None,
+        zero: float | None = None,
+        key: str | None = None,
     ) -> list[tuple[float, float]]:
         """`fit`, which is on the line's clock, sampled across the line's traces
         as (trace, ns) pairs on the shown radargram's clock. `distance` is the
         line's measuring axis's metres when the caller already has them, so a
         loop over several fits does not rebuild them for each, and `zero` is the
-        line's zero likewise."""
+        line's zero likewise. `key` is the line (the working line by default)."""
         if distance is None:
-            distance = self._velocity_axis().metres
+            distance = self._velocity_axis(key).metres
         if zero is None:
-            zero = self._line_zero()
+            zero = self._line_zero(key)
         traces = self._curve_traces(fit, distance)
         t = retime_ns(
             hyperbola_time(fit, trace_to_metres(distance, traces)),
@@ -2542,12 +2558,15 @@ class ProfileDock(QgsDockWidget):
         )
         return [(float(a), float(b)) for a, b in zip(traces, t, strict=True)]
 
-    def _remeasured_fits(self, axis: MeasuringAxis, zero: float) -> list[StoredFit | None]:
-        """The working line's stored fits, in the line's fit order, each measured
-        with `axis` from `zero` (`fit_at_zero`), or None for one that cannot be
+    def _remeasured_fits(
+        self, axis: MeasuringAxis, zero: float, key: str | None = None
+    ) -> list[StoredFit | None]:
+        """Line `key`'s stored fits (the working line's by default), in the
+        line's fit order, each measured with `axis` from `zero` (`fit_at_zero`),
+        or None for one that cannot be
         (a carry between its points, among others). Measured again only when
         the line, its fits, its trimmed traces, the zero or the axis changed."""
-        key = self._working_key
+        key = self._working_key if key is None else key
         assert key is not None
         line = self.session.line_for_key(key)
         trimmed = line.trimmed_traces()  # a point on one is left out of the fit, and is drawn grey
@@ -2572,24 +2591,27 @@ class ProfileDock(QgsDockWidget):
         self._remeasured = (inputs, out)
         return out
 
-    def _saved_velocity_curves(self, zero: float | None = None) -> list[list[tuple[float, float]]]:
-        """The working line's stored fits as (trace, ns) curves, an empty one for
-        a fit that cannot be measured (so the curves keep the line's fit order).
-        Empty for a line with no distance calibration, which could not have been
-        fitted."""
-        if self._working_key is None or not self.session.is_open:
+    def _saved_velocity_curves(
+        self, zero: float | None = None, key: str | None = None
+    ) -> list[list[tuple[float, float]]]:
+        """Line `key`'s stored fits (the working line's by default) as (trace,
+        ns) curves, an empty one for a fit that cannot be measured (so the
+        curves keep the line's fit order). Empty for a line with no distance
+        calibration, which could not have been fitted."""
+        key = self._working_key if key is None else key
+        if key is None or not self.session.is_open:
             return []
-        if is_cut_key(self._working_key):
+        if is_cut_key(key):
             return []
         try:
-            axis = self._velocity_axis()
+            axis = self._velocity_axis(key)
         except ValueError:
             return []
         distance = axis.metres
         if zero is None:
-            zero = self._line_zero()
+            zero = self._line_zero(key)
         curves = []
-        for at_zero in self._remeasured_fits(axis, zero):
+        for at_zero in self._remeasured_fits(axis, zero, key):
             if at_zero is None:
                 curves.append([])  # keeps the curves aligned with the line's fit order
                 continue
@@ -2605,31 +2627,34 @@ class ProfileDock(QgsDockWidget):
                     ),
                     distance,
                     zero,
+                    key,
                 )
             )
         return curves
 
-    def _saved_fit_points(self) -> list[tuple[int, float]]:
-        """The clicked points of the working line's saved fits, as (trace, ns on the shown
-        clock). Empty for a cut."""
-        if self._working_key is None or not self.session.is_open:
+    def _saved_fit_points(self, key: str | None = None) -> list[tuple[int, float]]:
+        """The clicked points of line `key`'s saved fits (the working line's by
+        default), as (trace, ns on the shown clock). Empty for a cut."""
+        key = self._working_key if key is None else key
+        if key is None or not self.session.is_open:
             return []
-        if is_cut_key(self._working_key):
+        if is_cut_key(key):
             return []
         shown = self.shown_zero_ns()
-        fits = self.session.line_for_key(self._working_key).velocity_fits
+        fits = self.session.line_for_key(key).velocity_fits
         return [(tr, float(retime_ns(t, 0.0, shown))) for f in fits.values() for tr, t in f.points]
 
-    def _highlighted_index(self) -> int | None:
+    def _highlighted_index(self, shown: str | None = None) -> int | None:
         """Where the dialog's selected fit sits in `_saved_velocity_curves`,
-        which follows the line's own fit order; None when it is not on the
-        working line."""
-        if self._highlighted_fit is None or self._working_key is None:
+        which follows the line's own fit order; None when it is not on line
+        `shown` (the working line by default)."""
+        shown = self._working_key if shown is None else shown
+        if self._highlighted_fit is None or shown is None:
             return None
-        if is_cut_key(self._working_key):
+        if is_cut_key(shown):
             return None
         key, fit_id = self._highlighted_fit
-        if key != self._working_key:
+        if key != shown:
             return None
         ids = list(self.session.line_for_key(key).velocity_fits)
         return ids.index(fit_id) if fit_id in ids else None
@@ -2642,6 +2667,128 @@ class ProfileDock(QgsDockWidget):
             self._update_velocity_fit()
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             _log(f"could not highlight the fit: {exc}", Qgis.MessageLevel.Critical)
+
+    # ---- reviewing a fit from a velocity dialog (#185) -----------------------
+    def shown_key(self) -> str | None:
+        """The line (or cut) on screen: the preview when there is one."""
+        return self._key
+
+    def navigation_widgets(self) -> list[QWidget]:
+        """The widgets that pan and zoom the view: the view itself and the
+        Fit and 1:1 buttons (the Fit button's menu is its child)."""
+        return [self.view, self.fit_button, self.one_to_one_button]
+
+    def begin_review(self) -> None:
+        """Remember the working line and its view, and the windows held per
+        ruler, for `end_review` to put back. Called once, as a velocity dialog
+        opens, before any preview. With a (hover) preview already up, what is
+        on screen is not the working line's view: no view is remembered then.
+        Until `end_review` the view only pans and zooms (`set_navigate_only`)."""
+        try:
+            self.view.set_navigate_only(True)
+            self._review_held = dict(self._held)
+            self._review_snapshot = None
+            if self._preview_key is None:
+                self._review_snapshot = (self._working_key, self.view.transform)
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not start the fit review: {exc}", Qgis.MessageLevel.Critical)
+
+    def review_fit(self, key: str, fit_id: str) -> None:
+        """Light `key`'s fit `fit_id`, draw `key`'s saved fits even on a
+        preview, and frame the view on the fit: now if its picture is drawn,
+        else after the render that draws it. `key` is the line shown."""
+        try:
+            self._review = (key, fit_id)
+            self._highlighted_fit = (key, fit_id)
+            self._frame_pending = True
+            self._update_velocity_fit()
+            self._frame_review()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not show the fit on the profile: {exc}", Qgis.MessageLevel.Critical)
+
+    def end_review(self) -> None:
+        """Unlight the fit, stop drawing saved fits on a preview, and put the
+        working line's view back as `begin_review` found it, when the working
+        line and its axes are still the ones it found. The windows held for
+        other rulers go back too: a framed fit is not a zoom anyone chose. The
+        view takes every gesture again."""
+        try:
+            self.view.set_navigate_only(False)
+            self._review = None
+            self._frame_pending = False
+            self._highlighted_fit = None
+            snapshot, self._review_snapshot = self._review_snapshot, None
+            held, self._review_held = self._review_held, None
+            if held is not None and self._preview_key is None:
+                self._held = held
+            self._update_velocity_fit()
+            if snapshot is None or self._preview_key is not None:
+                return
+            key, before = snapshot
+            now = self.view.transform
+            if key != self._working_key or before is None or now is None:
+                return
+            if (before.n_traces, before.n_samples, before.t0_ns, before.dt_ns) != (
+                now.n_traces,
+                now.n_samples,
+                now.t0_ns,
+                now.dt_ns,
+            ):
+                return
+            if (before.bounds, before.mirrored) != (now.bounds, now.mirrored) or not _same_axis(
+                before.axis, now.axis
+            ):
+                return
+            self.view.put_transform(before.resized(now.width, now.height))
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not end the fit review: {exc}", Qgis.MessageLevel.Critical)
+
+    def _saved_fits_key(self) -> str | None:
+        """The line whose saved fits are drawn: the working line with no
+        preview up, the previewed line when a review put it up, else none."""
+        if self._preview_key is None:
+            return self._working_key
+        if self._review is not None and self._review[0] == self._preview_key:
+            return self._preview_key
+        return None
+
+    def _frame_review(self) -> None:
+        """Frame the reviewed fit (`ProfileView.frame_fit`) once its line's
+        picture is drawn; a no-op otherwise. A fit that can no longer be
+        measured is framed by its stored apex and points, with no velocity.
+        Never raises: it runs at the end of every render."""
+        try:
+            self._frame_review_now()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not frame the fit on the profile: {exc}", Qgis.MessageLevel.Critical)
+
+    def _frame_review_now(self) -> None:
+        if not self._frame_pending or self._review is None:
+            return
+        key, fit_id = self._review
+        if key != self._key or self._shown_radargram is None or self._axes_key != key:
+            return
+        if self._axes_from_header or not self.session.is_open:
+            return
+        line = self.session.line_for_key(key)
+        stored = line.velocity_fits.get(fit_id)
+        self._frame_pending = False
+        if stored is None:
+            return
+        v: float | None = None
+        apex = float(stored.apex_trace)
+        try:
+            axis = self._velocity_axis(key)
+            at = fit_at_zero(
+                stored, axis.metres, self._line_zero(key), line.trimmed_traces(), axis.carries
+            )
+            v, apex = at.v_m_ns, float(at.apex_trace)
+        except ValueError:
+            pass  # framed by its points, at the line's velocity
+        traces = [tr + 0.5 for tr, _ in stored.points]
+        if not traces:
+            return
+        self.view.frame_fit(apex + 0.5, (min(traces), max(traces)), v)
 
     def _velocity_time_zero_note(self, v_now: float | None, zero: float) -> str:
         """Why a fit's times may not be measured from the first break: said when
@@ -2757,12 +2904,16 @@ class ProfileDock(QgsDockWidget):
                 # With the mode off they are scratch marks with no control to
                 # remove them. Saved fits, below, show regardless of mode.
                 self.view.set_velocity_fit([], [])
-            # Saved fits belong to the working line too, never a hovered one.
-            if self._preview_key is None:
+            # Saved fits belong to the working line too, never a hovered one; a
+            # preview a velocity dialog's review put up shows its line's own.
+            fits_key = self._saved_fits_key()
+            if fits_key is not None:
+                fits_zero = zero if fits_key == self._working_key else self._line_zero(fits_key)
                 self.view.set_saved_velocity_fits(
-                    self._saved_velocity_curves(zero), self._highlighted_index()
+                    self._saved_velocity_curves(fits_zero, fits_key),
+                    self._highlighted_index(fits_key),
                 )
-                self.view.set_saved_velocity_points(self._saved_fit_points())
+                self.view.set_saved_velocity_points(self._saved_fit_points(fits_key))
             else:
                 self.view.set_saved_velocity_fits([])
                 self.view.set_saved_velocity_points([])
@@ -3355,6 +3506,7 @@ class ProfileDock(QgsDockWidget):
         self._refresh_picks()
         self._push_slice_band()
         self._push_headroom()
+        self._frame_review()
         self._sync_true_scale_button()
 
     def _every_trace_trimmed(self, key: str) -> bool:

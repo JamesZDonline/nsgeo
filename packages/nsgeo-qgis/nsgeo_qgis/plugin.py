@@ -177,7 +177,9 @@ from nsgeo_qgis.ui.add_data_dialog import AddDataDialog, opening_mode
 from nsgeo_qgis.ui.busy import busy_cursor
 from nsgeo_qgis.ui.edit_lines_dialog import EditLinesDialog
 from nsgeo_qgis.ui.export_dialog import ExportDialog
+from nsgeo_qgis.ui.fit_review import FitReview
 from nsgeo_qgis.ui.grid_dialog import DEFAULT_SPACING, GridDialog
+from nsgeo_qgis.ui.input_gate import InputGate
 from nsgeo_qgis.ui.line_choice_dialog import LineChoiceDialog
 from nsgeo_qgis.ui.live_ramp import LiveRamp
 from nsgeo_qgis.ui.mag_dock import MagDock, draw_mag_layer
@@ -397,6 +399,8 @@ class NsgeoPlugin:
         self._mag_import_dialog: MagImportDialog | None = None
         self._edit_lines_dialogs: dict[str, EditLinesDialog] = {}
         self._line_choice_dialog: LineChoiceDialog | None = None
+        #: The open Set velocity… / Set velocity override… dialog (#185).
+        self._velocity_dialog: VelocityDialog | None = None
         # What the gain strip was last given, kept in lockstep with what it
         # actually displays -- the same shape ProcessingDock keeps
         # `_shown`/`_shown_step` in for the parameter form. `_gain_owner`
@@ -949,6 +953,10 @@ class NsgeoPlugin:
         # a reference to a session this method is about to tear down.
         if self._line_choice_dialog is not None:
             self._line_choice_dialog.reject()
+        # And a velocity dialog: reject() lifts its input gate and ends its
+        # fit review while the session and the Profile panel still exist.
+        if self._velocity_dialog is not None:
+            self._velocity_dialog.reject()
         # #183: the live ramp too, while the slice layer it edits still exists.
         if self._live_ramp is not None:
             self._live_ramp.cancel()
@@ -4131,8 +4139,8 @@ class NsgeoPlugin:
 
     def open_velocity_dialog(self, key: str) -> None:
         """Set or clear the line's velocity override, from a typed number or a
-        saved fit. Modal: it is a short question about one line, and the answer
-        is applied the moment it closes.
+        saved fit. The answer is applied the moment it closes; while it is open
+        only the Profile panel's pan and zoom work (`_run_velocity_dialog`).
 
         The line's velocity source says which fits produced the override, so
         every route here keeps it true (grid velocity spec §7.2): applying a
@@ -4161,7 +4169,7 @@ class NsgeoPlugin:
         """Set or clear a grid's velocity, from a typed number, one fit on its
         lines, or the average of the fits ticked (grid velocity spec §4). The
         Survey panel's grid Set velocity... opens this; Edit grid stays on its
-        own menu item. Modal, like the line's dialog.
+        own menu item. Opened as the line's dialog is (`_run_velocity_dialog`).
 
         The grid's velocity source records the fits behind the number, as
         `open_velocity_dialog` does for a line. Line overrides are left alone."""
@@ -4184,30 +4192,73 @@ class NsgeoPlugin:
 
     def _run_velocity_dialog(self, dialog: VelocityDialog, apply: Callable[[], None]) -> None:
         """Show a velocity dialog, `apply` its answer if accepted, and dispose
-        of it. The selected fit is lit on the profile while the dialog is open,
-        so its row can be matched to its curve; the profile lights it only when
-        its line is the one shown."""
-        dock = self.profile_dock
+        of it. While it is open the selected fit is shown on the profile
+        (`FitReview`, #185): its line, as a preview when it is not the working
+        line, with the fit's curve lit and the view framed on it. Closing the
+        dialog, however it closes, puts the working line back as it was.
 
-        def light(ref: tuple[str, str] | None) -> None:
-            # Also a slot on the dialog's fit_highlighted: it reports, never raises.
+        Modeless, as every dialog here (the module docstring's modal-dialog
+        note), so that the Profile panel can still pan and zoom: an `exec()`
+        would block its input with the rest of QGIS. The rest of QGIS stays
+        blocked all the same (`InputGate`), and the panel's view takes no
+        gesture but pan and zoom (`ProfileDock.begin_review`), so no line is
+        opened, picked, traced or trimmed until the dialog closes. Only one at
+        a time: another request raises the open one. The site closing cancels
+        it."""
+        if self._velocity_dialog is not None:
+            dialog.deleteLater()
+            self._velocity_dialog.raise_()
+            self._velocity_dialog.activateWindow()
+            return
+        dock = self.profile_dock
+        review = FitReview(self.session, dock)
+        gate = InputGate(
+            dialog, dock.navigation_widgets() if dock is not None else [], self.iface.mainWindow()
+        )
+
+        def finished(result: int) -> None:
             try:
-                if dock is not None:
-                    dock.highlight_saved_fit(*(ref if ref is not None else ("", None)))
-            except Exception as exc:  # noqa: BLE001 -- see the module docstring
-                self.message(f"could not light the fit: {exc}", Qgis.MessageLevel.Warning)
+                gate.remove()
+                with contextlib.suppress(TypeError, RuntimeError):
+                    self.session.site_closed.disconnect(dialog.reject)
+                if result == QDialog.DialogCode.Accepted:
+                    review.close()  # before the velocity changes what the working line shows
+                    apply()
+            except Exception as exc:  # noqa: BLE001 -- a slot on finished
+                self.message(f"could not set the velocity: {exc}", Qgis.MessageLevel.Critical)
+            finally:
+                review.close()
+                review.deleteLater()
+                dialog.deleteLater()
+                if self._velocity_dialog is dialog:
+                    self._velocity_dialog = None
+
+        def clear_if_current() -> None:
+            # As open_line_choice_dialog's: compare identity only.
+            if self._velocity_dialog is dialog:
+                self._velocity_dialog = None
 
         try:
-            dialog.fit_highlighted.connect(light)
-            light(dialog.highlighted_ref())
-            if dialog.exec() != QDialog.DialogCode.Accepted:
-                return
-            apply()
+            dialog.fit_highlighted.connect(review.show)
+            dialog.finished.connect(finished)
+            dialog.destroyed.connect(clear_if_current)
+            # The gate blocks every way to close the site from QGIS's own
+            # windows, but not a native menu bar (macOS): a site closed under
+            # the dialog cancels it.
+            self.session.site_closed.connect(dialog.reject)
+            self._velocity_dialog = dialog
+            review.show(dialog.highlighted_ref(), at_once=True)
+            gate.install()
+            dialog.show()
+            dialog.raise_()
+            dialog.activateWindow()
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            self.message(f"could not set the velocity: {exc}", Qgis.MessageLevel.Critical)
-        finally:
-            light(None)
+            self.message(f"could not open the velocity dialog: {exc}", Qgis.MessageLevel.Critical)
+            gate.remove()
+            review.close()
+            review.deleteLater()
             dialog.deleteLater()
+            self._velocity_dialog = None
 
     def open_line_choice_dialog(self) -> None:
         """Spec 9.1's one dialog. Modeless, like every dialog here.

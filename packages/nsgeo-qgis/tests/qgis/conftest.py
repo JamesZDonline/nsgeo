@@ -547,6 +547,12 @@ def drive_dialog(monkeypatch):
     loop. Each call's dialog instance is appended to the returned list,
     so a test can still assert on which dialog was shown.
 
+    A modeless dialog that the plugin `show()`s and answers on `finished`
+    (a velocity dialog, #185) is driven the same way through its own class's
+    `show`: `drive_dialog(VelocityDialog, "show", driver)` runs `driver` in
+    place of showing it, and `finished` runs the plugin's ending there and
+    then, as a click would.
+
     Not for `QMenu.exec()`: a QMenu has no `result()`, so this would
     raise. A menu is answered with `answer_modal(QMenu, "exec", action)`
     instead, as the survey tree's context-menu tests do.
