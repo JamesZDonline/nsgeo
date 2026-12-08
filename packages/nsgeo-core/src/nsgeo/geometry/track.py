@@ -276,7 +276,12 @@ class TrackPlacement:
         self, pos: np.ndarray, a: tuple[TrackFix, ...], n_traces: int, header: RadarHeader
     ) -> None:
         """A GPS carry: its traces sit by the wheel from the first anchor, toward the
-        second. The rest of the stretch is empty, one long step."""
+        second. The rest of the stretch is empty, one long step.
+
+        Only an RTK track has carries: fixes without RTK scatter by metres, enough
+        to outrun the wheel by chance, so such a track stays on its fixes."""
+        if self.anchor_on == ANCHOR_ALL:
+            return
         spans = {(b.first_trace, b.last_trace) for b in self.bridges()}
         windows = carry_windows(
             [f.trace for f in a],

@@ -437,7 +437,9 @@ on the selected GPS rows, leave tape rows alone and say so.
 When the cart is carried over an obstacle, the radar records nothing, so only a few traces
 lie between the two GPS fixes either side of the carry. nsgeo places those traces by the
 wheel from the first fix and leaves the rest of the carry empty, so it draws as one hatched
-gap. Point at the gap and the read-out says "(gap)". The traces the crew spun the wheel for
+gap. Point at the gap and the read-out says "(gap)". A line placed without RTK has no
+carries: its fixes scatter by metres, enough to outrun the wheel by chance, so its traces
+stay on the fixes. The traces the crew spun the wheel for
 afterwards are filler, not ground: **Trim traces** cuts them out. To see every trace one per
 column, set the line's **Spacing** to **Even**: **True distance** draws each trace at its
 distance along the GPS track, with gaps where the cart was carried, and **Even** draws one

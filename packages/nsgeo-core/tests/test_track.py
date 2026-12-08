@@ -499,6 +499,17 @@ def test_a_bridge_is_never_a_carry(tmp_path):
     np.testing.assert_allclose(pos[24], (0.34 + 4 / 8 * 2.1, 0.0), atol=1e-9)
 
 
+def test_a_track_without_rtk_is_never_a_carry(tmp_path):
+    # Fixes that scatter by metres outrun the wheel by chance, so a track placed
+    # on every fix (M21d) stays on its fixes: the window is spread evenly between
+    # them, not placed by the wheel with one long step.
+    header = _header(tmp_path, 60.0)
+    t = _carry_track(anchor_on="all")
+    pos = t.positions(49, header)
+    np.testing.assert_allclose(pos[24], (0.34 + 4 / 8 * 2.1, 0.0), atol=1e-9)
+    np.testing.assert_allclose(np.diff(pos[20:29, 0]), 2.1 / 8, atol=1e-9)
+
+
 def test_a_wheelless_line_is_never_a_carry(tmp_path):
     header = _header(tmp_path, 0.0)
     pos = _carry_track().positions(49, header)
