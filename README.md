@@ -147,8 +147,10 @@ release's notes list everything in it.
   shared header and DT1; **M21b:** MALÅ, where of a line chosen as both
   `.rd3` and `.rd7` only the `.rd7` is ticked; **M21c:** SEG-Y, read as
   recorded with the export's static shift undone; **M21d:** their GPS logs,
-  for GPS placement, with smoothing for a GPS line without RTK. All four are
-  built on their branches and await their walkthroughs.
+  for GPS placement, with smoothing for a GPS line without RTK. All four
+  walked through on 2026-12-07 ([#303]). The MALÅ and SEG-Y samples turned
+  out to be profile-only surveys, not grids; how nsgeo should handle those
+  is to be discussed.
 - **M19b: magnetometer cleanup**, its first plan: Zero the grid, Destripe
   and Despike as steps in the Processing panel for a mag grid, added,
   repeated and reordered like a line's, saved per grid with presets, and
@@ -396,6 +398,7 @@ Grouped by area. The order within a group is not a priority.
 [#300]: https://github.com/JamesZDonline/nsgeo/pull/300
 [#301]: https://github.com/JamesZDonline/nsgeo/pull/301
 [#302]: https://github.com/JamesZDonline/nsgeo/pull/302
+[#303]: https://github.com/JamesZDonline/nsgeo/pull/303
 
 ## Why
 
