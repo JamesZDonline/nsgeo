@@ -1084,7 +1084,7 @@ class SiteSession(QObject):
         if rejected:
             if pair in saved:
                 return
-            if not any((c.first, c.last) == pair for c in placement.carries(line.header)):
+            if not any((c.first, c.last) == pair for c in line.carries()):
                 raise ValueError(f"traces {first}\u2013{last} are not a carry of {line.path.stem}")
             wanted = (*saved, pair)
         else:

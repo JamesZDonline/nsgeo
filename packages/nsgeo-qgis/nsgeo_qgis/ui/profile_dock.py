@@ -2202,7 +2202,7 @@ class ProfileDock(QgsDockWidget):
             )
         placement = line.placement
         if isinstance(placement, TrackPlacement):
-            for c in placement.carries(line.header):
+            for c in line.carries():
                 reason = CARRY_REASON.format(gps=c.gps_m, wheel=c.wheel_m)
                 state = "not_carry" if c.rejected else "carry"
                 entries.append(

@@ -91,7 +91,7 @@ The survey data model.
 |---|---|
 | `CUT_KEY_PREFIX` | The prefix (`cut:`) of a cut's key, which no line key can have. |
 | `Cut` | A path drawn on a grid, in grid metres, whose vertical section the cube gives. |
-| `Line` | One collected survey line; headers are eager, samples are lazy. |
+| `Line` | One collected survey line; headers are eager, samples are lazy. `carries()` gives a GPS line's carry rows, one per hatch of `gap_flags()`; `real_carries` holds the windows of rows marked Real carry. |
 | `Profile` | One channel of one radargram; its data is raw and never mutated. |
 | `Site` | The grids, lines, step stacks, presets, saved cubes, slice sources and site view of a survey. |
 | `TRIM_KINDS` | The kinds of a trimmed row: `spin` for a suggested spin filler, `yours` for the user's own. |
@@ -122,10 +122,10 @@ Coordinate frames and trace placement.
 | `GridPlacement` | A line positioned parametrically within a grid frame. |
 | `Placement` | How traces are positioned; the protocol placements satisfy. |
 | `fit_grid_from_corners` | Least-squares rigid fit of grid-local metres to world coordinates. |
-| `TrackPlacement` | A line placed along its GPS track. RTK-fixed fixes place traces, or every fix for a line without RTK (`anchor_on`), optionally smoothed (`smooth_m`); a dropout is bridged by a straight segment (`bridges`), the ends run on by wheel at the line's heading (`end_runs`), and `travel_shift` moves every trace forward along the walked path. `not_carries` holds the anchor pairs of the carries the user rejected, and `carries(header)` lists every carry window as a `Carry` (none on a track without RTK). |
+| `TrackPlacement` | A line placed along its GPS track. RTK-fixed fixes place traces, or every fix for a line without RTK (`anchor_on`), optionally smoothed (`smooth_m`); a dropout is bridged by a straight segment (`bridges`), the ends run on by wheel at the line's heading (`end_runs`), and `travel_shift` moves every trace forward along the walked path. `windows()` lists its anchor windows, and `not_carries` holds the windows of hatches the user called not a carry (`rejected_windows()` keeps those that are anchor windows; a pair that is not one, or any pair on a track without RTK, changes nothing). |
 | `TrackFix` | One fix of a track: trace, projected x and y (NaN with no position), latitude and longitude as read, altitude, geoid height and quality. |
 | `Bridge` | A dropout: the anchor trace before and after it and the straight distance between them. |
-| `Carry` | One carry window: the anchor traces either side, the GPS and wheel distances between them, and whether the user rejected it. |
+| `Carry` | One row of a GPS line's carries, a hatch (`Line.carries()`): the anchor traces either side, the anchor windows it spans, the GPS and wheel distances between its ends, and whether every window was rejected (`not_carries`) or marked real (`Line.real_carries`). |
 | `anchor_rule` | Whether a `DzgLog` places on its RTK fixes (two or more) or on all its fixes. |
 | `gps_length_note` | A note when a line's thinned GPS track and its wheel disagree on its length by more than 20 %. |
 | `track_from_log` | Projects a `DzgLog` with an injected `to_xy(lon, lat)` into a `TrackPlacement`, anchored by `anchor_rule`. Raises `ValueError` when there is no position, or only one. |

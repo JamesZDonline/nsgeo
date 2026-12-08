@@ -148,13 +148,19 @@ def smoothed(anchors: tuple[TrackFix, ...], smooth_m: float) -> tuple[TrackFix, 
 
 @dataclass(frozen=True)
 class Carry:
-    """One carry window, between the anchors at traces `first` and `last`."""
+    """One row of a GPS line's carries: a hatch, from the anchor at `first` to the one at
+    `last`. `windows` are its anchor windows in trace order, `gps_m` the straight
+    distance between their anchors added up, `wheel_m` the wheel's length of the range.
+    `rejected` is True when every window is in the track's `not_carries`; `real` when
+    every window is in the line's `real_carries` and the row is not rejected."""
 
     first: int
     last: int
     gps_m: float
     wheel_m: float
+    windows: tuple[tuple[int, int], ...]
     rejected: bool
+    real: bool
 
 
 @dataclass(frozen=True)
@@ -168,9 +174,12 @@ class TrackPlacement:
     with a position, for a line without RTK); `smooth_m` smooths an "all"
     track's anchors over that many metres along it, 0 leaving them as recorded.
     `even` draws and processes the line one column per trace, as before
-    true-distance spacing: no gaps, nothing left out. `not_carries` are the
-    `(first, last)` anchor traces of carries the user rejected: those windows
-    are placed evenly between their anchors, as if the GPS were right.
+    true-distance spacing: no gaps, nothing left out. `not_carries` are
+    `(first, last)` anchor traces the user rejected, the windows of a hatch they
+    called "not a carry". A rejected window that is a carry window is placed
+    evenly between its anchors, as if the GPS were right; a pair that is not an
+    anchor window of the track (`windows`), or any pair on a track without RTK,
+    changes nothing.
     """
 
     fixes: tuple[TrackFix, ...]
@@ -309,26 +318,19 @@ class TrackPlacement:
             [(p.trace, q.trace) in spans for p, q in zip(a, a[1:])],
         )
 
-    def carries(self, header: RadarHeader) -> tuple[Carry, ...]:
-        """Every carry window, in trace order, rejected or not. Empty on a line with no
-        wheel, and on a track without RTK (`anchor_on` "all"). Read on the anchors the
-        line is placed by (`placed_anchors`), as `positions` reads them."""
+    def windows(self) -> tuple[tuple[int, int], ...]:
+        """The `(first, last)` traces of every pair of consecutive anchors
+        (`placed_anchors`), in trace order."""
         a = self.placed_anchors()
-        at = {f.trace: f for f in a}
-        rejected = set(self.not_carries)
-        out = []
-        for i, j in self._carry_windows(a, header):
-            p, q = at[i], at[j]
-            out.append(
-                Carry(
-                    i,
-                    j,
-                    math.hypot(q.x - p.x, q.y - p.y),
-                    (j - i) / header.traces_per_metre,
-                    (i, j) in rejected,
-                )
-            )
-        return tuple(out)
+        return tuple((p.trace, q.trace) for p, q in zip(a, a[1:]))
+
+    def rejected_windows(self) -> tuple[tuple[int, int], ...]:
+        """The `not_carries` that are anchor windows (`windows`), sorted. Empty on a
+        track without RTK (`anchor_on` "all"), where a saved pair changes nothing."""
+        if self.anchor_on == ANCHOR_ALL:
+            return ()
+        windows = set(self.windows())
+        return tuple(pair for pair in self.not_carries if pair in windows)
 
     def _place_carries(
         self, pos: np.ndarray, a: tuple[TrackFix, ...], n_traces: int, header: RadarHeader

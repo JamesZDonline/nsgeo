@@ -188,5 +188,5 @@ def test_a_rejected_carry_is_no_carry_on_the_ruler(tmp_path):
     np.testing.assert_array_equal(plain.ruled(GRID).carries, gap_steps(plain.distance_along()))
     assert plain.ruled(GRID).carries.any()
     line = _line(tmp_path, _gps(not_carries=((300, 301),)))
-    assert line.placement.carries(line.header)[0].rejected
+    assert line.placement.rejected_windows() == ((300, 301),)
     assert not line.ruled(GRID).carries.any()

@@ -1132,7 +1132,7 @@ def _carry_rows(dock):
 def test_a_carry_is_a_row_with_not_a_carry(bare):
     session, dock, tmp_path = bare
     line = _carried(tmp_path)
-    (c,) = line.placement.carries(line.header)
+    (c,) = line.carries()
     key = _open(session, line)
     _trim_on(dock, key)
     (widget,) = _carry_rows(dock)

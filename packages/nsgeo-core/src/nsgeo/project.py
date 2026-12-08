@@ -442,6 +442,8 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
             entry["trims"] = [t.to_dict() for t in line.trims]
         if line.kept:
             entry["kept"] = [t.to_dict() for t in line.kept]
+        if line.real_carries:
+            entry["real_carries"] = [list(pair) for pair in line.real_carries]
         lines_data.append(entry)
 
     orphans = sorted(set(site.stacks) - set(keys_written))
@@ -853,6 +855,27 @@ def _load_trims(
     return rows
 
 
+def _load_real_carries(entry: dict[str, Any]) -> tuple[tuple[int, int], ...]:
+    """A line entry's `real_carries`: a list of `[first, last]` trace pairs."""
+    raw = entry.get("real_carries", [])
+    if not isinstance(raw, list):
+        raise ProjectError(f"'real_carries' of line {entry['path']!r} must be a list")
+    pairs: set[tuple[int, int]] = set()
+    for pair in raw:
+        if (
+            not isinstance(pair, list)
+            or len(pair) != 2
+            or not all(type(v) is int for v in pair)
+            or not pair[0] < pair[1]
+        ):
+            raise ProjectError(
+                f"invalid real_carries for line {entry['path']!r}: each needs two trace "
+                "numbers, the first below the second"
+            )
+        pairs.add((pair[0], pair[1]))
+    return tuple(sorted(pairs))
+
+
 def load_site(path: str | Path) -> Site:
     path = Path(path)
     try:
@@ -930,6 +953,7 @@ def load_site(path: str | Path) -> Site:
         line = Line.open(dzt, placement, velocity=velocity)
         trims = _load_trims(entry, "trims", line, load_notes)
         kept = _load_trims(entry, "kept", line, load_notes)
+        real_carries = _load_real_carries(entry)
         lines.append(
             dataclasses.replace(
                 line,
@@ -938,6 +962,7 @@ def load_site(path: str | Path) -> Site:
                 fit_serial=serial,
                 trims=trims,
                 kept=kept,
+                real_carries=real_carries,
             )
         )
         if "stack" in entry:

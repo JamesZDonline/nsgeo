@@ -508,10 +508,9 @@ def test_a_track_without_rtk_is_never_a_carry(tmp_path):
     pos = t.positions(49, header)
     np.testing.assert_allclose(pos[24], (0.34 + 4 / 8 * 2.1, 0.0), atol=1e-9)
     np.testing.assert_allclose(np.diff(pos[20:29, 0]), 2.1 / 8, atol=1e-9)
-    # so it lists no carry to reject, and a saved pair changes nothing (#263)
-    assert t.carries(header) == ()
+    # so a saved pair changes nothing (#263), and there is no row (Line.carries)
     saved = _carry_track(anchor_on="all", not_carries=((20, 28),))
-    assert saved.carries(header) == ()
+    assert saved.rejected_windows() == ()
     np.testing.assert_allclose(saved.positions(49, header), pos, atol=1e-12)
 
 
@@ -529,12 +528,19 @@ def test_a_window_under_the_minimum_excess_is_not_a_carry(tmp_path):
     np.testing.assert_allclose(pos[24], (0.34 + 0.25, 0.0), atol=1e-9)
 
 
-def test_carries_lists_each_window_with_its_distances(tmp_path):
-    from nsgeo.geometry.track import Carry
+def test_windows_are_the_pairs_of_consecutive_anchors():
+    assert _carry_track().windows() == ((0, 20), (20, 28), (28, 48))
+    bridged = _track(
+        [(0, 0.0, 0.0), (20, 0.34, 0.0), (24, 1.0, 0.0, 1), (28, 2.44, 0.0), (48, 2.78, 0.0)]
+    )
+    assert bridged.windows() == ((0, 20), (20, 28), (28, 48))
 
-    header = _header(tmp_path, 60.0)
-    (c,) = _carry_track().carries(header)
-    assert c == Carry(20, 28, pytest.approx(2.10), pytest.approx(8 / 60), False)
+
+def test_rejected_windows_are_the_saved_pairs_that_are_windows():
+    t = _carry_track(not_carries=((0, 20), (20, 24), (20, 28), (28, 48)))
+    assert t.rejected_windows() == ((0, 20), (20, 28), (28, 48))
+    assert _carry_track().rejected_windows() == ()
+    assert _carry_track(anchor_on="all", not_carries=((20, 28),)).rejected_windows() == ()
 
 
 def test_a_rejected_carry_is_placed_evenly_between_its_fixes(tmp_path):
@@ -544,22 +550,20 @@ def test_a_rejected_carry_is_placed_evenly_between_its_fixes(tmp_path):
     pos = t.positions(49, header)
     for k in range(21, 28):
         np.testing.assert_allclose(pos[k], (0.34 + (k - 20) / 8 * 2.1, 0.0), atol=1e-9)
-    assert t.carries(header)[0].rejected is True
+    assert t.rejected_windows() == ((20, 28),)
     outside = [k for k in range(49) if not 21 <= k <= 27]
     np.testing.assert_allclose(pos[outside], plain[outside], atol=1e-12)
 
 
-def test_a_saved_pair_that_is_not_a_carry_changes_nothing(tmp_path):
+def test_a_saved_pair_that_is_not_a_carry_window_changes_nothing(tmp_path):
     header = _header(tmp_path, 60.0)
     plain = _carry_track()
     for pair in ((0, 20), (20, 24)):
         t = _carry_track(not_carries=(pair,))
         np.testing.assert_allclose(t.positions(49, header), plain.positions(49, header))
-        assert [(c.first, c.last, c.rejected) for c in t.carries(header)] == [(20, 28, False)]
     pts = [(0, 0.0, 0.0), (20, 0.34, 0.0), (24, 1.0, 0.0, 1), (28, 2.44, 0.0), (48, 2.78, 0.0)]
     bridge, saved = _track(pts), _track(pts, not_carries=((20, 28),))
     np.testing.assert_allclose(saved.positions(49, header), bridge.positions(49, header))
-    assert saved.carries(header) == ()
 
 
 def test_not_carries_are_sorted_and_checked():
@@ -570,7 +574,3 @@ def test_not_carries_are_sorted_and_checked():
             ValueError, match="a rejected carry needs two trace numbers, the first below the second"
         ):
             _carry_track(not_carries=bad)
-
-
-def test_a_wheelless_line_lists_no_carries(tmp_path):
-    assert _carry_track().carries(_header(tmp_path, 0.0)) == ()
