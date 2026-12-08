@@ -1,0 +1,62 @@
+# New GPR grid… on Add data's tape page: files first, grid second
+
+Status: designed with the owner, 2026-12-08. A small change: a follow-up to M17b's Add data, not numbered.
+
+## Why
+
+To import tape lines today, the grid has to exist first: Add grid…, then Add data ▸ GPR into it. Two things go wrong with that order:
+
+- Lines go into the wrong grid. The toolbar's Add data starts on whichever grid the Survey panel has selected (#61), and that is easy to miss.
+- With a dataset someone else collected, the owner often doesn't know how big the grid was until they have seen the files.
+
+The owner wants the tape workflow to match GPS lines and the magnetometer: add the files, look at them in the table, then make the grid from a button on the same page, as **New mag grid…** does. The owner lays grids in standard sizes (20 × 20, 30 × 30 m). A size worked out from the files isn't the truth (wheel calibration, short lines, overruns), but it shows the scale and flags a non-standard grid. The same flow serves a quick first look in the field, where the point is to check the data and not to locate the grid.
+
+## What it does (the owner's answers)
+
+1. **The tape page gets a "New GPR grid…" button** next to Add files…. It opens the normal grid dialog with Instrument set to GPR. When you click OK, the new grid becomes the page's target, even if the page already has files.
+2. **The grid dialog is filled in with the size the files suggest.** The size boxes are filled in rounded up to whole metres, so every line fits. The exact numbers are shown beside them, for example "longest line 29.6 m; 21 lines × 0.5 m = 10.5 m across", so an odd size stands out. Default spacing is the page's Spacing across.
+3. **From the toolbar, the page starts with no grid selected.** This applies even when the site has grids. Import stays disabled until a grid is chosen or made. From a grid's own **Add GPR data…** in the Survey panel, the page starts on that grid, as today.
+4. **A grid you don't locate goes in the middle of the map view, square to north.** This is the quick-look case: you click OK without picking corners or typing an origin. Today such a grid lands at (0, 0) of its UTM zone, on the equator. **Edit grid…** locates it later, and the tape lines move with it because they are stored relative to the grid.
+5. **One grid per import**, as today. The table has no per-row grid column, unlike the magnetometer's.
+6. **The toolbar's Add grid… stays.** Grids are still laid out before fieldwork.
+7. **The GPS page is unchanged.** Its New grid entry already fits a grid to the tracks.
+
+## Approaches
+
+**Where an unlocated grid goes:**
+
+- **Chosen: centred on the map view.** In the field the map usually shows the site, so the grid lands roughly in the right place. It needs no change to the project file.
+- Leave it at (0, 0): no work, but the grid is off at the equator and the map is no use.
+- A "not located yet" kind of grid that the map doesn't draw: the most honest option, but it changes the project file and overlaps with the profile-only surveys item in the backlog. Too big for this change.
+
+**How the grid gets made:** the owner asked for the magnetometer's pattern, a button that opens the grid dialog. An in-page New grid, as on the GPS page, was not taken up. The GPS page needs it because it fits the grid from the tracks; tape files have no position to fit to.
+
+## Non-goals
+
+- Splitting one batch of files across several grids.
+- Lines with no grid at all (profile-only surveys are still to be discussed).
+- Any change to the project file, the session, or how lines are stored.
+
+## Calls made for the owner (correct any)
+
+- **Size from the files.**
+  - Along is the farthest end of any included line: Start along + its length, on the "Lines run along" axis.
+  - Across is the last included line's offset + First line at, which gives equal margins either side. With First line at at half the spacing, as by default, that is lines × spacing.
+  - A file with no length (time-triggered, no wheel) doesn't count, and the hint says so. If no file has a length, the along box keeps the dialog's default.
+- **The page without a grid.**
+  - Spacing across starts at the grid dialog's default spacing (0.5 m), not at the spin box's 0.01 m minimum.
+  - Offsets and directions are shown, since they don't depend on the grid.
+  - Start is "—" for reversed lines, because it needs the grid's length.
+  - The status line reads "Choose a grid, or make one with New GPR grid…" (replacing NO_GRID's "Add one with Add grid…").
+- **Unlocated grids.**
+  - Every new grid gets this, not only one made from the tape page: the toolbar's Add grid… and New mag grid… too. A grid at the equator is never wanted.
+  - When the dialog opens for a new grid, Origin is filled in so the grid is centred on the map view. It follows size changes until the user types an origin or fits corners, and the map preview shows it there.
+  - With no map extent to centre on, nothing changes from today.
+- **Another grid dialog already open.** If New GPR grid… is clicked while another grid dialog is open, it refuses with "Close the open grid dialog first.", as Fit to these tracks does. Otherwise OK on the other dialog could retarget the import.
+
+## Left to the builder
+
+- How the requested size reaches the grid dialog: a size-only proposal. Today's `proposed` fills in a whole grid, location included.
+- How the plugin knows a newly added grid came from the tape page's button, so that only that grid retargets the page past its "never move a half-built import" guard (`GridImportPage.retarget`, `AddDataDialog.retarget`).
+- The placeholder entry in the target combo and its interplay with `_lost` and `_chosen`.
+- Test updates: the toolbar's opening state in `test_plugin_add_data_dialog.py`, and the NO_GRID references.
