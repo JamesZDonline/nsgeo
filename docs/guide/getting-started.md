@@ -213,6 +213,21 @@ grid use the grid's velocity. Lines with their own override are starred, and
 **Apply** leaves their overrides alone. A line's **Set velocity override…** has
 the same ticks and **Use average** over that line's fits.
 
+In either dialog, selecting a fit shows it in the Profile panel, so you can
+check a suspicious one against the data. Its line is shown, as a preview
+(`PREVIEW:` in the panel's title) when it is not the line you have open, with
+the fit's curve drawn bold. The view is framed on the fit: the whole record
+down, as **Fit height** shows it, and across at 1:1 for the fit's own velocity,
+centred on its apex. When you step through the rows with the arrow keys, the
+panel waits until you stop for a quarter of a second before it switches line.
+While the dialog is open you can pan and zoom the Profile panel: the mouse
+wheel (with Ctrl or Shift for one direction), a middle-button drag, and **Fit**
+and **1:1**. Nothing else on the profile responds until the dialog closes: no
+picks, velocity points or trimming, and no other line opens. The map, the other
+panels and the toolbars wait too, as for any dialog that needs an answer.
+Closing the dialog puts back the line you had open, with its zoom and any
+velocity points you had not yet saved.
+
 ---
 
 ## 3. A first session

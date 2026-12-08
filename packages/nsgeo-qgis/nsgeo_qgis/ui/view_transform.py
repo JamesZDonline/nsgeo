@@ -10,6 +10,7 @@ x = 0 and `trace_lo` at the right edge; the trace index stays the recorded one.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
@@ -461,6 +462,55 @@ def _true_scale_walk(t: ViewTransform, ns_per_metre: float) -> ViewTransform:
     metres = t.width / down
     mid_w = (wlo + whi) / 2
     return t.with_walk_window(mid_w - metres / 2, mid_w + metres / 2, t.t0_ns, t.t_end)
+
+
+# The clicked points' span is widened by this much of itself on each side.
+FIT_FRAME_POINTS_MARGIN = 0.10
+
+
+def fit_frame_window(
+    t: ViewTransform,
+    apex_unit: float,
+    keep_units: tuple[float, float],
+    ns_per_metre: float | None,
+    metres_at: Callable[[float], float] | None,
+    units_at: Callable[[float], float] | None,
+) -> ViewTransform:
+    """The window a reviewed velocity fit is framed in (#185).
+
+    Down: the whole record, as `fit_height` gives. Across: the width at which
+    a metre along the line is as long on screen as a metre down at
+    `ns_per_metre`, centred on `apex_unit`.
+
+    `keep_units` (the clicked points, in trace units), with a tenth of their
+    span added each side, always fits: when 1:1 is narrower, the window widens
+    across alone. Without `ns_per_metre` or metres along the line
+    (`metres_at`/`units_at`, trace units to metres and back), the window keeps
+    `t`'s span across, still widened to the points. Near a line's end the
+    window slides to stay on the line (`with_window`), so the apex is then off
+    centre.
+    """
+    k_lo, k_hi = sorted(keep_units)
+    pad = (k_hi - k_lo) * FIT_FRAME_POINTS_MARGIN
+    k_lo, k_hi = k_lo - pad, k_hi + pad
+    if ns_per_metre is None or not ns_per_metre > 0 or metres_at is None or units_at is None:
+        # Trace units stand in for metres: the window's own span across.
+        lo, hi = _covering(apex_unit, t.trace_hi - t.trace_lo, k_lo, k_hi)
+        return t.with_window(lo, hi, t.t0_ns, t.t_end)
+    ends = sorted((float(metres_at(k_lo)), float(metres_at(k_hi))))
+    record_ns = t.n_samples * t.dt_ns
+    across_m = t.width * record_ns / (t.height * ns_per_metre)  # 1:1, the whole record down
+    m_lo, m_hi = _covering(float(metres_at(apex_unit)), across_m, ends[0], ends[1])
+    lo, hi = sorted((float(units_at(m_lo)), float(units_at(m_hi))))
+    return t.with_window(lo, hi, t.t0_ns, t.t_end)
+
+
+def _covering(centre: float, span: float, need_lo: float, need_hi: float) -> tuple[float, float]:
+    """`span` about `centre`, widened to and slid over [need_lo, need_hi]."""
+    span = max(span, need_hi - need_lo)
+    lo = centre - span / 2
+    lo = min(max(lo, need_hi - span), need_lo)
+    return lo, lo + span
 
 
 def nice_ticks(vmin: float, vmax: float, target: int = 6) -> np.ndarray:
