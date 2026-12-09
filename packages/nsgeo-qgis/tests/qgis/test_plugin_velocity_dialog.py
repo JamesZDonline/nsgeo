@@ -9,7 +9,13 @@ from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo.processing import build_step
 from nsgeo.velocity import VelocityModel
-from nsgeo.velocity_display import rdp_from_velocity, rdp_number, rdp_sigma, velocity_number
+from nsgeo.velocity_display import (
+    rdp_from_velocity,
+    rdp_number,
+    rdp_sigma,
+    same_velocity,
+    velocity_number,
+)
 from nsgeo.velocity_fit import (
     CROSSES_CARRY_FIT,
     StoredFit,
@@ -950,14 +956,16 @@ def test_the_dialog_flags_an_applied_velocity_its_fit_no_longer_measures(
     fit_id = s.add_velocity_fit(key, stored)
     apply_fit(s, key, fit_id)
     before = s.line_for_key(key)
-    s.append_step(key, build_step("time_zero", mode="sample", sample=51))
+    s.append_step(key, build_step("time_zero", mode="sample", sample=80))
     distance = s.line_for_key(key).distance_along()
     current = fit_at_zero(stored, distance, s.line_zero(key)).v_m_ns
-    assert round(current, 4) != round(stored.v_m_ns, 4)
+    assert not same_velocity(current, stored.v_m_ns)
+    assert applied_fit_note(stored.v_m_ns, current)
 
     dialog = _dialog(plugin)
 
     assert applied_fit_note(stored.v_m_ns, current) in dialog.flag_text(0)
+    assert dialog.flag_text(0)
     assert dialog.highlighted_fit_id() == fit_id  # selected for the profile curve
     assert dialog.spin.value() == pytest.approx(stored.v_m_ns, abs=1e-4)  # box not filled
     drive_dialog(VelocityDialog, "show", lambda d: d.accept())
@@ -1164,7 +1172,9 @@ def test_the_dialog_shows_stored_values_when_the_line_cannot_be_read(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
     stored = _hyperbola_fit(plugin)
     s.add_velocity_fit(key, stored)
-    s.append_step(key, build_step("time_zero", mode="sample", sample=51))
+    s.append_step(key, build_step("time_zero", mode="sample", sample=80))
+    moved = fit_at_zero(stored, s.line_for_key(key).distance_along(), s.line_zero(key))
+    assert not same_velocity(moved.v_m_ns, stored.v_m_ns)
     s.set_profiles(key, [])  # no source attached: the dialog must read the file
     s.line_for_key(key).path.rename(s.line_for_key(key).path.with_suffix(".gone"))
 
@@ -1181,15 +1191,18 @@ def test_a_line_with_no_cached_profiles_is_read_for_the_refit(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
     stored = _hyperbola_fit(plugin)
     s.add_velocity_fit(key, stored)
-    s.append_step(key, build_step("time_zero", mode="sample", sample=51))
+    s.append_step(key, build_step("time_zero", mode="sample", sample=80))
     distance = s.line_for_key(key).distance_along()
     moved = fit_at_zero(stored, distance, s.line_zero(key))
+    assert not same_velocity(moved.v_m_ns, stored.v_m_ns)
     s.set_profiles(key, [])  # nothing cached: the dialog loads the file itself
     assert s.line_zero(key) is None
 
     dialog = _dialog(plugin)
 
-    assert dialog.table.item(0, 2).text().startswith(f"{velocity_number(moved.v_m_ns)}")
+    cell = dialog.table.item(0, 2).text()
+    assert cell.startswith(velocity_number(moved.v_m_ns))
+    assert not cell.startswith(velocity_number(stored.v_m_ns))
 
 
 def test_an_unrefittable_fit_is_listed_but_never_applied(plugin, drive_dialog):

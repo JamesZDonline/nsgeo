@@ -15,7 +15,13 @@ from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo.processing import build_step
 from nsgeo.velocity import VelocityModel
-from nsgeo.velocity_display import rdp_from_velocity, rdp_number, rdp_sigma, velocity_number
+from nsgeo.velocity_display import (
+    rdp_from_velocity,
+    rdp_number,
+    rdp_sigma,
+    same_velocity,
+    velocity_number,
+)
 from nsgeo.velocity_fit import CROSSES_CARRY_FIT, StoredFit, fit_at_zero, fit_hyperbola
 from nsgeo.velocity_source import (
     METHOD_FIT,
@@ -967,10 +973,10 @@ def test_real_grid2_lines_list_and_average_their_fits(qgis_app, tmp_path, messag
         zero = s.line_zero(key, load=True)
         assert zero is not None and abs(zero) > 0.1  # a real first break moves the numbers
         expected[key] = fit_at_zero(stored[key], s.line_for_key(key).distance_along(), zero)
-        assert expected[key].v_m_ns != pytest.approx(stored[key].v_m_ns, abs=1e-4)
+        assert not same_velocity(expected[key].v_m_ns, stored[key].v_m_ns)
     assert _rows(dialog) == [(key, "fit-1") for key in keys]
     for row, key in enumerate(keys):
-        assert dialog.table.item(row, 3).text().startswith(f"{expected[key].v_m_ns:.4f}")
+        assert dialog.table.item(row, 3).text().startswith(velocity_number(expected[key].v_m_ns))
     dialog.use_average_button.click()
     s.apply_grid_velocity("G2", dialog.velocity(), dialog.chosen_source())
 
