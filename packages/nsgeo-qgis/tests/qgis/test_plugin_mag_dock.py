@@ -540,3 +540,64 @@ def test_whole_site_leaves_a_refusing_grid_out_and_names_it(world, mag_site, mon
     dock.show_grid("M2")
     assert dock.current_map() is None
     assert dock.status() == "Could not draw the mag map: no good"
+
+
+def _third_grid(session, root):
+    m2 = synthetic_grad601(root / "raw" / "mag", "m2.dat")
+    session.set_mag_file(MagFile.open(m2, "M2", MagSetup()))
+    session.add_grid(Grid("M3", (108.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32616", 0.5, instrument="mag"))
+    m3 = synthetic_grad601(root / "raw" / "mag", "m3.dat")
+    session.set_mag_file(MagFile.open(m3, "M3", MagSetup()))
+
+
+def _count(signal):
+    calls = []
+    signal.connect(lambda *args: calls.append(args))
+    return calls
+
+
+def test_apply_to_mag_grids_redraws_once(world, mag_site):
+    """#306 item 4: Apply to mag grids… writes every grid, then the map redraws once."""
+    session, root = mag_site
+    _third_grid(session, root)
+    dock = world.dock
+    dock.set_scope("site")
+    assert dock.current_map().grids == ("M1", "M2", "M3")
+    session.set_mag_step_enabled("M1", 1, True)
+    redraws = _count(dock.map_changed)
+    session.apply_mag_steps_to("M1", ["M2", "M3"])
+    assert len(redraws) == 1
+    drawn_steps = {grid_id: steps for grid_id, _key, _mag, steps in dock._drawn}
+    assert drawn_steps["M2"] == drawn_steps["M3"] == drawn_steps["M1"]
+
+
+def test_a_step_change_on_a_grid_not_drawn_does_not_redraw(world, mag_site):
+    session, root = mag_site
+    _third_grid(session, root)
+    dock = world.dock
+    dock.show_grid("M1")
+    redraws = _count(dock.map_changed)
+    session.set_mag_step_enabled("M2", 1, True)
+    assert redraws == []
+    session.set_mag_step_enabled("M1", 1, True)
+    assert len(redraws) == 1
+
+
+def test_a_step_change_on_a_refusing_grid_redraws(world, mag_site, monkeypatch):
+    """A grid left out because it refused is redrawn when its steps change: the
+    change may be the fix."""
+    from nsgeo.mag import Destripe
+
+    def refuse(self, rec):
+        raise ValueError("no good")
+
+    monkeypatch.setattr(Destripe, "apply", refuse)
+    session, root = mag_site
+    _third_grid(session, root)
+    dock = world.dock
+    dock.set_scope("site")
+    session.set_mag_step_enabled("M2", 1, True)
+    assert dock.current_map().grids == ("M1", "M3")
+    session.set_mag_step_enabled("M2", 1, False)
+    assert dock.current_map().grids == ("M1", "M2", "M3")
+    assert dock.status() == ""

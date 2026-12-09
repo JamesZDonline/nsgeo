@@ -9,7 +9,7 @@ import os
 import numpy as np
 import pytest
 from nsgeo.geometry.grid import Grid
-from nsgeo.mag import MagFile, MagSetup
+from nsgeo.mag import MagFile, MagReadings, MagSetup
 from nsgeo_qgis.mag_engine import (
     DEFAULT_MAG_FINISH,
     MAG_STRETCH_PERCENTILE,
@@ -218,3 +218,116 @@ def test_every_grid_refusing_raises_the_first_refusal(tmp_path, monkeypatch):
     m1 = (_file(tmp_path), _grid(), REFUSES)
     with pytest.raises(StepRefused, match="no good"):
         engine.mosaic([m1], MagSettings())
+
+
+ALL_THREE = json.dumps(
+    [
+        {"step": "mag_zero", "params": {}, "enabled": True},
+        {"step": "mag_destripe", "params": {"by": "groups"}, "enabled": True},
+        {"step": "mag_despike", "params": {"window_m": 0.625, "threshold": 6.0}, "enabled": True},
+    ],
+    sort_keys=True,
+)
+
+
+def _counting_zero(monkeypatch):
+    """Count how often Zero the grid runs."""
+    from nsgeo.mag import ZeroGrid
+
+    runs = []
+    real = ZeroGrid.apply
+
+    def counted(self, rec):
+        runs.append(1)
+        return real(self, rec)
+
+    monkeypatch.setattr(ZeroGrid, "apply", counted)
+    return runs
+
+
+def _gappy_file(tmp_path, name="m1.dat", grid_id="M1"):
+    path = synthetic_grad601(tmp_path, name, missing=((1, 3, 6), (4, 0, 32)))
+    return MagFile.open(path, grid_id, MagSetup())
+
+
+@pytest.mark.parametrize("difference", [None, 1])
+def test_cleaned_readings_equal_an_uncached_run(tmp_path, difference):
+    """#306 item 4: the cache changes when the steps run, never what they give."""
+    from nsgeo.mag import grid_map
+    from nsgeo.processing import StepStack
+
+    mag, grid, settings = _gappy_file(tmp_path), _grid(), MagSettings()
+    engine = MagEngine()
+    engine.grid_map(mag, grid, settings, ALL_THREE, difference)
+    cached = engine.grid_map(
+        mag, dataclasses.replace(grid, origin=(101.0, 100.0)), settings, ALL_THREE, difference
+    )[1]
+    fresh = MagEngine().grid_map(
+        mag, dataclasses.replace(grid, origin=(101.0, 100.0)), settings, ALL_THREE, difference
+    )[1]
+    np.testing.assert_array_equal(cached, fresh)
+    stack = StepStack.from_dicts(json.loads(ALL_THREE))
+    stack.source = MagReadings(mag.readings(), mag.setup)
+    shown = stack.result() if difference is None else stack.difference(difference)
+    by_hand = grid_map(
+        mag,
+        dataclasses.replace(grid, origin=(101.0, 100.0)),
+        settings.cell,
+        settings.finish.in_metres(mag.setup.spacing_m),
+        shown.data,
+    )[1]
+    np.testing.assert_array_equal(cached, by_hand)
+
+
+def test_nan_stays_where_the_file_has_it(tmp_path):
+    mag = _gappy_file(tmp_path)
+    cleaned = MagEngine().cleaned(mag, ALL_THREE, None)
+    np.testing.assert_array_equal(np.isnan(cleaned), np.isnan(mag.readings()))
+    assert not cleaned.flags.writeable
+
+
+def test_a_cell_change_a_moved_grid_or_a_traverse_correction_does_not_rerun_the_steps(
+    tmp_path, monkeypatch
+):
+    runs = _counting_zero(monkeypatch)
+    engine = MagEngine()
+    mag, grid = _file(tmp_path), _grid()
+    engine.grid_map(mag, grid, MagSettings(), ZERO)
+    assert runs == [1]
+    engine.grid_map(mag, grid, MagSettings(cell=0.25), ZERO)
+    engine.grid_map(
+        mag,
+        grid,
+        dataclasses.replace(MagSettings(), finish=DEFAULT_MAG_FINISH.updated({"method": "idw"})),
+        ZERO,
+    )
+    engine.grid_map(mag, _grid(origin=(110.0, 100.0)), MagSettings(), ZERO)
+    stretched = dataclasses.replace(mag, scales=(1.1,) * mag.n_rows)
+    engine.grid_map(stretched, grid, MagSettings(), ZERO)
+    assert runs == [1]
+
+
+def test_a_step_file_or_setup_change_reruns_the_steps(tmp_path, monkeypatch):
+    runs = _counting_zero(monkeypatch)
+    engine = MagEngine()
+    mag = _file(tmp_path)
+    first = engine.cleaned(mag, ZERO, None)
+    assert len(runs) == 1
+    # Another set of steps (Zero the grid twice).
+    twice = json.dumps(json.loads(ZERO) * 2, sort_keys=True)
+    engine.cleaned(mag, twice, None)
+    assert len(runs) == 3
+    # The file rewritten on disk.
+    synthetic_grad601(tmp_path, "m1.dat", value=9.0)
+    stat = os.stat(mag.path)
+    os.utime(mag.path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+    rewritten = engine.cleaned(mag, ZERO, None)
+    assert len(runs) == 4
+    assert rewritten is not first
+    # Another setup: a single zero reading now counts as missing.
+    other = dataclasses.replace(mag, setup=dataclasses.replace(mag.setup, missing_run=1))
+    engine.cleaned(other, ZERO, None)
+    assert len(runs) == 5
+    # Nothing changed: no run.
+    assert engine.cleaned(other, ZERO, None) is engine.cleaned(other, ZERO, None)
+    assert len(runs) == 5

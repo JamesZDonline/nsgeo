@@ -114,8 +114,11 @@ class MagDock(QgsDockWidget):
         self._scope = "grid"
         self._map: MagMosaic | None = None
         #: What the map was last made from, `(grid id, grid key, file, steps)` for
-        #: each grid drawn; compared with the session while the panel is closed.
+        #: each grid drawn: compared with the session while the panel is closed,
+        #: and on a step change while it is open (#306).
         self._drawn: list[tuple[str, tuple[Any, ...], MagFile, str]] = []
+        #: The steps of each grid the last map left out because a step refused.
+        self._refused: dict[str, str] = {}
         self._status = _IMPORT_FIRST
         self._subtitle = ""
         #: `(grid id, step index)` while Difference draws one step's before - after
@@ -358,12 +361,16 @@ class MagDock(QgsDockWidget):
             self._compute_difference(*self._difference)
             return
         items, status = self._items()
+        self._refused = {}
         shown = self.engine.mosaic(items, self.settings()) if items else None
         self._drawn = (
             [(g.id, _grid_key(g), m, s) for m, g, s in items if g.id in shown.grids]
             if shown is not None
             else []
         )
+        if shown is not None:
+            refused = {grid_id for grid_id, _exc in shown.refused}
+            self._refused = {g.id: s for _m, g, s in items if g.id in refused}
         if shown is None:
             self._set_map(None, status, "")
             return
@@ -398,6 +405,7 @@ class MagDock(QgsDockWidget):
             self._difference = None
             self._compute()
             return
+        self._refused = {}
         shown = self.engine.mosaic(
             [(mag, grids[grid_id], self._steps_of(grid_id))], self.settings(), difference=index
         )
@@ -459,10 +467,22 @@ class MagDock(QgsDockWidget):
                 return True
         return False
 
+    def _needs_redraw(self, grid_id: str) -> bool:
+        """Whether a step change on `grid_id` changes the map the panel's view
+        would draw: the grid is one the scope draws, and its steps are not the
+        ones last drawn (or last refused). Apply to mag grids… writes every grid
+        before it announces any, so the first redraw takes them all in (#306)."""
+        if grid_id not in {g.id for _m, g, _s in self._items()[0]}:
+            return False
+        seen = {gid: steps for gid, _key, _mag, steps in self._drawn}
+        seen.update(self._refused)
+        return seen.get(grid_id) != self._steps_of(grid_id)
+
     def _set_map(self, shown: MagMosaic | None, status: str, subtitle: str) -> None:
         self._map = shown
         if shown is None:
             self._drawn = []
+            self._refused = {}
         self._status = status
         self._subtitle = subtitle
         diff = self._difference is not None
@@ -642,8 +662,9 @@ class MagDock(QgsDockWidget):
             self.error.emit(f"could not update the Mag panel: {exc}")
 
     def _on_steps_changed(self, grid_id: str) -> None:
-        """`mag_steps_changed`: redraw when the grid is on the map; while closed, with
-        a map on the canvas, redraw it only if the change touches a drawn grid."""
+        """`mag_steps_changed`: while open, redraw only when the change alters what the
+        view draws (`_needs_redraw`); while closed, with a map on the canvas, redraw
+        it only if the change touches a drawn grid."""
         try:
             if self._difference is not None:
                 grid, _index = self._difference
@@ -655,7 +676,8 @@ class MagDock(QgsDockWidget):
                     self._difference = None
                 self.refresh(closed_ok=True)  # an edit or a toggle: redraw and stay on
             elif self.isVisible():
-                self.refresh()
+                if self._needs_redraw(grid_id):
+                    self.refresh()
             elif self._map is not None and self._drawn_changed():
                 self.refresh(closed_ok=True)
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal

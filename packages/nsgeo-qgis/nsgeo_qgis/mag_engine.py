@@ -7,6 +7,12 @@ object, the file's size and time stamp on disk, the grid's placement, the
 grid's steps, the difference step (when one is drawn) and the settings. Moving a
 grid therefore draws it afresh, and dragging the cell back to a value already
 seen costs nothing.
+
+The readings a grid's steps give are cached too (#306), keyed by all the steps
+read: the file on disk (path, size, time stamp), its setup, the steps and the
+difference step. So a new cell, interpolation, placement or traverse correction
+bins the cleaned readings again without running the steps again. The cache
+changes when the steps run, never what they give.
 """
 
 from __future__ import annotations
@@ -84,6 +90,30 @@ class MagEngine:
     def __init__(self, *, max_entries: int = 32) -> None:
         self._max = max(1, int(max_entries))
         self._maps: OrderedDict[tuple[Any, ...], tuple[CubeFrame, np.ndarray]] = OrderedDict()
+        self._cleaned: OrderedDict[tuple[Any, ...], np.ndarray] = OrderedDict()
+
+    def cleaned(self, mag: MagFile, steps: str, difference: int | None) -> np.ndarray:
+        """The file's readings run through `steps` (canonical JSON of the step
+        dicts), or step `difference`'s before minus after: read-only, and
+        computed once per file on disk, setup, steps and difference. Missing
+        readings stay NaN where they are. `ValueError` for a file reshaped on
+        disk; `StepRefused` when a step refuses."""
+        stat = os.stat(mag.path)
+        key = (str(mag.path), stat.st_size, stat.st_mtime_ns, mag.setup, steps, difference)
+        hit = self._cleaned.get(key)
+        if hit is not None:
+            self._cleaned.move_to_end(key)
+            return hit
+        _check_shape(mag)
+        stack: StepStack[MagReadings] = StepStack.from_dicts(json.loads(steps) if steps else [])
+        stack.source = MagReadings(mag.readings(), mag.setup)
+        shown = stack.result() if difference is None else stack.difference(difference)
+        out = shown.data
+        out.setflags(write=False)
+        self._cleaned[key] = out
+        while len(self._cleaned) > self._max:
+            self._cleaned.popitem(last=False)
+        return out
 
     def grid_map(
         self,
@@ -108,10 +138,7 @@ class MagEngine:
         _check_shape(mag)
         readings = None
         if steps or difference is not None:
-            stack: StepStack[MagReadings] = StepStack.from_dicts(json.loads(steps) if steps else [])
-            stack.source = MagReadings(mag.readings(), mag.setup)
-            shown = stack.result() if difference is None else stack.difference(difference)
-            readings = shown.data
+            readings = self.cleaned(mag, steps, difference)
         made = grid_map(mag, grid, settings.cell, finish, readings)
         self._maps[key] = made
         while len(self._maps) > self._max:
@@ -169,3 +196,4 @@ class MagEngine:
 
     def clear(self) -> None:
         self._maps.clear()
+        self._cleaned.clear()
