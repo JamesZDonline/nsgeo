@@ -9,9 +9,9 @@ the steps that read a tuning can import it without a cycle.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-__all__ = ["GPR_TUNING", "Tuning"]
+__all__ = ["GPR_TUNING", "MAG_TUNING", "Tuning"]
 
 
 @dataclass(frozen=True)
@@ -51,3 +51,7 @@ GPR_TUNING = Tuning(
     decisive_ratio=0.6,
     own_gain=0.02,
 )
+
+#: Measure's numbers for magnetometer traverses: the radar values with a 0.5 m end trim,
+#: until tuned on real grids.
+MAG_TUNING = replace(GPR_TUNING, end_trim_m=0.5)
