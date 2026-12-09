@@ -15,7 +15,7 @@ Deleting a fit is the one thing here that does not wait for Apply: Apply also
 writes the spin box as the velocity, and opening the dialog only to delete a
 bad fit must not set a velocity on the way.
 
-Fits are listed by line in survey order, then by t0 (shallowest first); a
+Fits are listed by line in survey order, then by apex time (shallowest first); a
 column header click sorts by that column. A pair whose velocities differ by
 more than 2 * sqrt(s1^2 + s2^2) is flagged. That is a passive diagnostic, not a
 refusal: it says the ground looks layered, which a later Dix conversion acts
@@ -30,6 +30,14 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from nsgeo.velocity import VelocityModel
+from nsgeo.velocity_display import (
+    VELOCITY_DECIMALS,
+    rdp_from_velocity,
+    rdp_number,
+    rdp_sigma,
+    same_velocity,
+    velocity_number,
+)
 from nsgeo.velocity_fit import (
     CROSSES_CARRY_FIT,
     StoredFit,
@@ -71,13 +79,14 @@ from nsgeo_qgis.ui.velocity_fits import Ref, disagreeing_fit_ids, fits_at_line_z
 from nsgeo_qgis.velocity_records import applied_now, fit_record, line_label
 
 # What each column holds, by scope. The tick is always first and the flag last.
-_LINE_COLUMNS = ("tick", "t0", "v", "rms", "points", "flag")
-_GRID_COLUMNS = ("tick", "line", "t0", "v", "rms", "points", "flag")
+_LINE_COLUMNS = ("tick", "apex", "v", "rdp", "rms", "points", "flag")
+_GRID_COLUMNS = ("tick", "line", "apex", "v", "rdp", "rms", "points", "flag")
 _HEADER_TEXT = {
     "tick": "",
     "line": "Line",
-    "t0": "t0 (ns)",
+    "apex": "Apex (ns)",
     "v": "v ± σ (m/ns)",
+    "rdp": "RDP ± σ",
     "rms": "rms (ns)",
     "points": "points",
     "flag": "",
@@ -167,7 +176,7 @@ class VelocityDialog(QDialog):
         # selected by a press in its tick cell is being ticked, not picked.
         self._pressed_column: int | None = None
         # The column the rows are sorted by, and which way (a header click).
-        self._sort_kind = "line" if grid_id is not None else "t0"
+        self._sort_kind = "line" if grid_id is not None else "apex"
         self._sort_descending = False
         # What last filled the box (spec §7.2): "none", "average" (with the
         # refs ticked at the press and the value it put there) or "pick".
@@ -180,7 +189,7 @@ class VelocityDialog(QDialog):
         form = QFormLayout()
         self.spin = QDoubleSpinBox()
         self.spin.setRange(0.0, 0.3)
-        self.spin.setDecimals(4)
+        self.spin.setDecimals(VELOCITY_DECIMALS)
         self.spin.setSingleStep(0.001)
         self.spin.setSpecialValueText("required")
         self.spin.setValue(self._velocity_in_force())
@@ -326,7 +335,7 @@ class VelocityDialog(QDialog):
                 ref = (k, fit_id)
                 by_ref[ref] = self._at_zero.get(ref, fit)
         self._by_ref = by_ref
-        # Store order breaks ties in t0: survey order, then each line's fits as saved.
+        # Store order breaks ties in apex time: survey order, then each line's fits as saved.
         self._rank = {ref: i for i, ref in enumerate(by_ref)}
         # A fit across a carry has no velocity to disagree with.
         self._flagged = disagreeing_fit_ids(
@@ -353,7 +362,7 @@ class VelocityDialog(QDialog):
         return usable & members
 
     def _canonical(self, ref: Ref) -> tuple[int, float, int]:
-        """By line in survey order, then t0: the order the dialog opens in."""
+        """By line in survey order, then apex time: the order the dialog opens in."""
         return (self._order[ref[0]], self._by_ref[ref].t0_ns, self._rank[ref])
 
     def _flags(self, ref: Ref, applied: Ref | None, model: VelocityModel | None) -> str:
@@ -374,8 +383,9 @@ class VelocityDialog(QDialog):
         refs = sorted(self._by_ref, key=self._canonical)
         keys: dict[str, Callable[[Ref], Any]] = {
             "line": self._canonical,
-            "t0": lambda r: self._by_ref[r].t0_ns,
+            "apex": lambda r: self._by_ref[r].t0_ns,
             "v": lambda r: self._by_ref[r].v_m_ns,
+            "rdp": lambda r: rdp_from_velocity(self._by_ref[r].v_m_ns),
             "rms": lambda r: self._by_ref[r].rms_ns,
             "points": lambda r: len(self._by_ref[r].points),
             "flag": lambda r: flags[r],
@@ -411,15 +421,19 @@ class VelocityDialog(QDialog):
                     )
                 self.table.setItem(row, _TICK_COLUMN, tick)
                 cells = {
-                    "t0": f"{fit.t0_ns:.1f}",
-                    "v": f"{fit.v_m_ns:.4f} ± {fit.v_stderr_m_ns:.4f}",
+                    "apex": f"{fit.t0_ns:.1f}",
+                    "v": f"{velocity_number(fit.v_m_ns)} ± {velocity_number(fit.v_stderr_m_ns)}",
+                    "rdp": (
+                        f"{rdp_number(rdp_from_velocity(fit.v_m_ns))} ± "
+                        f"{rdp_number(rdp_sigma(fit.v_m_ns, fit.v_stderr_m_ns))}"
+                    ),
                     "rms": f"{fit.rms_ns:.2f}",
                     "points": str(len(fit.points)),
                     "flag": flags[ref],
                 }
                 if self._crosses_carry(ref):
                     # Its stored numbers were measured across the carry.
-                    cells["v"] = cells["rms"] = "—"
+                    cells["v"] = cells["rdp"] = cells["rms"] = "—"
                 if "line" in self._column:
                     cells["line"] = self._line_text(ref[0])
                 for kind, text in cells.items():
@@ -482,15 +496,18 @@ class VelocityDialog(QDialog):
                 text = self._cannot_weight(refs, exc)
             else:
                 self._average = (v, sigma)
-                text = f"{v:.4f} ± {sigma:.4f} m/ns"
+                text = (
+                    f"{velocity_number(v)} ± {velocity_number(sigma)} m/ns · "
+                    f"RDP {rdp_number(rdp_from_velocity(v))} ± {rdp_number(rdp_sigma(v, sigma))}"
+                )
                 count = _plural(len(fits), "fit")
                 if self.grid_id is not None:
                     count += f" on {_plural(len({r[0] for r in refs}), 'line')}"
                 t0s = [f.t0_ns for f in fits]
                 if len(fits) == 1:
-                    meta = f"{count} · t0 {t0s[0]:.1f} ns"
+                    meta = f"{count} · apex {t0s[0]:.1f} ns"
                 else:
-                    meta = f"{count} · t0 from {min(t0s):.1f} to {max(t0s):.1f} ns"
+                    meta = f"{count} · apex from {min(t0s):.1f} to {max(t0s):.1f} ns"
             if disagreeing_fit_ids({r: self._by_ref[r] for r in refs}):
                 warning = _DISAGREE_WARNING
         self._average_label.setText(text)
@@ -588,8 +605,8 @@ class VelocityDialog(QDialog):
                 continue
             fit = self._by_ref.get(ref)
             # Neutral about why: a new time zero, or the wheel now measuring a GPS line.
-            if fit is not None and round(fit.v_m_ns, 4) != round(m.v_m_ns, 4):
-                lines.append(f"{who} now gives {fit.v_m_ns:.4f}")
+            if fit is not None and not same_velocity(fit.v_m_ns, m.v_m_ns):
+                lines.append(f"{who} now gives {velocity_number(fit.v_m_ns)}")
         return "\n".join(lines)
 
     def _refresh_starred(self) -> None:
@@ -611,8 +628,10 @@ class VelocityDialog(QDialog):
             return ""
         if len(own) == 1:
             label, v = own[0]
-            return f"* {label} has its own velocity ({v:.4f}). Apply doesn't change it."
-        named = [f"{label} ({v:.4f})" for label, v in own]
+            return (
+                f"* {label} has its own velocity ({velocity_number(v)}). Apply doesn't change it."
+            )
+        named = [f"{label} ({velocity_number(v)})" for label, v in own]
         return (
             f"* {', '.join(named[:-1])} and {named[-1]} have their own velocities. "
             "Apply doesn't change them."
@@ -649,7 +668,7 @@ class VelocityDialog(QDialog):
         if ref is None or self._cleared or ref in self._unusable:
             # An unusable fit's stored numbers no longer measure: never applied.
             return None
-        if round(self.spin.value(), 4) != round(self._by_ref[ref].v_m_ns, 4):
+        if not same_velocity(self.spin.value(), self._by_ref[ref].v_m_ns):
             return None
         return ref[1]
 
@@ -663,38 +682,38 @@ class VelocityDialog(QDialog):
         last thing that filled the box, and only while the box holds that value."""
         if self._cleared:
             return None, None
-        box = round(self.spin.value(), 4)
+        box = self.spin.value()
         if (
             self._fill_kind == "average"
-            and box == round(self._fill_value, 4)
+            and same_velocity(box, self._fill_value)
             and set(self.ticked_refs()) == set(self._fill_refs)
             and all(r in self._by_ref for r in self._fill_refs)
         ):
             source = self._record(self._fill_refs)
-            # Unrounded: the box shows 4 dp of it.
+            # Unrounded: the box shows `VELOCITY_DECIMALS` of it.
             return VelocityModel.constant(source.v_m_ns), source
         if self._fill_kind == "pick":
             # The pick is remembered with its ref, so selecting another row
             # (an unusable one, say) does not forget what the box holds.
             ref = self._fill_refs[0]
             fit = self._by_ref.get(ref)
-            if fit is not None and ref not in self._unusable and box == round(fit.v_m_ns, 4):
+            if fit is not None and ref not in self._unusable and same_velocity(box, fit.v_m_ns):
                 source = self._record([ref])
-                # The fit's own velocity, not the spin box's 4-dp rounding of it.
+                # The fit's own velocity, not the spin box's rounding of it.
                 return VelocityModel.constant(source.v_m_ns), source
         current, record = self._scope_velocity()
         if (
             current is None
             and self.grid_id is None
             and self._fill_kind == "none"
-            and box == round(self._velocity_in_force(), 4)
+            and same_velocity(box, self._velocity_in_force())
         ):
             # A line with no override, opened and applied untouched: the box
             # holds the grid's or the header's velocity, and pinning it would
             # make an override of it (§7.2 rule 1: an untouched Apply changes
             # nothing).
             return None, None
-        if current is not None and box == round(current.surface_velocity, 4):
+        if current is not None and same_velocity(box, current.surface_velocity):
             # The velocity in force, untouched: kept to the last digit, with
             # its record as it was.
             return current, record
@@ -884,7 +903,7 @@ class VelocityDialog(QDialog):
                 return
             key, fit_id = ref
             fit = self._by_ref[ref]
-            numbers = f"{fit.v_m_ns:.4f} ± {fit.v_stderr_m_ns:.4f} m/ns"
+            numbers = f"{velocity_number(fit.v_m_ns)} ± {velocity_number(fit.v_stderr_m_ns)} m/ns"
             if self._crosses_carry(ref):
                 numbers = CROSSES_CARRY_FIT
             text = f"Delete {self._who(ref)} ({numbers})?"
