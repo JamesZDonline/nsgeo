@@ -606,6 +606,7 @@ class NsgeoPlugin:
             ],
             main,
         )
+        self.map_dock.error.connect(lambda msg: self.message(msg, Qgis.MessageLevel.Warning))
         self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.map_dock)
         self.docks.append(self.map_dock)
         self.docks.append(self.surfaces_dock)
@@ -914,8 +915,9 @@ class NsgeoPlugin:
         Uses the main window's `addDockWidget`, not `iface`'s, which would
         register the panel a second time.
         """
-        closed = [d for d in self.docks if d.isHidden()]
+        closed: list[Any] = []
         try:
+            closed = [d for d in self.docks if d.isHidden()]
             main = self.iface.mainWindow()
             for dock in self.docks:
                 if dock.isFloating():

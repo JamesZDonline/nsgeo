@@ -13,6 +13,7 @@ from qgis.PyQt.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QPushButton,
+    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -26,6 +27,8 @@ from nsgeo_qgis.session import SiteSession
 class MapDock(QgsDockWidget):
     #: The shown page's key; emitted once per real change of the page.
     instrument_changed = pyqtSignal(str)
+    #: What went wrong in a slot, for the plugin's message bar.
+    error = pyqtSignal(str)
 
     def __init__(
         self,
@@ -53,7 +56,8 @@ class MapDock(QgsDockWidget):
         self.combo = QComboBox()
         self.switch = QWidget()
         row = QHBoxLayout(self.switch)
-        row.setContentsMargins(0, 0, 0, 0)
+        # Inset like each page's own This grid / Whole site row.
+        row.setContentsMargins(4, 4, 4, 0)
         for key, label, page in pages:
             self.stack.addWidget(page)
             button = QPushButton(label)
@@ -85,6 +89,7 @@ class MapDock(QgsDockWidget):
                 slot(*args)
             except Exception as exc:  # noqa: BLE001 -- a slot must not raise into Qt
                 log(f"Map panel: {exc!r}")
+                self.error.emit(f"Map panel: {exc}")
 
         return run
 
@@ -97,6 +102,7 @@ class MapDock(QgsDockWidget):
             self._show(key)
         except Exception as exc:  # noqa: BLE001
             log(f"Map panel: {exc!r}")
+            self.error.emit(f"Map panel: {exc}")
 
     def set_instruments(self, keys: Sequence[str]) -> None:
         """Offer `keys`: no switch for 0 or 1, buttons for 2, a dropdown for 3+."""
@@ -137,6 +143,14 @@ class MapDock(QgsDockWidget):
             button.blockSignals(False)
         self._group.setExclusive(True)
         self.stack.setCurrentWidget(self._pages[self._current])
+        # A stack is as big as its biggest page; only the shown page counts,
+        # so a GPR-only site's panel is no wider for the hidden Mag page.
+        for key, page in self._pages.items():
+            if key == self._current:
+                page.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+            else:
+                page.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.stack.updateGeometry()
         self.combo.blockSignals(True)
         self.combo.setCurrentIndex(
             self._offered.index(self._current) if self._current in self._offered else -1

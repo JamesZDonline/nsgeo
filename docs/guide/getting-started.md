@@ -134,9 +134,9 @@ any other QGIS panel.
   and **Remove N lines from site**. Removing never deletes the DZT files, and
   the site file isn't changed until you choose **Save site**. A magnetometer grid
   has its own row, with one file row under it once a file is imported. Click
-  either to show the grid on the **nsgeo Map** panel's Magnetometer page. Right-click the grid for **Edit
-  grid…**, **Edit lines…** (enabled once a file is imported), **Add magnetometer
-  data…** and **Remove grid**, or the file row for
+  either to show the grid on the **nsgeo Map** panel's Magnetometer page.
+  Right-click the grid for **Edit grid…**, **Edit lines…** (enabled once a file
+  is imported), **Add magnetometer data…** and **Remove grid**, or the file row for
   **Edit lines…**, **Change setup…** and **Remove file from site**, which never
   deletes the `.dat` file.
 - **nsgeo Profile** (bottom) shows the open line's radargram. Its title names the
@@ -193,9 +193,8 @@ to close it. Below the ticks are four layouts:
   stays closed.
 
 Apart from Default layout, a layout only opens and closes panels: each one
-comes back at the size and in the place you left it, and QGIS's own panels are
-left alone. **View → Panels**
-works too. The toolbar is under **View → Toolbars → nsgeo**.
+comes back at the size and in the place you left it. Every layout, Default layout
+included, leaves QGIS's own panels alone. **View → Panels** works too. The toolbar is under **View → Toolbars → nsgeo**.
 
 **Set velocity override…** on a line's right-click menu sets or clears that line's
 own velocity. It also lists the velocity fits you have measured on the line, and
@@ -1449,8 +1448,9 @@ are offset, try a quarter of a metre, one sign or the other. Only Scale and
 Destagger can be changed here. The map redraws with the new values.
 
 If the setup was wrong, for example the wrong start corner, change it after the
-import: click **Change setup…** beside the file in **nsgeo Map**'s Magnetometer page (in **This
-grid**), or right-click the file row in **nsgeo Survey**. The form is the one
+import: click **Change setup…** beside the file in the **nsgeo Map** panel's
+Magnetometer page (in **This grid**), or right-click the file row in **nsgeo
+Survey**. The form is the one
 the import used, with the file's own setup in it. The status under it shows how
 many readings would be missing and whether the file still fits its grid. Each
 traverse keeps the destagger and scale you typed. Tick **Use this setup for
@@ -1458,8 +1458,8 @@ every magnetometer file on the site** to change every file at once, each keeping
 its own corrections. The setup also becomes the one the next import starts from.
 Click **Apply**. Nothing in the `.dat` file is changed.
 
-To keep the map, click **Export GeoTIFF…** under Display on the Magnetometer page of **nsgeo Map**. It
-writes what the panel shows, **This grid** or **Whole site**, at the panel's
+To keep the map, click **Export GeoTIFF…** under Display on the **nsgeo Map**
+panel's Magnetometer page. It writes what the panel shows, **This grid** or **Whole site**, at the panel's
 cell, as one band in nT with nothing where there is no data. The suggested file
 is `mag-<grid>.tif`, or `mag-site.tif`, in the site folder. A `.qml` style file
 beside it gives the same colours as the panel, or your own colours if they are
@@ -1479,8 +1479,8 @@ sets either those sensor-and-direction groups (the default) or each traverse; ea
 traverse also erases features that run along the traverses. **Despike** is off: it replaces single-reading
 spikes. Tick a step to turn it on, select it to change its values, and
 **Add step**, **Remove**, **↑** and **↓** work as they do for a line (you can
-repeat a step). **Difference** shows on the **nsgeo Map** panel's Magnetometer map what the selected
-step removed. Each step that ran says what it did beside its name, and the map
+repeat a step). **Difference** shows on the **nsgeo Map** panel's Magnetometer page what the
+selected step removed. Each step that ran says what it did beside its name, and the map
 in **nsgeo Map** redraws. **Presets** saves the grid's steps under a name, applies
 a saved one or deletes it; magnetometer and GPR presets are kept apart.
 **Apply to mag grids…** replaces the steps on every other magnetometer grid that

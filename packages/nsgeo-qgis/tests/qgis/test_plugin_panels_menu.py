@@ -293,13 +293,27 @@ def test_the_mag_panel_draws_its_layer_through_the_plugin_and_closing_the_site_c
 
 def test_a_mixed_site_opens_with_the_mag_map_on_the_canvas(shown_plugin, mag_site):
     from nsgeo_qgis.slice_layer import MAG_LAYER_NAME
-    from qgis.core import QgsProject
+    from qgis.core import QgsProject, QgsRectangle
 
     _, root = mag_site
     _open_mag_site(shown_plugin, root)
-    shown_plugin.mag_dock.show_grid("M1")
-    shown_plugin.mag_dock.refresh()
     assert shown_plugin.map_dock.instrument() == "gpr"
+    assert shown_plugin.mag_dock.grid_combo.currentData() == "M1"
+    layers = QgsProject.instance().mapLayersByName(MAG_LAYER_NAME)
+    assert len(layers) == 1
+    assert layers[0].extent().contains(QgsRectangle(100.0, 100.0, 104.0, 104.0))
+
+
+def test_a_mixed_site_draws_the_mag_map_with_the_map_panel_closed(shown_plugin, mag_site):
+    from nsgeo_qgis.slice_layer import MAG_LAYER_NAME
+    from qgis.core import QgsProject
+
+    _, root = mag_site
+    _choose(shown_plugin, "Map")  # shut
+    assert shown_plugin.map_dock.isHidden()
+    _open_mag_site(shown_plugin, root)
+    assert shown_plugin.map_dock.isHidden()
+    assert shown_plugin.mag_dock.grid_combo.currentData() == "M1"
     assert len(QgsProject.instance().mapLayersByName(MAG_LAYER_NAME)) == 1
 
 
@@ -319,11 +333,17 @@ def test_switching_to_gpr_leaves_the_mag_layer_as_it_was(shown_plugin, mag_site)
     QCoreApplication.processEvents()
     assert len(QgsProject.instance().mapLayersByName(MAG_LAYER_NAME)) == 1
     assert shown_plugin.mag_layer._serial == serial
+    node = (
+        QgsProject.instance()
+        .layerTreeRoot()
+        .findLayer(QgsProject.instance().mapLayersByName(MAG_LAYER_NAME)[0].id())
+    )
+    assert node is not None and node.isVisible()
 
 
-def test_a_layout_saved_before_m22_restores_the_map_panel_where_slices_was(shown_plugin):
-    """A saved layout names the old Slices panel; the Map panel answers to that
-    name, so it comes back where Slices was (Review Focus 1)."""
+def _old_layout(slices_area, slices_open):
+    """A layout saved before M22: Processing on the right, Slices in
+    `slices_area`, open or closed."""
     from qgis.PyQt.QtWidgets import QDockWidget, QMainWindow
 
     old = QMainWindow()
@@ -333,13 +353,32 @@ def test_a_layout_saved_before_m22_restores_the_map_panel_where_slices_was(shown
     slices.setObjectName("nsgeoSlicesDock")
     mag = QDockWidget("nsgeo Mag", old)
     mag.setObjectName("nsgeoMagDock")
-    for dock in (processing, slices, mag):
-        old.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
-    old.tabifyDockWidget(processing, slices)
-    slices.close()
-    blob = old.saveState()
+    old.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, processing)
+    old.addDockWidget(slices_area, slices)
+    old.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, mag)
+    if slices_area == Qt.DockWidgetArea.RightDockWidgetArea:
+        old.tabifyDockWidget(processing, slices)
+    if not slices_open:
+        slices.close()
+    return old.saveState()
 
+
+def test_a_layout_saved_before_m22_restores_the_map_panel_where_slices_was(shown_plugin):
+    """A saved layout names the old Slices panel; the Map panel answers to that
+    name, so it comes back where Slices was (Review Focus 1)."""
     main = shown_plugin.iface.mainWindow()
+    # Map starts tabbed on the right; the old layout had Slices on the left.
+    assert main.dockWidgetArea(shown_plugin.map_dock) == Qt.DockWidgetArea.RightDockWidgetArea
+    blob = _old_layout(Qt.DockWidgetArea.LeftDockWidgetArea, slices_open=True)
+    assert main.restoreState(blob)
+    QCoreApplication.processEvents()
+    assert main.dockWidgetArea(shown_plugin.map_dock) == Qt.DockWidgetArea.LeftDockWidgetArea
+    assert not shown_plugin.map_dock.isHidden()
+
+
+def test_a_closed_slices_in_a_layout_saved_before_m22_keeps_the_map_panel_closed(shown_plugin):
+    main = shown_plugin.iface.mainWindow()
+    blob = _old_layout(Qt.DockWidgetArea.RightDockWidgetArea, slices_open=False)
     assert main.restoreState(blob)
     QCoreApplication.processEvents()
     assert shown_plugin.map_dock.isHidden()
@@ -529,6 +568,10 @@ def test_default_layout_leaves_a_closed_panel_closed_and_it_opens_into_the_tabs(
 ):
     plugin = shown_plugin
     main = fake_iface.mainWindow()
+    # Out of the tabs first, so that opening into them is Default layout's doing.
+    main.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, plugin.map_dock)
+    QCoreApplication.processEvents()
+    assert plugin.map_dock not in main.tabifiedDockWidgets(plugin.processing_dock)
     _choose(plugin, "Map")
     assert plugin.map_dock.isHidden()
 

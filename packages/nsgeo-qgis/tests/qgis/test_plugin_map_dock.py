@@ -164,3 +164,40 @@ def test_removing_the_last_grid_on_the_mag_page_shows_gpr(qgis_app, tmp_path):
     assert dock.instrument() == "gpr"
     assert dock.stack.currentWidget() is gpr
     assert seen == ["gpr"]
+
+
+def test_the_stack_is_as_wide_as_the_shown_page_only(qgis_app):
+    from qgis.PyQt.QtCore import QSize
+
+    class Sized(QWidget):
+        def __init__(self, width):
+            super().__init__()
+            self._size = QSize(width, 100)
+
+        def sizeHint(self):
+            return self._size
+
+    narrow, wide = Sized(300), Sized(500)
+    dock = MapDock(SiteSession(), [("gpr", "GPR", narrow), ("mag", "Magnetometer", wide)])
+    assert dock.stack.sizeHint().width() == 300
+    dock.set_instruments(["gpr", "mag"])
+    dock.set_instrument("mag")
+    assert dock.stack.sizeHint().width() == 500
+    dock.set_instrument("gpr")
+    assert dock.stack.sizeHint().width() == 300
+
+
+def test_a_failing_switch_is_reported_through_error(qgis_app, monkeypatch):
+    dock, _, _ = _dock(SiteSession())
+    dock.set_instruments(["gpr", "mag"])
+    errors: list[str] = []
+    dock.error.connect(errors.append)
+
+    def refuse(_page):
+        raise RuntimeError("no stack")
+
+    monkeypatch.setattr(dock.stack, "setCurrentWidget", refuse)
+    dock.buttons["mag"].click()
+    assert errors and "no stack" in errors[-1]
+    dock.set_instrument("mag")
+    assert len(errors) >= 2
