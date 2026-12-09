@@ -253,7 +253,7 @@ class SurveyDock(QgsDockWidget):
                 continue
             v = ""
             if grid.velocity is not None:
-                v = f" · v {grid.velocity.surface_velocity:.3f}"
+                v = f" · v {velocity_number(grid.velocity.surface_velocity)}"
                 if grid.velocity_source is not None:
                     # Where the number came from (grid velocity spec §7.5).
                     v += f" ({grid.velocity_source.summary()})"
@@ -353,7 +353,7 @@ class SurveyDock(QgsDockWidget):
         if abs(shift) > SAME_M:
             text += f" · destagger {shift:+.2f} m"
         if line.velocity is not None:
-            text += f" · v {line.velocity.surface_velocity:.3f}*"
+            text += f" · v {velocity_number(line.velocity.surface_velocity)}*"
         tip = str(line.path)
         fits = sorted(line.velocity_fits.values(), key=lambda f: f.t0_ns)
         if fits:

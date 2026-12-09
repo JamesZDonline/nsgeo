@@ -427,7 +427,8 @@ def test_grid_dialog_a_real_click_in_a_tick_cell_off_the_box_does_not_pick(
     dialog = shown(_dialog(plugin))
     dialog.use_average_button.click()
     held = dialog.spin.value()
-    assert round(held, 4) != 0.0905
+    # The cell shows the fit's own number, which is not what the box holds.
+    assert dialog.table.item(3, 3).text().split(" ± ")[0] != velocity_number(held)
 
     click_table_cell(dialog.table, 3, 0, right_edge=True)
 

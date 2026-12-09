@@ -990,11 +990,12 @@ class VelocityDialog(QDialog):
             if not chosen:
                 return
             path = Path(chosen)
-            if not path.suffix:
+            if path.suffix.lower() != ".csv":
                 path = path.with_name(path.name + ".csv")
+            text = fits_csv(self.export_rows())  # built first: a failure leaves no empty file
             try:
                 with open(path, "w", encoding="utf-8", newline="") as handle:
-                    handle.write(fits_csv(self.export_rows()))
+                    handle.write(text)
             except OSError as exc:
                 QMessageBox.warning(
                     self, "Export CSV", f"Could not write {path}: {exc.strerror or exc}"

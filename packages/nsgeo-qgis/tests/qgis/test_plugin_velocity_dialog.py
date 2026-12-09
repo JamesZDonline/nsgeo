@@ -1947,6 +1947,18 @@ def test_export_adds_csv_to_a_bare_name(plugin, answer_modal, tmp_path):
     assert (tmp_path / "fits.csv").is_file()
 
 
+def test_export_adds_csv_to_a_name_with_a_dot(plugin, answer_modal, tmp_path):
+    s, key = plugin.session, plugin.session.keys()[0]
+    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    _save_as(answer_modal, tmp_path / "PP v1.2")
+    dialog = _dialog(plugin)
+
+    dialog.export_button.click()
+
+    assert (tmp_path / "PP v1.2.csv").is_file()
+    assert not (tmp_path / "PP v1.2").exists()
+
+
 def test_export_changes_nothing(plugin, answer_modal, tmp_path):
     s, key = plugin.session, plugin.session.keys()[0]
     s.apply_line_velocity(key, VelocityModel.constant(0.0889), None)
