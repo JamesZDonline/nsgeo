@@ -223,10 +223,9 @@ Before writing the fix, the builder reproduces the placement in a real QGIS on a
 - About 30 test files reference `SlicesDock`, `MagDock`, `slices_dock` or `mag_dock`. Keep the
   page classes' public surface so those tests need as few edits as possible; the existing Slices
   and Mag suites must pass.
-- Open pull requests touch the same files: #302 (`ui/mag_dock.py`, `ui/processing_dock.py`,
-  `plugin.py`; its branch now includes e3564b70, the mag-click rule above, and hides the Mag
-  panel's Source box in Whole site), #304 and #301. Part 2 is built after #302 merges, or on top
-  of it.
+- #302 merged on 2026-12-08 (779a6962), with e3564b70 (the mag-click rule above, and the Mag
+  panel's Source box hidden in Whole site): parts 2 to 4 build on a main that has it. Still open
+  and touching `plugin.py`: #304 and #301.
 
 ## 6. Tests the builder should include
 
