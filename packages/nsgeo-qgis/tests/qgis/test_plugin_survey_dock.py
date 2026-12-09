@@ -2445,7 +2445,7 @@ def test_bulk_velocity_dialog_sets_the_number_and_warns_about_fits(
             0.09,
             0.0,
             0.3,
-            4,
+            3,
         )  # the shared override is the line's own: only one has one
         assert not session.dirty  # Cancel changes nothing
         assert session.line_for_key(KEYS[0]).velocity_source is not None

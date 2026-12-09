@@ -203,16 +203,17 @@ the same choice, and it is kept for your next session.
 
 **Set velocity…** on a grid's right-click menu opens the grid's velocity dialog.
 It lists every velocity fit saved on the grid's lines, with the line each one is
-on. Each fit is listed with its apex time, its velocity and its relative
-permittivity (RDP), each with its ±. Tick the fits you want and click **Use average**: the box takes their
-average, weighted by each fit's ±, so tighter fits count for more. A warning
-says when ticked fits disagree, which can mean the ground is layered. You can
-also click one fit to use its velocity, or type a number. **Apply** sets the
-grid's velocity, and the grid remembers which fits it came from: the Survey
-panel shows, for example, `v 0.090 (average of 6 fits)`. Slices and cuts on the
-grid use the grid's velocity. Lines with their own override are starred, and
-**Apply** leaves their overrides alone. A line's **Set velocity override…** has
-the same ticks and **Use average** over that line's fits.
+on. Each fit is listed with its apex time, and with its velocity and its
+relative permittivity (RDP), both with their ±. Tick the fits you want and
+click **Use average**: the box takes their average, weighted by each fit's ±,
+so tighter fits count for more. A warning says when ticked fits disagree,
+which can mean the ground is layered. You can also click one fit to use its
+velocity, or type a number. **Apply** sets the grid's velocity, and the grid
+remembers which fits it came from: the Survey panel shows, for example,
+`v 0.090 (average of 6 fits)`. Slices and cuts on the grid use the grid's
+velocity. Lines with their own override are starred, and **Apply** leaves their
+overrides alone. A line's **Set velocity override…** has the same ticks and
+**Use average** over that line's fits.
 **Export CSV…** saves the table, one row per fit, for a spreadsheet: the line, the
 fit, its apex time, trace and distance, v, RDP, rms, points and the flag.
 
