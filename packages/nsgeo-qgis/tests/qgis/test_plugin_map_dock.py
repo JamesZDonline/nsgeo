@@ -1,0 +1,150 @@
+"""M22 (#244): the Map panel and its instrument switch."""
+
+from __future__ import annotations
+
+import pytest
+from nsgeo.geometry.grid import Grid
+from nsgeo_qgis.instruments import present
+from nsgeo_qgis.session import SiteSession
+from nsgeo_qgis.ui.map_dock import MapDock
+from plugin_testing import CRS, LAT0, LON0, M_PER_DEG, open_gps, synthetic_gps_dzt
+from qgis.PyQt.QtWidgets import QWidget
+
+GPR = Grid("G1", (500.0, 700.0), 0.0, 20.0, 20.0, CRS, 1.0)
+MAG = Grid("M1", (100.0, 100.0), 0.0, 4.0, 4.0, CRS, 0.5, instrument="mag")
+
+
+def _site(tmp_path, *grids):
+    session = SiteSession()
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    session.new_site(tmp_path)
+    for grid in grids:
+        session.add_grid(grid)
+    return session
+
+
+def _dock(session):
+    gpr, mag = QWidget(), QWidget()
+    dock = MapDock(session, [("gpr", "GPR", gpr), ("mag", "Magnetometer", mag)])
+    return dock, gpr, mag
+
+
+def test_the_map_panel_takes_the_slices_panels_place(mag_site):
+    dock, _, _ = _dock(mag_site[0])
+    assert dock.objectName() == "nsgeoSlicesDock"
+    assert dock.windowTitle() == "nsgeo Map"
+
+
+def test_present_lists_instruments_in_order(mag_site, tmp_path):
+    assert present(mag_site[0]) == ["gpr", "mag"]
+    assert present(_site(tmp_path / "a", GPR)) == ["gpr"]
+    assert present(_site(tmp_path / "b", MAG)) == ["mag"]
+    assert present(_site(tmp_path / "c")) == []
+    loose = _site(tmp_path / "d")
+    loose.set_site_crs(CRS)
+    gps = synthetic_gps_dzt(
+        tmp_path / "d" / "raw",
+        "L.DZT",
+        [(t, LAT0 + t * 0.1 / M_PER_DEG, LON0, 4) for t in (25, 175)],
+        n_traces=200,
+        traces_per_metre=10.0,
+    )
+    loose.add_lines([open_gps(gps)])
+    assert present(loose) == ["gpr"]
+    assert present(SiteSession()) == []
+
+
+@pytest.mark.parametrize(("grids", "page"), [((GPR,), "gpr"), ((MAG,), "mag"), ((), "gpr")])
+def test_no_switch_for_one_instrument_or_none(qgis_app, tmp_path, grids, page):
+    session = SiteSession()
+    dock, gpr, mag = _dock(session)
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    session.new_site(tmp_path)
+    for grid in grids:
+        session.add_grid(grid)
+    session.site_opened.emit()
+    assert dock.switch.isHidden()
+    assert dock.stack.currentWidget() is {"gpr": gpr, "mag": mag}[page]
+
+
+def test_two_instruments_show_two_buttons(mag_site):
+    dock, gpr, mag = _dock(mag_site[0])
+    dock.set_instruments(["gpr", "mag"])
+    assert [dock.buttons[k].text() for k in ("gpr", "mag")] == ["GPR", "Magnetometer"]
+    assert dock.combo.isHidden()
+    seen: list[str] = []
+    dock.instrument_changed.connect(seen.append)
+    dock.buttons["mag"].click()
+    assert dock.stack.currentWidget() is mag
+    assert seen == ["mag"]
+
+
+def test_three_instruments_show_a_dropdown(mag_site):
+    pages = [
+        (k, label, QWidget())
+        for k, label in (("gpr", "GPR"), ("mag", "Magnetometer"), ("res", "Resistivity"))
+    ]
+    dock = MapDock(mag_site[0], pages)
+    dock.set_instruments(["gpr", "mag", "res"])
+    assert all(b.isHidden() for b in dock.buttons.values())
+    assert [dock.combo.itemText(i) for i in range(3)] == ["GPR", "Magnetometer", "Resistivity"]
+    seen: list[str] = []
+    dock.instrument_changed.connect(seen.append)
+    dock.combo.setCurrentIndex(2)
+    assert dock.stack.currentWidget() is pages[2][2]
+    assert seen == ["res"]
+
+
+def test_a_site_opens_on_gpr_when_it_has_any(mag_site):
+    session, _ = mag_site
+    dock, _, _ = _dock(session)
+    dock.set_instrument("mag")
+    session.site_opened.emit()
+    assert dock.instrument() == "gpr"
+
+
+def test_a_mag_only_site_opens_on_mag(qgis_app, tmp_path):
+    session = SiteSession()
+    dock, _, _ = _dock(session)
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    session.new_site(tmp_path)
+    session.add_grid(MAG)
+    session.site_opened.emit()
+    assert dock.instrument() == "mag"
+
+
+def test_the_switch_follows_grids_added_and_removed(qgis_app, tmp_path):
+    session = _site(tmp_path, GPR)
+    dock, _, _ = _dock(session)
+    session.site_opened.emit()
+    assert dock.switch.isHidden()
+    session.add_grid(MAG)
+    assert not dock.switch.isHidden()
+    assert dock.buttons["mag"].isVisibleTo(dock.switch)
+    assert dock.instrument() == "gpr"
+    dock.set_instrument("mag")
+    assert dock.buttons["mag"].isChecked()
+    session.remove_grid("M1")
+    assert dock.switch.isHidden()
+    assert dock.instrument() == "gpr"
+    assert dock.buttons["gpr"].isChecked()
+
+
+def test_closing_on_the_mag_page_then_opening_a_gpr_site_shows_gpr(qgis_app, tmp_path):
+    session = _site(tmp_path / "a", MAG)
+    dock, _, _ = _dock(session)
+    session.site_opened.emit()
+    assert dock.instrument() == "mag"
+    session.close_site()
+    assert dock.instrument() == "gpr"
+    (tmp_path / "b").mkdir()
+    session.new_site(tmp_path / "b")
+    session.add_grid(GPR)
+    session.site_opened.emit()
+    assert dock.instrument() == "gpr"
+
+
+def test_an_unknown_instrument_does_nothing(qgis_app):
+    dock, _, _ = _dock(SiteSession())
+    dock.set_instrument("res")
+    assert dock.instrument() == "gpr"
