@@ -57,11 +57,15 @@ def _nanmedian(a: np.ndarray, axis: int | None = None) -> Any:
     a = np.asarray(a, dtype=float)
     if axis is None:
         a, axis = a.reshape(-1), 0
+    if a.shape[axis] == 0:
+        out = np.full(np.delete(a.shape, axis), np.nan)
+        return out[()] if out.ndim == 0 else out
     ordered = np.sort(a, axis=axis)
     count = np.sum(~np.isnan(a), axis=axis, keepdims=True)
     lo = np.take_along_axis(ordered, np.maximum(count - 1, 0) // 2, axis=axis)
     hi = np.take_along_axis(ordered, count // 2, axis=axis)
-    out = np.squeeze((lo + hi) / 2.0, axis=axis)
+    with np.errstate(invalid="ignore"):  # -inf and +inf in the middle: NaN, as numpy gives
+        out = np.squeeze((lo + hi) / 2.0, axis=axis)
     return out[()] if out.ndim == 0 else out
 
 

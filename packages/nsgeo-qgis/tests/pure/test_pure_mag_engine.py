@@ -331,3 +331,30 @@ def test_a_step_file_or_setup_change_reruns_the_steps(tmp_path, monkeypatch):
     # Nothing changed: no run.
     assert engine.cleaned(other, ZERO, None) is engine.cleaned(other, ZERO, None)
     assert len(runs) == 5
+
+
+def test_a_refusal_is_remembered_and_holds_no_frames(tmp_path, monkeypatch):
+    """A refusing grid's steps are not run again on each redraw, and the map
+    keeps the refusal's words, not its traceback (and the arrays it holds)."""
+    from nsgeo.mag import Destripe
+    from nsgeo.processing import StepRefused
+
+    runs = []
+
+    def refuse(self, rec):
+        runs.append(1)
+        raise ValueError("no good")
+
+    monkeypatch.setattr(Destripe, "apply", refuse)
+    engine = MagEngine()
+    m1 = (_file(tmp_path), _grid(), ZERO)
+    m2 = (_file(tmp_path, "M2", "m2.dat"), _grid("M2", origin=(104.0, 100.0)), REFUSES)
+    shown = engine.mosaic([m1, m2], MagSettings())
+    engine.mosaic([m1, m2], MagSettings(cell=0.25))
+    assert runs == [1]
+    assert shown.refused[0][1].__traceback__ is None
+    for _ in range(2):
+        with pytest.raises(StepRefused, match="no good") as caught:
+            engine.cleaned(m2[0], REFUSES, None)
+        assert caught.value.title == "Destripe" and caught.value.index == 1
+    assert runs == [1]

@@ -90,7 +90,11 @@ class MagEngine:
     def __init__(self, *, max_entries: int = 32) -> None:
         self._max = max(1, int(max_entries))
         self._maps: OrderedDict[tuple[Any, ...], tuple[CubeFrame, np.ndarray]] = OrderedDict()
-        self._cleaned: OrderedDict[tuple[Any, ...], np.ndarray] = OrderedDict()
+        #: The cleaned readings, or the refusal `(message, index, title)` of a step
+        #: that refused them: remembered too, so a redraw does not run it again.
+        self._cleaned: OrderedDict[tuple[Any, ...], np.ndarray | tuple[str, int, str]] = (
+            OrderedDict()
+        )
 
     def cleaned(self, mag: MagFile, steps: str, difference: int | None) -> np.ndarray:
         """The file's readings run through `steps` (canonical JSON of the step
@@ -101,18 +105,30 @@ class MagEngine:
         stat = os.stat(mag.path)
         key = (str(mag.path), stat.st_size, stat.st_mtime_ns, mag.setup, steps, difference)
         hit = self._cleaned.get(key)
-        if hit is not None:
+        if hit is None:
+            hit = self._clean(mag, steps, difference)
+            self._cleaned[key] = hit
+            while len(self._cleaned) > self._max:
+                self._cleaned.popitem(last=False)
+        else:
             self._cleaned.move_to_end(key)
-            return hit
+        if isinstance(hit, tuple):
+            raise StepRefused(*hit)  # a fresh one each time: no traceback carried over
+        return hit
+
+    @staticmethod
+    def _clean(
+        mag: MagFile, steps: str, difference: int | None
+    ) -> np.ndarray | tuple[str, int, str]:
         _check_shape(mag)
         stack: StepStack[MagReadings] = StepStack.from_dicts(json.loads(steps) if steps else [])
         stack.source = MagReadings(mag.readings(), mag.setup)
-        shown = stack.result() if difference is None else stack.difference(difference)
+        try:
+            shown = stack.result() if difference is None else stack.difference(difference)
+        except StepRefused as exc:
+            return (str(exc), exc.index, exc.title)
         out = shown.data
         out.setflags(write=False)
-        self._cleaned[key] = out
-        while len(self._cleaned) > self._max:
-            self._cleaned.popitem(last=False)
         return out
 
     def grid_map(
@@ -175,7 +191,8 @@ class MagEngine:
                 maps.append(self.grid_map(m, g, settings, s, difference))
                 mapped.append(g.id)
             except StepRefused as exc:
-                refused.append((g.id, exc))
+                # Without its traceback: the map would keep the frames and their arrays.
+                refused.append((g.id, exc.with_traceback(None)))
         if refused and not maps:
             raise refused[0][1]
         lattice, array = mosaic(

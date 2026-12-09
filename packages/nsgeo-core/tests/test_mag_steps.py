@@ -254,3 +254,29 @@ def test_the_steps_never_touch_the_warnings_filters(monkeypatch):
     for step in (ZeroGrid(), Destripe("groups"), Destripe("traverses"), Despike()):
         out = step.apply(rec)
         np.testing.assert_array_equal(np.isnan(out.data), np.isnan(rec.data))
+
+
+def test_the_median_of_nothing_or_of_infinities_is_quiet():
+    from nsgeo.mag.steps import _nanmedian
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert np.isnan(_nanmedian(np.empty(0)))
+        assert _nanmedian(np.empty((3, 0)), axis=-1).shape == (3,)
+        assert np.isnan(_nanmedian(np.empty((3, 0)), axis=-1)).all()
+        assert np.isnan(_nanmedian(np.array([-np.inf, np.inf])))
+        assert _nanmedian(np.array([1.0, np.inf, np.inf])) == np.inf
+
+
+def test_the_steps_are_quiet_on_all_nan_groups_and_windows():
+    """Run with warnings as errors: a group or window with no readings must not
+    warn, now that no step silences warnings around it (#306 item 5)."""
+    import nsgeo.mag.steps as steps
+
+    assert not hasattr(steps, "warnings")
+    rec = MagReadings(_gappy(), MagSetup())
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for step in (ZeroGrid(), Destripe("groups"), Destripe("traverses"), Despike()):
+            step.apply(rec)
+        ZeroGrid().apply(MagReadings(np.full((4, 8), np.nan), MagSetup()))

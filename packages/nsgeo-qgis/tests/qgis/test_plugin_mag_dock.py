@@ -601,3 +601,38 @@ def test_a_step_change_on_a_refusing_grid_redraws(world, mag_site, monkeypatch):
     session.set_mag_step_enabled("M2", 1, False)
     assert dock.current_map().grids == ("M1", "M2", "M3")
     assert dock.status() == ""
+
+
+def test_a_step_change_on_a_grid_in_another_crs_does_not_redraw(world, mag_site):
+    """It is left out whatever its steps, so Apply to mag grids still redraws once."""
+    session, root = mag_site
+    _third_grid(session, root)
+    session.add_grid(Grid("M4", (200.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32617", 0.5, instrument="mag"))
+    m4 = synthetic_grad601(root / "raw" / "mag", "m4.dat")
+    session.set_mag_file(MagFile.open(m4, "M4", MagSetup()))
+    dock = world.dock
+    dock.set_scope("site")
+    assert dock.current_map().left_out == ("M4",)
+    redraws = _count(dock.map_changed)
+    session.set_mag_step_enabled("M4", 1, True)
+    assert redraws == []
+    session.apply_mag_steps_to("M4", ["M1", "M2", "M3"])
+    assert len(redraws) == 1
+
+
+def test_a_hidden_panel_redraws_when_a_refused_grid_is_fixed(world, mag_site, monkeypatch):
+    from nsgeo.mag import Destripe
+
+    def refuse(self, rec):
+        raise ValueError("no good")
+
+    monkeypatch.setattr(Destripe, "apply", refuse)
+    session, root = mag_site
+    _third_grid(session, root)
+    dock = world.dock
+    dock.set_scope("site")
+    session.set_mag_step_enabled("M2", 1, True)
+    assert dock.current_map().grids == ("M1", "M3")
+    dock.hide()
+    session.set_mag_step_enabled("M2", 1, False)
+    assert dock.current_map().grids == ("M1", "M2", "M3")

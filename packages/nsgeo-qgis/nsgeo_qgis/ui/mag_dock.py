@@ -455,7 +455,8 @@ class MagDock(QgsDockWidget):
 
     def _drawn_changed(self) -> bool:
         """Whether a grid the layer shows was moved, resized or removed, or its
-        file replaced or removed, or its steps changed, since the map was made."""
+        file replaced or removed, or its steps changed, since the map was made;
+        or the steps of a grid it left out for refusing changed (#306)."""
         grids = {g.id: g for g in self.session.mag_grids()}
         for grid_id, key, mag, steps in self._drawn:
             grid = grids.get(grid_id)
@@ -465,7 +466,10 @@ class MagDock(QgsDockWidget):
                 return True
             if self._steps_of(grid_id) != steps:
                 return True
-        return False
+        return any(
+            grid_id in grids and self._steps_of(grid_id) != steps
+            for grid_id, steps in self._refused.items()
+        )
 
     def _needs_redraw(self, grid_id: str) -> bool:
         """Whether a step change on `grid_id` changes the map the panel's view
@@ -474,6 +478,8 @@ class MagDock(QgsDockWidget):
         before it announces any, so the first redraw takes them all in (#306)."""
         if grid_id not in {g.id for _m, g, _s in self._items()[0]}:
             return False
+        if self._map is not None and grid_id in self._map.left_out:
+            return False  # in another CRS: left out whatever its steps
         seen = {gid: steps for gid, _key, _mag, steps in self._drawn}
         seen.update(self._refused)
         return seen.get(grid_id) != self._steps_of(grid_id)

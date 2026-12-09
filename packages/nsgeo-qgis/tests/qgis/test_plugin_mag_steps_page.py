@@ -459,9 +459,11 @@ def test_apply_to_mag_grids_leaves_difference_on(surface_plugin, answer_modal):
     session.open_mag_grid("M1")
     page.list.setCurrentRow(0)
     page.diff_action.setChecked(True)
+    redraws = Spy(plugin.mag_dock.map_changed)
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Yes)
     page.apply_button.click()
     assert plugin.mag_dock._difference == ("M1", 0) and page.diff_action.isChecked()
+    assert redraws.calls == []  # other grids' steps: the difference on the map is unaffected
 
 
 def test_difference_is_grey_and_leaves_the_own_colours_alone(surface_plugin):
