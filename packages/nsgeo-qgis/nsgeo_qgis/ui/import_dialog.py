@@ -189,7 +189,14 @@ class GridImportPage(QWidget):
         self.start_along = QDoubleSpinBox()
         self.start_along.setRange(-1e4, 1e4)
         self.start_along.setDecimals(3)
-        form.addRow("Target grid", self.grid_combo)
+        # The New GPR grid... button is created below with the other buttons.
+        self.new_grid_button = QPushButton("New GPR grid…")
+        self.new_grid_button.setToolTip("Opens the grid dialog sized from the files in the table")
+        self.new_grid_button.clicked.connect(self._new_grid_clicked)
+        target_row = QHBoxLayout()
+        target_row.addWidget(self.grid_combo, 1)
+        target_row.addWidget(self.new_grid_button)
+        form.addRow("Target grid", target_row)
         form.addRow("Lines run along", self.axis_combo)
         form.addRow("Spacing across", self.spacing)
         form.addRow("First line at", self.first_offset)
@@ -228,14 +235,9 @@ class GridImportPage(QWidget):
         # once they are in.
         self.preset_box = PresetBox(session)
         form.addRow("Processing preset", self.preset_box)
-        layout.addLayout(form)
-
         buttons_row = QHBoxLayout()
         self.add_button = QPushButton("Add files…")
         self.add_button.clicked.connect(self._choose_files)
-        self.new_grid_button = QPushButton("New GPR grid…")
-        self.new_grid_button.setToolTip("Opens the grid dialog sized from the files in the table")
-        self.new_grid_button.clicked.connect(self._new_grid_clicked)
         self.remove_button = QPushButton("Remove selected")
         self.remove_button.clicked.connect(self.remove_selected)
         self.up_button = QPushButton("↑")
@@ -244,7 +246,6 @@ class GridImportPage(QWidget):
         self.down_button.clicked.connect(lambda: self.move_selected(1))
         for b in (
             self.add_button,
-            self.new_grid_button,
             self.remove_button,
             self.up_button,
             self.down_button,
@@ -266,7 +267,8 @@ class GridImportPage(QWidget):
         )
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.itemChanged.connect(self._on_item_changed)
-        layout.addWidget(self.table)
+        layout.addWidget(self.table, 1)
+        layout.addLayout(form)
 
         self.status = QLabel("")
         layout.addWidget(self.status)

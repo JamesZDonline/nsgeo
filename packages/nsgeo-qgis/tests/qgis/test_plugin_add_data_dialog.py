@@ -20,7 +20,7 @@ from nsgeo_qgis.ui.add_data_dialog import (
 from nsgeo_qgis.ui.import_dialog import COL_DIR, COL_NOTE, COL_OFFSET, COL_START
 from plugin_testing import synthetic_dzt, synthetic_gps_dzt
 from qgis.core import QgsApplication, QgsCoordinateReferenceSystem, QgsProject, QgsSettings
-from qgis.PyQt.QtCore import QEvent
+from qgis.PyQt.QtCore import QEvent, QPoint
 from qgis.PyQt.QtWidgets import QMessageBox
 
 LAT0, LON0 = 45.2, 10.5
@@ -1194,7 +1194,7 @@ def test_neither_gpr_page_offers_a_magnetometer_grid(mag_site):
     d.reject()
 
 
-def test_the_grid_page_has_a_new_gpr_grid_button_beside_add_files(session):
+def test_the_grid_page_has_a_new_gpr_grid_button_beside_the_target_grid(session):
     d = AddDataDialog(session, mode=GRID)
     page, seen = d.grid_page, []
     assert page.new_grid_button.text() == "New GPR grid…"
@@ -1241,4 +1241,24 @@ def test_adopting_a_new_grid_targets_it_and_keeps_the_rows_and_their_edits(sessi
     assert d.import_button.text() == "Import 2 line(s) into B"
     assert d.windowTitle() == "Add GPR data into B"
     assert d.gps_page.target() == "A"
+    d.reject()
+
+
+def test_the_grid_page_runs_files_then_target_then_settings(qgis_app, session):
+    d = AddDataDialog(session, mode=GRID)
+    d.show()
+    qgis_app.processEvents()
+    page = d.grid_page
+
+    def top(w):
+        return w.mapTo(page, QPoint(0, 0)).y()
+
+    def middle(w):
+        return w.mapTo(page, w.rect().center()).y()
+
+    assert top(page.add_button) < top(page.table) < top(page.grid_combo)
+    assert top(page.grid_combo) < top(page.axis_combo) < top(page.preset_box) < top(page.status)
+    for b in (page.remove_button, page.up_button, page.down_button):
+        assert abs(middle(b) - middle(page.add_button)) <= 4  # one row, above the table
+    assert abs(middle(page.new_grid_button) - middle(page.grid_combo)) <= 4  # beside the target
     d.reject()

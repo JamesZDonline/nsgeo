@@ -360,9 +360,10 @@ page opens on **—** (no grid), and the status reads "Choose a grid, or make on
 with New GPR grid…". A grid's own **Add GPR data…** in **nsgeo Survey** still
 opens on that grid. The dialog's title and its **Import** button name the grid
 the lines will go into. When some of the files have a GPS log beside them, a
-note beside the switch says how many.
+note beside the switch says how many. The page runs top to bottom like the GPS
+page: the files, then the target grid, then the settings.
 
-**New GPR grid…**, next to **Add files…**, opens the grid window sized from the
+**New GPR grid…**, next to **Target grid**, opens the grid window sized from the
 ticked files, with a "From the files: …" line saying where the numbers came
 from. Corners you pick or fit win over that size. Click OK and the new grid
 becomes the page's target, even with files already in the table. Add data steps
