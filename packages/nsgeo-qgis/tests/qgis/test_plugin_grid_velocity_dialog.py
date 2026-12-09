@@ -3,6 +3,7 @@ and the grid's velocity set from them (grid velocity spec §4, §7)."""
 
 from __future__ import annotations
 
+import csv
 import dataclasses
 import json
 import re
@@ -46,7 +47,7 @@ from plugin_testing import (
     walked_gps_line,
 )
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtWidgets import QMessageBox
+from qgis.PyQt.QtWidgets import QFileDialog, QMessageBox
 from tests.real_data import GRID2_LINES
 
 GRID_A = Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, "EPSG:32616", 0.5)
@@ -913,6 +914,55 @@ def test_a_fit_across_a_carry_is_listed_and_cannot_be_applied(gps_grid, message_
     source = dialog.chosen_source()
     assert [(m.line_key, m.fit_id) for m in source.members] == [(squeezed, "fit-1")]
     assert message_log == []
+
+
+def _read_csv(path):
+    with open(path, encoding="utf-8", newline="") as handle:
+        header, *rows = csv.reader(handle)
+    return [dict(zip(header, row, strict=True)) for row in rows]
+
+
+def test_export_offers_the_grids_name_and_writes_unstarred_lines(
+    plugin, answer_modal, tmp_path, message_log
+):
+    s = plugin.session
+    refs = _save_spread(plugin)
+    s.apply_line_velocity(refs[2][0], VelocityModel.constant(0.0889), None)
+    target = tmp_path / "grid.csv"
+    calls = answer_modal(QFileDialog, "getSaveFileName", (str(target), "CSV (*.csv)"))
+    dialog = _dialog(plugin)
+    assert dialog.table.item(2, 1).text() == "FILE__002*"
+
+    dialog.export_button.click()
+
+    assert calls[0][0][2] == str(s.root / "A-velocity-fits.csv")
+    rows = _read_csv(target)
+    assert [r["line"] for r in rows] == ["FILE__001", "FILE__001", "FILE__002", "FILE__003"]
+    assert [r["fit"] for r in rows] == [dialog.fit_id_at_row(r) for r in range(4)]
+    assert message_log == []
+
+
+def test_export_of_a_fit_across_a_carry_has_blank_numbers(gps_grid, answer_modal, tmp_path):
+    session, (squeezed, carried) = gps_grid
+    session.add_velocity_fit(
+        squeezed, fit_saved_on(session.line_for_key(squeezed).distance_along())
+    )
+    session.add_velocity_fit(carried, fit_saved_on(np.arange(WALK_N) / WALK_TPM))
+    target = tmp_path / "gps.csv"
+    answer_modal(QFileDialog, "getSaveFileName", (str(target), "CSV (*.csv)"))
+    dialog = _gps_dialog(session)
+
+    by_ref = {ref: row for ref, row in zip(dialog._refs, dialog.export_rows(), strict=True)}
+    assert by_ref[(carried, "fit-1")].v_m_ns is None
+    assert by_ref[(carried, "fit-1")].rms_ns is None
+    assert by_ref[(squeezed, "fit-1")].v_m_ns is not None
+
+    dialog.export_button.click()
+
+    rows = _read_csv(target)
+    assert [r["v_m_ns"] != "" for r in rows] == [True, False]
+    assert rows[1]["rdp"] == rows[1]["rms_ns"] == rows[1]["v_sigma_m_ns"] == ""
+    assert CROSSES_CARRY_FIT in rows[1]["flag"]
 
 
 # ---- real data: four lines of Grid 2 ---------------------------------------------
