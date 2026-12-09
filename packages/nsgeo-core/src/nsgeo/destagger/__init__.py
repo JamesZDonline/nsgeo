@@ -17,12 +17,14 @@ from nsgeo.destagger.measure import (
     one_way_result,
 )
 from nsgeo.destagger.prepare import EnvelopeBins, envelope_bins
+from nsgeo.destagger.tuning import GPR_TUNING, Tuning
 
 __all__ = [
     "AXIS_FAILED",
     "AxisResult",
     "DestaggerResult",
     "EnvelopeBins",
+    "GPR_TUNING",
     "GPS",
     "LineResult",
     "LineStatus",
@@ -30,6 +32,7 @@ __all__ = [
     "MeasureStopped",
     "NO_NEIGHBOUR",
     "TAPE",
+    "Tuning",
     "envelope_bins",
     "measure_destagger",
     "one_way_result",

@@ -404,6 +404,7 @@ The destagger a grid's lines need, measured from the lines themselves: each line
 | `AxisResult` | One axis's grid value, its 95% spread in metres, the lines used, and the reason when it could not be measured. |
 | `DestaggerResult` | The result per axis and per line. |
 | `EnvelopeBins` | An envelope averaged into time bins, with the time of bin 0 and the bin spacing. |
+| `GPR_TUNING` | Measure's numbers for GPR lines, tuned on the GPS survey's Grids 1 and 2. |
 | `GPS` | The kind of a GPS line: Measure reads it apart from tape lines. |
 | `LineResult` | One line's status, value for its Destagger cell (None when not measured) and reason. |
 | `LineStatus` | Grid value, own value, changes partway along, no clear match, or not measured. |
@@ -411,6 +412,7 @@ The destagger a grid's lines need, measured from the lines themselves: each line
 | `MeasureStopped` | Raised when the caller's `should_stop` returns True. |
 | `NO_NEIGHBOUR` | The reason a line gets when no line walked the other way lies beside it. |
 | `TAPE` | The kind of a tape line, the default of a `MeasureLine`. |
+| `Tuning` | The numbers Measure was tuned with for one kind of instrument: end trim, filter lengths, how clear a match must be, and the per-line thresholds. |
 | `envelope_bins` | Dewow, background removal, analytic envelope, then 8-sample time bins, for one channel's samples. |
 | `measure_destagger` | The grid value per axis, and each line's result, for a set of placed lines: its own value when it is clearly off on its own, otherwise the grid value. |
 | `one_way_result` | What `measure_destagger` gives when no axis was walked both ways, from the placements alone, so no line need be read; None when some axis was. |

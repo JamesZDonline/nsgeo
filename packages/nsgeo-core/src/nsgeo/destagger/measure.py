@@ -50,6 +50,7 @@ from nsgeo.destagger.profiles import (
     time_window,
     usable_m,
 )
+from nsgeo.destagger.tuning import GPR_TUNING, Tuning
 from nsgeo.geometry import RuledLine
 from nsgeo.io.header import RadarHeader
 
@@ -174,14 +175,17 @@ class MeasureStopped(Exception):
 
 
 def measure_destagger(
-    lines: Sequence[MeasureLine], should_stop: Callable[[], bool] = lambda: False
+    lines: Sequence[MeasureLine],
+    should_stop: Callable[[], bool] = lambda: False,
+    tuning: Tuning = GPR_TUNING,
 ) -> DestaggerResult:
-    """The grid value for each axis and kind among `lines`, and a result for every line."""
+    """The grid value for each axis and kind among `lines`, and a result for every line,
+    measured with `tuning`'s numbers."""
     axes: dict[tuple[str, str], AxisResult] = {}
     results: dict[str, LineResult] = {}
     for axis, kind in _groups({(ln.ruled.axis, ln.kind) for ln in lines}):
         group = [ln for ln in lines if (ln.ruled.axis, ln.kind) == (axis, kind)]
-        axes[(axis, kind)], axis_lines = _measure_axis(axis, kind, group, should_stop)
+        axes[(axis, kind)], axis_lines = _measure_axis(axis, kind, group, should_stop, tuning)
         results.update(axis_lines)
     return DestaggerResult(axes, {ln.key: results[ln.key] for ln in lines})
 
@@ -228,7 +232,11 @@ def _common_time_settings(lines: Sequence[MeasureLine]) -> tuple[float, float]:
 
 
 def _measure_axis(
-    axis: str, kind: str, group: Sequence[MeasureLine], should_stop: Callable[[], bool]
+    axis: str,
+    kind: str,
+    group: Sequence[MeasureLine],
+    should_stop: Callable[[], bool],
+    tuning: Tuning = GPR_TUNING,
 ) -> tuple[AxisResult, dict[str, LineResult]]:
     """One axis's lines of one kind."""
     out: dict[str, LineResult] = {}
@@ -269,7 +277,7 @@ def _measure_axis(
         # Each kept column at the metre its original trace stands at on the ruler.
         along = line.along()
         cuts = line.breaks()
-        if along.size == 0 or usable_m(along, cuts) < MIN_USABLE_M:
+        if along.size == 0 or usable_m(along, cuts, tuning) < MIN_USABLE_M:
             exclude(line, TOO_SHORT)
         else:
             alongs[line.key] = along
@@ -327,13 +335,16 @@ def _measure_axis(
         PAIR_LAG_FACTOR * max_lag,
         check,
         [breaks[ln.key] for ln in measured],
+        tuning,
     )
     raw, normalised = line_curves(pairs, local_nb, local_dirs, max_lag, check)
-    found = grid_peak(raw, normalised, BOOTSTRAP)
+    found = grid_peak(raw, normalised, BOOTSTRAP, tuning=tuning)
     if not found.clear:
         return failed(UNCLEAR)
     grid = float(found.destagger)
-    verdicts = per_line_values(pairs, local_order, local_dirs, local_nb, grid, max_lag, check)
+    verdicts = per_line_values(
+        pairs, local_order, local_dirs, local_nb, grid, max_lag, check, tuning
+    )
     for j, line in enumerate(measured):
         if j in verdicts.own:
             out[line.key] = LineResult(line.key, axis, LineStatus.OWN, grid + verdicts.own[j])
