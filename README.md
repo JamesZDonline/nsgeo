@@ -142,7 +142,6 @@ release's notes list everything in it.
 - **M17: Not a carry** ([#263]), M17c's last follow-up, from the Trim traces
   walkthrough: a carry the GPS invented, rejected line by line, so its traces
   are placed by the GPS instead of leaving a gap. Being designed.
-
 - **M22: panels** ([#244]): a Default layout entry in the Panels menu that puts
   nsgeo's panels back as tabs on the right; then one Map panel for Slices and
   Mag. Being built, in three pull requests; the first is Default layout.

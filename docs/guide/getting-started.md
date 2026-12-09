@@ -179,7 +179,7 @@ any other QGIS panel.
 
 **Panels ▾** on the nsgeo toolbar ticks each panel that is open, including one
 sitting behind another tab. Tick a panel to bring it back in front, or untick it
-to close it. Below the ticks are three layouts:
+to close it. Below the ticks are four layouts:
 
 - **Profile work** keeps **nsgeo Survey** and **nsgeo Profile**, and closes
   Processing, Slices, Surfaces and Mag.
@@ -190,8 +190,9 @@ to close it. Below the ticks are three layouts:
   Profile at the bottom, the rest as tabs on the right. A panel that is closed
   stays closed.
 
-Apart from Default layout, a layout only opens and closes panels: each one comes back at the size and in
-the place you left it, and QGIS's own panels are left alone. **View → Panels**
+Apart from Default layout, a layout only opens and closes panels: each one
+comes back at the size and in the place you left it, and QGIS's own panels are
+left alone. **View → Panels**
 works too. The toolbar is under **View → Toolbars → nsgeo**.
 
 **Set velocity override…** on a line's right-click menu sets or clears that line's

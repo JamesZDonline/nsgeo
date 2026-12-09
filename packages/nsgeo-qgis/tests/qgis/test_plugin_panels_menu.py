@@ -455,7 +455,9 @@ def test_a_default_layout_that_fails_is_reported(fake_iface, shown_plugin, monke
         raise RuntimeError("no room")
 
     monkeypatch.setattr(fake_iface.mainWindow(), "tabifyDockWidget", refuse)
+    assert shown_plugin.mag_dock.isHidden()
     _choose(shown_plugin, "Default layout")
+    assert shown_plugin.mag_dock.isHidden()
     item = fake_iface.messageBar().currentItem()
     assert item is not None
     assert "could not put the panels back" in item.text()

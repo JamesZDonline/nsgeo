@@ -908,9 +908,9 @@ class NsgeoPlugin:
         Uses the main window's `addDockWidget`, not `iface`'s, which would
         register the panel a second time.
         """
+        closed = [d for d in self.docks if d.isHidden()]
         try:
             main = self.iface.mainWindow()
-            closed = [d for d in self.docks if d.isHidden()]
             for dock in self.docks:
                 if dock.isFloating():
                     dock.setFloating(False)
@@ -921,12 +921,15 @@ class NsgeoPlugin:
                 main.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
             for dock in tabs[1:]:
                 main.tabifyDockWidget(tabs[0], dock)
-            # Qt may show a dock it re-adds; this keeps a closed panel closed.
-            for dock in closed:
-                dock.close()
             tabs[0].raise_()
         except Exception as exc:  # noqa: BLE001 -- a QAction.triggered slot
             self.message(f"could not put the panels back: {exc}", Qgis.MessageLevel.Warning)
+        finally:
+            # Qt may show a dock it re-adds; this keeps a closed panel closed,
+            # even after a half-applied layout.
+            for dock in closed:
+                with contextlib.suppress(Exception):
+                    dock.close()
 
     def unload(self) -> None:
         project = QgsProject.instance()
