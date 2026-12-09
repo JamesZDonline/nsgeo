@@ -148,3 +148,16 @@ def test_an_unknown_instrument_does_nothing(qgis_app):
     dock, _, _ = _dock(SiteSession())
     dock.set_instrument("res")
     assert dock.instrument() == "gpr"
+
+
+def test_removing_the_last_grid_on_the_mag_page_shows_gpr(qgis_app, tmp_path):
+    session = _site(tmp_path, MAG)
+    dock, gpr, _ = _dock(session)
+    session.site_opened.emit()
+    assert dock.instrument() == "mag"
+    seen: list[str] = []
+    dock.instrument_changed.connect(seen.append)
+    session.remove_grid("M1")
+    assert dock.instrument() == "gpr"
+    assert dock.stack.currentWidget() is gpr
+    assert seen == ["gpr"]

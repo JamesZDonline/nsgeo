@@ -43,7 +43,8 @@ class MapDock(QgsDockWidget):
         self.session = session
         self._labels = {key: label for key, label, _page in pages}
         self._offered: list[str] = []
-        self._current = pages[0][0]
+        self._first = pages[0][0]
+        self._current = self._first
 
         self.stack = QStackedWidget()
         self.buttons: dict[str, QPushButton] = {}
@@ -110,7 +111,9 @@ class MapDock(QgsDockWidget):
         self.combo.blockSignals(False)
         self.combo.setVisible(n >= 3)
         self.switch.setVisible(n >= 2)
-        if self._offered and self._current not in self._offered:
+        if not self._offered:
+            self._show(self._first)
+        elif self._current not in self._offered:
             self._show(self._offered[0])
         else:
             self._sync()
