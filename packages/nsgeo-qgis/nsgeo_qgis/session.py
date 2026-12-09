@@ -26,7 +26,7 @@ from typing import Any
 
 import numpy as np
 from nsgeo.geometry import Grid, GridPlacement, RuledLine, TrackPlacement
-from nsgeo.mag import MagFile
+from nsgeo.mag import MagFile, MagReadings
 from nsgeo.model import (
     Cut,
     Line,
@@ -248,7 +248,7 @@ class SiteSession(MagSessionMixin, QObject):
         super().__init__(parent)
         self._site: Site | None = None
         # A mag grid's live stack, with the file and saved steps it was built for.
-        self._mag_live: dict[str, tuple[StepStack, MagFile | None, str]] = {}
+        self._mag_live: dict[str, tuple[StepStack[MagReadings], MagFile | None, str]] = {}
         self._json_path: Path | None = None
         self._root: Path | None = None
         self._gpkg_path: Path | None = None

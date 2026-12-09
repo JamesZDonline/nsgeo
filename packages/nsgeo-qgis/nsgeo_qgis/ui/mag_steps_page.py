@@ -235,8 +235,8 @@ class MagStepsPage(QWidget):
             for i in range(last + 1):
                 if entries[i][1]:
                     out = stack.intermediate(i)
-                    if out.notes:  # type: ignore[attr-defined]
-                        notes[i] = out.notes[-1]  # type: ignore[attr-defined]
+                    if out.notes:
+                        notes[i] = out.notes[-1]
         except StepRefused as exc:
             refusal = exc
         text = ""

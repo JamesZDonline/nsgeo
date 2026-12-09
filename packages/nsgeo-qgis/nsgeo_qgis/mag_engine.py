@@ -92,8 +92,8 @@ class MagEngine:
         finish = settings.finish.in_metres(mag.setup.spacing_m)
         readings = None
         if steps or difference is not None:
-            stack = StepStack.from_dicts(json.loads(steps) if steps else [])
-            stack.source = MagReadings(mag.readings(), mag.setup)  # type: ignore[assignment]
+            stack: StepStack[MagReadings] = StepStack.from_dicts(json.loads(steps) if steps else [])
+            stack.source = MagReadings(mag.readings(), mag.setup)
             shown = stack.result() if difference is None else stack.difference(difference)
             readings = shown.data
         made = grid_map(mag, grid, settings.cell, finish, readings)

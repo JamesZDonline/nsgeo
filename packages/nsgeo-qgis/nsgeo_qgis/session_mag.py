@@ -205,7 +205,7 @@ class MagSessionMixin:
         saved = self._require_site().mag_stacks.get(grid_id)
         return copy.deepcopy(saved) if saved is not None else default_mag_stack()
 
-    def mag_stack_for(self, grid_id: str) -> StepStack:
+    def mag_stack_for(self, grid_id: str) -> StepStack[MagReadings]:
         """A `StepStack` of the grid's steps. Its source is the grid's current file's
         readings (re-attached when the file object changed), None with no file."""
         dicts = self.mag_steps(grid_id)
@@ -214,9 +214,9 @@ class MagSessionMixin:
         live = self._mag_live.get(grid_id)
         if live is not None and live[1] is mag and live[2] == text:
             return live[0]
-        stack = StepStack.from_dicts(dicts)
+        stack: StepStack[MagReadings] = StepStack.from_dicts(dicts)
         if mag is not None:
-            stack.source = MagReadings(mag.readings(), mag.setup)  # type: ignore[assignment]
+            stack.source = MagReadings(mag.readings(), mag.setup)
         self._mag_live[grid_id] = (stack, mag, text)
         return stack
 
