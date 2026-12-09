@@ -1541,7 +1541,7 @@ class NsgeoPlugin:
             if self.processing_dock is not None and (
                 self.mag_dock is None or not self.mag_dock.difference_on()
             ):
-                self.processing_dock.mag_page.diff_button.setChecked(False)
+                self.processing_dock.mag_page.diff_action.setChecked(False)
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             self.message(f"could not untick Difference: {exc}", Qgis.MessageLevel.Warning)
 

@@ -23,7 +23,7 @@ from nsgeo.processing import (
     required_params,
 )
 from qgis.gui import QgsDockWidget
-from qgis.PyQt.QtCore import QEvent, QSize, Qt, pyqtSignal
+from qgis.PyQt.QtCore import Qt, pyqtSignal
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -50,6 +50,7 @@ from nsgeo_qgis.ui.add_step_dialog import AddStepDialog
 from nsgeo_qgis.ui.mag_steps_page import MagStepsPage
 from nsgeo_qgis.ui.param_form import ParamForm
 from nsgeo_qgis.ui.step_list import (
+    ViewButton,
     confirm_overwrite,
     dest_index,
     mark_row,
@@ -110,47 +111,6 @@ def view_tip(difference: bool, spectrum: bool) -> str:
     if spectrum:
         return "View: Spectrum is on."
     return VIEW_OFF_TIP
-
-
-class _ViewButton(QToolButton):
-    """The View menu button (#34). It is never narrower than the checkable Difference button
-    it replaced, so the panel's minimum width is unchanged: the Slices panel, tabbed behind
-    this one, is held to that minimum (spec 8.2, #121). The width is worked out again on a
-    font or style change."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._floor = 0
-        self._hold_floor()
-
-    def _hold_floor(self) -> None:
-        probe = QToolButton()
-        try:
-            probe.setFont(self.font())
-            probe.setStyle(self.style())
-            probe.setText("Difference")
-            probe.setCheckable(True)
-            self._floor = probe.sizeHint().width()
-        finally:
-            probe.deleteLater()
-        self.updateGeometry()
-
-    def sizeHint(self) -> QSize:  # noqa: N802
-        hint = super().sizeHint()
-        return QSize(max(hint.width(), self._floor), hint.height())
-
-    def minimumSizeHint(self) -> QSize:  # noqa: N802
-        hint = super().minimumSizeHint()
-        return QSize(max(hint.width(), self._floor), hint.height())
-
-    def event(self, e: Any) -> bool:
-        handled = super().event(e)
-        try:
-            if e.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
-                self._hold_floor()
-        except Exception as exc:  # an override that raises is a hard crash
-            _log(f"View button width: {exc!r}")
-        return handled
 
 
 class ProcessingDock(QgsDockWidget):
@@ -258,7 +218,7 @@ class ProcessingDock(QgsDockWidget):
         # The other views of the profile, both for judging a step (#34): one menu button whose
         # label never changes, so it never widens the row. Difference and Spectrum are
         # independent; both on is the spectrum of what the step removed.
-        self.view_button = _ViewButton()
+        self.view_button = ViewButton()
         self.view_button.setText("View")
         self.view_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.view_button.setCheckable(True)

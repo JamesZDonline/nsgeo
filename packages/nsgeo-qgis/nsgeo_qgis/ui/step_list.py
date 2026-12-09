@@ -1,13 +1,15 @@
 """What the line page and the mag page of the Processing panel share: the refusal
 note's look, the marked row, the preset-overwrite question, the ↑/↓ move, the Add
-step menu's group headings and the drag-reorder index arithmetic. Here so
-neither page imports the other. Each page keeps its own refusal wording (#306)."""
+step menu's group headings, the View button and the drag-reorder index arithmetic.
+Here so neither page imports the other. Each page keeps its own wording (#306)."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from typing import Any
 
 from nsgeo.processing import StepRefused
+from qgis.PyQt.QtCore import QEvent, QSize
 from qgis.PyQt.QtGui import QBrush, QColor, QPalette
 from qgis.PyQt.QtWidgets import (
     QLabel,
@@ -15,9 +17,12 @@ from qgis.PyQt.QtWidgets import (
     QListWidgetItem,
     QMenu,
     QMessageBox,
+    QToolButton,
     QWidget,
     QWidgetAction,
 )
+
+from nsgeo_qgis.log import log as _log
 
 REFUSAL_COLOUR = QColor(163, 18, 44)
 
@@ -116,3 +121,44 @@ def menu_heading(text: str, menu: QMenu) -> QWidgetAction:
     action.setDefaultWidget(label)
     action.setEnabled(False)
     return action
+
+
+class ViewButton(QToolButton):
+    """The View menu button of both pages (#34; the mag page's since #306). It is never
+    narrower than the checkable Difference button it replaced, so the panel's minimum
+    width is unchanged: the Slices panel, tabbed behind this one, is held to that minimum
+    (spec 8.2, #121). The width is worked out again on a font or style change."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._floor = 0
+        self._hold_floor()
+
+    def _hold_floor(self) -> None:
+        probe = QToolButton()
+        try:
+            probe.setFont(self.font())
+            probe.setStyle(self.style())
+            probe.setText("Difference")
+            probe.setCheckable(True)
+            self._floor = probe.sizeHint().width()
+        finally:
+            probe.deleteLater()
+        self.updateGeometry()
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        hint = super().sizeHint()
+        return QSize(max(hint.width(), self._floor), hint.height())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        hint = super().minimumSizeHint()
+        return QSize(max(hint.width(), self._floor), hint.height())
+
+    def event(self, e: Any) -> bool:
+        handled = super().event(e)
+        try:
+            if e.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+                self._hold_floor()
+        except Exception as exc:  # an override that raises is a hard crash
+            _log(f"View button width: {exc!r}")
+        return handled
