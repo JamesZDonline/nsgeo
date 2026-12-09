@@ -269,8 +269,8 @@ a stand-in: **Edit grid…** places it properly later, and its tape lines move
 with it.
 
 1. Type an **Id** for the grid.
-2. Fill the **Corners** table. It has four rows: **origin**, **+X**, **+X+Y** and
-   **+Y**. Fill as many as you have, and any of these ways in any mix:
+2. Fill the **Corners** table. It has four rows, clockwise from the origin: **origin**,
+   **+Y**, **+X+Y** and **+X**. Fill as many as you have, and any of these ways in any mix:
    - **Type** a corner's two coordinates. Choose the CRS they are in with
      **Corners in** first (it can be latitude and longitude, such as GPS
      readings). The **from** column says `typed`.
@@ -279,14 +279,14 @@ with it.
      a nearby point (such as a GPS point) or, failing that, to a vertex, and **from** names
      what it snapped to, for example `G4 · gps`, or `free click` when there was
      nothing close. Right-click or **Esc** cancels.
-   - **Pick all** walks the four corners in order. Right-click skips a corner and
+   - **Pick all** walks the four corners in that order. Right-click skips a corner and
      leaves its row as it was. **Esc** stops and keeps what you have picked.
    - **Fill** from a polygon. Choose a polygon in the layer list and the feature
      list (or click **Pick on map** and click the polygon), then click **Fill**. The polygon must
      have four corners. nsgeo gives them their roles so the grid is the right way
      round, with the origin at the corner whose +Y edge points closest to north.
      **from** shows each one as, for example, `v2 NE`.
-   - **⟳ Rotate** moves the roles one corner round, however the rows were filled,
+   - **⟳ Rotate** moves the origin one corner clockwise, however the rows were filled,
      if the origin landed on the wrong corner. The two **Size** boxes swap with
      them. Four presses return to the start.
    - **Clear** empties the table.

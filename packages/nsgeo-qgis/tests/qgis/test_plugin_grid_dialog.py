@@ -11,7 +11,7 @@ from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo.velocity import VelocityModel
-from nsgeo_qgis.lookup import SizeSuggestion
+from nsgeo_qgis.lookup import CORNER_TABLE_ORDER, SizeSuggestion
 from nsgeo_qgis.maptools.pick_tool import PickPointTool
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.grid_dialog import COL_A, COL_B, COL_FROM, COL_ROLE, GridDialog
@@ -1049,7 +1049,7 @@ def test_pick_flow_fills_the_row_and_restores_the_dialog(real_iface, tmp_path):
 
 
 def test_pick_all_walks_the_corners_with_skip_and_stop(real_iface, tmp_path):
-    # Spec §4.7: Pick all walks origin -> +X -> +X+Y -> +Y with "(n of 4)";
+    # Spec §4.7: Pick all walks origin -> +Y -> +X+Y -> +X with "(n of 4)";
     # a right-click skips the corner and leaves its row as it was, Esc
     # stops and keeps what was picked.
     t = _pick_site(real_iface, tmp_path)
@@ -1059,18 +1059,18 @@ def test_pick_all_walks_the_corners_with_skip_and_stop(real_iface, tmp_path):
     texts = [_bar(t.bar)]
     send_map_mouse(tool, "release", (408, 300))  # origin: snaps to G4
     texts.append(_bar(t.bar))
-    send_map_mouse(tool, "release", (200, 100), Qt.MouseButton.RightButton)  # skip +X
+    send_map_mouse(tool, "release", (200, 100), Qt.MouseButton.RightButton)  # skip +Y
     texts.append(_bar(t.bar))
     send_map_mouse(tool, "release", (600, 500))  # +X+Y: a free click
     texts.append(_bar(t.bar))
     assert t.dialog.isHidden()  # still picking
-    send_map_key(tool, Qt.Key.Key_Escape)  # stop before +Y
+    send_map_key(tool, Qt.Key.Key_Escape)  # stop before +X
 
     assert texts == [
         [PICK_ALL_TEXT.format("origin", 1)],
-        [PICK_ALL_TEXT.format("+X", 2)],
+        [PICK_ALL_TEXT.format("+Y", 2)],
         [PICK_ALL_TEXT.format("+X+Y", 3)],
-        [PICK_ALL_TEXT.format("+Y", 4)],
+        [PICK_ALL_TEXT.format("+X", 4)],
     ]
     assert [_row(t.dialog, r) for r in range(4)] == [
         ((400.0, 300.0), "G4 · gps"),
@@ -1095,7 +1095,10 @@ def test_pick_all_after_four_clicks_does_not_fit(real_iface, tmp_path):
     for xy in corners:
         send_map_mouse(tool, "release", xy)
 
-    assert [_row(t.dialog, r) for r in range(4)] == [(xy, "free click") for xy in corners]
+    # the clicks walk the table clockwise: rows 0, 3, 2, 1
+    assert [_row(t.dialog, r) for r in range(4)] == [
+        (corners[i], "free click") for i in (0, 3, 2, 1)
+    ]
     assert (t.dialog.origin_x.value(), t.dialog.origin_y.value()) == centred
     assert t.dialog.fit_status.text() == ""
     assert t.dialog.isVisible() and t.canvas.mapTool() is None
@@ -1667,15 +1670,25 @@ def test_set_corner_converts_from_its_own_crs_and_reports_a_failed_transform(ses
     assert d.fit_status.text() == "could not convert that point into EPSG:32616"
 
 
+def test_the_corners_table_reads_clockwise_from_the_origin(session):
+    d = GridDialog(session)
+    header = d.corner_table.verticalHeader()
+    shown = [d.corner_table.item(header.logicalIndex(v), COL_ROLE).text() for v in range(4)]
+    assert shown == ["origin", "+Y", "+X+Y", "+X"]
+    ys = [d.corner_table.rowViewportPosition(r) for r in CORNER_TABLE_ORDER]
+    assert ys == sorted(ys) and len(set(ys)) == 4
+    d.reject()
+
+
 def test_rotate_carries_sources_and_swaps_typed_sizes(session):
     d = _utm_dialog(session)
     _type_row(d, 0, *SITE_CORNERS[0])
     _type_row(d, 2, *SITE_CORNERS[2])
     d.size_x.setValue(30.0)  # only size_x is typed; size_y stays at its default 10
     d.rotate_corners()
-    assert d.corner_point(1).x() == pytest.approx(SITE_CORNERS[2][0])
+    assert d.corner_point(1).x() == pytest.approx(SITE_CORNERS[0][0])
     assert d.corner_point(0) is None and d.corner_point(2) is None
-    assert d.corner_point(3).x() == pytest.approx(SITE_CORNERS[0][0])
+    assert d.corner_point(3).x() == pytest.approx(SITE_CORNERS[2][0])
     assert (d.size_x.value(), d.size_y.value()) == (10.0, 30.0)
     assert d.sizes_typed() == (False, True)
     assert d.corner_table.item(1, COL_FROM).text() == "typed"
@@ -2101,7 +2114,7 @@ def test_rotate_carries_polygon_labels(qgis_app, session, plan_layer):
     _select_sole_feature(qgis_app, d, layer)
     d.fill_from_polygon()
     d.rotate_corners()
-    assert [d.corner_source(r) for r in range(4)] == ["v1 SE", "v2 NE", "v3 NW", "v0 SW"]
+    assert [d.corner_source(r) for r in range(4)] == ["v3 NW", "v0 SW", "v1 SE", "v2 NE"]
 
 
 def test_set_polygon_feature_sets_both_combos_and_chosen_polygon_reads_them(

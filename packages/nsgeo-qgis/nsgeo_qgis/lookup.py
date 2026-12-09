@@ -457,6 +457,9 @@ def identity_curve(t0_ns: float, dt_ns: float, n_samples: int) -> list[list[floa
 # --- grid corners ---------------------------------------------------------
 
 CORNER_ROLES: tuple[str, str, str, str] = ("origin", "+X", "+X+Y", "+Y")
+# The table and Pick all run clockwise, the way the owner lays out a grid, while
+# CORNER_ROLES keeps the right-handed numbering the maths uses.
+CORNER_TABLE_ORDER: tuple[int, int, int, int] = (0, 3, 2, 1)
 
 _COINCIDENT = 1e-6  # metres: shorter than this, two corners are one point
 _DEGENERATE_AREA = 1e-9  # relative to the largest edge squared
@@ -594,10 +597,10 @@ def roles_from_ring(
 
 
 def rotate_roles(rows: Sequence[_T]) -> list[_T]:
-    """Move every row's content one role on: +X becomes the origin, and so on.
-    A cyclic shift keeps the frame right-handed, unlike a swap, and empty rows
-    move with the rest."""
-    return [rows[1], rows[2], rows[3], rows[0]]
+    """Move every row's content one role back: +Y becomes the origin, so the
+    origin moves one corner clockwise. A cyclic shift keeps the frame
+    right-handed, unlike a swap, and empty rows move with the rest."""
+    return [rows[3], rows[0], rows[1], rows[2]]
 
 
 def compass_label(point: tuple[float, float], centre: tuple[float, float]) -> str:

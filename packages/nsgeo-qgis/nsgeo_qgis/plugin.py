@@ -119,7 +119,7 @@ from nsgeo_qgis.export_task import (
 from nsgeo_qgis.layers import SiteLayers
 from nsgeo_qgis.loader import LineLoader
 from nsgeo_qgis.log import log as _log
-from nsgeo_qgis.lookup import CORNER_ROLES, SizeSuggestion, identity_curve
+from nsgeo_qgis.lookup import CORNER_ROLES, CORNER_TABLE_ORDER, SizeSuggestion, identity_curve
 from nsgeo_qgis.mag_export import is_mag_export, write_mag_geotiff
 from nsgeo_qgis.map_link import MapLink, crs_transform
 from nsgeo_qgis.maptools.cut_tool import CutTool
@@ -3537,7 +3537,7 @@ class NsgeoPlugin:
         dialog.destroyed.connect(clear_if_current)
         dialog.pick_requested.connect(lambda row: self._start_pick(dialog, [row]))
         dialog.pick_all_requested.connect(
-            lambda: self._start_pick(dialog, list(range(len(CORNER_ROLES))))
+            lambda: self._start_pick(dialog, list(CORNER_TABLE_ORDER))
         )
         dialog.pick_polygon_requested.connect(lambda: self._start_pick_polygon(dialog))
         self._grid_dialog = dialog

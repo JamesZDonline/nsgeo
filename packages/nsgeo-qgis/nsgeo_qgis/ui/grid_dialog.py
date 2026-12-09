@@ -60,6 +60,7 @@ from nsgeo_qgis.crs_rule import (
 )
 from nsgeo_qgis.lookup import (
     CORNER_ROLES,
+    CORNER_TABLE_ORDER,
     SizeSuggestion,
     compass_label,
     corner_frame,
@@ -601,6 +602,11 @@ class GridDialog(QDialog):
             self.corner_table.setCellWidget(row, COL_PICK, button)
             self.pick_buttons.append(button)
         self._filling = False
+        # Show the rows clockwise from the origin. The hidden vertical header
+        # moves the rows on screen; the logical rows stay role-indexed.
+        row_header = self.corner_table.verticalHeader()
+        for visual, logical in enumerate(CORNER_TABLE_ORDER):
+            row_header.moveSection(row_header.visualIndex(logical), visual)
         self._set_headers()
         self.corner_table.itemChanged.connect(self._on_cell_edited)
         self.corners_crs.crsChanged.connect(self._on_corners_crs_changed)

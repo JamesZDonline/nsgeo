@@ -10,6 +10,7 @@ from nsgeo.geometry.grid import Grid
 from nsgeo.io import Dt1Header
 from nsgeo_qgis.lookup import (
     CORNER_ROLES,
+    CORNER_TABLE_ORDER,
     ImportOptions,
     ImportRow,
     compass_label,
@@ -507,16 +508,20 @@ def test_roles_from_ring_refuses_anything_but_four_corners():
         roles_from_ring(W + [(1.0, 2.0)])
 
 
+def test_the_corner_table_order_runs_clockwise_from_the_origin():
+    assert [CORNER_ROLES[i] for i in CORNER_TABLE_ORDER] == ["origin", "+Y", "+X+Y", "+X"]
+
+
 def test_rotate_roles_keeps_the_frame_right_handed():
     rolled = rotate_roles(W)
-    assert rolled == [W[1], W[2], W[3], W[0]]
+    assert rolled == [W[3], W[0], W[1], W[2]]
     f = corner_frame(rolled)
     assert fit_grid_from_corners(f.local, f.world).residual_rms < 1e-9
 
 
 def test_rotate_roles_moves_empty_rows_too():
     rows = ["a", None, "c", None]
-    assert rotate_roles(rows) == [None, "c", None, "a"]
+    assert rotate_roles(rows) == [None, "a", None, "c"]
     out = rows
     for _ in range(4):
         out = rotate_roles(out)
