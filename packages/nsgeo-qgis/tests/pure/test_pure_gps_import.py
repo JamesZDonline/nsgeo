@@ -670,3 +670,54 @@ def test_import_messages_with_nothing_imported_have_no_headline(tmp_path):
     out = import_messages(rows, 0, into="G1", gid="G1", handed_on=[bare])
     assert len(out) == 1
     assert out[0].startswith("not imported: FILE__002.DZT (could not read it: ")
+
+
+# ---- the hand-on's neighbours: the grid's lines too (lost RTK, Task 3) ----------
+from nsgeo_qgis.gps_import import neighbours  # noqa: E402
+
+
+def _tape(base, path, offset, up=True):
+    """`base` moved onto G0 by the tapes: along y at `offset`, 19.9 m long."""
+    placement = GridPlacement(
+        "G", "y", offset, start_along=0.0 if up else 19.9, direction=1 if up else -1
+    )
+    return dataclasses.replace(base, path=path, placement=placement)
+
+
+def test_neighbours_add_the_grids_lines_in_file_order(tmp_path):
+    (row,) = plan([make(tmp_path, "A.DZT")])
+    site, new = tmp_path / "site", tmp_path / "new"
+    grid_lines = [
+        _tape(row.line, site / "FILE__305.DZT", 1.75, up=True),
+        _tape(row.line, site / "FILE__303.DZT", 0.75, up=True),
+    ]
+    order, placed = neighbours([new / "FILE__304.DZT"], {}, grid_lines, G0)
+    assert order == [site / "FILE__303.DZT", new / "FILE__304.DZT", site / "FILE__305.DZT"]
+    assert set(placed) == {site / "FILE__303.DZT", site / "FILE__305.DZT"}
+    g = guess_tape_rows(order, placed, G0)[new / "FILE__304.DZT"]
+    assert g == TapeGuess("y", pytest.approx(1.25), -1, "between FILE__303 and FILE__305")
+
+
+def test_neighbours_leave_out_a_grid_line_placed_without_rtk(tmp_path):
+    rtk = make(tmp_path / "site", "FILE__303.DZT")
+    lost = make(tmp_path / "site", "FILE__305.DZT", FLOAT)
+    rows = plan([rtk, lost])
+    assert [r.anchor_on for r in rows] == [ANCHOR_RTK, ANCHOR_ALL]
+    new = tmp_path / "new" / "FILE__304.DZT"
+    order, placed = neighbours([new], {}, [r.line for r in rows], G0)
+    assert order == [rtk, new]
+    assert set(placed) == {rtk}
+
+
+def test_neighbours_keep_the_imports_own_entry_for_a_line_already_in_the_grid(tmp_path):
+    (row,) = plan([make(tmp_path, "A.DZT")])
+    mine = tmp_path / "raw" / "FILE__303.DZT"
+    mine.parent.mkdir()
+    mine.touch()
+    same = tmp_path / "raw" / ".." / "raw" / "FILE__303.DZT"
+    own = _along_y(0.25)
+    leftover = tmp_path / "raw" / "FILE__304.DZT"
+    order, placed = neighbours([mine, leftover], {mine: own}, [_tape(row.line, same, 3.0)], G0)
+    assert order == [mine, leftover]
+    assert set(placed) == {mine}
+    assert placed[mine] is own

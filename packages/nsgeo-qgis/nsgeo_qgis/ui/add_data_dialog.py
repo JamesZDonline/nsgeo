@@ -41,7 +41,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from nsgeo_qgis.gps_import import count_with_gps, guess_tape_rows
+from nsgeo_qgis.gps_import import count_with_gps, guess_tape_rows, neighbours
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.gps_import_dialog import GpsImportPage
 from nsgeo_qgis.ui.grid_overlay import GridOverlay
@@ -110,7 +110,7 @@ class AddDataDialog(QDialog):
         self.overlay: GridOverlay | None = None if canvas is None else GridOverlay(canvas)
         self._gps_key: tuple[Path, ...] | None = None
         self._gps_count = 0
-        #: True once the Grid page holds the hand-on of files GPS could not place.
+        #: True once the Grid page holds the hand-on of files to place by the tapes.
         self._handed_on = False
         self.resize(900, 560)
         layout = QVBoxLayout(self)
@@ -363,15 +363,23 @@ class AddDataDialog(QDialog):
             page.status.setText(f"could not import: {exc}")
 
     def _hand_on(self) -> bool:
-        """After a GPS import that left files GPS cannot place: stay open, on
-        the Grid page, with only those files and a guess for each. False when
+        """After a GPS import that left files to place by the tapes: stay open,
+        on the Grid page, with only those files and a guess for each from the
+        lines either side of it, this import's and the grid's own. False when
         nothing was left over (the dialog closes as usual)."""
         result = self.gps_page.last_import
         if result is None or not result.leftovers:
             return False
         try:
             grid = self.session.grid(result.grid_id)
-            guesses = guess_tape_rows(result.order, result.placed, grid)
+            mine = set(self.gps_page.imported_keys)
+            grid_lines = [
+                self.session.line_for_key(k)
+                for k in self.session.keys_on_grid(result.grid_id)
+                if k not in mine
+            ]
+            order, placed = neighbours(result.order, result.placed, grid_lines, grid)
+            guesses = guess_tape_rows(order, placed, grid)
         except Exception:  # noqa: BLE001 -- the GPS import happened; rows start as Grid mode starts them
             _log()
             guesses = {}

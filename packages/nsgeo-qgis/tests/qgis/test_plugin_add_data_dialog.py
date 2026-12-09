@@ -723,16 +723,18 @@ DLON = 0.5 / (M_PER_DEG * COS_LAT)  # half a metre east, in degrees of longitude
 AMBER = QColor("#fbf3df")
 
 
-def survey(folder, missing=(3, 6), n=10):
-    """`n` files one half-metre apart, due north; the files at `missing` have no DZG."""
+def survey(folder, missing=(3, 6), n=10, lost=()):
+    """`n` files one half-metre apart, due north; the files at `missing` have no DZG,
+    and the files at `lost` have every fix without RTK (quality 5)."""
     paths = []
     for i in range(n):
         name = f"FILE__{i:03d}.DZT"
         if i in missing:
             paths.append(synthetic_dzt(folder, name, traces_per_metre=10.0))
         else:
+            q = 5 if i in lost else 4
             track = [
-                (t, LAT0 + t * 0.1 / M_PER_DEG, LON0 + i * DLON, 4) for t in (25, 75, 125, 175)
+                (t, LAT0 + t * 0.1 / M_PER_DEG, LON0 + i * DLON, q) for t in (25, 75, 125, 175)
             ]
             paths.append(synthetic_gps_dzt(folder, name, track, traces_per_metre=10.0))
     return paths
@@ -770,7 +772,7 @@ def test_files_gps_cannot_place_are_handed_on_to_grid_mode_with_a_guess(session,
     assert cell(page, 1, COL_NOTE).text() == "between FILE__005 and FILE__007"
     assert page.banner.isVisibleTo(d)
     assert page.banner.text() == (
-        "8 GPS line(s) are in G4. GPS could not place 2 file(s): place them by the tapes, "
+        "8 GPS line(s) are in G4. Place the other 2 file(s) by the tapes, "
         "or Cancel to leave them out. Offsets and directions are guessed from the GPS lines "
         "either side of each one."
     )
@@ -891,6 +893,77 @@ def test_a_dzt_that_cannot_be_read_stays_in_the_gps_summary_not_the_hand_on(sess
     texts = [t for t, _ in batches[0]]
     assert any(t.startswith("not imported: FILE__099.DZT (could not read it") for t in texts)
     assert not any("FILE__003" in t and "not imported" in t for t in texts)
+
+
+# ---- a line that lost its RTK fix (M17d) -----------------------------------------
+
+
+def lost_dialog(session, tmp_path):
+    batches: list[list] = []
+    d = AddDataDialog(session, mode=GPS)
+    d.imported.connect(batches.append)
+    paths = survey(tmp_path / "raw", missing=(), lost=(4,))
+    d.add_files(paths)
+    d.gps_page.target_combo.setCurrentIndex(0)  # New grid
+    d.gps_page.name_edit.setText("G4")
+    return d, batches, paths
+
+
+def test_a_line_that_lost_rtk_is_handed_on_with_a_guess(session, tmp_path):
+    d, batches, _ = lost_dialog(session, tmp_path)
+    assert d.import_button.text() == "Import 9 line(s) into new grid G4, hand on 1 to Grid"
+    d.accept()
+    assert len(session.site.lines) == 9
+    assert d.result() == 0 and d.mode() == GRID
+    page = d.grid_page
+    assert [r.path.name for r in page.rows] == ["FILE__004.DZT"]
+    assert page.rows[0].guess == "between FILE__003 and FILE__005"
+    for col in (COL_OFFSET, COL_DIR):
+        assert cell(page, 0, col).background().color() == AMBER
+    assert page.banner.text() == (
+        "9 GPS line(s) are in G4. Place the other 1 file(s) by the tapes, or Cancel to leave "
+        "them out. Offsets and directions are guessed from the GPS lines either side of each one."
+    )
+    texts = [t for t, _ in batches[0]]
+    assert texts[0].startswith("imported 9 GPS line(s) into new grid G4")
+    assert not any("not imported" in t for t in texts)
+
+
+def test_a_lost_line_set_to_gps_fixes_goes_in_with_the_gps_lines(session, tmp_path):
+    d, _, paths = lost_dialog(session, tmp_path)
+    d.gps_page.set_place_by(paths[4], "GPS fixes")
+    assert d.import_button.text() == "Import 10 line(s) into new grid G4"
+    d.accept()
+    assert len(session.site.lines) == 10
+    assert d.result() == 1  # closed: nothing to hand on
+
+
+def test_a_replacement_line_is_guessed_between_the_grids_lines(session, tmp_path):
+    d = AddDataDialog(session, mode=GPS)
+    d.add_files(survey(tmp_path / "raw", missing=(4,)))
+    d.gps_page.target_combo.setCurrentIndex(0)  # New grid
+    d.gps_page.name_edit.setText("G4")
+    d.accept()
+    assert len(session.site.lines) == 9 and d.mode() == GRID
+    d.reject()  # leave FILE__004 out
+    redo = survey(tmp_path / "redo", missing=(), n=5, lost=(4,))[4]
+    batches: list[list] = []
+    d2 = AddDataDialog(session, mode=GPS)
+    d2.imported.connect(batches.append)
+    d2.add_files([redo])
+    d2.gps_page.target_combo.setCurrentIndex(d2.gps_page.target_combo.findData("G4"))
+    assert d2.import_button.text() == "Hand on 1 file(s) to Grid"
+    d2.accept()
+    assert len(session.site.lines) == 9
+    assert d2.result() == 0 and d2.mode() == GRID
+    page = d2.grid_page
+    assert [r.path for r in page.rows] == [redo]
+    assert page.rows[0].guess == "between FILE__003 and FILE__005"
+    assert page.banner.text() == (
+        "Place 1 file(s) in G4 by the tapes, or Cancel to leave them out. Offsets and "
+        "directions are guessed from the GPS lines either side of each one."
+    )
+    assert not any("imported 0 GPS line(s)" in t for batch in batches for t, _ in batch)
 
 
 # ---- the Grid-mode preview (#230) -------------------------------------------------

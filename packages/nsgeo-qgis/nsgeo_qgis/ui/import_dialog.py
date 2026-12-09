@@ -123,9 +123,11 @@ EDITABLE = {COL_LABEL, COL_OFFSET, COL_DIR}
 
 GUESS_BG, GUESS_FG = FLAG_BG, FLAG_FG  # Add data's GPS amber
 HAND_ON = (
-    "{n} GPS line(s) are in {gid}. GPS could not place {k} file(s): place them "
-    "by the tapes, or Cancel to leave them out."
+    "{n} GPS line(s) are in {gid}. Place the other {k} file(s) by the tapes, "
+    "or Cancel to leave them out."
 )
+#: The banner when the GPS page imported nothing and only handed files on.
+HAND_ON_ONLY = "Place {k} file(s) in {gid} by the tapes, or Cancel to leave them out."
 HAND_ON_GUESSED = " Offsets and directions are guessed from the GPS lines either side of each one."
 
 #: The combo's first item, always: "no grid". The page starts on it and only
@@ -412,7 +414,8 @@ class GridImportPage(QWidget):
         n_placed: int,
     ) -> None:
         """Show exactly `paths`, planned on `grid_id`, with each guess applied as
-        a hand edit (and its note) in amber; GPS could not place these files."""
+        a hand edit (and its note) in amber: the files the GPS page handed on,
+        `n_placed` lines having gone in by GPS alongside them (0: none)."""
         self.rows = []
         self.retarget(grid_id)
         self._lost = None
@@ -434,7 +437,10 @@ class GridImportPage(QWidget):
             row.direction_edited = True
             row.guess = g.note
             guessed += 1
-        text = HAND_ON.format(n=n_placed, gid=grid_id, k=len(self.rows))
+        if n_placed:
+            text = HAND_ON.format(n=n_placed, gid=grid_id, k=len(self.rows))
+        else:
+            text = HAND_ON_ONLY.format(gid=grid_id, k=len(self.rows))
         if guessed:
             text += HAND_ON_GUESSED
         self.banner.setText(text)

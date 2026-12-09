@@ -49,6 +49,8 @@ from nsgeo.io import (
 from nsgeo.io import gps_formats as _gps_formats
 from nsgeo.model import Line
 
+from nsgeo_qgis.lookup import sort_files
+
 NO_DZG = "no DZG beside it"
 # NO_GPS_FORMAT (a format with no GPS source, DT1) now lives in nsgeo.io; it is
 # imported above, so `gps_import.NO_GPS_FORMAT` still names it.
@@ -512,3 +514,31 @@ def guess_tape_rows(
     for i, (axis, offset, note) in guesses.items():
         out[paths[i]] = TapeGuess(axis, offset, direction[i], note)
     return out
+
+
+def neighbours(
+    order: Sequence[Path],
+    placed: Mapping[Path, np.ndarray],
+    grid_lines: Sequence[Line],
+    grid: Grid,
+) -> tuple[list[Path], dict[Path, np.ndarray]]:
+    """`order` and `placed` with the lines already on `grid` added, for
+    `guess_tape_rows` (M17d): a replacement line is guessed between the grid's
+    lines as well as this import's. A GPS line placed without RTK stays out,
+    its scatter being no guide; a tape line joins. A grid line that is the
+    same file as one of the import's (by `Path.resolve()`) gives way to it.
+    The order is file order (`lookup.sort_files`) over them all."""
+    mine = {Path(p).resolve() for p in order}
+    joined: dict[Path, np.ndarray] = dict(placed)
+    extra: list[Path] = []
+    for ln in grid_lines:
+        pl = ln.placement
+        if isinstance(pl, TrackPlacement) and pl.anchor_on != ANCHOR_RTK:
+            continue
+        path = Path(ln.path)
+        if path.resolve() in mine:
+            continue
+        mine.add(path.resolve())
+        joined[path] = ln.trace_coords({grid.id: grid})
+        extra.append(path)
+    return sort_files([*order, *extra]), joined
