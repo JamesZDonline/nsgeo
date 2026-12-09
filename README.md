@@ -137,15 +137,16 @@ release's notes list everything in it.
 | M21 | Radar formats beyond GSSI, in four plans: Sensors & Software DT1, MALÅ `.rd3`/`.rd7` and RadExplorer SEG-Y lines open the way a DZT does, imported onto a grid, drawn, processed, sliced and cut, through one shared header and a reader per format, so each new format is one module; of a MALÅ line chosen as both `.rd3` and `.rd7` only the `.rd7` is ticked, and SEG-Y reads as recorded with the export's static shift undone; their GPS logs place them in GPS mode, a track without RTK on its fixes with optional smoothing and no carries. A site with such a track saves as schema 6, which 0.4.0 cannot open ([#303]) | next release |
 | M19b Plan A | Magnetometer cleanup, M19b's first plan: Zero the grid, Destripe and Despike as steps in the Processing panel for a mag grid, added, repeated and reordered like a line's, saved per grid with presets kept apart from the GPR ones, and Apply to mag grids…; Difference on the Mag map shows what a step removed; the map and the export run each grid's steps, never changing the `.dat` file. A click on a mag grid in nsgeo Survey keeps Processing in front, and Whole site has no Source box ([#302]) | next release |
 | | New GPR grid…: tape files go into Add data's Grid page before their grid exists, with their lengths in the table, and New GPR grid… opens the grid window sized from them, the new grid becoming the import's target; from the toolbar the page opens on no grid; Import and add another keeps Add data open for the next grid; the page runs files, target grid, settings, as the GPS page does; a new grid with no corners is centred on the map view; the corners table runs clockwise from the origin, as Pick all and Rotate do ([#307]) | next release |
+| | Not a carry, M17c's last follow-up: on a GPS line, Trim traces lists each carry as a row, one per hatch on the profile, and outlines the selected one; **Not a carry** rejects a carry the GPS invented, so its traces are placed by the GPS and its gap closes in the profile, slices, cuts and fits; **Real carry** keeps the gap and stops asking; carries still to judge are counted in the strip and on the Survey panel's badge, and Undo puts a row back. Older sites open unchanged ([#263], [#304]) | next release |
 
 ### In progress
 
 - **M18: issue cleanup**, in small batches, each its own pull request (the
   batches so far are in Done above). Open now: the antenna separation in the
   hyperbola model, read from pulseEKKO-converted DZT headers ([#301], [#296]).
-- **M17: Not a carry** ([#263]), M17c's last follow-up, from the Trim traces
-  walkthrough: a carry the GPS invented, rejected line by line, so its traces
-  are placed by the GPS instead of leaving a gap. Being designed.
+- **M17d: Place by GPS** ([#134]): a tape line with a DZG beside it switched
+  to GPS placement in place, keeping its processing, velocity fits and picks.
+  Being designed.
 
 ### Next, in order
 
@@ -158,9 +159,10 @@ than reworking M16–M17 afterwards.
    into grids (M17b), both merged above; **M17c**, profiles at true distance,
    with GPS lines drawn on their grid's ruler (reversed lines mirrored, as
    tape lines are) and their destagger measured, both moved up from M17d at
-   the M17b walkthrough, merged above; and **M17d**, outlines with holes and
-   Place by GPS. Not a carry ([#263]), M17c's last follow-up, is in progress
-   (above); M17d comes next.
+   the M17b walkthrough, merged above, with Not a carry ([#263]), its last
+   follow-up; and **M17d**, Place by GPS, in progress (above). M17d's other
+   half, grid outlines with holes, was set aside on 2026-12-08 and waits in
+   the wishlist.
 2. **M18: issue cleanup.** Work through the backlog of open bugs and review
    follow-ups in the [issues](https://github.com/JamesZDonline/nsgeo/issues).
    In progress (above).
@@ -184,7 +186,10 @@ Not yet placed in the order:
 Grouped by area. The order within a group is not a priority.
 
 - **Line placement and survey geometry:** grids that are not rectangles
-  ([#130]; the outline and its slice mask come with M17d); a site of GPS
+  ([#130]); a grid outline, with holes, that blanks its slices outside it and
+  keeps the blanked cells out of the colour stretch, designed as M17d's first
+  half (`docs/superpowers/specs/2026-11-06-nsgeo-gps-lines-design.md`, §5.4
+  and C13) and set aside on 2026-12-08; a site of GPS
   lines alone hides its lines when you zoom out, as a tape site does
   ([#222]); choose the coordinate system in GPS mode rather than only take
   the suggested one ([#231]); balancing lines walked in different directions
@@ -395,6 +400,7 @@ Grouped by area. The order within a group is not a priority.
 [#301]: https://github.com/JamesZDonline/nsgeo/pull/301
 [#302]: https://github.com/JamesZDonline/nsgeo/pull/302
 [#303]: https://github.com/JamesZDonline/nsgeo/pull/303
+[#304]: https://github.com/JamesZDonline/nsgeo/pull/304
 [#307]: https://github.com/JamesZDonline/nsgeo/pull/307
 
 ## Why
