@@ -11,14 +11,12 @@ author's grids and replaces between 1 and 10 readings over all six (spec 3: abou
 5 genuine glitches). 0.375 m gave 23 replaced at best (threshold 8) and 0.625 m
 at 6 MADs gave 7 (example1 to example6: 2, 1, 1, 1, 0, 2); at 4 MADs it was 28.
 
-These steps run on the GUI thread. `_nanmedian` uses `warnings.catch_warnings`,
-which is process-global, so use a mask-based median before running them on a
-worker thread.
+Nothing here touches the process-global warnings filters (#306), so the steps
+are safe to run off the GUI thread.
 """
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass
 from dataclasses import replace as _dc_replace
 from typing import Any
@@ -49,11 +47,22 @@ class MagReadings:
         return _dc_replace(self, **changes)
 
 
-def _nanmedian(a: np.ndarray, axis: Any = None) -> Any:
-    """nanmedian that stays quiet on all-NaN input (it gives NaN)."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)
-        return np.nanmedian(a, axis=axis)
+def _nanmedian(a: np.ndarray, axis: int | None = None) -> Any:
+    """np.nanmedian's numbers, NaN for an all-NaN slice, and never a warning.
+
+    Mask-based rather than np.nanmedian under `warnings.catch_warnings`, which
+    is process-global and so not safe off the GUI thread (#306). The values are
+    sorted along `axis` (NaN sorts last) and the median is the mean of the two
+    middle finite ones, as np.median takes it."""
+    a = np.asarray(a, dtype=float)
+    if axis is None:
+        a, axis = a.reshape(-1), 0
+    ordered = np.sort(a, axis=axis)
+    count = np.sum(~np.isnan(a), axis=axis, keepdims=True)
+    lo = np.take_along_axis(ordered, np.maximum(count - 1, 0) // 2, axis=axis)
+    hi = np.take_along_axis(ordered, count // 2, axis=axis)
+    out = np.squeeze((lo + hi) / 2.0, axis=axis)
+    return out[()] if out.ndim == 0 else out
 
 
 def sensor_direction_groups(setup: MagSetup, n_rows: int) -> np.ndarray:
