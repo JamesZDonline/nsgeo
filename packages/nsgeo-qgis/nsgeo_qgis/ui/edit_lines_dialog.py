@@ -61,6 +61,7 @@ from qgis.PyQt.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QPushButton,
     QStackedWidget,
     QTabBar,
@@ -76,12 +77,24 @@ from nsgeo_qgis.destagger_job import (
     measure_summary,
     tape_ruled,
 )
-from nsgeo_qgis.edit_lines_panel import parse_number, parse_scale, parse_smooth
+from nsgeo_qgis.edit_lines_panel import (
+    CONTROLS,
+    HELP,
+    MAG,
+    NONE,
+    Reach,
+    RowFacts,
+    parse_number,
+    parse_scale,
+    parse_smooth,
+    reach,
+)
 from nsgeo_qgis.line_edit import (
     SAME_M,
     EditOutcome,
     LineEdit,
     TrackEdit,
+    fit_scale,
     length_along,
     placement_note,
     same_placement,
@@ -216,6 +229,13 @@ MEASURE_DISCARDED = (
 )
 MEASURE_SITE_CHANGED = "The site changed while measuring, so the results were not used."
 MEASURE_NO_TARGETS = "Select the lines to fill, then press Measure."
+# The chip next to each control (#299): one stylesheet, three looks, chosen by its `tone`.
+CHIP_STYLE = (
+    'QLabel[tone="all"] { color: #1b6e2d; }'
+    'QLabel[tone="some"] { color: #9a5b00; }'
+    'QLabel[tone="none"] { color: #777777; }'
+)
+HELP_STYLE = "QLabel { color: #666666; }"
 # The background of every cell whose field differs from the placement the
 # table saw, so a change is visible before OK.
 CHANGED = QColor(255, 236, 179)
@@ -300,6 +320,8 @@ class EditLinesDialog(QDialog):
         self._traces: dict[str, int] = {}
         self._per_metre: dict[str, float] = {}
         self._picks: dict[str, int] = {}
+        # Per row, the edit its facts were read for and the facts (see `_facts`).
+        self._facts_cache: dict[str, tuple[LineEdit | TrackEdit, RowFacts]] = {}
         self._grid_ids: list[str] = []
         # A magnetometer grid lists its file's traverses, not lines (mag plan B, Q2-Q4).
         self._mag = False
@@ -479,6 +501,38 @@ class EditLinesDialog(QDialog):
         self.up_button.clicked.connect(lambda: self.move_selected(-1))
         self.down_button = QPushButton("↓")
         self.down_button.clicked.connect(lambda: self.move_selected(1))
+        self._make_chips()
+
+    def _make_chips(self) -> None:
+        """A chip (which selected lines the control changes) and a help line per control the
+        grid shows: every control on a GPR grid, Scale and Destagger on a mag grid."""
+        shown = ("scale", "destagger") if self._mag else CONTROLS
+        self.chips: dict[str, QLabel] = {}
+        self.help_labels: dict[str, QLabel] = {}
+        for control in shown:
+            chip = QLabel("")
+            chip.setStyleSheet(CHIP_STYLE)
+            chip.setProperty("tone", NONE)
+            self.chips[control] = chip
+            help_label = QLabel(HELP[f"mag_{control}" if self._mag else control])
+            help_label.setWordWrap(True)
+            help_label.setStyleSheet(HELP_STYLE)
+            self.help_labels[control] = help_label
+        # What each control is made of: the widgets a chip of "none" disables.
+        widgets: dict[str, tuple[QWidget, ...]] = {
+            "scale": (self.scale_box,),
+            "fit": (self.fit_button,),
+            "destagger": (self.destagger_box,),
+            "measure": (self.measure_button,),
+            "start": (self.start_box,),
+            "snap": (self.snap_button,),
+            "shift": (self.offset_spin, self.shift_button),
+            "flip": (self.flip_button,),
+            "move": (self.grid_combo, self.move_button),
+            "spacing": (self.true_spacing_button, self.even_spacing_button),
+            "smooth": (self.smooth_box,),
+        }
+        self._control_widgets = {c: w for c, w in widgets.items() if c in self.chips}
 
     def _unused_on_mag(self) -> list[QWidget]:
         return [
@@ -511,8 +565,18 @@ class EditLinesDialog(QDialog):
         row.addStretch(1)
         return row
 
+    def _control(self, control: str, *items: QWidget | str, tip: str = "") -> QVBoxLayout:
+        """A control's row, its chip at the end of it, and its help line underneath."""
+        row = self._control_row(*items, tip=tip)
+        row.insertWidget(row.count() - 1, self.chips[control])
+        column = QVBoxLayout()
+        column.setSpacing(2)
+        column.addLayout(row)
+        column.addWidget(self.help_labels[control])
+        return column
+
     @staticmethod
-    def _group(title: str, *rows: QHBoxLayout | QWidget) -> QGroupBox:
+    def _group(title: str, *rows: QLayout | QWidget) -> QGroupBox:
         box = QGroupBox(title)
         column = QVBoxLayout(box)
         for row in rows:
@@ -531,15 +595,15 @@ class EditLinesDialog(QDialog):
         side.addWidget(
             self._group(
                 "① Scale",
-                self._control_row("Scale", self.scale_box, self.fit_button, tip=SCALE_TIP),
+                self._control("scale", "Scale", self.scale_box, tip=SCALE_TIP),
+                self._control("fit", self.fit_button),
             )
         )
         side.addWidget(
             self._group(
                 "② Destagger",
-                self._control_row(
-                    "Destagger (m)", self.destagger_box, self.measure_button, tip=DESTAGGER_TIP
-                ),
+                self._control("destagger", "Destagger (m)", self.destagger_box, tip=DESTAGGER_TIP),
+                self._control("measure", self.measure_button),
             )
         )
         column.addLayout(side)
@@ -552,16 +616,17 @@ class EditLinesDialog(QDialog):
         column.addWidget(
             self._group(
                 "Where the lines sit · tape lines",
-                self._control_row("Start (m)", self.start_box, self.snap_button),
-                self._control_row("Shift offsets by (m)", self.offset_spin, self.shift_button),
-                self._control_row(self.flip_button),
+                self._control("start", "Start (m)", self.start_box),
+                self._control("snap", self.snap_button),
+                self._control("shift", "Shift offsets by (m)", self.offset_spin, self.shift_button),
+                self._control("flip", self.flip_button),
             )
         )
         column.addWidget(
             self._group(
                 "Grid and order · all lines",
-                self._control_row("Move to grid", self.grid_combo, self.move_button),
-                self._control_row("Order", self.up_button, self.down_button),
+                self._control("move", "Move to grid", self.grid_combo, self.move_button),
+                self._control("order", "Order", self.up_button, self.down_button),
             )
         )
         return page
@@ -573,13 +638,14 @@ class EditLinesDialog(QDialog):
         column.addWidget(
             self._group(
                 "GPS lines only",
-                self._control_row(
+                self._control(
+                    "spacing",
                     "Spacing",
                     self.true_spacing_button,
                     self.even_spacing_button,
                     tip=SPACING_TIP,
                 ),
-                self._control_row("Smooth (m)", self.smooth_box, tip=SMOOTH_TIP),
+                self._control("smooth", "Smooth (m)", self.smooth_box, tip=SMOOTH_TIP),
             )
         )
         return page
@@ -591,8 +657,10 @@ class EditLinesDialog(QDialog):
         column.addWidget(
             self._group(
                 "Line up the grid",
-                self._control_row("Scale", self.scale_box, tip=MAG_SCALE_TIP),
-                self._control_row("Destagger (m)", self.destagger_box, tip=MAG_DESTAGGER_TIP),
+                self._control("scale", "Scale", self.scale_box, tip=MAG_SCALE_TIP),
+                self._control(
+                    "destagger", "Destagger (m)", self.destagger_box, tip=MAG_DESTAGGER_TIP
+                ),
             )
         )
         return page
@@ -734,9 +802,66 @@ class EditLinesDialog(QDialog):
         # P8: Stop stays reachable with nothing selected while a measure runs.
         self.panel.setEnabled(bool(sel) or self._measurer.busy)
         self.measure_button.setText("Stop" if self._measurer.busy else "Measure")
+        reaches = self._update_chips(sel)
+        for control, widgets in self._control_widgets.items():
+            if control in reaches:  # a control that reaches no selected line is greyed
+                on = reaches[control].applies > 0 or (control == "measure" and self._measurer.busy)
+                for w in widgets:
+                    w.setEnabled(on)
+        # The order buttons reach every line; the table's ends are what disable them.
         self.up_button.setEnabled(bool(rows) and min(rows) > 0)
         self.down_button.setEnabled(bool(rows) and max(rows) < len(self._order) - 1)
         self._show_boxes(sel)
+
+    def _update_chips(self, sel: Sequence[str]) -> dict[str, Reach]:
+        """Say on each chip how many of the selected lines its control will change, and why
+        it leaves the rest (spec §4.5). Empty chips when the grid or site is gone."""
+        try:
+            frames = self._frames()
+            facts = [self._facts(k, frames) for k in sel]
+        except (KeyError, ProjectError):
+            facts = None  # `_refresh` says why
+        reaches = {}
+        for control, chip in self.chips.items():
+            if facts is None:
+                chip.setText("")
+                tone = NONE
+            else:
+                r = reaches[control] = reach(control, facts, compared=len(self._order))
+                chip.setText(r.text)
+                tone = r.tone
+            if chip.property("tone") != tone:
+                chip.setProperty("tone", tone)
+                chip.style().unpolish(chip)
+                chip.style().polish(chip)
+        return reaches
+
+    def _facts(self, key: str, frames: Mapping[str, Grid]) -> RowFacts:
+        """What the reach rules need to know of a row. Kept until the row's edit changes, so a
+        selection change does not rule every GPS line again."""
+        edit = self._edits[key]
+        cached = self._facts_cache.get(key)
+        if cached is not None and cached[0] == edit:
+            return cached[1]
+        label = self._label_of(key)
+        if isinstance(edit, TrackEdit):
+            facts = RowFacts(
+                key,
+                label,
+                GPS,
+                smoothable=self._smoothable(edit),
+                measure_skip=self._gps_measure_skip(key, frames),
+            )
+        elif self._mag:
+            facts = RowFacts(key, label, MAG)
+        else:
+            placed = self._live(edit, frames).placed(frames)
+            span = span_m(self._traces[key], self._per_metre[key])
+            length = length_along(frames[placed.grid_id], placed.axis)
+            fitted = fit_scale(span, length) if span > 0 and length > 0 else None
+            facts = RowFacts(key, label, TAPE, has_length=span > 0, fitted_scale=fitted)
+        self._facts_cache[key] = (edit, facts)
+        return facts
 
     def _show_boxes(self, sel: Sequence[str]) -> None:
         """Each value box shows the selected lines its control reaches (spec §4.4):
@@ -963,18 +1088,11 @@ class EditLinesDialog(QDialog):
                 line = self.session.line_for_key(key)
                 label = self._label_of(key)
                 if isinstance(placement, TrackPlacement):
-                    # Always the projected positions, Even or not: an Even ruling would give
-                    # equal steps and drop the carries (spec §4.4). The snapshot is at
-                    # travel_shift 0, as Measure reads a line (C1).
-                    flat = dataclasses.replace(placement, travel_shift=0.0, even=False)
-                    flat_line = dataclasses.replace(line, placement=flat)
-                    gps_ruled = flat_line.ruled(frames[self.grid_id])
-                    if gps_ruled is None:
-                        if _too_short_to_rule(flat_line, frames, frames[self.grid_id]):
-                            short.add(key)
-                        else:
-                            angled.add(key)
+                    skip = self._gps_measure_skip(key, frames)
+                    if skip:
+                        (short if skip == "too short to rule" else angled).add(key)
                         continue
+                    gps_ruled = self._flat_ruling(key, placement, frames)[1]
                     lines.append(
                         JobLine(key, label, line.path, line.header, placement, gps_ruled, line, GPS)
                     )
@@ -1023,6 +1141,27 @@ class EditLinesDialog(QDialog):
         self._update_panel()
         self._show_progress()
         self._progress.start(MEASURE_PROGRESS_MS)
+
+    def _flat_ruling(
+        self, key: str, placement: TrackPlacement, frames: Mapping[str, Grid]
+    ) -> tuple[Line, Any]:
+        """A GPS line's ruler as Measure reads it, and the line it was made from: always the
+        projected positions, Even or not (an Even ruling would give equal steps and drop the
+        carries, spec §4.4), and at travel_shift 0 (C1)."""
+        line = self.session.line_for_key(key)
+        flat = dataclasses.replace(placement, travel_shift=0.0, even=False)
+        flat_line = dataclasses.replace(line, placement=flat)
+        return flat_line, flat_line.ruled(frames[self.grid_id])
+
+    def _gps_measure_skip(self, key: str, frames: Mapping[str, Grid]) -> str:
+        """Why Measure cannot read this GPS line: "at an angle" to the grid's axes, "too short
+        to rule" or "" when it can."""
+        placed = self._live(self._edits[key], frames).placed(frames)
+        flat_line, ruled = self._flat_ruling(key, placed, frames)
+        if ruled is not None:
+            return ""
+        short = _too_short_to_rule(flat_line, frames, frames[self.grid_id])
+        return "too short to rule" if short else "at an angle"
 
     def _label_of(self, key: str) -> str:
         edit = self._edits[key]

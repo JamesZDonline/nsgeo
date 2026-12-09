@@ -11,6 +11,7 @@ from nsgeo.destagger import GPS, AxisResult, DestaggerResult, LineResult, LineSt
 from nsgeo.geometry import Grid, GridPlacement, fit_frame, track_from_log
 from nsgeo.io import dzg_for, read_dzg, read_header, trace_count
 from nsgeo.model.survey import Line
+from nsgeo_qgis.edit_lines_panel import HELP, NONE
 from nsgeo_qgis.line_edit import TrackEdit
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.edit_lines_dialog import (
@@ -805,3 +806,62 @@ def test_measure_on_a_gps_grid_real(qgis_app, tmp_path):
         dialog._measurer.shutdown()
         dialog.hide()
         dialog.deleteLater()
+
+
+def test_chips_say_which_selected_lines_each_control_reaches(mixed):
+    s, d = mixed
+    _select(d, ORDER)
+    assert d.chips["scale"].text() == "3 of 5 · skips G1 and G2 (GPS)"
+    assert d.chips["spacing"].text() == "2 of 5 · skips 3 lines (tape)"
+    assert d.chips["smooth"].text() == "0 of 5 · skips 3 lines (tape), G1 and G2 (RTK)"
+    assert not d.smooth_box.isEnabled()
+    assert d.chips["measure"].text() == "fills 5 of 5 · compares all 5 lines"
+
+
+def test_a_control_that_reaches_no_selected_line_is_disabled_but_still_explained(mixed):
+    s, d = mixed
+    _select(d, ["T1"])
+    assert d.chips["spacing"].property("tone") == NONE
+    assert not d.true_spacing_button.isEnabled()
+    assert not d.even_spacing_button.isEnabled()
+    assert d.chips["spacing"].text()
+    assert d.help_labels["spacing"].text() == HELP["spacing"]
+    assert d.flip_button.isEnabled()
+    _select(d, ["T1", "G1"])
+    assert d.true_spacing_button.isEnabled()
+
+
+def test_the_up_and_down_buttons_stay_disabled_at_the_ends_of_the_table(mixed):
+    s, d = mixed
+    _select(d, ["T1"])
+    assert not d.up_button.isEnabled()
+    assert d.down_button.isEnabled()
+
+
+def test_measure_stays_pressable_while_it_runs_with_nothing_selected(mixed, monkeypatch):
+    s, d = mixed
+    monkeypatch.setattr(type(d._measurer), "busy", property(lambda self: True))
+    d.table.clearSelection()
+    d._update_panel()
+    assert d.panel.isEnabled()
+    assert d.measure_button.isEnabled()
+    assert d.measure_button.text() == "Stop"
+
+
+def test_the_measure_chip_names_a_gps_line_at_an_angle_or_too_short(mixed, tmp_path):
+    s, d0 = mixed
+    raw = tmp_path / "raw"
+    s.add_lines([_angled_gps(raw, "ANG.DZT"), _short_gps(raw, "SHORT.DZT")])
+    d = EditLinesDialog(s, "A")
+    try:
+        _select(d, ["ANG"])
+        assert d.chips["measure"].text().startswith("fills 0 of 1 · compares all 7 lines")
+        assert "ANG (at an angle)" in d.chips["measure"].text()
+        _select(d, ["SHORT"])
+        assert "SHORT (too short to rule)" in d.chips["measure"].text()
+        assert d._gps_measure_skip(_k("ANG"), s.site.frames) == "at an angle"
+        assert d._gps_measure_skip(_k("SHORT"), s.site.frames) == "too short to rule"
+        assert d._gps_measure_skip(_k("G1"), s.site.frames) == ""
+    finally:
+        d._measurer.shutdown()
+        d.deleteLater()

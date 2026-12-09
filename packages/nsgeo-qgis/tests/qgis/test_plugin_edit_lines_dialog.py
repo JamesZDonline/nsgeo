@@ -6,6 +6,7 @@ import pytest
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
+from nsgeo_qgis.edit_lines_panel import CONTROLS, HELP
 from nsgeo_qgis.line_edit import CHANGED_ELSEWHERE
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.edit_lines_dialog import (
@@ -891,3 +892,36 @@ def test_scrolling_the_table_sideways_lets_go_of_a_focused_grid_combo(table):
         QAbstractSlider.SliderAction.SliderSingleStepAdd
     )
     assert not combo.hasFocus()
+
+
+def test_every_control_has_its_help_on_screen(table):
+    session, d = table
+    assert set(d.help_labels) == set(CONTROLS) == set(d.chips)
+    for control in CONTROLS:
+        assert d.help_labels[control].text() == HELP[control]
+
+
+def test_fit_names_a_line_that_would_stretch(qgis_app, tmp_path):
+    session = _site(tmp_path)
+    short = synthetic_dzt(tmp_path / "raw", "SHORT.DZT", n_traces=20)
+    session.add_lines([Line.open(short, GridPlacement("Grid5", "y", 7.25, 0.0, 1, "short"))])
+    d = EditLinesDialog(session, "Grid5")
+    try:
+        d.select_keys(["raw/SHORT.DZT"])
+        text = d.chips["fit"].text()
+        assert "short" in text
+        assert "would stretch ×" in text
+    finally:
+        d.deleteLater()
+
+
+def test_the_chips_follow_the_selection(table):
+    session, d = table
+    d.select_keys([d.keys()[0]])
+    one = d.chips["destagger"].text()
+    assert one == "1 of 1"
+    d.select_keys(d.keys()[:3])
+    assert d.chips["destagger"].text() == "3 of 3"
+    assert d.chips["destagger"].property("tone") == "all"
+    d.table.clearSelection()
+    assert d.chips["destagger"].text() == ""

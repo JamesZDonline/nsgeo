@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 from nsgeo.mag import MagFile, MagSetup
+from nsgeo_qgis.edit_lines_panel import HELP
 from nsgeo_qgis.line_edit import CHANGED_ELSEWHERE, REMOVED, traverse_key, traverse_row
 from nsgeo_qgis.ui.edit_lines_dialog import (
     COL_DESTAGGER,
@@ -180,3 +181,13 @@ def test_gpr_edit_lines_is_unchanged(mag_site):
     assert TAB_GPS not in dlg.tab_names() and TAB_COLUMNS[TAB_GPS]
     assert dlg.table.cellWidget(0, COL_GRID) is not None
     dlg.deleteLater()
+
+
+def test_a_mag_grid_has_chips_and_help_for_scale_and_destagger_only(dialog):
+    session, root, dlg = dialog
+    assert set(dlg.chips) == set(dlg.help_labels) == {"scale", "destagger"}
+    assert dlg.help_labels["scale"].text() == HELP["mag_scale"]
+    assert dlg.help_labels["destagger"].text() == HELP["mag_destagger"]
+    dlg.select_keys(dlg.keys())
+    n = len(dlg.keys())
+    assert dlg.chips["scale"].text() == f"{n} of {n} traverses"
