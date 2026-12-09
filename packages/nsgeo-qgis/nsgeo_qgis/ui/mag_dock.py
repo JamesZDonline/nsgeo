@@ -29,8 +29,7 @@ from nsgeo.geometry import Grid
 from nsgeo.mag import MagFile, MagSetup
 from nsgeo.processing import step_title
 from nsgeo.render import colormap_names
-from qgis.gui import QgsDockWidget
-from qgis.PyQt.QtCore import Qt, QTimer, pyqtSignal
+from qgis.PyQt.QtCore import QTimer, pyqtSignal
 from qgis.PyQt.QtWidgets import (
     QButtonGroup,
     QComboBox,
@@ -90,7 +89,9 @@ def draw_mag_layer(dock: MagDock, layer: SliceLayer) -> None:
     )
 
 
-class MagDock(QgsDockWidget):
+class MagDock(QWidget):
+    """Since M22 a page of the Map panel (`ui/map_dock.py`); the name is kept (plan call P1)."""
+
     #: `current_map()` / `subtitle()` / `palette()` are worth reading again.
     map_changed = pyqtSignal()
     #: The author picked a grid in This grid (never `show_grid`): the Processing
@@ -105,11 +106,7 @@ class MagDock(QgsDockWidget):
     error = pyqtSignal(str)
 
     def __init__(self, session: SiteSession, parent: QWidget | None = None) -> None:
-        super().__init__("nsgeo Mag", parent)
-        self.setObjectName("nsgeoMagDock")
-        self.setAllowedAreas(
-            Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
-        )
+        super().__init__(parent)
         self.session = session
         self.engine = MagEngine()
         self._scope = "grid"
@@ -213,7 +210,9 @@ class MagDock(QgsDockWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setWidget(body)
-        self.setWidget(scroll)
+        holder = QVBoxLayout(self)
+        holder.setContentsMargins(0, 0, 0, 0)
+        holder.addWidget(scroll)
 
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)

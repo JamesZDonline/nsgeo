@@ -195,7 +195,7 @@ def test_a_pick_that_cannot_be_written_is_reported_not_swallowed(
         plugin.unload()
 
 
-def test_the_slices_dock_is_tabified_with_processing(fake_iface, qgis_app):
+def test_the_map_dock_is_tabified_with_processing(fake_iface, qgis_app):
     """... and survives QGIS restoring its own window layout afterwards.
 
     M11 walkthrough: in a real QGIS 3.44 both docks came back from
@@ -218,26 +218,26 @@ def test_the_slices_dock_is_tabified_with_processing(fake_iface, qgis_app):
     plugin = NsgeoPlugin(fake_iface)
     plugin.initGui()
     try:
-        assert plugin.slices_dock is not None
-        assert plugin.slices_dock.objectName() == "nsgeoSlicesDock"
+        assert plugin.map_dock is not None
+        assert plugin.map_dock.objectName() == "nsgeoSlicesDock"
         main = fake_iface.mainWindow()
         # The layout QGIS has saved from a previous session: no tab.
         before_tab = main.saveState()
-        assert plugin.slices_dock not in main.tabifiedDockWidgets(plugin.processing_dock)
+        assert plugin.map_dock not in main.tabifiedDockWidgets(plugin.processing_dock)
 
         # The Plugin-Manager path: nothing will overwrite the layout, so
         # the timer's attempt is the one that sticks.
         QCoreApplication.processEvents()
-        assert plugin.slices_dock in main.tabifiedDockWidgets(plugin.processing_dock)
+        assert plugin.map_dock in main.tabifiedDockWidgets(plugin.processing_dock)
 
         # The startup path: QGIS restores its saved layout over the top.
         assert main.restoreState(before_tab)
-        assert plugin.slices_dock not in main.tabifiedDockWidgets(plugin.processing_dock)
+        assert plugin.map_dock not in main.tabifiedDockWidgets(plugin.processing_dock)
 
         # ... and this is the moment the tab has to be re-applied.
         fake_iface.initializationCompleted.emit()
         tabbed = main.tabifiedDockWidgets(plugin.processing_dock)
-        assert plugin.slices_dock in tabbed
+        assert plugin.map_dock in tabbed
         # Once only: the flag is now set, so a user who later drags the
         # two apart is not overruled on their next start.
         assert QgsSettings().value(_TABIFIED_KEY, False, type=bool)
@@ -270,7 +270,7 @@ def test_a_profile_that_has_already_been_tabbed_once_is_left_alone(fake_iface, q
         main = fake_iface.mainWindow()
         QCoreApplication.processEvents()
         fake_iface.initializationCompleted.emit()
-        assert plugin.slices_dock not in main.tabifiedDockWidgets(plugin.processing_dock)
+        assert plugin.map_dock not in main.tabifiedDockWidgets(plugin.processing_dock)
     finally:
         plugin.unload()
         QgsSettings().setValue(_TABIFIED_KEY, False)

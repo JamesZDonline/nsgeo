@@ -152,17 +152,17 @@ def test_the_panels_menu_lists_surfaces(surface_plugin):
     assert plugin.surfaces_dock.windowTitle() == "nsgeo Surfaces"
 
 
-def test_the_panel_is_tabbed_with_slices(surface_plugin, fake_iface):
+def test_the_panel_is_tabbed_with_the_map_panel(surface_plugin, fake_iface):
     plugin = surface_plugin
     main = fake_iface.mainWindow()
     main.resize(1400, 900)
     main.show()
     try:
         deadline = 200
-        while plugin.surfaces_dock not in main.tabifiedDockWidgets(plugin.slices_dock):
+        while plugin.surfaces_dock not in main.tabifiedDockWidgets(plugin.map_dock):
             QCoreApplication.processEvents()
             deadline -= 1
-            assert deadline, "Surfaces never joined Slices's tab group"
+            assert deadline, "Surfaces never joined the Map panel's tab group"
     finally:
         main.close()
 

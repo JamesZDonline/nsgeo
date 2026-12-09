@@ -18,7 +18,7 @@ from nsgeo_qgis.ui.mag_dock import MagDock, draw_mag_layer
 from plugin_testing import synthetic_grad601
 from qgis.core import QgsProject, QgsRectangle
 from qgis.PyQt.QtCore import QCoreApplication
-from qgis.PyQt.QtWidgets import QGroupBox
+from qgis.PyQt.QtWidgets import QDockWidget, QGroupBox
 
 REAL_MAG = Path(__file__).resolve().parents[3] / "nsgeo-core/tests/data/local/mag-data/example1.dat"
 
@@ -234,7 +234,7 @@ def test_the_panel_never_lists_a_gpr_grid(world):
     dock = world.dock
     ids = [dock.grid_combo.itemText(i) for i in range(dock.grid_combo.count())]
     assert "G1" not in ids and ids == ["M1", "M2"]
-    assert dock.windowTitle() == "nsgeo Mag" and dock.objectName() == "nsgeoMagDock"
+    assert not isinstance(dock, QDockWidget)
     assert (dock.grid_scope_button.text(), dock.site_scope_button.text()) == (
         "This grid",
         "Whole site",

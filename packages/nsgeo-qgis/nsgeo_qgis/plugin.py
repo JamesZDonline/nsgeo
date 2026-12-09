@@ -116,6 +116,7 @@ from nsgeo_qgis.export_task import (
     running_export,
     start_export,
 )
+from nsgeo_qgis.instruments import LABELS
 from nsgeo_qgis.layers import SiteLayers
 from nsgeo_qgis.loader import LineLoader
 from nsgeo_qgis.log import log as _log
@@ -185,6 +186,7 @@ from nsgeo_qgis.ui.live_ramp import LiveRamp
 from nsgeo_qgis.ui.mag_dock import MagDock, draw_mag_layer
 from nsgeo_qgis.ui.mag_import_dialog import MagImportDialog
 from nsgeo_qgis.ui.mag_setup_dialog import MagSetupDialog
+from nsgeo_qgis.ui.map_dock import MapDock
 from nsgeo_qgis.ui.new_surface_dialog import NewSurfaceDialog
 from nsgeo_qgis.ui.paraview_dialog import ParaViewExportDialog
 from nsgeo_qgis.ui.processing_dock import ProcessingDock
@@ -338,6 +340,7 @@ class NsgeoPlugin:
         self.processing_dock: ProcessingDock | None = None
         self.slices_dock: SlicesDock | None = None
         self.mag_dock: MagDock | None = None
+        self.map_dock: MapDock | None = None
         self.surfaces_dock: SurfacesDock | None = None
         #: The site's surfaces, and their layers on the map (M16 B); made in `initGui` beside
         #: `layers`, which they read, and disposed before it detaches.
@@ -537,7 +540,6 @@ class NsgeoPlugin:
         self.session.site_closed.connect(self._close_view3d)
         self.slices_dock.scope_changed.connect(self.scene3d.request_refresh)
         self.slices_dock.grid_combo.currentTextChanged.connect(self.scene3d.request_refresh)
-        self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.slices_dock)
         # Spec 9.2: tabified with Processing rather than a fourth dock
         # competing for screen space. Processing stays the raised tab --
         # this milestone adds a capability, it does not take the screen
@@ -591,16 +593,22 @@ class NsgeoPlugin:
             # the layout in that case, so this attempt is the one that
             # sticks.
             QTimer.singleShot(0, self._tabify_slices_dock)
-        self.docks.append(self.slices_dock)
-        self.docks.append(self.surfaces_dock)
 
-        # M19a: the Mag panel. Hidden at start-up (plan call P14); an import
-        # shows it, and the Panels menu opens it.
+        # M19a: the Mag page. Since M22 (#244) it and the Slices page are the Map
+        # panel's two pages, behind its instrument switch.
         self.mag_dock = MagDock(self.session, main)
         self.mag_dock.error.connect(lambda msg: self.message(msg, Qgis.MessageLevel.Warning))
-        self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.mag_dock)
-        self.docks.append(self.mag_dock)
-        self.mag_dock.hide()
+        self.map_dock = MapDock(
+            self.session,
+            [
+                ("gpr", LABELS["gpr"], self.slices_dock),
+                ("mag", LABELS["mag"], self.mag_dock),
+            ],
+            main,
+        )
+        self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.map_dock)
+        self.docks.append(self.map_dock)
+        self.docks.append(self.surfaces_dock)
         self.survey_dock.mag_grid_selected.connect(self._mag_grid_clicked)
         # M19b: choosing a mag grid (in Survey, or This grid) points the Processing panel at it.
         self.survey_dock.mag_grid_selected.connect(self._open_mag_grid)
@@ -709,7 +717,7 @@ class NsgeoPlugin:
         self.session.site_closed.connect(self._drop_pending_zoom)
 
     def _tabify_slices_dock(self) -> None:
-        """Tab Slices onto Processing, once, after QGIS has restored its
+        """Tab the Map panel onto Processing, once, after QGIS has restored its
         own layout.
 
         Called twice by design (see `initGui`) and idempotent, so the
@@ -718,7 +726,7 @@ class NsgeoPlugin:
         it may fire after `unload()` has already run.
         """
         try:
-            dock = self.slices_dock
+            dock = self.map_dock
             processing = self.processing_dock
             if dock is None or processing is None:
                 return
@@ -730,7 +738,7 @@ class NsgeoPlugin:
                     main.tabifyDockWidget(processing, dock)
                 processing.raise_()
                 QgsSettings().setValue(_TABIFIED_KEY, True)
-            # Surfaces joins Slices's tab group (a first start, or a profile from before it).
+            # Surfaces joins the Map panel's tab group (a first start, or a profile from before it).
             surfaces = self.surfaces_dock
             if self._want_tabify_surfaces and surfaces is not None and not sip.isdeleted(surfaces):
                 if surfaces not in main.tabifiedDockWidgets(dock):
@@ -740,7 +748,7 @@ class NsgeoPlugin:
                 QgsSettings().setValue(_SURFACES_TABIFIED_KEY, True)
         except Exception as exc:  # noqa: BLE001 -- a QTimer.timeout slot
             self.message(
-                f"could not tab the Slices and Surfaces panels: {exc}", Qgis.MessageLevel.Warning
+                f"could not tab the Map and Surfaces panels: {exc}", Qgis.MessageLevel.Warning
             )
 
     def _build_add_data_button(self) -> None:
@@ -812,9 +820,8 @@ class NsgeoPlugin:
             ("Survey", self.survey_dock),
             ("Profile", self.profile_dock),
             ("Processing", self.processing_dock),
-            ("Slices", self.slices_dock),
+            ("Map", self.map_dock),
             ("Surfaces", self.surfaces_dock),
-            ("Mag", self.mag_dock),
         )
         for text, dock in named:
             entry = menu.addAction(text)
@@ -830,10 +837,8 @@ class NsgeoPlugin:
         profile_work.triggered.connect(
             lambda: self._apply_layout((self.survey_dock, self.profile_dock))
         )
-        slices_work = menu.addAction("Slices work")
-        slices_work.triggered.connect(
-            lambda: self._apply_layout((self.survey_dock, self.slices_dock))
-        )
+        map_work = menu.addAction("Map work")
+        map_work.triggered.connect(lambda: self._apply_layout((self.survey_dock, self.map_dock)))
         menu.addAction("Show all").triggered.connect(self._show_all_panels)
         menu.addAction("Default layout").triggered.connect(self._default_layout)
 
@@ -868,7 +873,7 @@ class NsgeoPlugin:
                 entry.setChecked(dock.toggleViewAction().isChecked())
 
     def _apply_layout(self, keep: tuple[Any, ...]) -> None:
-        """Profile work / Slices work: the panels in `keep` open and in
+        """Profile work / Map work: the panels in `keep` open and in
         front, every other nsgeo panel closed. QGIS's own panels are left
         as they are."""
         try:
@@ -883,10 +888,10 @@ class NsgeoPlugin:
     def _show_all_panels(self) -> None:
         """Show all: every nsgeo panel open, and none pulled in front.
 
-        Which of Processing and Slices ends up in front falls out of Qt
+        Which of Processing and Map ends up in front falls out of Qt
         and the order of `self.docks`: with both closed, the first one
         shown takes the front -- Processing, as at start-up; with one of
-        them already open (after Slices work, say), that one stays.
+        them already open (after Map work, say), that one stays.
         """
         try:
             for dock in self.docks:
@@ -897,7 +902,7 @@ class NsgeoPlugin:
     def _right_tab_docks(self) -> list[Any]:
         """The panels that share the right-hand tab group, the first
         being the one the rest are tabbed onto and the one left in front."""
-        return [self.processing_dock, self.slices_dock, self.surfaces_dock, self.mag_dock]
+        return [self.processing_dock, self.map_dock, self.surfaces_dock]
 
     def _default_layout(self) -> None:
         """Default layout (#244): every nsgeo panel back in its place --
@@ -1079,6 +1084,7 @@ class NsgeoPlugin:
         self.processing_dock = None
         self.slices_dock = None
         self.mag_dock = None
+        self.map_dock = None
         self.surfaces_dock = None
         for action in self.menu_actions:
             self.iface.removePluginMenu(MENU, action)
@@ -1626,31 +1632,35 @@ class NsgeoPlugin:
             self.message(f"could not show the grid's steps: {exc}", Qgis.MessageLevel.Warning)
 
     def _mag_grid_clicked(self, grid_id: str) -> None:
-        """`mag_grid_selected`: a closed Mag panel opens in front on the grid; an open
-        one, even behind another tab, only takes the grid. The click also shows the
-        grid's steps in Processing (M19b walkthrough S2). A slot: never raises."""
+        """`mag_grid_selected`: a closed Map panel opens in front on the Magnetometer
+        page at the grid; an open one, even behind another tab, only turns to that
+        page and takes the grid. The click also shows the grid's steps in Processing
+        (M19b walkthrough S2). A slot: never raises."""
         try:
-            dock = self.mag_dock
-            if dock is None:
+            panel = self.map_dock
+            if panel is None or self.mag_dock is None:
                 return
-            if dock.isHidden():
+            if panel.isHidden():
                 self.show_mag_panel(grid_id)
             else:
-                dock.show_grid(grid_id)
+                panel.set_instrument("mag")
+                self.mag_dock.show_grid(grid_id)
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(f"could not show the Mag panel: {exc}", Qgis.MessageLevel.Warning)
+            self.message(f"could not show the Map panel: {exc}", Qgis.MessageLevel.Warning)
 
     def show_mag_panel(self, grid_id: str) -> None:
-        """Open the Mag panel, in front, on `grid_id` (an import calls this)."""
+        """Open the Map panel, in front, on the Magnetometer page at `grid_id` (an
+        import calls this)."""
         try:
-            dock = self.mag_dock
-            if dock is None:
+            panel, dock = self.map_dock, self.mag_dock
+            if panel is None or dock is None:
                 return
+            panel.set_instrument("mag")
             dock.show_grid(grid_id)
-            dock.setUserVisible(True)
-            dock.raise_()
+            panel.setUserVisible(True)
+            panel.raise_()
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(f"could not show the Mag panel: {exc}", Qgis.MessageLevel.Warning)
+            self.message(f"could not show the Map panel: {exc}", Qgis.MessageLevel.Warning)
 
     def _own_slice_layer(self) -> QgsRasterLayer | None:
         """The slice layer while it wears the user's own colours, else None:
