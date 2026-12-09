@@ -82,6 +82,17 @@ def moved(line: MagLine, m: float) -> MagLine:
     return replace(line, ruled=replace(ruler, distance=ruler.distance - ruler.direction * m))
 
 
+def slipped(line: MagLine, m: float) -> MagLine:
+    """The traverse with its second half (by reading) placed `m` further along its travel,
+    with a break at the join: it changes partway along by `m`."""
+    half = line.ruled.distance.size // 2
+    distance = line.ruled.distance.copy()
+    distance[half:] += line.ruled.direction * m
+    carries = line.ruled.carries.copy()
+    carries[half - 1] = True
+    return replace(line, ruled=replace(line.ruled, distance=distance, carries=carries))
+
+
 def skewed(lines, per_traverse):
     """Each traverse moved `r * per_traverse` along the grid (not along its travel), r its
     rank in offset order: a baseline that is not square, as GPR's `lines_for(skew=)`."""
@@ -215,6 +226,16 @@ def test_the_neighbours_of_a_moved_traverse_keep_their_status():
         before, after = base.lines[lines[j].key], result.lines[lines[j].key]
         assert after.status is before.status, j
         assert after.destagger == pytest.approx(before.destagger, abs=0.05), j
+
+
+@pytest.mark.parametrize("slip", [0.8, -0.8])
+def test_a_traverse_that_changes_partway_along_is_named(slip):
+    """A slip clearly beyond what real traverses' halves already disagree by (up to about
+    0.6 m, `change_m` in tuning.py) is named. Smaller slips are not told apart from a
+    walker's uneven pace, and keep the grid value with no note."""
+    lines = lines_of("example1.dat")
+    lines[K] = slipped(lines[K], slip)
+    assert measure_mag(lines).lines[lines[K].key].status is LineStatus.CHANGES
 
 
 def test_a_skew_creates_no_own_values():

@@ -87,8 +87,12 @@ GPR_TUNING = Tuning(
 #   agree_fraction  0.3   works 0.2 to 0.5; notes 104 to 107. Radar value.
 #   change_m        0.6   works 0.25 to 0.6 (the range tried); notes fall from 146 to 24
 #                         across it, as halves that disagree by 0.3 to 0.6 m stop being
-#                         named. Larger values would name fewer still, but would stop
-#                         naming a traverse whose halves differ by more than half a metre.
+#                         named. The cost: a traverse that really changes partway along by
+#                         less than about 0.6 m keeps the grid value with no note. On
+#                         example1, a second half moved 0.8 m is named (tested); moved 0.3 or
+#                         0.5 m it is not, and nor is 1.2 m (its halves then match nothing).
+#                         0.45 names the 0.5 m move, with about 48 notes. At 1.0 even 0.8 m
+#                         goes unnamed.
 #   decisive_ratio  0.6   works 0.5 to 0.8; notes 105 to 109. Radar value.
 #   own_gain        0.02  works 0 to 0.05, changes nothing. Radar value.
 #

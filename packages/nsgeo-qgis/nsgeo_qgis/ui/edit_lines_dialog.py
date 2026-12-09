@@ -47,6 +47,7 @@ from nsgeo.geometry import (
     TrackPlacement,
     grid_run,
 )
+from nsgeo.mag import MagSetup
 from nsgeo.model import Line
 from nsgeo.project import ProjectError
 from qgis.core import Qgis, QgsMessageLog
@@ -162,8 +163,8 @@ MAG_MEASURE_TIP = (
 )
 MAG_MEASURE_NO_TARGETS = "Select the traverses to fill, then press Measure."
 MAG_FILE_REPLACED = (
-    "The grid's file changed since this table opened, so nothing was measured. "
-    "Close Edit lines and open it again."
+    "The grid's file or its setup changed since this table opened, so nothing was "
+    "measured. Close Edit lines and open it again."
 )
 # A magnetometer row can change only these two cells.
 MAG_EDITABLE = {COL_SCALE, COL_DESTAGGER}
@@ -278,8 +279,10 @@ class EditLinesDialog(QDialog):
         self._grid_ids: list[str] = []
         # A magnetometer grid lists its file's traverses, not lines (mag plan B, Q2-Q4).
         self._mag = False
-        # The key of the file the traverses were listed from: Measure refuses another.
-        self._mag_key: str | None = None
+        # The file the traverses were listed from (key, setup, rows, readings): Measure
+        # refuses another file, or this one under another setup, whose traverses would
+        # not be the rows the table shows.
+        self._mag_seen: tuple[str, MagSetup, int, int] | None = None
         # Measure (#159): created before the first _refresh, which reads `busy`.
         self._measurer = Refiner(self)
         self._bins: dict[str, EnvelopeBins] = {}
@@ -294,7 +297,8 @@ class EditLinesDialog(QDialog):
                 self._grid_ids = [grid_id]
                 mag = session.mag_file_on(grid_id)
                 if mag is not None:
-                    mag_key = self._mag_key = session.mag_key(mag)
+                    mag_key = session.mag_key(mag)
+                    self._mag_seen = (mag_key, mag.setup, mag.n_rows, mag.n_readings)
                     for t in mag.traverses(session.grid(grid_id)):
                         key = traverse_key(mag_key, t.row)
                         self._order.append(key)
@@ -853,9 +857,14 @@ class EditLinesDialog(QDialog):
     def _measure_mag(self, targets: list[str]) -> None:
         """Measure on a magnetometer grid: every traverse of the grid's file as the table
         places it, at destagger 0 (C1). Never another file's readings than the rows were
-        listed from (M19b Plan B)."""
+        listed from, nor this file's under another setup (M19b Plan B)."""
         mag = self.session.mag_file_on(self.grid_id)
-        if mag is None or self.session.mag_key(mag) != self._mag_key:
+        if mag is None or self._mag_seen != (
+            self.session.mag_key(mag),
+            mag.setup,
+            mag.n_rows,
+            mag.n_readings,
+        ):
             self._say(MAG_FILE_REPLACED)
             return
         try:

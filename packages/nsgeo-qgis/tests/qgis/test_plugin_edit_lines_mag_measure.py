@@ -227,6 +227,20 @@ def test_a_replaced_file_is_not_measured(make, tmp_path):  # Review Focus 3
     assert [_shift(dialog, r) for r in range(N_ROWS)] == [None] * N_ROWS
 
 
+def test_a_setup_changed_while_open_is_not_measured(make):  # Review Focus 3, final review
+    """The table's placements are the old setup's: Measure must not mix them with the
+    new setup's walked order."""
+    canned = Canned()
+    session, dialog = make(canned)
+    session.change_mag_setup("M1", MagSetup(axis="y", zigzag=False))
+    dialog.select_keys(dialog.keys()[:4])
+    dialog.measure()
+    assert not dialog._measurer.busy
+    assert canned.seen == []
+    assert dialog.status.text() == MAG_FILE_REPLACED
+    assert [_shift(dialog, r) for r in range(N_ROWS)] == [None] * N_ROWS
+
+
 def test_a_missing_file_is_reported_and_changes_nothing(make):  # Review Focus 3
     session, dialog = make()
     session.mag_file_on("M1").path.unlink()
