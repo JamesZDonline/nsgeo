@@ -7,6 +7,7 @@ and no `qgis` imports, so all of it runs on the normal CI matrix.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -187,3 +188,36 @@ def box_text(values: Sequence[float], decimals: int, *, word: bool = False) -> t
     if word:
         return "", "mixed"
     return "", f"{lo:.{decimals}f} – {hi:.{decimals}f} (mixed)"
+
+
+def _finite(text: str, message: str) -> float:
+    try:
+        value = float(text.strip().replace(",", "."))
+    except ValueError:
+        raise ValueError(message) from None
+    if not math.isfinite(value):  # nan, inf and 1e999 parse, but are not values
+        raise ValueError(message)
+    return value
+
+
+def parse_scale(text: str) -> float:
+    """A Scale typed in a box or cell: a number above 0, `,` as the decimal point."""
+    message = f"{text!r} is not a scale above 0; unchanged"
+    value = _finite(text, message)
+    if value <= 0:
+        raise ValueError(message)
+    return value
+
+
+def parse_number(text: str) -> float:
+    """A Start, Destagger or Offset typed in a box or cell: any finite number."""
+    return _finite(text, f"{text!r} is not a number; unchanged")
+
+
+def parse_smooth(text: str) -> float:
+    """A Smooth typed in a cell: 0 m or more."""
+    message = f"{text!r} is not a smoothing of 0 m or more; unchanged"
+    value = _finite(text, message)
+    if value < 0:
+        raise ValueError(message)
+    return value

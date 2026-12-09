@@ -180,7 +180,10 @@ def test_measure_fills_the_selected_rows_and_the_box(make):
     assert [_shift(dialog, r) for r in range(6)] == [0.12, 0.25, 0.12, 0.12, None, None]
     shaded = [dialog.table.item(r, COL_DESTAGGER).background().color() == CHANGED for r in range(6)]
     assert shaded == [True] * 4 + [False] * 2
-    assert dialog.destagger_spin.value() == pytest.approx(0.12)
+    assert dialog.status.text().startswith("Measured +0.120 m")
+    # Measure no longer writes the box: it shows the four selected lines' own values.
+    assert dialog.destagger_box.text() == ""
+    assert dialog.destagger_box.placeholderText() == "0.120 – 0.250 (mixed)"
     labels = {k: f"line {i + 1}" for i, k in enumerate(keys)}
     assert dialog.status.text() == measure_summary(canned.result, keys[:4], {}, labels)
     assert "Own values: line 2 +0.250." in dialog.status.text()
@@ -252,7 +255,6 @@ def test_stop_changes_nothing(make):
     spin_until(lambda: False, 300)  # let any wrongly queued result land
     assert [_shift(dialog, r) for r in range(6)] == [None] * 6
     assert dialog.status.text() == MEASURE_STOPPED
-    assert dialog.destagger_spin.value() == 0.0
 
 
 def test_closing_the_dialog_stops_the_measure(make):
@@ -341,16 +343,13 @@ def test_measuring_twice_reads_each_file_once_and_gives_the_same_values(make, mo
     dialog.measure()
     _finish(dialog)
     first = [_shift(dialog, r) for r in range(6)]
-    box = dialog.destagger_spin.value()
     assert all(v is not None for v in first), dialog.status.text()
     # -0.15 cancels the injected stagger; the 1/120 m placement offset makes it -0.142.
-    assert box == pytest.approx(-0.142, abs=0.02), dialog.status.text()
-    assert first == pytest.approx([box] * N_LINES, abs=0.02)
+    assert first == pytest.approx([-0.142] * N_LINES, abs=0.02), dialog.status.text()
     dialog.measure()
     _finish(dialog)
     assert len(calls) == N_LINES
     assert [_shift(dialog, r) for r in range(6)] == first
-    assert dialog.destagger_spin.value() == box
 
 
 def test_a_one_way_grid_says_there_is_nothing_to_measure(make, monkeypatch):
@@ -400,7 +399,6 @@ def test_two_axes_fill_each_row_from_its_own_axis(qgis_app, tmp_path, monkeypatc
         dialog.measure()
         _finish(dialog)
         assert [_shift(dialog, r) for r in range(6)] == [0.30, 0.30, 0.10, 0.10, 0.10, 0.10]
-        assert dialog.destagger_spin.value() == pytest.approx(0.10)  # y has more lines (C11)
         assert dialog.status.text().startswith("Along x: measured +0.300 m from 3 lines")
     finally:
         dialog._measurer.shutdown()
@@ -423,7 +421,7 @@ def test_results_land_in_the_rows_selected_when_measure_was_pressed(make):
     assert dialog.selected_keys() == keys[4:]
 
 
-def test_values_are_rounded_to_the_boxs_precision(make):
+def test_values_are_rounded_to_three_places(make):
     axes = {("y", "tape"): AxisResult("y", 0.12345, 0.011, 6)}
     canned = Canned({0: (LineStatus.OWN, 0.12345)}, axes=axes)
     session, dialog = make(canned)
@@ -431,7 +429,6 @@ def test_values_are_rounded_to_the_boxs_precision(make):
     dialog.measure()
     _finish(dialog)
     assert _shift(dialog, 0) == 0.123
-    assert dialog.destagger_spin.value() == 0.123
 
 
 def test_an_error_in_the_measure_is_reported_and_changes_nothing(make):
@@ -549,7 +546,7 @@ def test_measure_on_the_real_survey(qgis_app, tmp_path):
         dialog.table.selectAll()
         dialog.measure()
         assert spin_until(lambda: not dialog._measurer.busy, 120_000), dialog.status.text()
-        assert dialog.destagger_spin.value() == pytest.approx(0.15, abs=0.02), dialog.status.text()
+        assert dialog.status.text().startswith("Measured +0.1"), dialog.status.text()
         assert all(_shift(dialog, r) is not None for r in range(60))
         assert dialog.minimumSizeHint().width() <= before  # the long summary wraps (A2)
     finally:

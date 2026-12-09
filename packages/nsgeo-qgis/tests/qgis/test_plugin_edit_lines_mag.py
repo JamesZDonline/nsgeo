@@ -16,10 +16,12 @@ from nsgeo_qgis.ui.edit_lines_dialog import (
     COL_START,
     COL_TRACES,
     MAG_DESTAGGER_TIP,
+    MAG_SCALE_TIP,
     EditLinesDialog,
 )
 from plugin_testing import synthetic_grad601
 from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtTest import QTest
 
 
 @pytest.fixture
@@ -56,7 +58,8 @@ def test_a_mag_grid_lists_its_traverses(dialog):
         assert _cell(dlg, r, COL_LENGTH).text() == "4.00"
         assert _cell(dlg, r, COL_GRID).text() == "M1"
         assert not _cell(dlg, r, COL_GRID).flags() & Qt.ItemFlag.ItemIsEditable
-    assert dlg.destagger_spin.toolTip() == MAG_DESTAGGER_TIP
+    assert dlg.destagger_box.toolTip() == MAG_DESTAGGER_TIP
+    assert dlg.scale_box.toolTip() == MAG_SCALE_TIP
     assert MAG_DESTAGGER_TIP.endswith(
         "On a magnetometer grid each traverse moves along the way it was walked, "
         "so outbound and return traverses move opposite ways."
@@ -66,8 +69,7 @@ def test_a_mag_grid_lists_its_traverses(dialog):
 def test_only_scale_and_destagger_can_be_edited_on_mag(dialog):
     session, root, dlg = dialog
     for w in (
-        dlg.start_spin,
-        dlg.set_start_button,
+        dlg.start_box,
         dlg.snap_button,
         dlg.offset_spin,
         dlg.shift_button,
@@ -82,7 +84,7 @@ def test_only_scale_and_destagger_can_be_edited_on_mag(dialog):
         dlg.even_spacing_button,
     ):
         assert w.isHidden(), w
-    assert not dlg.scale_spin.isHidden() and not dlg.destagger_spin.isHidden()
+    assert not dlg.scale_box.isHidden() and not dlg.destagger_box.isHidden()
     before = [dlg.edit_for(k) for k in dlg._order]
     for col, text in ((COL_OFFSET, "9"), (COL_START, "1"), (COL_DIR, "-1"), (COL_LABEL, "x")):
         assert not _cell(dlg, 0, col).flags() & Qt.ItemFlag.ItemIsEditable
@@ -99,8 +101,9 @@ def test_a_typed_destagger_and_scale_reach_the_file(dialog):
     changes = []
     session.mag_changed.connect(lambda: changes.append(1))
     dlg.select_keys(dlg.keys()[:2])
-    dlg.destagger_spin.setValue(0.25)
-    dlg.set_destagger_button.click()
+    dlg.destagger_box.selectAll()
+    QTest.keyClicks(dlg.destagger_box, "0.25")
+    dlg.destagger_box.commit()
     _type(dlg, 2, COL_SCALE, "0.98")
     dlg.accept()
     mag = session.mag_file_on("M1")

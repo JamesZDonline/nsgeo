@@ -71,10 +71,10 @@ from qgis.PyQt.QtWidgets import (
 from nsgeo_qgis.destagger_job import (
     JobLine,
     MeasureJob,
-    box_value,
     measure_summary,
     tape_ruled,
 )
+from nsgeo_qgis.edit_lines_panel import parse_number, parse_scale, parse_smooth
 from nsgeo_qgis.line_edit import (
     SAME_M,
     EditOutcome,
@@ -89,6 +89,7 @@ from nsgeo_qgis.line_edit import (
 )
 from nsgeo_qgis.refine import Refiner
 from nsgeo_qgis.session import SiteSession
+from nsgeo_qgis.ui.value_box import ValueBox
 from nsgeo_qgis.ui.wheel_guard import guard_wheel
 
 (
@@ -254,6 +255,7 @@ class EditLinesDialog(QDialog):
         # Identifies the site accept() may write into (see the module docstring).
         self._opened_against = session.json_path
         self._updating = False
+        self._box_refused = False
         self._order: list[str] = []
         self._edits: dict[str, LineEdit | TrackEdit] = {}
         self._walked: dict[str, float] = {}  # a GPS row's walked length, m, without its destagger
@@ -354,56 +356,41 @@ class EditLinesDialog(QDialog):
         self.bulk = QGroupBox("")
         bulk = QVBoxLayout(self.bulk)
         start_row = QHBoxLayout()
-        self.start_spin = QDoubleSpinBox()
-        self.start_spin.setRange(-1e4, 1e4)
-        self.start_spin.setDecimals(3)
-        self.set_start_button = QPushButton("Set")
-        self.set_start_button.clicked.connect(lambda: self.set_start(self.start_spin.value()))
+        self.start_box = ValueBox(parse_number, 3, word=True)
+        self.start_box.committed.connect(self.set_start)
+        self.start_box.refused.connect(self._box_said)
         self.snap_button = QPushButton("Snap to grid edge")
         self.snap_button.clicked.connect(self.snap_to_edge)
         start_label = QLabel("Start (m)")
         start_row.addWidget(start_label)
-        start_row.addWidget(self.start_spin)
-        start_row.addWidget(self.set_start_button)
+        start_row.addWidget(self.start_box)
         start_row.addWidget(self.snap_button)
         start_row.addStretch(1)
         bulk.addLayout(start_row)
         scale_row = QHBoxLayout()
-        self.scale_spin = QDoubleSpinBox()
-        self.scale_spin.setRange(0.5, 2.0)
-        self.scale_spin.setDecimals(4)
-        self.scale_spin.setSingleStep(0.001)
-        self.scale_spin.setValue(1.0)
-        self.set_scale_button = QPushButton("Set")
-        self.set_scale_button.clicked.connect(lambda: self.set_scale(self.scale_spin.value()))
+        self.scale_box = ValueBox(parse_scale, 4)
+        self.scale_box.committed.connect(self.set_scale)
+        self.scale_box.refused.connect(self._box_said)
         self.fit_button = QPushButton("Fit to grid edges")
         self.fit_button.clicked.connect(self.fit_to_edges)
         scale_label = QLabel("Scale")
-        for w in (scale_label, self.scale_spin):
+        for w in (scale_label, self.scale_box):
             w.setToolTip(scale_tip)
         self.fit_button.setToolTip(SCALE_TIP)
         scale_row.addWidget(scale_label)
-        scale_row.addWidget(self.scale_spin)
-        scale_row.addWidget(self.set_scale_button)
+        scale_row.addWidget(self.scale_box)
         scale_row.addWidget(self.fit_button)
         scale_row.addStretch(1)
         bulk.addLayout(scale_row)
         destagger_row = QHBoxLayout()
-        self.destagger_spin = QDoubleSpinBox()
-        self.destagger_spin.setRange(-5.0, 5.0)
-        self.destagger_spin.setDecimals(3)
-        self.destagger_spin.setSingleStep(0.01)
-        self.destagger_spin.setValue(0.0)
-        self.set_destagger_button = QPushButton("Set")
-        self.set_destagger_button.clicked.connect(
-            lambda: self.set_destagger(self.destagger_spin.value())
-        )
+        self.destagger_box = ValueBox(parse_number, 3)
+        self.destagger_box.committed.connect(self.set_destagger)
+        self.destagger_box.refused.connect(self._box_said)
         destagger_label = QLabel("Destagger (m)")
-        for w in (destagger_label, self.destagger_spin):
+        for w in (destagger_label, self.destagger_box):
             w.setToolTip(destagger_tip)
         destagger_row.addWidget(destagger_label)
-        destagger_row.addWidget(self.destagger_spin)
-        destagger_row.addWidget(self.set_destagger_button)
+        destagger_row.addWidget(self.destagger_box)
         self.measure_button = QPushButton("Measure")
         self.measure_button.setToolTip(MEASURE_TIP)
         self.measure_button.clicked.connect(self.measure)
@@ -458,8 +445,7 @@ class EditLinesDialog(QDialog):
                 self.up_button,
                 self.down_button,
                 start_label,
-                self.start_spin,
-                self.set_start_button,
+                self.start_box,
                 self.snap_button,
                 offset_label,
                 self.offset_spin,
@@ -567,6 +553,11 @@ class EditLinesDialog(QDialog):
         self.status.setText(text)
         self.status.setToolTip(tooltip)
 
+    def _box_said(self, text: str) -> None:
+        """A value box refused what was typed in it."""
+        self._box_refused = True
+        self._say(text)
+
     def _failed(self, exc: Exception) -> None:
         """The last-resort report of a slot: the specific handlers give the
         good messages, this one makes sure nothing is swallowed silently."""
@@ -591,6 +582,20 @@ class EditLinesDialog(QDialog):
         self.measure_button.setText("Stop" if self._measurer.busy else "Measure")
         self.up_button.setEnabled(bool(rows) and min(rows) > 0)
         self.down_button.setEnabled(bool(rows) and max(rows) < len(self._order) - 1)
+        self._show_boxes(sel)
+
+    def _show_boxes(self, sel: Sequence[str]) -> None:
+        """Each value box shows the selected lines its control reaches (spec §4.4):
+        Start and Scale the tape (and mag) rows, Destagger every row."""
+        try:
+            frames = self._frames()
+            placed = {k: self._live(self._edits[k], frames).placed(frames) for k in sel}
+        except (KeyError, ProjectError):
+            return  # a grid or the site is gone; `_refresh` says so
+        tape = [p for p in placed.values() if not isinstance(p, TrackPlacement)]
+        self.start_box.show_values([p.start_along for p in tape])
+        self.scale_box.show_values([p.scale for p in tape])
+        self.destagger_box.show_values([p.travel_shift for p in placed.values()])
 
     # ---- acting on the selection ------------------------------------------------
     def _apply(
@@ -916,9 +921,6 @@ class EditLinesDialog(QDialog):
             if value is not None and isinstance(self._edits[key], (LineEdit, TrackEdit)):
                 edit = self._live(self._edits[key], frames)
                 self._edits[key] = dataclasses.replace(edit, travel_shift=round(value, 3))
-        box = box_value(result)
-        if box is not None:
-            self.destagger_spin.setValue(round(box, 3))
         summary = measure_summary(result, run.targets, job.unreadable, run.labels)
         if run.gps_note:
             summary = f"{summary} {run.gps_note}"
@@ -1194,11 +1196,9 @@ class EditLinesDialog(QDialog):
                     self._refresh()  # back to "—": smoothing is for lines without RTK
                     return
                 try:
-                    smooth = float(text.replace(",", "."))
-                    if not math.isfinite(smooth) or smooth < 0:
-                        raise ValueError(text)
-                except ValueError:
-                    self._refresh(f"{item.text()!r} is not a smoothing of 0 m or more; unchanged")
+                    smooth = parse_smooth(item.text())
+                except ValueError as exc:
+                    self._refresh(str(exc))
                     return
                 self._edits[key] = dataclasses.replace(edit, smooth_m=smooth)
                 self._refresh()
@@ -1207,20 +1207,16 @@ class EditLinesDialog(QDialog):
                 edit = dataclasses.replace(edit, label=text or Path(key).stem)
             elif c == COL_SCALE:
                 try:
-                    scale = float(text.replace(",", "."))
-                    if not math.isfinite(scale) or scale <= 0:
-                        raise ValueError(text)
-                except ValueError:
-                    self._refresh(f"{item.text()!r} is not a scale above 0; unchanged")
+                    scale = parse_scale(item.text())
+                except ValueError as exc:
+                    self._refresh(str(exc))
                     return
                 edit = dataclasses.replace(edit, scale=scale)
             elif c in (COL_OFFSET, COL_START, COL_DESTAGGER):
                 try:
-                    value = float(text.replace(",", "."))
-                    if not math.isfinite(value):  # nan, inf and 1e999 parse, but are not offsets
-                        raise ValueError(text)
-                except ValueError:
-                    self._refresh(f"{item.text()!r} is not a number; unchanged")
+                    value = parse_number(item.text())
+                except ValueError as exc:
+                    self._refresh(str(exc))
                     return
                 if c == COL_OFFSET:
                     edit = dataclasses.replace(edit, offset=value)
@@ -1265,6 +1261,13 @@ class EditLinesDialog(QDialog):
         # module docstring). Re-checks the site, then the grid, then lets
         # SiteSession.edit_lines re-check every line (spec call 14).
         try:
+            # A value typed in a box and not yet finished still counts (spec §4.4). A
+            # refused one stays on the status line and the dialog stays open.
+            self._box_refused = False
+            for box in (self.start_box, self.scale_box, self.destagger_box):
+                box.commit()
+            if self._box_refused:
+                return
             self._accept()
         except Exception as exc:  # noqa: BLE001 -- a Qt slot must not raise
             self._failed(exc)

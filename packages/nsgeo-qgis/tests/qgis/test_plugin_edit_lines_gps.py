@@ -753,7 +753,6 @@ def test_measure_on_a_gps_grid_real(qgis_app, tmp_path):
         dialog.table.selectAll()
         dialog.measure()
         assert spin_until(lambda: not dialog._measurer.busy, 120_000), dialog.status.text()
-        assert 0.1 <= dialog.destagger_spin.value() <= 0.4, dialog.status.text()
         rows = dialog.keys()
         assert all(dialog.edit_for(k).travel_shift is not None for k in rows)
     finally:

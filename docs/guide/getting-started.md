@@ -414,7 +414,7 @@ keyboard back to the table, so scrolling the table never changes a line's grid.
 A **Grid** box takes the mouse wheel only when you reach it with **Tab**.
 
 The panel under the table changes every selected line at once. Type a start and
-press **Set**, press **Snap to grid edge**, type an amount and press **Shift**
+press Enter, press **Snap to grid edge**, type an amount and press **Shift**
 to move the offsets, press **Flip** to reverse the direction, or choose a grid
 and press **Move**.
 
@@ -471,7 +471,7 @@ Stagger shows as a feature that jumps back and forth between lines walked out
 and back. **Destagger (m)** moves every trace of a line forward along that
 line's own direction of travel. If features on lines walked one way sit behind
 the same features on lines walked the other way, increase it. Set it on every
-line first (select all, type an amount, press **Set**), then adjust single
+line first (select all, type an amount, press Enter), then adjust single
 lines. Start is not changed: it stays where the line was recorded to begin.
 
 Fit a grid's lines before you destagger them. Fitting removes the squeeze a
@@ -486,9 +486,10 @@ neighbours walked the other way, over the whole record: a line is judged against
 the lines beside it, and the grid's value is steadier from all of them. The
 selection only chooses which rows get filled. The first press reads every line,
 about 10 seconds for 60 lines; the dialog keeps what it read, so pressing again is
-quick. The grid's value goes in the Destagger box, and each selected row
-gets its own line's value (a line that changes partway along, or matches nothing,
-gets the grid's value and is named on the status line). Nothing changes until you
+quick. Each selected row
+gets the grid's value, or its own when it clearly differs (a line that changes partway along, or matches nothing,
+gets the grid's value and is named on the status line), and the status line gives
+the grid's value. Nothing changes until you
 press OK, and the numbers are a starting point: look at the lines, then adjust.
 Lines Measure cannot use are left as they were and named in the status, with the
 reason. While it runs the button reads **Stop**, and pressing it changes nothing.
@@ -627,8 +628,7 @@ press **Measure**, as for tape lines (see
 [Fixing lines after import](#fixing-lines-after-import)). GPS lines are compared
 with their GPS neighbours and tape lines with tape lines, so a grid that has both
 gets a value for each, for example "Along y, tape lines: measured +0.150 m …" and
-"Along y, GPS lines: measured +0.246 m …", and the status line says which kind's
-value went into the **Destagger** box: the kind with more lines. A carry is a
+"Along y, GPS lines: measured +0.246 m …". A carry is a
 break: the stretches either side of it are compared on their own, and 2 m at each
 side of it is left out, as at a line's ends. A line on **Even** is measured by
 where the GPS put its traces all the same. A line at an angle to the grid's axes,
@@ -1436,7 +1436,7 @@ is every grid, and **nsgeo Survey** shows each file, its missing readings and
 
 To destagger or stretch the traverses, right-click the grid (or its file) and
 choose **Edit lines…**. Each row is one traverse. Type a **Destagger** (m) or a
-**Scale**, or select rows and use the **Set** buttons, then click **OK**. A
+**Scale**, or select rows, type in the boxes under the table and press Enter, then click **OK**. A
 destagger moves a traverse along the way it was walked, so the traverses walked
 one way and the other move opposite ways: if features on neighbouring traverses
 are offset, try a quarter of a metre, one sign or the other. Only Scale and

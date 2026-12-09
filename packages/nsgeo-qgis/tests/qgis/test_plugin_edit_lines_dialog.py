@@ -623,18 +623,69 @@ def test_a_scale_that_is_not_above_zero_is_refused(table, text):
     assert dialog.edit_for(keys[1]).scale is None
 
 
-def test_set_scale_and_set_destagger_change_every_selected_row(table):
+def _type_into(box, text):
+    box.selectAll()
+    QTest.keyClicks(box, text)
+
+
+def test_typing_in_the_boxes_changes_every_selected_row(table):
     _, dialog = table
     dialog.select_keys(dialog.keys()[:2])
-    dialog.scale_spin.setValue(0.97)
-    dialog.set_scale_button.click()
-    dialog.destagger_spin.setValue(0.3)
-    dialog.set_destagger_button.click()
+    _type_into(dialog.scale_box, "0.97")
+    dialog.scale_box.commit()
+    _type_into(dialog.destagger_box, "0.3")
+    dialog.destagger_box.commit()
     for r in range(6):
         want = r < 2
         assert (_cell(dialog, r, COL_SCALE) == "0.9700") == want
         assert (_cell(dialog, r, COL_DESTAGGER) == "0.30") == want
     assert dialog.status.text().startswith("2 lines changed")
+
+
+def test_a_typed_destagger_then_ok_reaches_every_selected_line(table):
+    session, dialog = table
+    keys = dialog.keys()
+    dialog.select_keys(keys[:3])
+    _type_into(dialog.destagger_box, "0.3")  # no Enter: the trap the owner hit
+    dialog.accept()
+    for i, key in enumerate(keys):
+        shift = session.line_for_key(key).placement.travel_shift
+        assert shift == (0.3 if i < 3 else 0.0)
+
+
+def test_the_boxes_show_the_selected_lines_value_or_their_range(table):
+    _, dialog = table
+    dialog.select_keys(dialog.keys())
+    assert dialog.scale_box.text() == "1.0000"
+    assert dialog.destagger_box.text() == "0.000"
+    dialog.select_keys(dialog.keys()[:2])
+    dialog.set_scale(0.97)
+    assert dialog.scale_box.text() == "0.9700"
+    dialog.select_keys(dialog.keys()[:3])
+    assert dialog.scale_box.text() == ""
+    assert dialog.scale_box.placeholderText() == "0.9700 – 1.0000 (mixed)"
+    # forward and reversed lines start at opposite edges
+    dialog.select_keys(dialog.keys()[:2])
+    assert dialog.start_box.text() == ""
+    assert dialog.start_box.placeholderText() == "mixed"
+    dialog.select_keys([dialog.keys()[0], dialog.keys()[2]])
+    assert dialog.start_box.text() == "0.000"
+
+
+def test_a_bad_box_value_is_named_and_changes_nothing(table):
+    _, dialog = table
+    dialog.select_keys(dialog.keys())
+    _type_into(dialog.scale_box, "abc")
+    dialog.scale_box.commit()
+    assert dialog.status.text() == "'abc' is not a scale above 0; unchanged"
+    assert dialog.scale_box.text() == "1.0000"
+    assert all(dialog.edit_for(k).scale is None for k in list(dialog.keys()))
+
+
+def test_no_selection_leaves_the_boxes_empty(table):
+    _, dialog = table
+    dialog.select_keys([])
+    assert dialog.scale_box.text() == "" and dialog.scale_box.placeholderText() == ""
 
 
 def test_a_pending_fit_uses_the_grid_length_at_ok(table):

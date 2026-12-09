@@ -14,6 +14,9 @@ from nsgeo_qgis.edit_lines_panel import (
     Reach,
     RowFacts,
     box_text,
+    parse_number,
+    parse_scale,
+    parse_smooth,
     reach,
 )
 
@@ -91,3 +94,38 @@ def test_fixed_copy():
         "so measure after fitting."
     )
     assert CANCEL_NOTE == "Cancel puts back the values from when you opened Edit lines."
+
+
+@pytest.mark.parametrize(
+    "parse, text, want",
+    [
+        (parse_scale, "0.97", 0.97),
+        (parse_scale, " 1,03 ", 1.03),
+        (parse_number, "-0,15", -0.15),
+        (parse_number, "0", 0.0),
+        (parse_smooth, "0", 0.0),
+        (parse_smooth, "2,5", 2.5),
+    ],
+)
+def test_the_parsers_take_a_comma_as_a_decimal_point(parse, text, want):
+    assert parse(text) == want
+
+
+@pytest.mark.parametrize(
+    "parse, text, message",
+    [
+        (parse_scale, "0", "'0' is not a scale above 0; unchanged"),
+        (parse_scale, "-1", "'-1' is not a scale above 0; unchanged"),
+        (parse_scale, "nan", "'nan' is not a scale above 0; unchanged"),
+        (parse_scale, "abc", "'abc' is not a scale above 0; unchanged"),
+        (parse_number, "abc", "'abc' is not a number; unchanged"),
+        (parse_number, "inf", "'inf' is not a number; unchanged"),
+        (parse_number, "1e999", "'1e999' is not a number; unchanged"),
+        (parse_smooth, "-1", "'-1' is not a smoothing of 0 m or more; unchanged"),
+        (parse_smooth, "", "'' is not a smoothing of 0 m or more; unchanged"),
+    ],
+)
+def test_the_parsers_refuse_with_the_cells_message(parse, text, message):
+    with pytest.raises(ValueError) as exc:
+        parse(text)
+    assert str(exc.value) == message
