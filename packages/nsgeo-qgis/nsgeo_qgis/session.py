@@ -247,8 +247,11 @@ class SiteSession(MagSessionMixin, QObject):
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._site: Site | None = None
-        # A mag grid's live stack, with the file and saved steps it was built for.
-        self._mag_live: dict[str, tuple[StepStack[MagReadings], MagFile | None, str]] = {}
+        # A mag grid's live stack, with the file, its (size, mtime_ns) on disk and the
+        # saved steps it was built for.
+        self._mag_live: dict[
+            str, tuple[StepStack[MagReadings], MagFile | None, tuple[int, int] | None, str]
+        ] = {}
         self._json_path: Path | None = None
         self._root: Path | None = None
         self._gpkg_path: Path | None = None

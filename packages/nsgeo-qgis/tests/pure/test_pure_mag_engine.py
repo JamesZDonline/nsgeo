@@ -159,3 +159,17 @@ def test_an_empty_stack_draws_the_raw_readings(tmp_path):
         engine.grid_map(mag, grid, MagSettings(), "[]")[1],
         engine.grid_map(mag, grid, MagSettings())[1],
     )
+
+
+@pytest.mark.parametrize("steps", ["", json.dumps([{"step": "mag_zero", "params": {}}])])
+def test_a_file_reshaped_on_disk_says_why_it_cannot_be_drawn(tmp_path, steps):
+    """A `.dat` edited on disk is read afresh; one now holding another number of
+    traverses or readings is refused with a reason, never drawn half (#306)."""
+    engine = MagEngine()
+    mag, grid = _file(tmp_path), _grid()
+    engine.grid_map(mag, grid, MagSettings(), steps)
+    synthetic_grad601(tmp_path, "m1.dat", rows=9)
+    stat = os.stat(mag.path)
+    os.utime(mag.path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+    with pytest.raises(ValueError, match=r"m1\.dat has changed on disk: it now holds 9 traverses"):
+        engine.grid_map(mag, grid, MagSettings(), steps)

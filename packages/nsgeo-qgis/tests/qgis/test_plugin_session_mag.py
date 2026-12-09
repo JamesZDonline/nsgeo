@@ -300,3 +300,26 @@ def test_apply_mag_steps_to_and_presets_touch_only_mag_grids(mag_site):
     assert session.mag_preset_names() == [] and len(presets.calls) == 2
     with pytest.raises(ValueError):
         session.save_mag_preset("  ", "M1")
+
+
+def _rewrite(path, **kwargs):
+    """Write `path` afresh, its time stamp moved on so no file system's
+    granularity can hide the change."""
+    import os
+
+    before = path.stat().st_mtime_ns
+    synthetic_grad601(path.parent, path.name, **kwargs)
+    os.utime(path, ns=(before + 2_000_000_000, before + 2_000_000_000))
+
+
+def test_the_live_stack_follows_the_file_on_disk(mag_site):
+    """A `.dat` edited on disk is read afresh by the next `mag_stack_for` (#306 item 1)."""
+    session, _root = mag_site
+    mag = session.mag_file_on("M1")
+    first = session.mag_stack_for("M1").result()
+    assert first.notes == ("moved -6.55 nT",)
+    _rewrite(mag.path, value=10.0)
+    again = session.mag_stack_for("M1")
+    assert again.result().notes == ("moved -11.55 nT",)
+    assert again.source.data[0, 0] == 10.0
+    assert session.mag_stack_for("M1") is again  # unchanged since: the same live stack

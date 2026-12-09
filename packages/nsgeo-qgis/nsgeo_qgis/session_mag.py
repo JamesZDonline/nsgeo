@@ -207,17 +207,24 @@ class MagSessionMixin:
 
     def mag_stack_for(self, grid_id: str) -> StepStack[MagReadings]:
         """A `StepStack` of the grid's steps. Its source is the grid's current file's
-        readings (re-attached when the file object changed), None with no file."""
+        readings, None with no file. The stack is shared and live: read it, and
+        change the steps only through the `*_mag_step*` methods. It is built
+        afresh when the steps, the file object or the file on disk (its size or
+        time stamp) changed (#306). `OSError` when the file cannot be read."""
         dicts = self.mag_steps(grid_id)
         mag = self.mag_file_on(grid_id)
         text = json.dumps(dicts, sort_keys=True)
+        stamp = None
+        if mag is not None:
+            stat = mag.path.stat()
+            stamp = (stat.st_size, stat.st_mtime_ns)
         live = self._mag_live.get(grid_id)
-        if live is not None and live[1] is mag and live[2] == text:
+        if live is not None and live[1] is mag and live[2] == stamp and live[3] == text:
             return live[0]
         stack: StepStack[MagReadings] = StepStack.from_dicts(dicts)
         if mag is not None:
             stack.source = MagReadings(mag.readings(), mag.setup)
-        self._mag_live[grid_id] = (stack, mag, text)
+        self._mag_live[grid_id] = (stack, mag, stamp, text)
         return stack
 
     def _set_mag_steps(self, grid_id: str, dicts: list[dict[str, Any]]) -> None:

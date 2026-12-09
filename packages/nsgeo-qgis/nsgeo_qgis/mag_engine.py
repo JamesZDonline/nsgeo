@@ -65,6 +65,19 @@ def _grid_key(grid: Grid) -> tuple[Any, ...]:
     return (grid.id, grid.origin, grid.azimuth, grid.size_x, grid.size_y, grid.crs)
 
 
+def _check_shape(mag: MagFile) -> None:
+    """`ValueError` when the file on disk no longer has the traverses and readings
+    it was added with: an edit outside nsgeo (#306). Its corrections are per
+    traverse, so it is not drawn in part."""
+    rows, readings = mag.readings().shape
+    if (rows, readings) != (mag.n_rows, mag.n_readings):
+        raise ValueError(
+            f"{mag.path.name} has changed on disk: it now holds {rows} traverses of "
+            f"{readings} readings, not {mag.n_rows} of {mag.n_readings}. "
+            "Add it again to map it."
+        )
+
+
 class MagEngine:
     def __init__(self, *, max_entries: int = 32) -> None:
         self._max = max(1, int(max_entries))
@@ -90,6 +103,7 @@ class MagEngine:
             self._maps.move_to_end(key)
             return hit
         finish = settings.finish.in_metres(mag.setup.spacing_m)
+        _check_shape(mag)
         readings = None
         if steps or difference is not None:
             stack: StepStack[MagReadings] = StepStack.from_dicts(json.loads(steps) if steps else [])

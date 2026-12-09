@@ -485,3 +485,34 @@ def test_the_map_follows_the_grids_steps(world):
     assert median() == pytest.approx(6.5, abs=0.5)
     world.session.set_mag_step_enabled("M1", 0, True)
     assert median() == pytest.approx(0.0, abs=0.2)
+
+
+def _rewrite(path, **kwargs):
+    import os
+
+    before = path.stat().st_mtime_ns
+    synthetic_grad601(path.parent, path.name, **kwargs)
+    os.utime(path, ns=(before + 2_000_000_000, before + 2_000_000_000))
+
+
+def test_a_file_edited_on_disk_is_drawn_afresh_and_a_reshaped_one_says_why(world):
+    """#306 item 1: the next draw reads the `.dat` as it is on disk now."""
+    dock = world.dock
+    dock.show_grid("M1")
+    world.session.set_mag_step_enabled("M1", 0, False)  # the raw readings, for their level
+
+    def median():
+        finite = dock.current_map().array
+        return float(np.median(finite[np.isfinite(finite)]))
+
+    assert median() == pytest.approx(6.5, abs=0.5)
+    path = world.session.mag_file_on("M1").path
+    _rewrite(path, value=10.0)
+    dock.show_grid("M1")
+    assert median() == pytest.approx(11.5, abs=0.5)
+    _rewrite(path, rows=9)
+    dock.show_grid("M1")
+    assert dock.current_map() is None
+    assert dock.status().startswith(
+        "Could not draw the mag map: m1.dat has changed on disk: it now holds 9 traverses"
+    )
