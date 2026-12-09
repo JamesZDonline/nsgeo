@@ -21,7 +21,7 @@ from typing import Any
 import numpy as np
 from nsgeo.geometry import Grid
 from nsgeo.mag import DEFAULT_CELL_M, MagFile, MagReadings, display_centre, grid_map, mosaic
-from nsgeo.processing import StepStack
+from nsgeo.processing import StepRefused, StepStack
 from nsgeo.render import PercentileClip
 from nsgeo.slices import CubeFrame, SiteLattice, limit_over_slices
 
@@ -51,6 +51,8 @@ class MagMosaic:
     left_out: tuple[str, ...]  # in another CRS (plan call P11)
     #: A difference map: the ramp is centred on 0, not on the median.
     zero_centred: bool = False
+    #: Left out because a step refused their readings, with the refusal (#306).
+    refused: tuple[tuple[str, StepRefused], ...] = ()
 
     def centre(self) -> float:
         return 0.0 if self.zero_centred else display_centre(self.array)
@@ -126,7 +128,9 @@ class MagEngine:
         difference: int | None = None,
     ) -> MagMosaic | None:
         """Every grid in `items` on one lattice, in the CRS of the first.
-        A grid in another CRS is left out and named. None for no items. The
+        A grid in another CRS is left out and named, and so is one whose steps
+        refuse its readings (`refused`), unless no grid is left to draw: then
+        the first refusal is raised (#306). None for no items. The
         lattice doubles its pixel until it fits `max_pixels` and `max_covered`
         (the drawing's limits by default; an export passes its own).
         `difference=i` draws step `i`'s before minus after on every grid
@@ -136,7 +140,17 @@ class MagEngine:
         crs = items[0][1].crs
         drawn = [(m, g, s) for m, g, s in items if g.crs == crs]
         left_out = tuple(g.id for _, g, _ in items if g.crs != crs)
-        maps = [self.grid_map(m, g, settings, s, difference) for m, g, s in drawn]
+        maps = []
+        mapped: list[str] = []
+        refused: list[tuple[str, StepRefused]] = []
+        for m, g, s in drawn:
+            try:
+                maps.append(self.grid_map(m, g, settings, s, difference))
+                mapped.append(g.id)
+            except StepRefused as exc:
+                refused.append((g.id, exc))
+        if refused and not maps:
+            raise refused[0][1]
         lattice, array = mosaic(
             maps,
             settings.cell,
@@ -147,9 +161,10 @@ class MagEngine:
         return MagMosaic(
             array,
             lattice,
-            tuple(g.id for _, g, _ in drawn),
+            tuple(mapped),
             left_out,
             zero_centred=difference is not None,
+            refused=tuple(refused),
         )
 
     def clear(self) -> None:

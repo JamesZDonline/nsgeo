@@ -516,3 +516,27 @@ def test_a_file_edited_on_disk_is_drawn_afresh_and_a_reshaped_one_says_why(world
     assert dock.status().startswith(
         "Could not draw the mag map: m1.dat has changed on disk: it now holds 9 traverses"
     )
+
+
+def test_whole_site_leaves_a_refusing_grid_out_and_names_it(world, mag_site, monkeypatch):
+    """#306 item 3: one grid's refusing step leaves that grid out, not the whole map."""
+    from nsgeo.mag import Destripe
+
+    def refuse(self, rec):
+        raise ValueError("no good")
+
+    monkeypatch.setattr(Destripe, "apply", refuse)
+    session, root = mag_site
+    m2 = synthetic_grad601(root / "raw" / "mag", "m2.dat")
+    session.set_mag_file(MagFile.open(m2, "M2", MagSetup()))
+    session.set_mag_step_enabled("M2", 1, True)
+    dock = world.dock
+    dock.set_scope("site")
+    assert dock.current_map().grids == ("M1",)
+    assert dock.status() == "Left out of the whole site, a step can't run: M2 (Destripe)."
+    assert world.errors == []
+    assert world.drawn()
+    dock.set_scope("grid")
+    dock.show_grid("M2")
+    assert dock.current_map() is None
+    assert dock.status() == "Could not draw the mag map: no good"

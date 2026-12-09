@@ -371,12 +371,21 @@ class MagDock(QgsDockWidget):
             subtitle = f"{items[0][1].id} · {items[0][0].path.name}"
         else:
             subtitle = f"{len(shown.grids)} mag grids"
+        notes = []
         if shown.left_out:
-            status = (
+            notes.append(
                 "Left out of the whole site, being in another CRS: "
                 + ", ".join(shown.left_out)
                 + "."
             )
+        if shown.refused:
+            notes.append(
+                "Left out of the whole site, a step can't run: "
+                + ", ".join(f"{grid_id} ({exc.title})" for grid_id, exc in shown.refused)
+                + "."
+            )
+        if notes:
+            status = " ".join(notes)
         self._set_map(shown, status, subtitle)
 
     def _compute_difference(self, grid_id: str, index: int) -> None:
