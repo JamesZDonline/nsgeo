@@ -2,19 +2,29 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import pytest
-from nsgeo.geometry import END_LIMIT_M, Grid, TrackPlacement
+from nsgeo.geometry import ANCHOR_ALL, ANCHOR_RTK, END_LIMIT_M, Grid, GridPlacement, TrackPlacement
 from nsgeo_qgis.gps_import import (
+    ALREADY_IN_SITE,
+    LOST_RTK,
     NO_GPS_FORMAT,
     OUTSIDE,
+    OUTSIDE_CRS,
+    PLACE_FIXES,
+    PLACE_GRID,
     count_with_gps,
     first_fixed_lonlat,
+    handed_on,
     import_messages,
+    place_by_defaults,
     plan_gps_rows,
+    rtk_survey,
     shifted_lines,
     with_grid,
+    with_place_by,
 )
 from plugin_testing import (
     synthetic_dt1,
@@ -547,3 +557,106 @@ def test_an_rtk_dzt_row_is_unchanged_and_has_no_note(tmp_path):
     (row,) = plan([make(tmp_path, "FILE__001.DZT")])
     assert row.refusal is None and row.notes == ()
     assert row.line.placement.anchor_on == "rtk" and row.line.placement.smooth_m == 0.0
+
+
+# ---- lines without RTK in an RTK survey (M17d) -----------------------------------
+
+FLOAT = {25: 5, 75: 5, 125: 5, 175: 5}
+
+
+def test_rows_carry_their_anchor(tmp_path):
+    rtk, lost, bare = plan(
+        [make(tmp_path, "A.DZT"), make(tmp_path, "B.DZT", FLOAT), synthetic_dzt(tmp_path, "C.DZT")]
+    )
+    assert (rtk.anchor_on, lost.anchor_on, bare.anchor_on) == (ANCHOR_RTK, ANCHOR_ALL, None)
+
+
+def test_a_line_without_rtk_among_rtk_lines_starts_on_grid(tmp_path):
+    a, b = make(tmp_path, "A.DZT"), make(tmp_path, "B.DZT", FLOAT)
+    rows = plan([a, b])
+    assert rtk_survey(rows)
+    assert place_by_defaults(rows) == {b: PLACE_GRID}
+
+
+def test_a_survey_with_no_rtk_starts_every_line_on_its_fixes(tmp_path):
+    b, d = make(tmp_path, "B.DZT", FLOAT), make(tmp_path, "D.DZT", FLOAT)
+    rows = plan([b, d])
+    assert not rtk_survey(rows)
+    assert place_by_defaults(rows) == {b: PLACE_FIXES, d: PLACE_FIXES}
+
+
+def test_the_target_grids_rtk_lines_make_an_rtk_survey(tmp_path):
+    (rtk_row,) = plan([make(tmp_path / "old", "A.DZT")])
+    b = make(tmp_path, "B.DZT", FLOAT)
+    rows = plan([b])
+    assert rtk_survey(rows, [rtk_row.line])
+    assert place_by_defaults(rows, [rtk_row.line]) == {b: PLACE_GRID}
+
+
+def test_a_tape_only_grid_makes_no_rtk_survey(tmp_path):
+    (rtk_row,) = plan([make(tmp_path / "old", "A.DZT")])
+    tape = dataclasses.replace(rtk_row.line, placement=GridPlacement("G1", "y", 0.5))
+    b = make(tmp_path, "B.DZT", FLOAT)
+    rows = plan([b])
+    assert not rtk_survey(rows, [tape])
+    assert place_by_defaults(rows, [tape]) == {b: PLACE_FIXES}
+
+
+def test_an_already_in_site_rtk_row_counts_and_an_already_in_site_lost_row_is_not_handed_on(
+    tmp_path,
+):
+    a, b = make(tmp_path, "A.DZT"), make(tmp_path, "B.DZT", FLOAT)
+    rows = plan([a, b], taken=lambda p: p in {a, b})
+    assert [r.refusal for r in rows] == [ALREADY_IN_SITE, ALREADY_IN_SITE]
+    assert rtk_survey(rows)
+    assert place_by_defaults(rows) == {}
+    assert handed_on(with_place_by(rows, {b: PLACE_GRID}), None) == []
+
+
+def test_with_place_by_hands_a_grid_choice_on_and_keeps_its_counts(tmp_path):
+    a, b = make(tmp_path, "A.DZT"), make(tmp_path, "B.DZT", FLOAT)
+    rows = plan([a, b])
+    out = with_place_by(rows, {b: PLACE_GRID})
+    assert out[0] is rows[0]
+    lost = out[1]
+    assert lost.line is None and lost.refusal == LOST_RTK
+    assert LOST_RTK == "no RTK fix, where other lines have one: handed on to Grid"
+    assert (lost.n_traces, lost.n_fixes, lost.n_fixed) == (200, 4, 0)
+    assert lost.bridges == rows[1].bridges and lost.end_runs == rows[1].end_runs
+    assert lost.anchor_on == ANCHOR_ALL
+    assert handed_on(out, None) == [b]
+
+
+def test_with_place_by_leaves_a_fixes_choice_and_an_rtk_row_alone(tmp_path):
+    a, b = make(tmp_path, "A.DZT"), make(tmp_path, "B.DZT", FLOAT)
+    rows = plan([a, b])
+    out = with_place_by(rows, {b: PLACE_FIXES, a: PLACE_GRID})
+    assert out[0] is rows[0] and out[1] is rows[1]
+
+
+def test_a_lost_line_wholly_outside_the_grid_is_still_handed_on(tmp_path):
+    a, b = make(tmp_path, "A.DZT"), make(tmp_path, "B.DZT", FLOAT)
+    rows = plan([a, b])
+    grid = _grid_around(rows[:1])
+    far = Grid("G2", (grid.origin[0] + 500.0, grid.origin[1]), 0.0, 5.0, 40.0, CRS, 0.5)
+    kept, _ = with_grid(with_place_by(rows, {b: PLACE_GRID}), far)
+    assert kept[1].refusal == LOST_RTK
+    assert handed_on(kept, "G2") == [b]
+
+
+def test_handed_on_keeps_todays_rule(tmp_path):
+    bare = synthetic_dzt(tmp_path, "FILE__001.DZT")
+    taken = make(tmp_path, "FILE__002.DZT")
+    junk = tmp_path / "FILE__003.DZT"
+    junk.write_bytes(b"not a radar file")
+    rows = plan([bare, taken, junk], taken=lambda p: p == taken)
+    assert handed_on(rows, None) == [bare]
+    (far,) = plan([make(tmp_path, "FILE__004.DZT")], usable=lambda _lon, _lat: False)
+    assert far.refusal == OUTSIDE_CRS.format(crs=CRS)
+    assert handed_on([far], None) == []
+    (ok,) = plan([make(tmp_path, "FILE__005.DZT")])
+    grid = _grid_around([ok])
+    away = Grid("G2", (grid.origin[0] + 500.0, grid.origin[1]), 0.0, 5.0, 40.0, CRS, 0.5)
+    kept, _ = with_grid([ok], away)
+    assert kept[0].refusal == OUTSIDE.format(gid="G2")
+    assert handed_on(kept, "G2") == []

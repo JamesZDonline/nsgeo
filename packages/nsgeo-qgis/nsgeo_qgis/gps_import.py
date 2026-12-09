@@ -19,12 +19,14 @@ from pathlib import Path
 
 import numpy as np
 from nsgeo.geometry import (
+    ANCHOR_ALL,
     ANCHOR_RTK,
     END_LIMIT_M,
     Bridge,
     Grid,
     GridRun,
     ToXY,
+    TrackPlacement,
     anchor_rule,
     gps_length_note,
     grid_run,
@@ -56,6 +58,14 @@ NO_RTK = "no RTK fix: placed on its {n} GPS fixes as recorded"
 NO_RTK_SMOOTHED = "no RTK fix: placed on its {n} GPS fixes, smoothed over {m:g} m"
 ALREADY_IN_SITE = "already in the site"
 OUTSIDE = "outside {gid}"
+OUTSIDE_CRS = "outside what {crs} can place"
+#: A line without RTK among RTK lines, handed on to the Grid page (M17d).
+LOST_RTK = "no RTK fix, where other lines have one: handed on to Grid"
+#: The GPS page's Place by values: an RTK line, and the two choices for a line
+#: without RTK (also the value shown for a file GPS cannot place).
+PLACE_RTK = "GPS"
+PLACE_FIXES = "GPS fixes"
+PLACE_GRID = "Grid"
 #: A stretch outside the grid shorter than this is not worth a line (metres).
 OUTSIDE_NOTE_M = 0.05
 
@@ -85,6 +95,9 @@ class GpsRow:
     refusal: str | None  # None when ready
     #: Facts for a ready row: placed without RTK, the GPS and wheel lengths apart.
     notes: tuple[str, ...] = ()
+    #: The placement's `anchor_on` (ANCHOR_RTK or ANCHOR_ALL) for a row that was
+    #: placed, ready or refused afterwards; None when nothing was placed.
+    anchor_on: str | None = None
 
     @property
     def without_rtk_m(self) -> float:
@@ -176,7 +189,7 @@ def _plan_one(
     # otherwise make the anchors vanish and the row read "no RTK-fixed position".
     first = _first_anchor(log)
     if first is not None and not usable(first[0], first[1]):
-        return _refused(path, f"outside what {crs} can place", n_traces, log)
+        return _refused(path, OUTSIDE_CRS.format(crs=crs), n_traces, log)
     try:
         placement = track_from_log(log, to_xy, crs, label=path.stem, smooth_m=smooth_m)
     except ValueError as exc:
@@ -206,6 +219,7 @@ def _plan_one(
             end_runs=end_runs,
             refusal=ALREADY_IN_SITE,
             notes=tuple(notes),
+            anchor_on=placement.anchor_on,
         )
     return GpsRow(
         path=path,
@@ -217,6 +231,7 @@ def _plan_one(
         end_runs=end_runs,
         refusal=None,
         notes=tuple(notes),
+        anchor_on=placement.anchor_on,
     )
 
 
@@ -302,6 +317,57 @@ def with_grid(
             out.append(row)
             outside[row.path] = metres
     return out, outside
+
+
+def rtk_survey(rows: Sequence[GpsRow], grid_lines: Sequence[Line] = ()) -> bool:
+    """Whether the import is an RTK survey (M17d): any row placed by RTK, a
+    refused one included, or any GPS line already on the target grid
+    (`grid_lines`) placed by RTK. A tape line says nothing either way."""
+    if any(r.anchor_on == ANCHOR_RTK for r in rows):
+        return True
+    return any(
+        isinstance(ln.placement, TrackPlacement) and ln.placement.anchor_on == ANCHOR_RTK
+        for ln in grid_lines
+    )
+
+
+def place_by_defaults(rows: Sequence[GpsRow], grid_lines: Sequence[Line] = ()) -> dict[Path, str]:
+    """Where each ready line without RTK starts: PLACE_GRID in an RTK survey
+    (it is handed on, its neighbours placing it better than its own fixes),
+    else PLACE_FIXES. Every other row has no choice and no entry."""
+    choice = PLACE_GRID if rtk_survey(rows, grid_lines) else PLACE_FIXES
+    return {r.path: choice for r in rows if r.refusal is None and r.anchor_on == ANCHOR_ALL}
+
+
+def with_place_by(rows: Sequence[GpsRow], choices: Mapping[Path, str]) -> list[GpsRow]:
+    """The rows with each choice applied: a ready line without RTK set to
+    PLACE_GRID is refused LOST_RTK, with no line but its counts, bridges, ends
+    and anchor kept, so the hand-on takes it. Every other row is returned as is."""
+    out: list[GpsRow] = []
+    for r in rows:
+        if r.refusal is None and r.anchor_on == ANCHOR_ALL and choices.get(r.path) == PLACE_GRID:
+            out.append(dataclasses.replace(r, line=None, refusal=LOST_RTK))
+        else:
+            out.append(r)
+    return out
+
+
+def handed_on(rows: Sequence[GpsRow], gid: str | None) -> list[Path]:
+    """The files the hand-on gives the Grid page, in row order: every refused
+    row but those already in the site, outside the grid `gid`, outside what the
+    CRS can place (a position, decision 15), or unreadable (no trace count, so a
+    Grid row could never import it). LOST_RTK rows are among them."""
+    outside = None if gid is None else OUTSIDE.format(gid=gid)
+    crs_prefix = OUTSIDE_CRS.split("{", 1)[0]
+    return [
+        r.path
+        for r in rows
+        if r.refusal is not None
+        and r.refusal != ALREADY_IN_SITE
+        and r.refusal != outside
+        and not r.refusal.startswith(crs_prefix)
+        and r.n_traces is not None
+    ]
 
 
 def import_messages(
