@@ -234,6 +234,28 @@ def test_a_survey_click_opens_a_closed_map_panel_that_was_on_the_mag_page(shown_
     assert shown_plugin.mag_dock.grid_combo.currentData() == "M1"
 
 
+def test_a_gpr_click_switches_an_open_map_panel_and_keeps_its_grid(shown_plugin, mag_site):
+    _, root = mag_site
+    _mag_behind_processing(shown_plugin, root, "M2")
+    kept = shown_plugin.slices_dock.grid_combo.currentText()
+    shown_plugin.survey_dock.gpr_item_clicked.emit()
+    QCoreApplication.processEvents()
+    assert shown_plugin.map_dock.instrument() == "gpr"
+    assert shown_plugin.slices_dock.grid_combo.currentText() == kept
+    assert _in_front(shown_plugin.processing_dock)
+
+
+def test_a_gpr_click_leaves_a_closed_map_panel_closed(shown_plugin, mag_site):
+    _, root = mag_site
+    _open_mag_site(shown_plugin, root)
+    shown_plugin.show_mag_panel("M2")
+    _choose(shown_plugin, "Map")
+    assert shown_plugin.map_dock.isHidden()
+    shown_plugin.survey_dock.gpr_item_clicked.emit()
+    assert shown_plugin.map_dock.isHidden()
+    assert shown_plugin.map_dock.instrument() == "mag"
+
+
 def test_the_map_follows_a_survey_click_while_the_map_panel_is_behind_a_tab(shown_plugin, mag_site):
     from nsgeo_qgis.slice_layer import MAG_LAYER_NAME
     from qgis.core import QgsProject, QgsRectangle

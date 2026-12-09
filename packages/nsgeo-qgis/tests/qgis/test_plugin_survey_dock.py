@@ -1206,6 +1206,44 @@ def test_a_line_opened_while_ctrl_is_held_is_selected_not_toggled(dock):
     assert selected == [KEYS[2]]
 
 
+def test_a_plain_click_on_a_gpr_line_grid_or_cut_announces_gpr(dock):
+    session, dock = dock
+    session.add_cut("A", _CUT)
+    heard = []
+    dock.gpr_item_clicked.connect(lambda: heard.append(1))
+    _click(dock, dock.item_for_key(KEYS[0]))
+    assert len(heard) == 1
+    _click(dock, _grid_item(dock, "A"))
+    assert len(heard) == 2
+    cuts_item = _grid_item(dock, "A").child(0)
+    assert dock.kind_of(cuts_item.child(0)) == "cut"
+    _click(dock, cuts_item.child(0))
+    assert len(heard) == 3
+
+
+def test_a_mag_row_or_the_site_row_does_not_announce_gpr(mag_dock):
+    session, dock = mag_dock
+    heard = []
+    dock.gpr_item_clicked.connect(lambda: heard.append(1))
+    grids = _mag_items(dock)
+    _click(dock, grids["M2"])
+    _click(dock, grids["M1"].child(0))
+    _click(dock, dock.tree.topLevelItem(0))
+    assert heard == []
+
+
+def test_a_ctrl_click_announces_nothing(dock):
+    session, dock = dock
+    heard = []
+    dock.gpr_item_clicked.connect(lambda: heard.append(1))
+    QTest.keyPress(dock.tree, Qt.Key.Key_Control, Qt.KeyboardModifier.ControlModifier)
+    try:
+        _click(dock, dock.item_for_key(KEYS[1]), Qt.KeyboardModifier.ControlModifier)
+    finally:
+        QTest.keyRelease(dock.tree, Qt.Key.Key_Control)
+    assert heard == []
+
+
 def test_right_clicking_the_site_row_in_a_selection_still_offers_add_grid(dock, answer_modal):
     session, dock = dock
     answer_modal(QMenu, "exec", None)

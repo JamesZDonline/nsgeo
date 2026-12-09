@@ -610,6 +610,7 @@ class NsgeoPlugin:
         self.docks.append(self.map_dock)
         self.docks.append(self.surfaces_dock)
         self.survey_dock.mag_grid_selected.connect(self._mag_grid_clicked)
+        self.survey_dock.gpr_item_clicked.connect(self._gpr_item_clicked)
         # M19b: choosing a mag grid (in Survey, or This grid) points the Processing panel at it.
         self.survey_dock.mag_grid_selected.connect(self._open_mag_grid)
         self.mag_dock.grid_chosen.connect(self._open_mag_grid)
@@ -1645,6 +1646,16 @@ class NsgeoPlugin:
             else:
                 panel.set_instrument("mag")
                 self.mag_dock.show_grid(grid_id)
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not show the Map panel: {exc}", Qgis.MessageLevel.Warning)
+
+    def _gpr_item_clicked(self) -> None:
+        """`gpr_item_clicked`: an open Map panel turns to the GPR page; a closed one
+        stays closed, and nothing is raised. A slot: never raises."""
+        try:
+            panel = self.map_dock
+            if panel is not None and not panel.isHidden():
+                panel.set_instrument("gpr")
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             self.message(f"could not show the Map panel: {exc}", Qgis.MessageLevel.Warning)
 
