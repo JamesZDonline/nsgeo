@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -125,12 +126,13 @@ class RuledLine:
 
 
 def wheel_on_ruler(
-    walked: np.ndarray, ruled: np.ndarray, traces_per_metre: float
+    walked: np.ndarray, ruled: np.ndarray, traces_per_metre: float, gaps: Any = None
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """The wheel's positions and gap flags (`wheel_with_carries` of `walked`), started at
     `ruled[0]` and run the way `ruled` runs, with the wheel's step sizes and flags.
+    `gaps` are the walked distance's gap flags, passed to `wheel_with_carries`.
     None where `wheel_with_carries` is."""
-    wheel = wheel_with_carries(walked, traces_per_metre)
+    wheel = wheel_with_carries(walked, traces_per_metre, gaps)
     if wheel is None:
         return None
     positions, flags = wheel

@@ -203,6 +203,8 @@ def _placement_to_dict(placement: Any) -> dict[str, Any]:
             track["smooth_m"] = placement.smooth_m
         if placement.even:
             track["even"] = True
+        if placement.not_carries:
+            track["not_carries"] = [list(pair) for pair in placement.not_carries]
         track["fixes"] = [_fix_to_row(f) for f in placement.fixes]
         return track
     raise ProjectError(f"cannot serialise placement of type {type(placement).__name__}")
@@ -261,6 +263,7 @@ def _placement_from_dict(doc: dict[str, Any]) -> GridPlacement | TrackPlacement:
             anchor_on=str(doc.get("anchor_on", ANCHOR_RTK)),
             smooth_m=float(doc.get("smooth_m", 0.0)),
             even=bool(doc.get("even", False)),
+            not_carries=tuple((int(a), int(b)) for a, b in doc.get("not_carries", ())),
         )
     if kind != "grid":
         raise ProjectError(f"unknown placement type {kind!r}")
@@ -445,6 +448,8 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
             entry["trims"] = [t.to_dict() for t in line.trims]
         if line.kept:
             entry["kept"] = [t.to_dict() for t in line.kept]
+        if line.real_carries:
+            entry["real_carries"] = [list(pair) for pair in line.real_carries]
         lines_data.append(entry)
 
     orphans = sorted(set(site.stacks) - set(keys_written))
@@ -870,6 +875,27 @@ def _load_trims(
     return rows
 
 
+def _load_real_carries(entry: dict[str, Any]) -> tuple[tuple[int, int], ...]:
+    """A line entry's `real_carries`: a list of `[first, last]` trace pairs."""
+    raw = entry.get("real_carries", [])
+    if not isinstance(raw, list):
+        raise ProjectError(f"'real_carries' of line {entry['path']!r} must be a list")
+    pairs: set[tuple[int, int]] = set()
+    for pair in raw:
+        if (
+            not isinstance(pair, list)
+            or len(pair) != 2
+            or not all(type(v) is int for v in pair)
+            or not pair[0] < pair[1]
+        ):
+            raise ProjectError(
+                f"invalid real_carries for line {entry['path']!r}: each needs two trace "
+                "numbers, the first below the second"
+            )
+        pairs.add((pair[0], pair[1]))
+    return tuple(sorted(pairs))
+
+
 def _load_mag_steps(
     doc: dict[str, Any], key: str, label: str, notes: list[str], path: Path
 ) -> dict[str, list[dict[str, Any]]]:
@@ -966,6 +992,7 @@ def load_site(path: str | Path) -> Site:
         line = Line.open(dzt, placement, velocity=velocity)
         trims = _load_trims(entry, "trims", line, load_notes)
         kept = _load_trims(entry, "kept", line, load_notes)
+        real_carries = _load_real_carries(entry)
         lines.append(
             dataclasses.replace(
                 line,
@@ -974,6 +1001,7 @@ def load_site(path: str | Path) -> Site:
                 fit_serial=serial,
                 trims=trims,
                 kept=kept,
+                real_carries=real_carries,
             )
         )
         if "stack" in entry:

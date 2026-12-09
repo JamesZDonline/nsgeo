@@ -845,22 +845,36 @@ While **Trim traces** is on:
   lists the stretches, one row each, with its state, its trace numbers and its reason.
   It covers the bottom of the picture rather than shrinking it, so the profile keeps its
   size and scale when you turn **Trim traces** on or off. The header counts the rows
-  still to decide (**2 to check**, or **all decided**). Click a row to select its
+  still to decide (**2 to check**, or **all decided**): suggestions, and carry rows you
+  have not marked **Real carry** or **Not a carry**. Click a row to select its
   outline; the profile scrolls to it.
 - The states are **Suggested · Spin filler**, **Trimmed · Spin filler**,
-  **Trimmed · Yours** and **Not filler · Spin filler**. A suggestion has two buttons.
+  **Trimmed · Yours**, **Not filler · Spin filler**, **Carry · GPS**, **Real carry ·
+  GPS** and **Not a carry · GPS**. A suggestion has two buttons.
   **Trim** cuts it out. **Not filler** says you looked and it is real data, and nsgeo
   does not suggest it again. A trimmed or **Not filler** row has **Undo**, which puts
   the row back as it was: a **Not filler** stretch is suggested again, and a trimmed
   one is data again.
+- On a GPS line, every hatched gap is a row, **Carry · GPS**, with the GPS distance
+  across it and the wheel's. Its traces are the fixes either side of the gap. It has
+  two buttons. **Real carry** says the cart was carried here: nsgeo keeps the gap and
+  stops asking, and the row reads **Real carry · GPS** with **Undo**. Nothing on the
+  profile changes. **Not a carry** says the profile shows no break there. The traces
+  are then placed by the GPS between the fixes, the gap closes on the profile, the
+  map, slices, fits and Measure, and the row reads **Not a carry · GPS** with
+  **Undo**. A tape line, a GPS line with no wheel, and a track without RTK have no
+  carry rows.
+- Select a carry row and the profile outlines its traces, fix to fix, in solid
+  orange. The outline has no handles and cannot be dragged: a press inside it
+  still starts a trim.
 - To move an edge, click an outline, which turns solid with a handle on each side,
   and drag a handle. It snaps to whole traces, and stops at a neighbouring trimmed
   stretch. A trimmed stretch never overlaps another.
 - To mark a stretch of your own, drag across the profile where there is no outline.
   Those traces are trimmed at once, as **Trimmed · Yours**, and the row has **Undo**.
 - The read-out over a suggestion adds "suggested: spin filler".
-- The Survey panel shows, beside every line with suggestions still to decide, how
-  many there are. A line with trims and nothing left to decide shows a grey "3
+- The Survey panel shows, beside every line with suggestions or carry rows still to
+  decide, how many there are. A line with trims and nothing left to decide shows a grey "3
   trimmed". The map circles the suggestions on the open line.
 
 With **Trim traces** off, nothing about suggestions shows anywhere. Trimmed traces

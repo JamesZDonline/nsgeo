@@ -275,6 +275,8 @@ class ProfileView(QWidget):
         self._trim_mode = False
         self._trim_rows: list[TrimRow] = []
         self._trim_selected: int | None = None
+        # The selected GPS carry row's range: drawn, never hit-tested (#263).
+        self._carry_outline: tuple[int, int] | None = None
         # A drag across clean profile: where it was pressed (local x, y) and the traces it
         # covers once it has moved past the threshold.
         self._trim_press: tuple[float, float] | None = None
@@ -696,6 +698,19 @@ class ProfileView(QWidget):
             self._trim_selected = selected
             self.update()
 
+    @property
+    def carry_outline(self) -> tuple[int, int] | None:
+        return self._carry_outline
+
+    def set_carry_outline(self, span: tuple[int, int] | None) -> None:
+        """Outline the traces `span` (first, last) as a selected trim is, solid, with no
+        handles and no fill. It is not one of `trim_rows` and is never hit-tested, so a press
+        inside it still starts a trim drag. None clears it."""
+        new = None if span is None else (int(span[0]), int(span[1]))
+        if new != self._carry_outline:
+            self._carry_outline = new
+            self.update()
+
     def _cancel_trim_gestures(self) -> None:
         if self._trim_press is not None or self._edge_drag is not None:
             self.update()
@@ -926,6 +941,7 @@ class ProfileView(QWidget):
         self._cancel_velocity_box()
         self._trim_rows = []
         self._trim_selected = None
+        self._carry_outline = None
         self._cancel_trim_gestures()
         self._message = "no line open"
         # A hover over the line left the resize cursor up, and only the next
@@ -1220,10 +1236,16 @@ class ProfileView(QWidget):
     def _paint_trim_rows(self, p: QPainter, r: QRect, t: ViewTransform) -> None:
         """The trim strip's stretches, the full record height: a suggestion dashed orange with
         its chip, a trim thin grey, a kept row dotted grey; the selected one solid orange with
-        a handle on each edge when its edges can move. Then a trim drag's band."""
+        a handle on each edge when its edges can move. A selected carry row gets a separate,
+        inert outline (no handles, not a click target). Then a trim drag's band."""
         if t.n_traces > 0:
             for i in range(len(self._trim_rows)):
                 self._paint_trim_row(p, r, t, i)
+            if self._carry_outline is not None:
+                a, b = self._row_extent(t, *self._carry_outline)
+                p.setPen(QPen(TRIM_OUTLINE, 2.5))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRect(QRectF(r.left() + a, r.top() + 1.5, b - a, r.height() - 3.0))
         if self._trim_span is not None:
             first, last = self._trim_span
             a, b = self._row_extent(t, first, last)

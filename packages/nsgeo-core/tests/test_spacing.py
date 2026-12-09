@@ -242,3 +242,29 @@ def test_carry_windows_need_both_the_excess_and_the_ratio():
     # an RTK bridge is never a carry; a line with no wheel has none
     assert carry_windows(traces, xy, 60.0, [False, True, False, False]) == []
     assert carry_windows(traces, xy, 0.0, [False] * 4) == []
+
+
+def test_wheel_with_carries_takes_given_flags():
+    from nsgeo.geometry.spacing import wheel_with_carries
+
+    d = np.concatenate([np.arange(10) * 0.02, 0.18 + 0.6 + np.arange(10) * 0.02])
+    assert gap_steps(d).any()
+    none = np.zeros(d.size - 1, dtype=bool)
+    metres, flags = wheel_with_carries(d, 60.0, none)
+    np.testing.assert_allclose(np.diff(metres), 1 / 60.0)
+    assert not flags.any()
+    with pytest.raises(ValueError):
+        wheel_with_carries(d, 60.0, np.zeros(d.size, dtype=bool))
+
+
+def test_ordinary_steps_break_a_run():
+    u = 0.02
+    d = np.concatenate([[0.0], np.cumsum([u] * 12 + [0.3, 0.3] + [u] * 12)])
+    both = gap_steps(d)
+    assert both[12:14].all() and both.sum() == 2
+    ordinary = np.zeros(d.size - 1, dtype=bool)
+    ordinary[12] = True
+    assert not gap_steps(d, ordinary).any()  # the 0.3 m left over is under MIN_GAP_M
+    np.testing.assert_array_equal(gap_steps(d, None), both)
+    with pytest.raises(ValueError):
+        gap_steps(d, np.zeros(d.size, dtype=bool))
