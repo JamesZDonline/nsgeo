@@ -18,7 +18,7 @@ PICK_RADIUS_M: float = 0.06
 PICK_COLOUR: str = "#1f1f1f"
 NO_GRID: str = "Add a grid first: the 3-D view shows one grid."
 BUTTON_TIP: str = (
-    "Open QGIS's 3-D view of the grid the Slices panel shows: its picks at depth and its surfaces"
+    "Open QGIS's 3-D view of the grid the Map panel shows: its picks at depth and its surfaces"
 )
 VIEW_FAILED: str = "Could not open the 3-D view: {error}"
 PICKS_LAYER_NAME: str = "Picks at depth (3D view)"

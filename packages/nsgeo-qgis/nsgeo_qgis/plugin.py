@@ -348,7 +348,7 @@ class NsgeoPlugin:
         self.surface_layers: SurfaceLayers | None = None
         #: A cut's section, read from the Slices panel's cube (cut spec §4.3).
         self.cut_sections: CutSections | None = None
-        #: Whether this session should still tab Slices onto Processing.
+        #: Whether this session should still tab the Map panel onto Processing.
         #: Read from settings in `initGui`; see `_tabify_slices_dock`.
         self._want_tabify = False
         self._want_tabify_surfaces = False
@@ -3916,7 +3916,7 @@ class NsgeoPlugin:
 
     def _on_mag_imported(self, done: list) -> None:
         """After an import: one message naming every file, kept until the user
-        closes it (they are easy to miss otherwise), then the Mag panel on the
+        closes it (they are easy to miss otherwise), then the Map panel (Magnetometer page) on the
         first grid. A slot."""
         try:
             assert self.session is not None

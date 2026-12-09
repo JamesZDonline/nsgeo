@@ -282,7 +282,7 @@ class MagDock(QWidget):
 
     def set_scope(self, scope: str) -> None:
         if scope not in ("grid", "site"):
-            raise ValueError(f"the Mag panel has no scope {scope!r}")
+            raise ValueError(f"the Map panel's Magnetometer page has no scope {scope!r}")
         self._scope = scope
         self._seeding = True
         try:
@@ -610,7 +610,7 @@ class MagDock(QWidget):
             self._sync_colours()
             self.refresh()
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
-            self.error.emit(f"could not set up the Mag panel: {exc}")
+            self.error.emit(f"could not set up the Map panel's Magnetometer page: {exc}")
 
     def _on_site_closed(self) -> None:
         try:
@@ -620,7 +620,7 @@ class MagDock(QWidget):
             self._sync_colours()
             self._set_map(None, _IMPORT_FIRST, "")
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
-            self.error.emit(f"could not close the Mag panel: {exc}")
+            self.error.emit(f"could not close the Map panel's Magnetometer page: {exc}")
 
     def _on_sources_changed(self) -> None:
         """`grids_changed` / `mag_changed`: a grid, its placement or its file moved."""
@@ -633,7 +633,7 @@ class MagDock(QWidget):
                 # leaves a drawn map alone.
                 self.refresh()
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
-            self.error.emit(f"could not update the Mag panel: {exc}")
+            self.error.emit(f"could not update the Map panel's Magnetometer page: {exc}")
 
     def _on_steps_changed(self, grid_id: str) -> None:
         """`mag_steps_changed`: redraw when the change touches a grid on the map (or
@@ -651,7 +651,7 @@ class MagDock(QWidget):
             elif self._map is None or self._out_of_date():
                 self.refresh()
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
-            self.error.emit(f"could not update the Mag panel: {exc}")
+            self.error.emit(f"could not update the Map panel's Magnetometer page: {exc}")
 
     # ---- the user's changes ------------------------------------------------
     def _on_scope_button(self, scope: str) -> None:

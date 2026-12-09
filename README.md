@@ -143,8 +143,10 @@ release's notes list everything in it.
   walkthrough: a carry the GPS invented, rejected line by line, so its traces
   are placed by the GPS instead of leaving a gap. Being designed.
 - **M22: panels** ([#244]): a Default layout entry in the Panels menu that puts
-  nsgeo's panels back as tabs on the right; then one Map panel for Slices and
-  Mag. Being built, in three pull requests; the first is Default layout.
+  nsgeo's panels back as tabs on the right, and one nsgeo Map panel in place of
+  Slices and Mag: a GPR page and a Magnetometer page, switched by buttons, with
+  Map in the Panels menu and Map work in place of Slices work. Being built, in
+  three pull requests; the first is Default layout.
 
 ### Next, in order
 

@@ -167,7 +167,7 @@ class LinesHolding:
                     if record.n_traces != prepared.coords.shape[0]:
                         raise RuntimeError(
                             f"{record.n_traces} traces, but {prepared.coords.shape[0]} placed; "
-                            "the line changed since the Slices panel prepared it"
+                            "the line changed since the Map panel prepared it"
                         )
                     stack = StepStack.from_dicts([dict(s) for s in kept])
                     stack.source = record
