@@ -25,8 +25,6 @@ from nsgeo_qgis.session import SiteSession
 
 
 class MapDock(QgsDockWidget):
-    #: The shown page's key; emitted once per real change of the page.
-    instrument_changed = pyqtSignal(str)
     #: What went wrong in a slot, for the plugin's message bar.
     error = pyqtSignal(str)
 
@@ -132,7 +130,6 @@ class MapDock(QgsDockWidget):
         self._current = key
         self.stack.setCurrentWidget(page)
         self._sync()
-        self.instrument_changed.emit(key)
 
     def _sync(self) -> None:
         """Put the buttons and the combo on the shown page, without a signal."""

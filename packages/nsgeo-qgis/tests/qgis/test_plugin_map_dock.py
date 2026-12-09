@@ -72,11 +72,12 @@ def test_two_instruments_show_two_buttons(mag_site):
     dock.set_instruments(["gpr", "mag"])
     assert [dock.buttons[k].text() for k in ("gpr", "mag")] == ["GPR", "Magnetometer"]
     assert dock.combo.isHidden()
-    seen: list[str] = []
-    dock.instrument_changed.connect(seen.append)
+    assert dock.instrument() == "gpr"
     dock.buttons["mag"].click()
     assert dock.stack.currentWidget() is mag
-    assert seen == ["mag"]
+    assert dock.instrument() == "mag"
+    assert dock.buttons["mag"].isChecked()
+    assert not dock.buttons["gpr"].isChecked()
 
 
 def test_three_instruments_show_a_dropdown(mag_site):
@@ -88,11 +89,11 @@ def test_three_instruments_show_a_dropdown(mag_site):
     dock.set_instruments(["gpr", "mag", "res"])
     assert all(b.isHidden() for b in dock.buttons.values())
     assert [dock.combo.itemText(i) for i in range(3)] == ["GPR", "Magnetometer", "Resistivity"]
-    seen: list[str] = []
-    dock.instrument_changed.connect(seen.append)
+    assert dock.instrument() == "gpr"
     dock.combo.setCurrentIndex(2)
     assert dock.stack.currentWidget() is pages[2][2]
-    assert seen == ["res"]
+    assert dock.instrument() == "res"
+    assert dock.combo.currentData() == "res"
 
 
 def test_a_site_opens_on_gpr_when_it_has_any(mag_site):
@@ -158,12 +159,9 @@ def test_removing_the_last_grid_on_the_mag_page_shows_gpr(qgis_app, tmp_path):
     dock, gpr, _ = _dock(session)
     session.site_opened.emit()
     assert dock.instrument() == "mag"
-    seen: list[str] = []
-    dock.instrument_changed.connect(seen.append)
     session.remove_grid("M1")
     assert dock.instrument() == "gpr"
     assert dock.stack.currentWidget() is gpr
-    assert seen == ["gpr"]
 
 
 def test_the_stack_is_as_wide_as_the_shown_page_only(qgis_app):

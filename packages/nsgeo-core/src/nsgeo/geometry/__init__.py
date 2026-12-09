@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from nsgeo.geometry.fit import GridFit, fit_grid_from_corners
-from nsgeo.geometry.grid import Grid
+from nsgeo.geometry.grid import INSTRUMENTS, Grid
 from nsgeo.geometry.placement import GridPlacement, Placement
 from nsgeo.geometry.ruled import GridRun, RuledLine, grid_run, monotonic_along, wheel_on_ruler
 from nsgeo.geometry.spacing import (
@@ -51,6 +51,7 @@ __all__ = [
     "GridFit",
     "GridPlacement",
     "GridRun",
+    "INSTRUMENTS",
     "MIN_GAP_M",
     "MIN_VOTE_M",
     "MeasuringAxis",

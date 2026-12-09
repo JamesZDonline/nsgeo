@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from nsgeo.geometry.grid import INSTRUMENTS
+from nsgeo.geometry import INSTRUMENTS
 
 from nsgeo_qgis.session import SiteSession
 

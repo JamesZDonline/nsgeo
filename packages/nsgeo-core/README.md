@@ -127,6 +127,7 @@ Coordinate frames and trace placement.
 | `Grid` | A survey grid: origin, azimuth, size, CRS, default line spacing and an optional velocity model. |
 | `GridFit` | The result of fitting a grid to corner points. |
 | `GridPlacement` | A line positioned parametrically within a grid frame. |
+| `INSTRUMENTS` | The instrument names a `Grid` accepts, in order: `gpr`, `mag`. |
 | `Placement` | How traces are positioned; the protocol placements satisfy. |
 | `fit_grid_from_corners` | Least-squares rigid fit of grid-local metres to world coordinates. |
 | `TrackPlacement` | A line placed along its GPS track. RTK-fixed fixes place traces, or every fix for a line without RTK (`anchor_on`), optionally smoothed (`smooth_m`); a dropout is bridged by a straight segment (`bridges`), the ends run on by wheel at the line's heading (`end_runs`), and `travel_shift` moves every trace forward along the walked path. |
