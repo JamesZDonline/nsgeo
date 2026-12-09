@@ -146,7 +146,8 @@ release's notes list everything in it.
   nsgeo's panels back in their places, leaving QGIS's own alone, and one nsgeo
   Map panel in place of Slices and Mag: a GPR page and a Magnetometer page,
   switched by buttons, with Map in the Panels menu and Map work in place of
-  Slices work. Being built, in stacked pull requests.
+  Slices work; and Survey lists GPR and Magnetometer sections on a site with
+  magnetometer grids. Being built, in stacked pull requests.
 
 ### Next, in order
 

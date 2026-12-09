@@ -254,17 +254,14 @@ class SurveyDock(QgsDockWidget):
         sections: dict[str, QTreeWidgetItem] = {}
         if any(g.instrument != "gpr" for g in site.grids):
             for instrument in present(self.session):
-                sections[instrument] = self._section_item(
-                    instrument, known_sections.get(instrument, True)
-                )
+                sections[instrument] = self._section_item(instrument)
                 root.addChild(sections[instrument])
                 # Only an item in the tree can be expanded.
                 sections[instrument].setExpanded(known_sections.get(instrument, True))
-        in_section = bool(sections)
         for grid in site.grids:
             parent = sections.get(grid.instrument, root)
             if grid.instrument == "mag":
-                m_item = self._mag_grid_item(grid, known_grids, in_section=in_section)
+                m_item = self._mag_grid_item(grid)
                 parent.addChild(m_item)
                 # Only an item in the tree can be expanded.
                 m_item.setExpanded(known_grids.get(grid.id, False))
@@ -318,23 +315,18 @@ class SurveyDock(QgsDockWidget):
         self._update_status()
         self._show_badges()
 
-    def _section_item(self, key: str, expanded: bool) -> QTreeWidgetItem:
+    def _section_item(self, key: str) -> QTreeWidgetItem:
         """An instrument's section row: a heading with no action of its own."""
         item = QTreeWidgetItem([LABELS.get(key, key)])
         item.setData(0, ROLE_KIND, "section")
         item.setData(0, ROLE_ID, key)
-        item.setExpanded(expanded)
         return item
 
-    def _mag_grid_item(
-        self, grid: Any, known_grids: dict[str, bool], *, in_section: bool
-    ) -> QTreeWidgetItem:
-        """A magnetometer grid row, with its one file (if any) beneath it. Inside
-        a Magnetometer section the row leaves out the " · magnetometer" suffix."""
+    def _mag_grid_item(self, grid: Any) -> QTreeWidgetItem:
+        """A magnetometer grid row, with its one file (if any) beneath it. It
+        always sits in the Magnetometer section, so it has no instrument suffix."""
         mag = self.session.mag_file_on(grid.id)
         text = f"{grid.id} · {grid.size_x:g} × {grid.size_y:g} m"
-        if not in_section:
-            text += " · magnetometer"
         if mag is None:
             text += " · empty"
         item = QTreeWidgetItem([text])
