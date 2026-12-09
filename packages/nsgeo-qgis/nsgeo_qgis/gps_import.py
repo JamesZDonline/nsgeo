@@ -379,13 +379,15 @@ def import_messages(
     outside: Mapping[Path, float] = {},  # noqa: B006 -- read only
     handed_on: Collection[Path] = (),
 ) -> list[str]:
-    """What the plugin says after an import: the count and where it went, then
+    """What the plugin says after an import: the count and where it went (none
+    when nothing was imported), then
     every bridge, then every end run over END_LIMIT_M, then each line's metres
     outside its grid, then every refused file that is not handed on.
     `into` is "new grid G (w × l m, spacing s m)" or just the grid's id; `gid`
     is the grid's id, named in the outside warnings."""
     ready = [r for r in rows if r.refusal is None]
-    out = [f"imported {imported} GPS line(s) into {into}"]
+    # Nothing imported (a hand-on alone): no headline, only what was left out.
+    out = [f"imported {imported} GPS line(s) into {into}"] if imported else []
     for r in ready:
         for b in r.bridges:
             out.append(

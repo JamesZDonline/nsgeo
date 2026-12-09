@@ -660,3 +660,13 @@ def test_handed_on_keeps_todays_rule(tmp_path):
     kept, _ = with_grid([ok], away)
     assert kept[0].refusal == OUTSIDE.format(gid="G2")
     assert handed_on(kept, "G2") == []
+
+
+def test_import_messages_with_nothing_imported_have_no_headline(tmp_path):
+    bare = synthetic_dzt(tmp_path, "FILE__001.DZT")
+    junk = tmp_path / "FILE__002.DZT"
+    junk.write_bytes(b"not a radar file")
+    rows = plan([bare, junk])
+    out = import_messages(rows, 0, into="G1", gid="G1", handed_on=[bare])
+    assert len(out) == 1
+    assert out[0].startswith("not imported: FILE__002.DZT (could not read it: ")

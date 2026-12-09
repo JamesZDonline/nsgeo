@@ -133,9 +133,9 @@ def test_the_import_button_follows_the_current_page(session, tmp_path):
     assert not d.import_button.isEnabled()
     d.add_files([synthetic_dzt(tmp_path / "raw", f"FILE__00{i}.DZT") for i in (1, 2)])
     assert d.import_button.text() == "Import 2 line(s) into A" and d.import_button.isEnabled()
-    d.set_mode(GPS)  # tape-only files: GPS has nothing ready
-    assert d.import_button.text() == "Import 0 line(s) into A"
-    assert not d.import_button.isEnabled()
+    d.set_mode(GPS)  # tape-only files: GPS has nothing ready, so they are handed on
+    assert d.import_button.text() == "Hand on 2 file(s) to Grid"
+    assert d.import_button.isEnabled()
     d.reject()
 
 

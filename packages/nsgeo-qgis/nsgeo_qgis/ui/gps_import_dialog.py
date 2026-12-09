@@ -24,6 +24,7 @@ from typing import Any
 
 import numpy as np
 from nsgeo.geometry import (
+    ANCHOR_ALL,
     END_LIMIT_M,
     Grid,
     fit_frame,
@@ -31,6 +32,7 @@ from nsgeo.geometry import (
     measure_spacing,
     metres_outside,
 )
+from nsgeo.model import Line
 from nsgeo.project import ProjectError, line_key
 from qgis.core import (
     QgsCoordinateReferenceSystem,
@@ -60,28 +62,45 @@ from qgis.PyQt.QtWidgets import (
 from nsgeo_qgis.crs_rule import choose_crs, usable_at
 from nsgeo_qgis.gps_import import (
     ALREADY_IN_SITE,
+    LOST_RTK,
     OUTSIDE,
     OUTSIDE_NOTE_M,
+    PLACE_FIXES,
+    PLACE_GRID,
+    PLACE_RTK,
     GpsImportResult,
     GpsRow,
     first_fixed_lonlat,
     gps_file_filter,
+    handed_on,
     import_messages,
+    place_by_defaults,
     plan_gps_rows,
     shifted_lines,
     with_grid,
+    with_place_by,
 )
 from nsgeo_qgis.lookup import sort_files
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.preset_box import PRESET_GONE, PresetBox
 
-COL_FILE, COL_TRACES, COL_FIXES, COL_GAP, COL_ENDS, COL_STATUS = range(6)
-HEADERS = ["File", "Traces", "RTK fixes", "Without RTK", "Ends", "Status"]
+COL_FILE, COL_TRACES, COL_FIXES, COL_GAP, COL_PLACE, COL_ENDS, COL_STATUS = range(7)
+HEADERS = ["File", "Traces", "RTK fixes", "Without RTK", "Place by", "Ends", "Status"]
 #: With an existing target grid the Outside column sits before Status.
-COL_OUTSIDE, COL_STATUS_OUTSIDE = 5, 6
+COL_OUTSIDE, COL_STATUS_OUTSIDE = 6, 7
 OUTSIDE_HEADER = "Outside {gid}"
+#: The Import button and status line when files will be handed on to Grid (M17d).
+IMPORT_AND_HAND_ON = "Import {n} line(s) into {where}, hand on {k} to Grid"
+HAND_ON_ONLY = "Hand on {k} file(s) to Grid"
+READY_AND_HAND_ON = "{n} of {total} file(s) ready to import, {k} to hand on to Grid."
+PLACE_TIP = (
+    "A line without RTK: GPS fixes places it on its own GPS fixes; Grid hands it on "
+    "to the Grid page, placed by the tapes between its neighbours."
+)
+NEW_GRID_NEEDS_GPS = (
+    "A new grid is fitted around GPS lines: set a line to GPS fixes, or choose an existing grid."
+)
 NEW_GRID = "New grid"
-OUTSIDE_CRS_PREFIX = "outside what "  # gps_import: "outside what {crs} can place"
 NAME_FIRST = "Name the new grid."
 NAME_TAKEN = "A grid named {name} already exists."
 SPACING_FIRST = "Give the new grid a spacing."
@@ -160,6 +179,9 @@ class GpsImportPage(QWidget):
         self._opened_against = session.json_path
         self._paths: list[Path] = []
         self._planned: list[GpsRow] = []  # every file, planned in the CRS, before the target
+        #: Place by as the user set it, by path: kept across re-plans (M17d).
+        self._own_place: dict[Path, str] = {}
+        self._pending_place: tuple[Path, str] | None = None
         self.rows: list[GpsRow] = []  # the planned rows judged against the target grid
         self.imported_keys: list[str] = []
         #: What the last import_lines() did, for the hand-on to the Grid page.
@@ -260,6 +282,12 @@ class GpsImportPage(QWidget):
         self._smooth_timer.setSingleShot(True)
         self._smooth_timer.setInterval(SMOOTH_DEBOUNCE_MS)
         self._smooth_timer.timeout.connect(self._smooth_settled)
+        # A Place by drop-down sits in the table, so the table is redrawn after
+        # its signal returns, never inside it: redrawing deletes the drop-down.
+        self._place_timer = QTimer(self)
+        self._place_timer.setSingleShot(True)
+        self._place_timer.setInterval(0)
+        self._place_timer.timeout.connect(self._place_settled)
         self.smooth.valueChanged.connect(self._smooth_changed)
         layout.addLayout(form)
 
@@ -298,7 +326,12 @@ class GpsImportPage(QWidget):
         return f"Add GPR data into {self._where()}"
 
     def import_text(self) -> str:
-        return f"Import {self.n_ready} line(s) into {self._where()}"
+        n, k = self.n_ready, self.n_hand_on
+        if k and not n:
+            return HAND_ON_ONLY.format(k=k)
+        if k:
+            return IMPORT_AND_HAND_ON.format(n=n, where=self._where(), k=k)
+        return f"Import {n} line(s) into {self._where()}"
 
     def _grid_ids(self, *, gpr_only: bool = False) -> list[str]:
         """Every grid's id (a new grid's name must not take one), or with
@@ -323,7 +356,9 @@ class GpsImportPage(QWidget):
 
     def can_import(self) -> bool:
         if self.n_ready == 0:
-            return False
+            # A hand-on alone goes into an existing grid; a new grid is fitted
+            # around GPS lines, so it needs one.
+            return self.target() is not None and self.n_hand_on > 0
         if self.target() is None:
             return self._name_problem() is None and self._proposal is not None
         return True
@@ -432,6 +467,8 @@ class GpsImportPage(QWidget):
             usable,
             smooth_m=self.smooth.value(),
         )
+        here = set(self._paths)
+        self._own_place = {p: c for p, c in self._own_place.items() if p in here}
         self._apply_target()
         self._refresh()
 
@@ -542,18 +579,29 @@ class GpsImportPage(QWidget):
         except (KeyError, ProjectError):
             return None
 
+    def _grid_lines(self, grid: Grid | None) -> list[Line]:
+        """The lines already on `grid` (none for New grid)."""
+        if grid is None or not self.session.is_open:
+            return []
+        return [self.session.line_for_key(k) for k in self.session.keys_on_grid(grid.id)]
+
     def _judged(self) -> tuple[list[GpsRow], dict[Path, float], dict[Path, float]]:
-        """The planned rows against the target grid: (rows, outside for the
-        ready ones, outside for every placed one). New grid: the rows as planned."""
+        """The planned rows with Place by applied, then against the target grid:
+        (rows, outside for the ready ones, outside for every placed one). New
+        grid: the rows with Place by applied. Place by comes first, so a line
+        handed on to Grid is never refused for lying outside the grid."""
         grid = self._target_grid()
+        defaults = place_by_defaults(self._planned, self._grid_lines(grid))
+        choices = {p: self._own_place.get(p, c) for p, c in defaults.items()}
+        planned = with_place_by(self._planned, choices)
         if grid is None:
-            return list(self._planned), {}, {}
+            return planned, {}, {}
         every: dict[Path, float] = {}
         any_inside: dict[Path, bool] = {}
-        for r in self._planned:
+        for r in planned:
             if r.line is not None:
                 every[r.path], any_inside[r.path] = metres_outside(grid, r.line.trace_coords({}))
-        rows, outside = with_grid(self._planned, grid, measured=(every, any_inside))
+        rows, outside = with_grid(planned, grid, measured=(every, any_inside))
         return rows, outside, every
 
     def _apply_target(self) -> None:
@@ -603,6 +651,53 @@ class GpsImportPage(QWidget):
     def n_ready(self) -> int:
         return sum(1 for r in self.rows if r.refusal is None)
 
+    @property
+    def n_hand_on(self) -> int:
+        """How many files Import hands on to the Grid page."""
+        return len(handed_on(self.rows, self.target()))
+
+    def _place_value(self, row: GpsRow) -> str | None:
+        """What the Place by cell shows: GPS, GPS fixes, Grid, or nothing."""
+        if row.refusal is None:
+            return PLACE_FIXES if row.anchor_on == ANCHOR_ALL else PLACE_RTK
+        if handed_on([row], self.target()):
+            return PLACE_GRID
+        return None
+
+    def place_by(self, path: Path) -> str | None:
+        """The Place by cell of the row for `path` (None: empty, or no such row)."""
+        for row in self.rows:
+            if row.path == Path(path):
+                return self._place_value(row)
+        return None
+
+    def set_place_by(self, path: Path, choice: str) -> None:
+        """Set a line without RTK to PLACE_FIXES or PLACE_GRID, as its drop-down
+        does; the choice is kept until the file leaves the page."""
+        if choice not in (PLACE_FIXES, PLACE_GRID):
+            raise ValueError(f"Place by is {PLACE_FIXES!r} or {PLACE_GRID!r}, not {choice!r}")
+        self._own_place[Path(path)] = choice
+        self._apply_target()
+        self._refresh()
+
+    def _place_picked(self, path: Path, choice: str) -> None:
+        # A slot (currentTextChanged on a Place by drop-down): remember it and
+        # redraw once the signal has returned (see `_place_timer`).
+        try:
+            self._pending_place = (path, choice)
+            self._place_timer.start()
+        except Exception as exc:  # noqa: BLE001 -- a slot: see plugin.py's module docstring
+            self.status.setText(f"could not change Place by: {exc}")
+
+    def _place_settled(self) -> None:
+        # A slot (timeout).
+        try:
+            pending, self._pending_place = self._pending_place, None
+            if pending is not None and any(r.path == pending[0] for r in self.rows):
+                self.set_place_by(*pending)
+        except Exception as exc:  # noqa: BLE001 -- a slot: see plugin.py's module docstring
+            self.status.setText(f"could not change Place by: {exc}")
+
     def _refresh(self) -> None:
         existing = self.target()
         status_col = COL_STATUS_OUTSIDE if existing else COL_STATUS
@@ -617,13 +712,14 @@ class GpsImportPage(QWidget):
             # A refused row that was planned anyway (already in the site, or
             # outside the grid) still shows what its file holds.
             outside_refusal = existing is not None and row.refusal == OUTSIDE.format(gid=existing)
-            planned = ready or row.refusal == ALREADY_IN_SITE or outside_refusal
+            planned = ready or row.refusal in (ALREADY_IN_SITE, LOST_RTK) or outside_refusal
             long_end = max(row.end_runs) > END_LIMIT_M
             values = {
                 COL_FILE: row.path.name,
                 COL_TRACES: "—" if row.n_traces is None else str(row.n_traces),
                 COL_FIXES: f"{row.n_fixed} of {row.n_fixes}" if row.n_fixes else "—",
                 COL_GAP: f"{row.without_rtk_m:.1f} m" if planned and row.bridges else "—",
+                COL_PLACE: self._place_value(row) or "",
                 COL_ENDS: f"{row.end_runs[0]:.2f} / {row.end_runs[1]:.2f} m" if planned else "—",
                 status_col: " · ".join(["ready", *row.notes]) if ready else (row.refusal or ""),
             }
@@ -652,19 +748,40 @@ class GpsImportPage(QWidget):
                     item.setBackground(QBrush(QColor(FLAG_BG)))
                     item.setForeground(QBrush(QColor(FLAG_FG)))
                 self.table.setItem(r, col, item)
+            self._place_widget(r, row)
         self.table.resizeColumnsToContents()
         self.crs_label.setText(self._crs.authid())
         self.note_label.setText(self._note)
-        n = self.n_ready
+        n, k = self.n_ready, self.n_hand_on
         if not self.rows:
             self.status.setText(EMPTY_STATUS)
+        elif not n and k and existing is None:
+            self.status.setText(NEW_GRID_NEEDS_GPS)
         elif n and existing is None and (problem := self._name_problem()) is not None:
             self.status.setText(problem)
         elif n and existing is None and self._proposal is None and self.spacing.value() <= 0.0:
             self.status.setText(SPACING_FIRST)
+        elif k:
+            self.status.setText(READY_AND_HAND_ON.format(n=n, total=len(self.rows), k=k))
         else:
             self.status.setText(f"{n} of {len(self.rows)} file(s) ready to import.")
         self.changed.emit()
+
+    def _place_widget(self, r: int, row: GpsRow) -> None:
+        """A drop-down in the Place by cell of a line without RTK that is ready
+        or handed on; no widget anywhere else. Called from `_refresh` only,
+        which never runs inside a drop-down's own signal."""
+        choosable = row.anchor_on == ANCHOR_ALL and (row.refusal is None or row.refusal == LOST_RTK)
+        if not choosable:
+            self.table.removeCellWidget(r, COL_PLACE)
+            return
+        combo = QComboBox()
+        combo.addItems([PLACE_FIXES, PLACE_GRID])
+        combo.setCurrentText(self._place_value(row) or PLACE_GRID)
+        combo.setToolTip(PLACE_TIP)
+        path = row.path
+        combo.currentTextChanged.connect(lambda text, p=path: self._place_picked(p, text))
+        self.table.setCellWidget(r, COL_PLACE, combo)
 
     # ---- import ---------------------------------------------------------------
     def import_lines(self) -> bool:
@@ -703,8 +820,7 @@ class GpsImportPage(QWidget):
         self._apply_target()
         self._refresh()
         if self.n_ready == 0:
-            self.status.setText("Nothing to import: no file is ready.")
-            return False
+            return self._hand_on_only(gid)
         new_grid: Grid | None = None
         if gid is None:
             problem = self._name_problem()
@@ -762,19 +878,9 @@ class GpsImportPage(QWidget):
                 f"new grid {target_id} ({new_grid.size_x:.1f} × {new_grid.size_y:.1f} m, "
                 f"spacing {new_grid.default_spacing:.2f} m)"
             )
-        leftovers = [
-            r.path
-            for r in self.rows
-            if r.refusal is not None
-            and r.refusal != ALREADY_IN_SITE
-            and r.refusal != OUTSIDE.format(gid=target_id)
-            # decision 15: only files GPS cannot place are handed on; a position
-            # the site's CRS cannot place stays "not imported"
-            and not r.refusal.startswith(OUTSIDE_CRS_PREFIX)
-            # a DZT that could not be read has no trace count: a Grid-mode row
-            # could never import it, so it stays in the summary as "not imported"
-            and r.n_traces is not None
-        ]
+        # decision 15 and M17d: files GPS cannot place, and lines without RTK
+        # among RTK lines; see `handed_on` for what stays "not imported".
+        leftovers = handed_on(self.rows, target_id)
         self.messages = [
             (t, i > 0)
             for i, t in enumerate(
@@ -803,6 +909,29 @@ class GpsImportPage(QWidget):
             notice = f"the lines were imported, but the preset could not be applied: {exc}"
             self.messages.append((notice, True))
             self.status.setText(notice)
+        return True
+
+    def _hand_on_only(self, gid: str | None) -> bool:
+        """Import with no line for GPS: an existing grid takes the hand-on alone
+        (no line is added here; the Grid page places them). False, with the
+        reason, when there is nothing to hand on or the target is a new grid."""
+        leftovers = handed_on(self.rows, gid)
+        if gid is None and leftovers:
+            self.status.setText(NEW_GRID_NEEDS_GPS)
+            return False
+        if gid is None or not leftovers:
+            self.status.setText("Nothing to import: no file is ready.")
+            return False
+        self.imported_keys = []
+        self.messages = [
+            (t, True)
+            for t in import_messages(
+                self.rows, 0, into=gid, gid=gid, outside=self._outside, handed_on=leftovers
+            )
+        ]
+        self.last_import = GpsImportResult(
+            grid_id=gid, order=list(self._paths), placed={}, leftovers=leftovers
+        )
         return True
 
     def _undo(self, gid: str, sets_slices: bool, grid_added: bool) -> None:
