@@ -16,9 +16,9 @@ from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.edit_lines_dialog import (
     AT_AN_ANGLE,
     CHANGED,
-    COL_ALONG,
     COL_DESTAGGER,
     COL_DIR,
+    COL_KIND,
     COL_LABEL,
     COL_LENGTH,
     COL_OFFSET,
@@ -30,8 +30,13 @@ from nsgeo_qgis.ui.edit_lines_dialog import (
     GPS_SKIP,
     GPS_TIP,
     MEASURE_DISCARDED,
+    SMOOTH_SKIP,
     SPACING_SKIP,
     SPACING_TIP,
+    TAB_COLUMNS,
+    TAB_GPS,
+    TAB_LINE_UP,
+    TAB_PLACEMENT,
     TOO_SHORT_TO_RULE,
     EditLinesDialog,
 )
@@ -137,16 +142,59 @@ def test_the_table_lists_tape_and_gps_lines_in_survey_order(mixed):
                 assert item.text() == "—"
                 assert not item.flags() & Qt.ItemFlag.ItemIsEditable
                 assert item.toolTip() == GPS_TIP
-            assert _cell(d, r, COL_ALONG) == "GPS"
+            assert _cell(d, r, COL_KIND) == "GPS"
             assert _cell(d, r, COL_TRACES) == "200"
             assert 15.0 < float(_cell(d, r, COL_LENGTH)) < 30.0
             assert _cell(d, r, COL_PICKS) == "0"
         else:
-            assert _cell(d, r, COL_ALONG) == "y"
+            assert _cell(d, r, COL_KIND) == "tape · y"
             assert _cell(d, r, COL_OFFSET) != "—"
     assert GPS_TIP == (
         "A GPS line is placed by its track: Offset, Dir, Start and Scale do not apply."
     )
+
+
+def test_the_gps_tab_appears_on_a_grid_with_gps_lines(mixed):
+    s, d = mixed
+    assert d.tab_names() == [TAB_LINE_UP, TAB_PLACEMENT, TAB_GPS]
+    d.show_tab(TAB_GPS)
+    shown = [c for c in range(d.table.columnCount()) if not d.table.isColumnHidden(c)]
+    assert shown == list(TAB_COLUMNS[TAB_GPS])
+
+
+def _titles(d):
+    return [d.tabs.tabText(i) for i in range(d.tabs.count())]
+
+
+def test_a_gps_change_marks_the_gps_tab_and_a_move_marks_placement(mixed):
+    s, d = mixed
+    _select(d, ["G1"])
+    d.set_spacing(True)
+    assert _titles(d) == ["Line up the grid", "Fix placement", "GPS lines ●"]
+    d.set_spacing(False)
+    assert _titles(d) == ["Line up the grid", "Fix placement", "GPS lines"]
+    d.set_destagger(0.2)
+    assert _titles(d) == ["Line up the grid ●", "Fix placement", "GPS lines"]
+    _select(d, ["T1"])
+    d.move_selected(1)
+    assert _titles(d)[1] == "Fix placement ●"
+
+
+def test_read_only_and_not_applicable_cells_are_grey(mixed):
+    s, d = mixed
+    grey = QColor(Qt.GlobalColor.gray)
+    tape, gps = d.keys().index(_k("T1")), d.keys().index(_k("G1"))
+    assert d.table.item(tape, COL_TRACES).foreground().color() == grey
+    assert d.table.item(gps, COL_SCALE).foreground().color() == grey
+    assert d.table.item(tape, COL_SCALE).foreground().color() != grey
+
+
+def test_set_smooth_reaches_no_tape_line(mixed):
+    s, d = mixed
+    _select(d, ["T1", "G1"])
+    d.set_smooth(2.0)
+    assert d.status.text() == SMOOTH_SKIP.format(n=2)  # G1 is RTK: left alone with the tape line
+    assert d.edit_for(_k("G1")).smooth_m is None
 
 
 def test_label_and_destagger_of_a_gps_row_change_only_those(mixed):
@@ -538,21 +586,20 @@ def test_edit_lines_has_no_gap_over_column(fine):
     heads = [d.table.horizontalHeaderItem(c).text() for c in range(d.table.columnCount())]
     assert heads == [
         "Label",
+        "Kind",
         "Offset (m)",
         "Dir",
         "Start (m)",
-        "Scale",
-        "Destagger (m)",
+        "Grid",
         "Spacing",
         "Smooth (m)",
-        "Grid",
-        "Along",
         "Traces",
         "Length (m)",
+        "Scale",
+        "Destagger (m)",
         "Picks",
         "Note",
     ]
-    assert COL_SPACING == COL_DESTAGGER + 1
     assert not hasattr(d, "gap_spin") and not hasattr(d, "set_gap_button")
 
 
@@ -563,9 +610,8 @@ def _spacing_text(d, key):
     return d.table.cellWidget(d.keys().index(key), COL_SPACING).currentText()
 
 
-def test_the_spacing_column_follows_destagger_with_a_tooltip(fine):
+def test_the_spacing_column_has_a_tooltip(fine):
     s, d = fine
-    assert COL_SPACING == COL_DESTAGGER + 1
     head = d.table.horizontalHeaderItem(COL_SPACING)
     assert head.text() == "Spacing" and head.toolTip() == SPACING_TIP
     assert _spacing_text(d, _k("G1")) == "True distance"

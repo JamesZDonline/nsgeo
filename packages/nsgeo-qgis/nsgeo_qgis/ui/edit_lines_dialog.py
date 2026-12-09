@@ -1,9 +1,9 @@
-"""Edit a grid's lines in one table, with a panel for changing many at once
-(line editing spec §4.1).
+"""Edit a grid's lines in one table, with a tab per job and a panel under it for changing many
+lines at once (line editing spec §4.1, edit lines layout spec §4.1).
 
 Label, Offset, Dir, Start, Scale, Destagger and Spacing (GPS lines) and Grid are editable;
-Traces, Length, Along, Picks and Note come from the line. Scale and Destagger (m) are the placement
-corrections (placement corrections plan, call 9): a bulk row sets either on
+Kind, Traces, Length, Picks and Note come from the line. Scale and Destagger (m) are the placement
+corrections (placement corrections plan, call 9): its box sets either on
 the selection, and "Fit to grid edges" puts each selected line's first and
 last traces on the grid's two edges (a line with no recorded length is named
 on the status line and left alone). Start is editable here although it is not in
@@ -62,6 +62,8 @@ from qgis.PyQt.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QStackedWidget,
+    QTabBar,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -94,36 +96,71 @@ from nsgeo_qgis.ui.wheel_guard import guard_wheel
 
 (
     COL_LABEL,
+    COL_KIND,
     COL_OFFSET,
     COL_DIR,
     COL_START,
-    COL_SCALE,
-    COL_DESTAGGER,
+    COL_GRID,
     COL_SPACING,
     COL_SMOOTH,
-    COL_GRID,
-    COL_ALONG,
     COL_TRACES,
     COL_LENGTH,
+    COL_SCALE,
+    COL_DESTAGGER,
     COL_PICKS,
     COL_NOTE,
 ) = range(14)
 HEADERS = [
     "Label",
+    "Kind",
     "Offset (m)",
     "Dir",
     "Start (m)",
-    "Scale",
-    "Destagger (m)",
+    "Grid",
     "Spacing",
     "Smooth (m)",
-    "Grid",
-    "Along",
     "Traces",
     "Length (m)",
+    "Scale",
+    "Destagger (m)",
     "Picks",
     "Note",
 ]
+# One tab per job (#299). The table keeps every row and edit; a tab chooses the columns shown.
+TAB_LINE_UP, TAB_PLACEMENT, TAB_GPS = "lineup", "placement", "gps"
+TAB_TITLES = {
+    TAB_LINE_UP: "Line up the grid",
+    TAB_PLACEMENT: "Fix placement",
+    TAB_GPS: "GPS lines",
+}
+TAB_DOT = " ●"
+TAB_COLUMNS: dict[str, tuple[int, ...]] = {
+    TAB_LINE_UP: (COL_LABEL, COL_KIND, COL_DIR, COL_LENGTH, COL_SCALE, COL_DESTAGGER, COL_NOTE),
+    TAB_PLACEMENT: (
+        COL_LABEL,
+        COL_KIND,
+        COL_OFFSET,
+        COL_DIR,
+        COL_START,
+        COL_GRID,
+        COL_TRACES,
+        COL_LENGTH,
+        COL_PICKS,
+        COL_NOTE,
+    ),
+    TAB_GPS: (COL_LABEL, COL_KIND, COL_SPACING, COL_SMOOTH, COL_TRACES, COL_LENGTH, COL_NOTE),
+}
+MAG_COLUMNS = (COL_LABEL, COL_DIR, COL_LENGTH, COL_SCALE, COL_DESTAGGER, COL_NOTE)
+# The columns whose pending change puts the dot on a tab. Label is a placement matter.
+TAB_CHANGES: dict[str, tuple[int, ...]] = {
+    TAB_LINE_UP: (COL_SCALE, COL_DESTAGGER),
+    TAB_PLACEMENT: (COL_LABEL, COL_OFFSET, COL_DIR, COL_START, COL_GRID),
+    TAB_GPS: (COL_SPACING, COL_SMOOTH),
+}
+ORDER_HINT = (
+    "Scale first, then Destagger: a wheel that reads short looks like stagger, "
+    "so measure after fitting."
+)
 # Grid is a combo box in its cell, not an editable item.
 EDITABLE = {COL_LABEL, COL_OFFSET, COL_DIR, COL_START, COL_SCALE, COL_DESTAGGER, COL_SMOOTH}
 SCALE_TIP = (
@@ -166,6 +203,7 @@ SMOOTH_TIP = (
     "distance along the track. 0 places them as recorded."
 )
 SMOOTH_NA_TIP = "Smoothing is for GPS lines placed without RTK."
+SMOOTH_SKIP = "Left {n} line(s) alone: Smooth applies to GPS lines placed without RTK only."
 GPS_SKIP = "Left {n} GPS line(s) alone: {what} applies to tape lines only."
 AT_AN_ANGLE = "Left {n} GPS line(s) alone: they run at an angle to the grid's axes."
 TOO_SHORT_TO_RULE = "Left {n} GPS line(s) alone: too short to place on the grid's ruler."
@@ -307,7 +345,7 @@ class EditLinesDialog(QDialog):
         self.setWindowTitle(
             f"Edit lines · {grid_id} · magnetometer" if self._mag else f"Edit lines · {grid_id}"
         )
-        # The bulk panel grew by two rows, so open taller and let the table take
+        # The panel grew by two rows, so open taller and let the table take
         # the extra height (placement corrections plan, Ruling C1), but never
         # taller than 90% of the screen, so OK and Cancel clear a taskbar.
         screen = self.screen() or QGuiApplication.primaryScreen()
@@ -319,15 +357,17 @@ class EditLinesDialog(QDialog):
         self.header_label = QLabel("")
         layout.addWidget(self.header_label)
 
-        row = QHBoxLayout()
-        self.up_button = QPushButton("↑")
-        self.up_button.clicked.connect(lambda: self.move_selected(-1))
-        self.down_button = QPushButton("↓")
-        self.down_button.clicked.connect(lambda: self.move_selected(1))
-        row.addWidget(self.up_button)
-        row.addWidget(self.down_button)
-        row.addStretch(1)
-        layout.addLayout(row)
+        self.tabs = QTabBar()
+        self.tabs.setExpanding(False)
+        # A mag grid has no tab bar: its one view is the Line up content (spec §4.2).
+        names = [TAB_LINE_UP] if self._mag else [TAB_LINE_UP, TAB_PLACEMENT]
+        if any(isinstance(e, TrackEdit) for e in self._edits.values()):
+            names.append(TAB_GPS)
+        for name in names:
+            self.tabs.setTabData(self.tabs.addTab(TAB_TITLES[name]), name)
+        if self._mag:
+            self.tabs.hide()
+        layout.addWidget(self.tabs)
 
         self.table = QTableWidget(len(self._order), len(HEADERS))
         self.table.setHorizontalHeaderLabels(HEADERS)
@@ -353,114 +393,25 @@ class EditLinesDialog(QDialog):
         self.table.itemSelectionChanged.connect(self._selection_changed)
         layout.addWidget(self.table, 1)
 
-        self.bulk = QGroupBox("")
-        bulk = QVBoxLayout(self.bulk)
-        start_row = QHBoxLayout()
-        self.start_box = ValueBox(parse_number, 3, word=True)
-        self.start_box.committed.connect(self.set_start)
-        self.start_box.refused.connect(self._box_said)
-        self.snap_button = QPushButton("Snap to grid edge")
-        self.snap_button.clicked.connect(self.snap_to_edge)
-        start_label = QLabel("Start (m)")
-        start_row.addWidget(start_label)
-        start_row.addWidget(self.start_box)
-        start_row.addWidget(self.snap_button)
-        start_row.addStretch(1)
-        bulk.addLayout(start_row)
-        scale_row = QHBoxLayout()
-        self.scale_box = ValueBox(parse_scale, 4)
-        self.scale_box.committed.connect(self.set_scale)
-        self.scale_box.refused.connect(self._box_said)
-        self.fit_button = QPushButton("Fit to grid edges")
-        self.fit_button.clicked.connect(self.fit_to_edges)
-        scale_label = QLabel("Scale")
-        for w in (scale_label, self.scale_box):
-            w.setToolTip(scale_tip)
-        self.fit_button.setToolTip(SCALE_TIP)
-        scale_row.addWidget(scale_label)
-        scale_row.addWidget(self.scale_box)
-        scale_row.addWidget(self.fit_button)
-        scale_row.addStretch(1)
-        bulk.addLayout(scale_row)
-        destagger_row = QHBoxLayout()
-        self.destagger_box = ValueBox(parse_number, 3)
-        self.destagger_box.committed.connect(self.set_destagger)
-        self.destagger_box.refused.connect(self._box_said)
-        destagger_label = QLabel("Destagger (m)")
-        for w in (destagger_label, self.destagger_box):
-            w.setToolTip(destagger_tip)
-        destagger_row.addWidget(destagger_label)
-        destagger_row.addWidget(self.destagger_box)
-        self.measure_button = QPushButton("Measure")
-        self.measure_button.setToolTip(MEASURE_TIP)
-        self.measure_button.clicked.connect(self.measure)
-        destagger_row.addWidget(self.measure_button)
-        destagger_row.addStretch(1)
-        bulk.addLayout(destagger_row)
-        spacing_row = QHBoxLayout()
-        self.true_spacing_button = QPushButton("True distance")
-        self.true_spacing_button.clicked.connect(lambda: self.set_spacing(False))
-        self.even_spacing_button = QPushButton("Even")
-        self.even_spacing_button.clicked.connect(lambda: self.set_spacing(True))
-        spacing_label = QLabel("Spacing")
-        for w in (spacing_label, self.true_spacing_button, self.even_spacing_button):
-            w.setToolTip(SPACING_TIP)
-        spacing_row.addWidget(spacing_label)
-        spacing_row.addWidget(self.true_spacing_button)
-        spacing_row.addWidget(self.even_spacing_button)
-        spacing_row.addStretch(1)
-        bulk.addLayout(spacing_row)
-        offset_row = QHBoxLayout()
-        self.offset_spin = QDoubleSpinBox()
-        self.offset_spin.setRange(-1e4, 1e4)
-        self.offset_spin.setDecimals(3)
-        self.offset_spin.setValue(0.5)
-        self.shift_button = QPushButton("Shift")
-        self.shift_button.clicked.connect(lambda: self.shift_offset(self.offset_spin.value()))
-        offset_label = QLabel("Shift offsets by (m)")
-        offset_row.addWidget(offset_label)
-        offset_row.addWidget(self.offset_spin)
-        offset_row.addWidget(self.shift_button)
-        offset_row.addStretch(1)
-        bulk.addLayout(offset_row)
-        other_row = QHBoxLayout()
-        self.flip_button = QPushButton("Flip")
-        self.flip_button.clicked.connect(self.flip)
-        self.grid_combo = QComboBox()
-        self.grid_combo.addItems(self._grid_ids)
-        self.move_button = QPushButton("Move")
-        self.move_button.clicked.connect(lambda: self.move_to(self.grid_combo.currentText()))
-        other_row.addWidget(self.flip_button)
-        move_label = QLabel("Move to grid")
-        other_row.addWidget(move_label)
-        other_row.addWidget(self.grid_combo)
-        other_row.addWidget(self.move_button)
-        other_row.addStretch(1)
-        bulk.addLayout(other_row)
-        layout.addWidget(self.bulk)
+        self._make_controls()
+        self.panel = QStackedWidget()
+        self._pages: dict[str, int] = {}
         if self._mag:
+            self._pages[TAB_LINE_UP] = self.panel.addWidget(self._mag_page())
             # Only Scale and Destagger apply to a traverse (Q4). Measure is M19b; Fit is left
             # out because a return traverse's start sits at the far end.
-            for w in (
-                self.up_button,
-                self.down_button,
-                start_label,
-                self.start_box,
-                self.snap_button,
-                offset_label,
-                self.offset_spin,
-                self.shift_button,
-                self.fit_button,
-                self.measure_button,
-                self.flip_button,
-                spacing_label,
-                self.true_spacing_button,
-                self.even_spacing_button,
-                move_label,
-                self.grid_combo,
-                self.move_button,
-            ):
+            for w in self._unused_on_mag():
                 w.hide()
+        else:
+            self._pages[TAB_LINE_UP] = self.panel.addWidget(self._line_up_page())
+            self._pages[TAB_PLACEMENT] = self.panel.addWidget(self._placement_page())
+            self._pages[TAB_GPS] = self.panel.addWidget(self._gps_page())
+        layout.addWidget(self.panel)
+        # The survey order as last read, for the placement tab's dot (reset by an Apply).
+        self._order_read = list(self._order)
+        self._tab_marks: set[str] = set()
+        self.tabs.currentChanged.connect(self._tab_changed)
+        self._show_tab(TAB_LINE_UP)
 
         self.status = QLabel("")
         self.status.setWordWrap(True)  # a long summary wraps, not widens the dialog
@@ -474,6 +425,211 @@ class EditLinesDialog(QDialog):
 
         self._refresh()
         self.select_keys(select)
+
+    # ---- layout: the controls, and a page of them per tab ----------------------------
+    def _make_controls(self) -> None:
+        """Every control the panel has. A page lays out the ones its tab needs; a mag grid
+        hides the rest."""
+        scale_tip = MAG_SCALE_TIP if self._mag else SCALE_TIP
+        destagger_tip = MAG_DESTAGGER_TIP if self._mag else DESTAGGER_TIP
+        self.order_hint = QLabel(ORDER_HINT)
+        self.order_hint.setWordWrap(True)
+        self.start_box = ValueBox(parse_number, 3, word=True)
+        self.start_box.committed.connect(self.set_start)
+        self.start_box.refused.connect(self._box_said)
+        self.snap_button = QPushButton("Snap to grid edge")
+        self.snap_button.clicked.connect(self.snap_to_edge)
+        self.scale_box = ValueBox(parse_scale, 4)
+        self.scale_box.committed.connect(self.set_scale)
+        self.scale_box.refused.connect(self._box_said)
+        self.scale_box.setToolTip(scale_tip)
+        self.fit_button = QPushButton("Fit to grid edges")
+        self.fit_button.clicked.connect(self.fit_to_edges)
+        self.fit_button.setToolTip(SCALE_TIP)
+        self.destagger_box = ValueBox(parse_number, 3)
+        self.destagger_box.committed.connect(self.set_destagger)
+        self.destagger_box.refused.connect(self._box_said)
+        self.destagger_box.setToolTip(destagger_tip)
+        self.measure_button = QPushButton("Measure")
+        self.measure_button.setToolTip(MEASURE_TIP)
+        self.measure_button.clicked.connect(self.measure)
+        self.true_spacing_button = QPushButton("True distance")
+        self.true_spacing_button.clicked.connect(lambda: self.set_spacing(False))
+        self.even_spacing_button = QPushButton("Even")
+        self.even_spacing_button.clicked.connect(lambda: self.set_spacing(True))
+        for w in (self.true_spacing_button, self.even_spacing_button):
+            w.setToolTip(SPACING_TIP)
+        self.smooth_box = ValueBox(parse_smooth, 1)
+        self.smooth_box.committed.connect(self.set_smooth)
+        self.smooth_box.refused.connect(self._box_said)
+        self.smooth_box.setToolTip(SMOOTH_TIP)
+        self.offset_spin = QDoubleSpinBox()
+        self.offset_spin.setRange(-1e4, 1e4)
+        self.offset_spin.setDecimals(3)
+        self.offset_spin.setValue(0.5)
+        self.shift_button = QPushButton("Shift")
+        self.shift_button.clicked.connect(lambda: self.shift_offset(self.offset_spin.value()))
+        self.flip_button = QPushButton("Flip")
+        self.flip_button.clicked.connect(self.flip)
+        self.grid_combo = QComboBox()
+        self.grid_combo.addItems(self._grid_ids)
+        self.move_button = QPushButton("Move")
+        self.move_button.clicked.connect(lambda: self.move_to(self.grid_combo.currentText()))
+        self.up_button = QPushButton("↑")
+        self.up_button.clicked.connect(lambda: self.move_selected(-1))
+        self.down_button = QPushButton("↓")
+        self.down_button.clicked.connect(lambda: self.move_selected(1))
+
+    def _unused_on_mag(self) -> list[QWidget]:
+        return [
+            self.order_hint,
+            self.start_box,
+            self.snap_button,
+            self.fit_button,
+            self.measure_button,
+            self.true_spacing_button,
+            self.even_spacing_button,
+            self.smooth_box,
+            self.offset_spin,
+            self.shift_button,
+            self.flip_button,
+            self.grid_combo,
+            self.move_button,
+            self.up_button,
+            self.down_button,
+        ]
+
+    @staticmethod
+    def _control_row(*items: QWidget | str, tip: str = "") -> QHBoxLayout:
+        """A row of controls; a string is its label, with `tip` on it."""
+        row = QHBoxLayout()
+        for item in items:
+            if isinstance(item, str):
+                item = QLabel(item)
+                item.setToolTip(tip)
+            row.addWidget(item)
+        row.addStretch(1)
+        return row
+
+    @staticmethod
+    def _group(title: str, *rows: QHBoxLayout | QWidget) -> QGroupBox:
+        box = QGroupBox(title)
+        column = QVBoxLayout(box)
+        for row in rows:
+            if isinstance(row, QWidget):
+                column.addWidget(row)
+            else:
+                column.addLayout(row)
+        return box
+
+    def _line_up_page(self) -> QWidget:
+        page = QWidget()
+        column = QVBoxLayout(page)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.addWidget(self.order_hint)
+        side = QHBoxLayout()
+        side.addWidget(
+            self._group(
+                "① Scale",
+                self._control_row("Scale", self.scale_box, self.fit_button, tip=SCALE_TIP),
+            )
+        )
+        side.addWidget(
+            self._group(
+                "② Destagger",
+                self._control_row(
+                    "Destagger (m)", self.destagger_box, self.measure_button, tip=DESTAGGER_TIP
+                ),
+            )
+        )
+        column.addLayout(side)
+        return page
+
+    def _placement_page(self) -> QWidget:
+        page = QWidget()
+        column = QVBoxLayout(page)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.addWidget(
+            self._group(
+                "Where the lines sit · tape lines",
+                self._control_row("Start (m)", self.start_box, self.snap_button),
+                self._control_row("Shift offsets by (m)", self.offset_spin, self.shift_button),
+                self._control_row(self.flip_button),
+            )
+        )
+        column.addWidget(
+            self._group(
+                "Grid and order · all lines",
+                self._control_row("Move to grid", self.grid_combo, self.move_button),
+                self._control_row("Order", self.up_button, self.down_button),
+            )
+        )
+        return page
+
+    def _gps_page(self) -> QWidget:
+        page = QWidget()
+        column = QVBoxLayout(page)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.addWidget(
+            self._group(
+                "GPS lines only",
+                self._control_row(
+                    "Spacing",
+                    self.true_spacing_button,
+                    self.even_spacing_button,
+                    tip=SPACING_TIP,
+                ),
+                self._control_row("Smooth (m)", self.smooth_box, tip=SMOOTH_TIP),
+            )
+        )
+        return page
+
+    def _mag_page(self) -> QWidget:
+        page = QWidget()
+        column = QVBoxLayout(page)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.addWidget(
+            self._group(
+                "Line up the grid",
+                self._control_row("Scale", self.scale_box, tip=MAG_SCALE_TIP),
+                self._control_row("Destagger (m)", self.destagger_box, tip=MAG_DESTAGGER_TIP),
+            )
+        )
+        return page
+
+    # ---- tabs --------------------------------------------------------------------
+    def tab_names(self) -> list[str]:
+        return [self.tabs.tabData(i) for i in range(self.tabs.count())]
+
+    def current_tab(self) -> str:
+        return self.tabs.tabData(self.tabs.currentIndex())
+
+    def show_tab(self, name: str) -> None:
+        """Switch to a tab by name; `KeyError` for one this grid does not show."""
+        names = self.tab_names()
+        if name not in names:
+            raise KeyError(name)
+        self.tabs.setCurrentIndex(names.index(name))
+        self._show_tab(name)
+
+    def _tab_changed(self, _index: int) -> None:
+        try:
+            self._show_tab(self.current_tab())
+        except Exception as exc:  # noqa: BLE001 -- a Qt slot must not raise
+            self._failed(exc)
+
+    def _show_tab(self, name: str) -> None:
+        """The columns and the panel of a tab; the rows and the selection are untouched."""
+        shown = MAG_COLUMNS if self._mag else TAB_COLUMNS[name]
+        for col in range(len(HEADERS)):
+            self.table.setColumnHidden(col, col not in shown)
+        self.panel.setCurrentIndex(self._pages[name])
+
+    def _mark_tabs(self, marked: set[str]) -> None:
+        """A dot after the title of every tab holding a change not yet applied."""
+        self._tab_marks = marked
+        for i, name in enumerate(self.tab_names()):
+            self.tabs.setTabText(i, TAB_TITLES[name] + (TAB_DOT if name in marked else ""))
 
     # ---- reading --------------------------------------------------------------
     @property
@@ -575,10 +731,8 @@ class EditLinesDialog(QDialog):
     def _update_panel(self) -> None:
         sel = self.selected_keys()
         rows = [self._order.index(k) for k in sel]
-        noun = "traverse" if self._mag else "line"
-        self.bulk.setTitle(f"Change the {len(sel)} selected {noun}{'s' if len(sel) != 1 else ''}")
         # P8: Stop stays reachable with nothing selected while a measure runs.
-        self.bulk.setEnabled(bool(sel) or self._measurer.busy)
+        self.panel.setEnabled(bool(sel) or self._measurer.busy)
         self.measure_button.setText("Stop" if self._measurer.busy else "Measure")
         self.up_button.setEnabled(bool(rows) and min(rows) > 0)
         self.down_button.setEnabled(bool(rows) and max(rows) < len(self._order) - 1)
@@ -586,7 +740,8 @@ class EditLinesDialog(QDialog):
 
     def _show_boxes(self, sel: Sequence[str]) -> None:
         """Each value box shows the selected lines its control reaches (spec §4.4):
-        Start and Scale the tape (and mag) rows, Destagger every row."""
+        Start and Scale the tape (and mag) rows, Destagger every row, Smooth the GPS rows
+        placed without RTK."""
         try:
             frames = self._frames()
             placed = {k: self._live(self._edits[k], frames).placed(frames) for k in sel}
@@ -596,6 +751,14 @@ class EditLinesDialog(QDialog):
         self.start_box.show_values([p.start_along for p in tape])
         self.scale_box.show_values([p.scale for p in tape])
         self.destagger_box.show_values([p.travel_shift for p in placed.values()])
+        # Smooth shows the GPS rows placed without RTK, the only ones it reaches.
+        self.smooth_box.show_values(
+            [
+                p.smooth_m
+                for k, p in placed.items()
+                if isinstance(p, TrackPlacement) and self._smoothable(self._edits[k])
+            ]
+        )
 
     # ---- acting on the selection ------------------------------------------------
     def _apply(
@@ -604,11 +767,13 @@ class EditLinesDialog(QDialog):
         *,
         tape_only: str | None = None,
         gps_only: bool = False,
+        applies: Callable[[LineEdit | TrackEdit], bool] | None = None,
         skip_note: str = SPACING_SKIP,
     ) -> None:
         """Apply `change` to every selected row. With `tape_only` (what the change
         is called on the status line), GPS rows are counted and left alone; with
-        `gps_only`, tape rows are, and the status line says `skip_note`."""
+        `gps_only`, tape rows are, and the status line says `skip_note`. With `applies`,
+        so is every row it refuses."""
         try:
             frames = self._frames()
             dropped: list[str] = []
@@ -620,6 +785,9 @@ class EditLinesDialog(QDialog):
                     gps += 1
                     continue
                 if gps_only and not isinstance(edit, TrackEdit):
+                    tape += 1
+                    continue
+                if applies is not None and not applies(edit):
                     tape += 1
                     continue
                 if edit.grid_id is not None and self._target_gone(edit, frames):
@@ -655,6 +823,19 @@ class EditLinesDialog(QDialog):
     def set_spacing(self, even: bool) -> None:
         self._apply(
             lambda e, f: dataclasses.replace(e, even=even), gps_only=True, skip_note=SPACING_SKIP
+        )
+
+    @staticmethod
+    def _smoothable(edit: LineEdit | TrackEdit) -> bool:
+        """Smoothing is for a GPS line placed without RTK (the rule the Smooth cell keeps)."""
+        return isinstance(edit, TrackEdit) and edit.seen.anchor_on == ANCHOR_ALL
+
+    def set_smooth(self, value: float) -> None:
+        """Smooth the selected GPS lines placed without RTK; name the rest and leave them."""
+        self._apply(
+            lambda e, f: dataclasses.replace(e, smooth_m=float(value)),
+            applies=self._smoothable,
+            skip_note=SMOOTH_SKIP,
         )
 
     def _new_spacing_combo(self, row: int) -> QComboBox:
@@ -1018,6 +1199,7 @@ class EditLinesDialog(QDialog):
                 f"{n} line{'s' if n != 1 else ''}"
             )
         self._updating = True
+        marked: set[str] = {TAB_PLACEMENT} if self._order != self._order_read else set()
         try:
             for r, key in enumerate(self._order):
                 edit = self._edits[key]
@@ -1042,7 +1224,7 @@ class EditLinesDialog(QDialog):
                         COL_SMOOTH: f"{p.smooth_m:.1f}" if p.anchor_on == ANCHOR_ALL else "—",
                         COL_SPACING: SPACING_CHOICES[1 if p.even else 0],
                         COL_GRID: edit.grid_id if gone else p.grid_id,
-                        COL_ALONG: "GPS",
+                        COL_KIND: "GPS",
                         COL_TRACES: str(self._traces[key]),
                         COL_LENGTH: f"{length:.2f}" if length > 0 else "",
                         COL_PICKS: str(self._picks[key]),
@@ -1071,7 +1253,7 @@ class EditLinesDialog(QDialog):
                         COL_SMOOTH: "—",
                         COL_SPACING: "—",
                         COL_GRID: edit.grid_id if gone else p.grid_id,
-                        COL_ALONG: p.axis,
+                        COL_KIND: "traverse" if self._mag else f"tape · {p.axis}",
                         COL_TRACES: str(self._traces[key]),
                         COL_LENGTH: f"{length:.2f}" if length > 0 else "",
                         COL_PICKS: str(self._picks[key]),
@@ -1081,8 +1263,15 @@ class EditLinesDialog(QDialog):
                         values[COL_GRID] = p.grid_id
                 is_gps = isinstance(p, TrackPlacement)
                 smoothable = isinstance(p, TrackPlacement) and p.anchor_on == ANCHOR_ALL
+                marked.update(
+                    tab
+                    for tab, cols in TAB_CHANGES.items()
+                    if any(differs.get(col) for col in cols)
+                )
                 for col, text in values.items():
                     item = QTableWidgetItem(text)
+                    # Read-only cells, and cells that do not apply to this row, are grey.
+                    # The Grid and (GPS) Spacing cells are covered by a combo box.
                     if (
                         col not in self._editable
                         or (is_gps and col in GPS_BLANK)
@@ -1091,14 +1280,14 @@ class EditLinesDialog(QDialog):
                         or col == COL_SPACING
                     ):
                         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                        if col != COL_GRID and not (is_gps and col == COL_SPACING):
+                            item.setForeground(Qt.GlobalColor.gray)
                     if col == COL_SMOOTH and not smoothable:
                         item.setToolTip(SMOOTH_NA_TIP)
                     if is_gps and col in GPS_BLANK:
                         item.setToolTip(GPS_TIP)
                     if col == COL_SPACING:
                         item.setToolTip(SPACING_TIP)
-                    if not is_gps and col == COL_SPACING:
-                        item.setForeground(Qt.GlobalColor.gray)
                     if differs.get(col):
                         item.setBackground(CHANGED)
                     self.table.setItem(r, col, item)
@@ -1126,6 +1315,7 @@ class EditLinesDialog(QDialog):
                     f"background-color: {CHANGED.name()};" if differs[COL_GRID] else ""
                 )
             self.table.resizeColumnsToContents()
+            self._mark_tabs(marked)
         finally:
             self._updating = False
 
@@ -1192,7 +1382,7 @@ class EditLinesDialog(QDialog):
                 self._refresh()  # back to "—": a TrackEdit takes no tape cell
                 return
             if c == COL_SMOOTH:
-                if not (isinstance(edit, TrackEdit) and edit.seen.anchor_on == ANCHOR_ALL):
+                if not self._smoothable(edit):
                     self._refresh()  # back to "—": smoothing is for lines without RTK
                     return
                 try:
@@ -1264,7 +1454,7 @@ class EditLinesDialog(QDialog):
             # A value typed in a box and not yet finished still counts (spec §4.4). A
             # refused one stays on the status line and the dialog stays open.
             self._box_refused = False
-            for box in (self.start_box, self.scale_box, self.destagger_box):
+            for box in (self.start_box, self.scale_box, self.destagger_box, self.smooth_box):
                 box.commit()
             if self._box_refused:
                 return

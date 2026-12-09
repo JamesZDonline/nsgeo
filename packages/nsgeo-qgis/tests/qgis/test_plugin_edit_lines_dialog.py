@@ -10,10 +10,10 @@ from nsgeo_qgis.line_edit import CHANGED_ELSEWHERE
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.edit_lines_dialog import (
     CHANGED,
-    COL_ALONG,
     COL_DESTAGGER,
     COL_DIR,
     COL_GRID,
+    COL_KIND,
     COL_LABEL,
     COL_LENGTH,
     COL_NOTE,
@@ -21,6 +21,11 @@ from nsgeo_qgis.ui.edit_lines_dialog import (
     COL_SCALE,
     COL_START,
     COL_TRACES,
+    TAB_COLUMNS,
+    TAB_DOT,
+    TAB_LINE_UP,
+    TAB_PLACEMENT,
+    TAB_TITLES,
     EditLinesDialog,
 )
 from plugin_testing import synthetic_dzt, wheel_event
@@ -130,7 +135,7 @@ def test_the_table_lists_the_grids_lines_in_survey_order_with_their_placements(t
     ]
     assert [_cell(dialog, r, COL_DIR) for r in range(6)] == ["+1", "−1", "+1", "−1", "+1", "−1"]
     assert [dialog.table.cellWidget(r, COL_GRID).currentText() for r in range(6)] == ["Grid5"] * 6
-    assert {_cell(dialog, r, COL_ALONG) for r in range(6)} == {"y"}
+    assert {_cell(dialog, r, COL_KIND) for r in range(6)} == {"tape · y"}
     assert {_cell(dialog, r, COL_TRACES) for r in range(6)} == {"60"}
     assert {_cell(dialog, r, COL_LENGTH) for r in range(6)} == {"1.00"}
     assert [_cell(dialog, r, COL_NOTE) for r in range(6)] == [
@@ -259,16 +264,84 @@ def test_the_status_counts_the_picks_that_will_move(qgis_app, tmp_path):
     dialog.deleteLater()
 
 
-def test_the_bulk_panel_is_greyed_until_rows_are_selected_and_counts_them(table):
+def _visible_columns(dialog):
+    return [c for c in range(dialog.table.columnCount()) if not dialog.table.isColumnHidden(c)]
+
+
+def _titles(dialog):
+    return [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())]
+
+
+def test_it_opens_on_line_up_the_grid_with_its_columns(table):
     _, dialog = table
-    assert not dialog.bulk.isEnabled()
+    assert dialog.current_tab() == TAB_LINE_UP
+    assert _visible_columns(dialog) == list(TAB_COLUMNS[TAB_LINE_UP])
+    assert dialog.panel.currentIndex() == dialog._pages[TAB_LINE_UP]
+
+
+def test_each_tab_shows_its_columns_and_panel_and_keeps_the_selection(table):
+    _, dialog = table
+    keys = dialog.keys()[:3]
+    dialog.select_keys(keys)
+    for name in dialog.tab_names():
+        dialog.show_tab(name)
+        assert dialog.current_tab() == name
+        assert _visible_columns(dialog) == list(TAB_COLUMNS[name])
+        assert dialog.panel.currentIndex() == dialog._pages[name]
+        assert dialog.selected_keys() == keys
+    with pytest.raises(KeyError):
+        dialog.show_tab("nope")
+
+
+def test_a_grid_without_gps_lines_has_no_gps_tab(table):
+    _, dialog = table
+    assert dialog.tab_names() == [TAB_LINE_UP, TAB_PLACEMENT]
+    assert [dialog.tabs.tabText(i) for i in range(2)] == [
+        TAB_TITLES[TAB_LINE_UP],
+        TAB_TITLES[TAB_PLACEMENT],
+    ]
+    assert TAB_TITLES[TAB_LINE_UP] == "Line up the grid" and TAB_DOT == " ●"
+
+
+def test_a_pending_change_marks_its_tab(table):
+    _, dialog = table
+    dialog.select_keys(dialog.keys()[:2])
+    assert _titles(dialog) == ["Line up the grid", "Fix placement"]
+    dialog.set_scale(0.97)
+    assert _titles(dialog) == ["Line up the grid ●", "Fix placement"]
+    dialog.flip()
+    assert _titles(dialog) == ["Line up the grid ●", "Fix placement ●"]
+
+
+def test_a_label_edit_or_a_move_in_the_order_marks_placement_only(table):
+    _, dialog = table
+    dialog.table.item(2, COL_LABEL).setText("renamed")
+    assert _titles(dialog) == ["Line up the grid", "Fix placement ●"]
+    dialog.table.item(2, COL_LABEL).setText("line 3")
+    assert _titles(dialog) == ["Line up the grid", "Fix placement"]
+    dialog.select_keys(dialog.keys()[1:2])
+    dialog.move_selected(1)
+    assert _titles(dialog) == ["Line up the grid", "Fix placement ●"]
+    dialog.move_selected(-1)
+    assert _titles(dialog) == ["Line up the grid", "Fix placement"]
+
+
+def test_selecting_lines_again_keeps_the_tab(table):
+    _, dialog = table
+    dialog.show_tab(TAB_PLACEMENT)
+    dialog.select_keys(dialog.keys()[:2])
+    dialog.select_keys(dialog.keys()[3:4])
+    assert dialog.current_tab() == TAB_PLACEMENT
+    assert _visible_columns(dialog) == list(TAB_COLUMNS[TAB_PLACEMENT])
+
+
+def test_the_panel_follows_the_selection(table):
+    _, dialog = table
+    assert not dialog.panel.isEnabled()
     dialog.select_keys(dialog.keys()[:3])
-    assert dialog.bulk.isEnabled()
-    assert dialog.bulk.title() == "Change the 3 selected lines"
-    dialog.select_keys(dialog.keys()[:1])
-    assert dialog.bulk.title() == "Change the 1 selected line"
+    assert dialog.panel.isEnabled()
     dialog.select_keys([])
-    assert not dialog.bulk.isEnabled()
+    assert not dialog.panel.isEnabled()
 
 
 def test_ok_skips_a_line_changed_elsewhere_and_names_it(table):
@@ -739,6 +812,7 @@ def test_the_dialog_opens_no_taller_than_the_screen_allows(table):
 
 
 def _shown(dialog):
+    dialog.show_tab(TAB_PLACEMENT)  # the Grid column lives on Fix placement
     dialog.show()
     dialog.activateWindow()
     assert QTest.qWaitForWindowActive(dialog)

@@ -15,8 +15,13 @@ from nsgeo_qgis.ui.edit_lines_dialog import (
     COL_SCALE,
     COL_START,
     COL_TRACES,
+    MAG_COLUMNS,
     MAG_DESTAGGER_TIP,
     MAG_SCALE_TIP,
+    TAB_COLUMNS,
+    TAB_GPS,
+    TAB_LINE_UP,
+    TAB_PLACEMENT,
     EditLinesDialog,
 )
 from plugin_testing import synthetic_grad601
@@ -68,7 +73,13 @@ def test_a_mag_grid_lists_its_traverses(dialog):
 
 def test_only_scale_and_destagger_can_be_edited_on_mag(dialog):
     session, root, dlg = dialog
+    assert dlg.tabs.isHidden()
+    assert [c for c in range(dlg.table.columnCount()) if not dlg.table.isColumnHidden(c)] == list(
+        MAG_COLUMNS
+    )
     for w in (
+        dlg.order_hint,
+        dlg.smooth_box,
         dlg.start_box,
         dlg.snap_button,
         dlg.offset_spin,
@@ -157,7 +168,15 @@ def test_gpr_edit_lines_is_unchanged(mag_site):
     dlg = EditLinesDialog(session, "G1")
     assert dlg.windowTitle() == "Edit lines · G1"
     dlg.show()
-    for w in (dlg.measure_button, dlg.fit_button, dlg.grid_combo, dlg.flip_button, dlg.move_button):
-        assert not w.isHidden()
+    assert not dlg.tabs.isHidden() and dlg.tab_names() == [TAB_LINE_UP, TAB_PLACEMENT]
+    on = {
+        TAB_LINE_UP: (dlg.measure_button, dlg.fit_button, dlg.scale_box, dlg.destagger_box),
+        TAB_PLACEMENT: (dlg.grid_combo, dlg.flip_button, dlg.move_button, dlg.up_button),
+    }
+    for tab, widgets in on.items():
+        dlg.show_tab(tab)
+        for w in widgets:
+            assert not w.isHidden() and w.isVisibleTo(dlg), w
+    assert TAB_GPS not in dlg.tab_names() and TAB_COLUMNS[TAB_GPS]
     assert dlg.table.cellWidget(0, COL_GRID) is not None
     dlg.deleteLater()

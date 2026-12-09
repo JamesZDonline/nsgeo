@@ -279,11 +279,11 @@ def test_stop_stays_reachable_when_the_selection_is_cleared(make):
     dialog.select_keys(dialog.keys())
     dialog.measure()
     dialog.table.clearSelection()
-    assert dialog.bulk.isEnabled()
+    assert dialog.panel.isEnabled()
     assert dialog.measure_button.text() == "Stop"
     dialog.measure()
     assert dialog.status.text() == MEASURE_STOPPED
-    assert not dialog.bulk.isEnabled()  # nothing selected, nothing running
+    assert not dialog.panel.isEnabled()  # nothing selected, nothing running
 
 
 def test_a_site_closed_while_measuring_is_not_written_to(make):

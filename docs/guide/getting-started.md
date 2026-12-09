@@ -407,16 +407,31 @@ log beside them, a note beside the switch says how many.
 
 If a line went in with the wrong start, offset, direction or grid, right-click
 the grid and choose **Edit lines…**. A table opens with every line on the grid,
-in survey order. You can change a line's **Label**, **Offset (m)**, **Dir**,
-**Start (m)** and **Grid**. Use **↑** and **↓** to set the order the Survey
-panel shows. Closing a **Grid** list hands the
-keyboard back to the table, so scrolling the table never changes a line's grid.
-A **Grid** box takes the mouse wheel only when you reach it with **Tab**.
+in survey order, and a tab bar above it with one tab for each job. The table keeps
+its rows and your selection when you change tab; the tab chooses which columns it
+shows and which controls sit under it. A tab with a change not yet applied has a
+dot after its name. The dialog opens on **Line up the grid**.
 
-The panel under the table changes every selected line at once. Type a start and
-press Enter, press **Snap to grid edge**, type an amount and press **Shift**
-to move the offsets, press **Flip** to reverse the direction, or choose a grid
-and press **Move**.
+- **Line up the grid** is for **Scale** and **Destagger (m)**. Do **Scale** first
+  (type a value and press Enter, or press **Fit to grid edges**), then **Destagger**
+  (type a value, or press **Measure**): a wheel that reads short looks like stagger,
+  so measure after fitting.
+- **Fix placement** is for a line that went in with the wrong place. You can change a
+  line's **Label**, **Offset (m)**, **Dir**, **Start (m)** and **Grid**. Under the table,
+  **Where the lines sit · tape lines** has **Start (m)** with **Snap to grid edge**,
+  **Shift offsets by (m)** with **Shift**, and **Flip**; **Grid and order · all lines**
+  has **Move to grid** with **Move**, and **↑** and **↓**, which set the order the Survey
+  panel shows. Closing a **Grid** list hands the keyboard back to the table, so scrolling
+  the table never changes a line's grid. A **Grid** box takes the mouse wheel only when
+  you reach it with **Tab**.
+- **GPS lines** appears only when the grid holds a GPS line (see below).
+
+The **Kind** column says whether a line is a tape line ("tape · y") or a GPS line.
+Cells that cannot be typed in, or that do not apply to a line, are greyed.
+
+The panel under the table changes every selected line at once. On a magnetometer grid
+there are no tabs: the table shows each traverse with its **Scale** and **Destagger (m)**,
+and one **Line up the grid** box changes them.
 
 The **Note** column flags a line that starts off its edge, or that lies outside
 the grid's width. Nothing changes until you click **OK**, and then everything
@@ -432,8 +447,9 @@ can. On a tape line the **Spacing** cell is
 greyed and cannot be typed in. A change to a whole selection leaves GPS rows alone and
 says so: "Left 3 GPS line(s) alone: Offset applies to tape lines only." **Measure** works
 on GPS rows too (see [Step 3a](#step-3a-import-gps-lines)). The
-**Spacing** row under **Destagger** has a **True distance** and an **Even** button that act
-on the selected GPS rows, leave tape rows alone and say so.
+**GPS lines** tab has **True distance** and **Even** buttons and a **Smooth (m)** box that
+act on the selected GPS rows, leave the rest alone and say so. **Smooth (m)** reaches only
+GPS lines placed without RTK.
 
 When the cart is carried over an obstacle, the radar records nothing, so only a few traces
 lie between the two GPS fixes either side of the carry. nsgeo places those traces by the
