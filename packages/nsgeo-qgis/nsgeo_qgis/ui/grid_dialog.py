@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 from nsgeo.geometry import Grid, fit_grid_from_corners
 from nsgeo.velocity import VelocityModel
+from nsgeo.velocity_display import VELOCITY_DECIMALS, same_velocity, velocity_number
 from qgis.core import (
     Qgis,
     QgsCoordinateReferenceSystem,
@@ -237,7 +238,7 @@ class GridDialog(QDialog):
         self.spacing = _spin(0.01, 100.0, 3, 0.05, DEFAULT_SPACING)
         # Optional (#4): 0 is "unset", and each line then falls back on its
         # own header dielectric -- resolve_velocity's last tier.
-        self.velocity = _spin(0.0, 0.3, 4, 0.001)
+        self.velocity = _spin(0.0, 0.3, VELOCITY_DECIMALS, 0.001)
         self.velocity.setSpecialValueText(VELOCITY_UNSET)
         self.velocity_hint = QLabel(self._header_hint(grid))
         self.crs_hint = QLabel("")
@@ -1435,22 +1436,22 @@ class GridDialog(QDialog):
         )
 
     def velocity_unchanged(self) -> bool:
-        """The velocity box still shows the value it opened with, to its four
+        """The velocity box still shows the value it opened with, to its
         decimals. The grid may have a new velocity by now (grid velocity spec
         §7.2): unchanged, OK leaves the grid's velocity and record as they are
         at OK."""
-        return round(self.velocity.value(), 4) == round(self._opening_velocity, 4)
+        return same_velocity(self.velocity.value(), self._opening_velocity)
 
     def _result_velocity(self) -> VelocityModel | None:
         """None when unset; the grid's own model when the box still shows it,
         so editing a grid's corners neither rounds a fit's full-precision
-        velocity to the box's four decimals nor flattens a layered model to
+        velocity to the box's decimals nor flattens a layered model to
         its top layer; otherwise the typed number."""
         v = self.velocity.value()
         if v == 0.0 or self.instrument == "mag":
             return None
         stored = self.existing.velocity if self.existing is not None else None
-        if stored is not None and round(v, 4) == round(stored.surface_velocity, 4):
+        if stored is not None and same_velocity(v, stored.surface_velocity):
             return stored
         return VelocityModel.constant(v)
 
@@ -1472,4 +1473,4 @@ class GridDialog(QDialog):
             v = VelocityModel.from_dielectric(epsrs[0]).surface_velocity
         except ValueError:
             return f"header ε {epsrs[0]:g} gives no velocity"
-        return f"header ε {epsrs[0]:g} ≈ {v:.4f} m/ns"
+        return f"header ε {epsrs[0]:g} ≈ {velocity_number(v)} m/ns"

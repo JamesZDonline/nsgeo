@@ -28,6 +28,7 @@ from typing import Any
 import numpy as np
 from nsgeo.geometry import TrackPlacement
 from nsgeo.model import is_cut_key
+from nsgeo.velocity_display import velocity_number
 from qgis.core import Qgis
 from qgis.gui import QgsDockWidget
 from qgis.PyQt.QtCore import QEvent, QItemSelection, QItemSelectionModel, QObject, Qt, pyqtSignal
@@ -366,7 +367,9 @@ class SurveyDock(QgsDockWidget):
                 f"\n{len(fits)} saved fit{'' if len(fits) == 1 else 's'}, as measured when saved:"
             )
             for f in fits:
-                tip += f"\n  {f.t0_ns:.1f} ns · {f.v_m_ns:.4f} ± {f.v_stderr_m_ns:.4f} m/ns"
+                v = velocity_number(f.v_m_ns)
+                sigma = velocity_number(f.v_stderr_m_ns)
+                tip += f"\n  apex {f.t0_ns:.1f} ns · {v} ± {sigma} m/ns"
         item = QTreeWidgetItem([text])
         item.setData(0, ROLE_KIND, "line")
         item.setData(0, ROLE_ID, key)
