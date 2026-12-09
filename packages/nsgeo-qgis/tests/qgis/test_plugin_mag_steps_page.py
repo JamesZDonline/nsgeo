@@ -481,3 +481,24 @@ def test_difference_is_grey_and_leaves_the_own_colours_alone(surface_plugin):
     page.diff_button.setChecked(False)
     assert layer.shows_own_colours()
     assert session.slice_colours("mag") == saved
+
+
+def test_a_file_gone_from_disk_still_shows_the_grids_own_rows(world, mag_site):
+    """#306 item 2: the label, rows and buttons come from the session's saved
+    steps, so a `.dat` missing mid-session cannot leave the last grid's showing."""
+    session, root = mag_site
+    page = world.page
+    m2 = synthetic_grad601(root / "raw" / "mag", "m2.dat")
+    session.set_mag_file(MagFile.open(m2, "M2", MagSetup()))
+    session.append_mag_step("M2", "mag_despike")
+    session.open_mag_grid("M1")
+    m2.unlink()
+    session.open_mag_grid("M2")
+    assert page.label.text() == "<b>Mag grid M2 · m2.dat</b>"
+    assert _rows(page) == ["Zero the grid", "Destripe", "Despike", "Despike"]
+    assert page.add_button.isEnabled()
+    assert page.presets_button.isEnabled()
+    assert page.status.text().startswith("Could not read m2.dat: ")
+    session.open_mag_grid("M1")  # and back: no word left over
+    assert page.status.text() == ""
+    assert _rows(page)[0].startswith("Zero the grid · moved ")

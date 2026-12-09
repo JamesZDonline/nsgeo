@@ -171,21 +171,20 @@ class MagStepsPage(QWidget):
         self._updating += 1
         try:
             self.list.clear()
-            if grid_id is not None:
-                stack = self.session.mag_stack_for(grid_id)
-                for step, enabled in stack.entries:
-                    item = QListWidgetItem(step.title)
-                    item.setToolTip(step.name)
-                    item.setFlags(
-                        Qt.ItemFlag.ItemIsSelectable
-                        | Qt.ItemFlag.ItemIsEnabled
-                        | Qt.ItemFlag.ItemIsUserCheckable
-                        | Qt.ItemFlag.ItemIsDragEnabled
-                    )
-                    item.setCheckState(
-                        Qt.CheckState.Checked if enabled else Qt.CheckState.Unchecked
-                    )
-                    self.list.addItem(item)
+            # From the saved steps, not the live stack: building that reads the
+            # file, which may be gone or unreadable (#306).
+            for entry in self.session.mag_steps(grid_id) if grid_id is not None else []:
+                name, enabled = str(entry["step"]), bool(entry.get("enabled", True))
+                item = QListWidgetItem(step_title(name))
+                item.setToolTip(name)
+                item.setFlags(
+                    Qt.ItemFlag.ItemIsSelectable
+                    | Qt.ItemFlag.ItemIsEnabled
+                    | Qt.ItemFlag.ItemIsUserCheckable
+                    | Qt.ItemFlag.ItemIsDragEnabled
+                )
+                item.setCheckState(Qt.CheckState.Checked if enabled else Qt.CheckState.Unchecked)
+                self.list.addItem(item)
             if 0 <= keep < self.list.count():
                 self.list.setCurrentRow(keep)
         finally:
@@ -217,6 +216,10 @@ class MagStepsPage(QWidget):
         note = ""
         try:
             note = self._paint_rows_unguarded(grid_id)
+        except OSError as exc:  # the file is gone or unreadable: the rows stay plain titles
+            mag = self.session.mag_file_on(grid_id) if grid_id is not None else None
+            name = mag.path.name if mag is not None else "the file"
+            self.status.setText(f"Could not read {name}: {exc.strerror or exc}")
         except Exception as exc:  # noqa: BLE001
             _log(f"MagStepsPage._paint_rows: {exc}")
         self.warnings.set_entries([Entry(REFUSAL, note)] if note else [])
