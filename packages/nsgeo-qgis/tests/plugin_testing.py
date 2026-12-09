@@ -278,6 +278,38 @@ def synthetic_grad601(
     return path
 
 
+def staggered_grad601(
+    folder: Path,
+    name: str,
+    grid: Grid,
+    setup: Any,
+    stagger: float,
+    field: Callable[[float, np.ndarray], np.ndarray],
+) -> Path:
+    """A Grad601 file of `grid` walked as `setup` says, whose traverses record `field`
+    (offset, along) a `stagger` away along their travel: each traverse placed at destagger
+    0 reads 20 + field(offset, along + d * stagger), d its direction, so Measure should
+    find `stagger`. Rows are stored as the file stores them (reversed where walked back
+    and flipped). The 20 nT background keeps runs of 0.00 from being read as missing."""
+    from nsgeo.mag import traverses
+
+    along_m = grid.size_y if setup.axis == "y" else grid.size_x
+    across_m = grid.size_x if setup.axis == "y" else grid.size_y
+    rows = int(math.floor((across_m - setup.first_offset_m) / setup.spacing_m + 1e-9)) + 1
+    readings = int(round(along_m * setup.readings_per_metre))
+    values = np.zeros((rows, readings))
+    for t in traverses(setup, grid, rows, readings):
+        p = t.placement
+        along = p.along(readings, setup.readings_per_metre)
+        walked = 20.0 + field(p.offset, along + p.direction * stagger)
+        values[t.row] = walked[::-1] if t.reversed else walked
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = ["\t".join(f"{v:.2f}" for v in r) for r in values]
+    path = folder / name
+    path.write_bytes(("\r\n".join(lines) + "\r\n").encode("ascii"))
+    return path
+
+
 def apply_fit(session: Any, key: str, fit_id: str, applied_at: str | None = None) -> Any:
     """Set line `key`'s velocity from its stored fit `fit_id`, with a
     one-member record of it: what the strip's Apply to line does after Save
