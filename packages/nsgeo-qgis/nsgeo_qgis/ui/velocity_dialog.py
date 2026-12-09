@@ -27,6 +27,7 @@ from __future__ import annotations
 import re
 import traceback
 from collections.abc import Callable, Iterable, Mapping
+from pathlib import Path
 from typing import Any
 
 from nsgeo.velocity import VelocityModel
@@ -58,6 +59,7 @@ from qgis.PyQt.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -76,6 +78,7 @@ from nsgeo_qgis.qtcompat import event_pos
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.busy import busy_cursor
 from nsgeo_qgis.ui.velocity_fits import Ref, disagreeing_fit_ids, fits_at_line_zero
+from nsgeo_qgis.velocity_csv import FitRow, csv_file_name, fits_csv
 from nsgeo_qgis.velocity_records import applied_now, fit_record, line_label
 
 # What each column holds, by scope. The tick is always first and the flag last.
@@ -238,6 +241,10 @@ class VelocityDialog(QDialog):
         )
         self.delete_button.setEnabled(False)
         delete_row.addWidget(self.delete_button)
+        self.export_button = QPushButton("Export CSV…")
+        self.export_button.setToolTip("Save the table, one row per fit, for a spreadsheet.")
+        self.export_button.setEnabled(False)
+        delete_row.addWidget(self.export_button)
         delete_row.addStretch()
         layout.addLayout(delete_row)
 
@@ -289,6 +296,7 @@ class VelocityDialog(QDialog):
         self.use_average_button.clicked.connect(self._on_use_average)
         self.clear_button.clicked.connect(self._on_clear)
         self.delete_button.clicked.connect(self._on_delete)
+        self.export_button.clicked.connect(self._on_export_csv)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
 
@@ -440,6 +448,7 @@ class VelocityDialog(QDialog):
                     self.table.setItem(row, self._column[kind], QTableWidgetItem(text))
         finally:
             self.table.blockSignals(False)
+        self.export_button.setEnabled(bool(self._refs))
         header = self.table.horizontalHeader()
         header.resizeSection(
             _TICK_COLUMN,
@@ -653,6 +662,40 @@ class VelocityDialog(QDialog):
     def flag_text(self, row: int) -> str:
         item = self.table.item(row, self._column["flag"])
         return item.text() if item is not None else ""
+
+    def export_rows(self) -> list[FitRow]:
+        """Every listed fit, in the table's order, as the CSV writes it: the fit
+        at its line's zero, its numbers left out when it crosses a carry."""
+        axes: dict[str, Any] = {}  # each line's metres, read once; None: no calibration
+        rows = []
+        for row, ref in enumerate(self._refs):
+            key, fit_id = ref
+            fit = self._by_ref[ref]
+            if key not in axes:
+                try:
+                    axes[key] = self.session.line_for_key(key).measuring_axis().metres
+                except ValueError:
+                    axes[key] = None
+            metres = axes[key]
+            distance = None
+            if metres is not None and len(metres):
+                distance = float(metres[min(max(fit.apex_trace, 0), len(metres) - 1)])
+            carried = self._crosses_carry(ref)
+            rows.append(
+                FitRow(
+                    line=self._labels[key],
+                    fit_id=fit_id,
+                    apex_ns=fit.t0_ns,
+                    apex_trace=fit.apex_trace,
+                    apex_distance_m=distance,
+                    v_m_ns=None if carried else fit.v_m_ns,
+                    v_sigma_m_ns=None if carried else fit.v_stderr_m_ns,
+                    rms_ns=None if carried else fit.rms_ns,
+                    points=len(fit.points),
+                    flag=self.flag_text(row),
+                )
+            )
+        return rows
 
     def highlighted_ref(self) -> Ref | None:
         """The row selected in the table, whatever the spin box now says."""
@@ -932,5 +975,29 @@ class VelocityDialog(QDialog):
             # deleted fit copied its number there, and it is gone.
             self._select_applied_fit()
             self.spin.setValue(self._velocity_in_force())
+        except Exception:  # noqa: BLE001 -- a slot must not raise into Qt
+            QgsMessageLog.logMessage(traceback.format_exc(), "nsgeo", Qgis.MessageLevel.Critical)
+
+    def _on_export_csv(self, *_: object) -> None:
+        try:
+            name = self.grid_id if self.grid_id is not None else self._labels[self.key]  # type: ignore[index]
+            chosen, _filter = QFileDialog.getSaveFileName(
+                self,
+                "Export CSV",
+                str(self.session.root / csv_file_name(name)),
+                "CSV (*.csv)",
+            )
+            if not chosen:
+                return
+            path = Path(chosen)
+            if not path.suffix:
+                path = path.with_name(path.name + ".csv")
+            try:
+                with open(path, "w", encoding="utf-8", newline="") as handle:
+                    handle.write(fits_csv(self.export_rows()))
+            except OSError as exc:
+                QMessageBox.warning(
+                    self, "Export CSV", f"Could not write {path}: {exc.strerror or exc}"
+                )
         except Exception:  # noqa: BLE001 -- a slot must not raise into Qt
             QgsMessageLog.logMessage(traceback.format_exc(), "nsgeo", Qgis.MessageLevel.Critical)

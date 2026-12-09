@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+
 import numpy as np
 import pytest
 from nsgeo.geometry.grid import Grid
@@ -42,7 +44,7 @@ from plugin_testing import (
 )
 from qgis.core import Qgis
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtWidgets import QDialog, QMessageBox
+from qgis.PyQt.QtWidgets import QDialog, QFileDialog, QMessageBox
 
 GRID = Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, "EPSG:32616", 0.5)
 
@@ -1881,3 +1883,149 @@ def test_the_profile_label_names_the_carry_when_the_zero_is_unknown(gps_site):
     assert session.line_zero(key) is None  # nothing attached: the label does not read the line
 
     assert velocity_source(session, key) == f"line override (its fit {CROSSES_CARRY_FIT})"
+
+
+# ---- Export CSV… ---------------------------------------------------------------
+
+
+def _save_as(answer_modal, path):
+    return answer_modal(QFileDialog, "getSaveFileName", (str(path), "CSV (*.csv)"))
+
+
+def _read_csv(path):
+    with open(path, encoding="utf-8", newline="") as handle:
+        header, *rows = csv.reader(handle)
+    return header, [dict(zip(header, row, strict=True)) for row in rows]
+
+
+def test_export_writes_every_fit_in_table_order(plugin, answer_modal, tmp_path, message_log):
+    s, key = plugin.session, plugin.session.keys()[0]
+    ids = [
+        s.add_velocity_fit(key, _stored(18.0 + 10 * i, v, apex=apex))
+        for i, (v, apex) in enumerate(((0.0900, 20), (0.1200, 30), (0.1000, 40)))
+    ]
+    dialog = _dialog(plugin)
+    dialog.set_ticked([(key, ids[0]), (key, ids[1])])  # one unticked: still exported
+    click_header_section(dialog.table.horizontalHeader(), 2)  # by v
+    target = tmp_path / "out.csv"
+    _save_as(answer_modal, target)
+
+    dialog.export_button.click()
+
+    header, rows = _read_csv(target)
+    assert header[0] == "line" and len(rows) == 3
+    assert [r["fit"] for r in rows] == [dialog.fit_id_at_row(r) for r in range(3)]
+    assert [r["fit"] for r in rows] == [ids[0], ids[2], ids[1]]
+    metres = synthetic_metres()
+    for row, line in zip(range(3), rows, strict=True):
+        assert line["v_m_ns"] == dialog.table.item(row, 2).text().split(" ± ")[0]
+        assert line["apex_distance_m"] == f"{metres[int(line['apex_trace'])]:.2f}"
+        assert line["flag"] == dialog.flag_text(row)
+    assert message_log == []
+
+
+def test_export_offers_the_line_name_in_the_site_folder(plugin, answer_modal, tmp_path):
+    s, key = plugin.session, plugin.session.keys()[0]
+    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    calls = _save_as(answer_modal, tmp_path / "x.csv")
+    dialog = _dialog(plugin)
+
+    dialog.export_button.click()
+
+    assert calls[0][0][2] == str(s.root / "FILE__001-velocity-fits.csv")
+    assert calls[0][0][3] == "CSV (*.csv)"
+
+
+def test_export_adds_csv_to_a_bare_name(plugin, answer_modal, tmp_path):
+    s, key = plugin.session, plugin.session.keys()[0]
+    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    _save_as(answer_modal, tmp_path / "fits")
+    dialog = _dialog(plugin)
+
+    dialog.export_button.click()
+
+    assert (tmp_path / "fits.csv").is_file()
+
+
+def test_export_changes_nothing(plugin, answer_modal, tmp_path):
+    s, key = plugin.session, plugin.session.keys()[0]
+    s.apply_line_velocity(key, VelocityModel.constant(0.0889), None)
+    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    line = s.line_for_key(key)
+    before = (line.velocity, line.velocity_source, dict(line.velocity_fits))
+    _save_as(answer_modal, tmp_path / "out.csv")
+    dialog = _dialog(plugin)
+    dialog.show()
+    shown, result = dialog.isVisible(), dialog.result()
+
+    dialog.export_button.click()
+
+    line = s.line_for_key(key)
+    assert (line.velocity, line.velocity_source, dict(line.velocity_fits)) == before
+    assert dialog.isVisible() == shown and dialog.result() == result
+    dialog.close()
+
+
+def test_export_cancelled_writes_nothing(plugin, answer_modal):
+    s, key = plugin.session, plugin.session.keys()[0]
+    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    answer_modal(QFileDialog, "getSaveFileName", ("", ""))
+    dialog = _dialog(plugin)
+
+    dialog.export_button.click()
+
+    assert not list(s.root.glob("*.csv"))
+
+
+def test_a_failed_export_says_why(plugin, answer_modal, tmp_path, message_log):
+    s, key = plugin.session, plugin.session.keys()[0]
+    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    folder = tmp_path / "a folder.csv"
+    folder.mkdir()
+    _save_as(answer_modal, folder)
+    warned = answer_modal(QMessageBox, "warning", QMessageBox.StandardButton.Ok)
+    dialog = _dialog(plugin)
+    dialog.show()
+
+    dialog.export_button.click()
+
+    assert len(warned) == 1 and str(folder) in warned[0][0][2]
+    assert dialog.isVisible()
+    assert message_log == []
+    dialog.close()
+
+
+def test_export_needs_a_fit(plugin, answer_modal):
+    s, key = plugin.session, plugin.session.keys()[0]
+    assert not _dialog(plugin).export_button.isEnabled()
+    fit_id = s.add_velocity_fit(key, _stored(18.0, 0.09))
+    dialog = _dialog(plugin)
+    assert dialog.export_button.isEnabled()
+
+    answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Yes)
+    dialog.select_fit(fit_id)
+    dialog.delete_button.click()
+
+    assert dialog.table.rowCount() == 0
+    assert not dialog.export_button.isEnabled()
+
+
+def test_export_with_no_distance_calibration_leaves_distance_blank(
+    plugin, answer_modal, tmp_path, monkeypatch, message_log
+):
+    s, key = plugin.session, plugin.session.keys()[0]
+    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    dialog = _dialog(plugin)
+
+    def _no_axis(self):
+        raise ValueError("no distance calibration")
+
+    monkeypatch.setattr(Line, "measuring_axis", _no_axis)
+    target = tmp_path / "out.csv"
+    _save_as(answer_modal, target)
+
+    dialog.export_button.click()
+
+    _, rows = _read_csv(target)
+    assert rows[0]["apex_distance_m"] == "" and rows[0]["v_m_ns"] != ""
+    assert message_log == []

@@ -213,6 +213,8 @@ panel shows, for example, `v 0.090 (average of 6 fits)`. Slices and cuts on the
 grid use the grid's velocity. Lines with their own override are starred, and
 **Apply** leaves their overrides alone. A line's **Set velocity override…** has
 the same ticks and **Use average** over that line's fits.
+**Export CSV…** saves the table, one row per fit, for a spreadsheet: the line, the
+fit, its apex time, trace and distance, v, RDP, rms, points and the flag.
 
 In either dialog, selecting a fit shows it in the Profile panel, so you can
 check a suspicious one against the data. Its line is shown, as a preview
