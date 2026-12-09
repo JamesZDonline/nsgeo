@@ -136,6 +136,7 @@ release's notes list everything in it.
 | M17c | True-distance profiles, M17's third part, in four plans ([#134]): a GPS line's profile draws each trace at its true distance, with a gap where the cart was carried and a Spacing switch ([#260]); Trim traces finds the spin filler left where a cart was carried and spun, as suggestions you trim or mark Not filler, and trimmed traces leave the profile, slices, cuts, the 3D view, ParaView and surfaces, the DZT never changed ([#241], [#261]); velocity fits, the box tracer and migration measure a GPS line by the wheel, each carry a break a fit does not cross ([#262], [#264]); a GPS line in a grid is drawn on the grid's ruler, so lines walked back are mirrored and share a held zoom with their neighbours, destagger's Measure works on GPS lines, and new fitted grids point +Y the way the first line was walked ([#300]). A site with trims saves in a newer schema, which 0.4.0 cannot open | next release |
 | M21 | Radar formats beyond GSSI, in four plans: Sensors & Software DT1, MALÅ `.rd3`/`.rd7` and RadExplorer SEG-Y lines open the way a DZT does, imported onto a grid, drawn, processed, sliced and cut, through one shared header and a reader per format, so each new format is one module; of a MALÅ line chosen as both `.rd3` and `.rd7` only the `.rd7` is ticked, and SEG-Y reads as recorded with the export's static shift undone; their GPS logs place them in GPS mode, a track without RTK on its fixes with optional smoothing and no carries. A site with such a track saves as schema 6, which 0.4.0 cannot open ([#303]) | next release |
 | M19b Plan A | Magnetometer cleanup, M19b's first plan: Zero the grid, Destripe and Despike as steps in the Processing panel for a mag grid, added, repeated and reordered like a line's, saved per grid with presets kept apart from the GPR ones, and Apply to mag grids…; Difference on the Mag map shows what a step removed; the map and the export run each grid's steps, never changing the `.dat` file. A click on a mag grid in nsgeo Survey keeps Processing in front, and Whole site has no Source box ([#302]) | next release |
+| | New GPR grid…: tape files go into Add data's Grid page before their grid exists, with their lengths in the table, and New GPR grid… opens the grid window sized from them, the new grid becoming the import's target; from the toolbar the page opens on no grid; Import and add another keeps Add data open for the next grid; the page runs files, target grid, settings, as the GPS page does; a new grid with no corners is centred on the map view; the corners table runs clockwise from the origin, as Pick all and Rotate do ([#307]) | next release |
 
 ### In progress
 
@@ -145,12 +146,6 @@ release's notes list everything in it.
 - **M17: Not a carry** ([#263]), M17c's last follow-up, from the Trim traces
   walkthrough: a carry the GPS invented, rejected line by line, so its traces
   are placed by the GPS instead of leaving a gap. Being designed.
-- **New GPR grid…** on Add data's Grid page: tape files first, the grid made
-  from them (design
-  `docs/superpowers/specs/2026-12-08-nsgeo-new-gpr-grid-design.md`). Walked (15 of 15
-  checks passed); the three changes asked for on the walk are built (the Grid
-  page in the GPS page's order, Import and add another, clockwise corners), and
-  a short re-walk is next.
 
 ### Next, in order
 
@@ -400,6 +395,7 @@ Grouped by area. The order within a group is not a priority.
 [#301]: https://github.com/JamesZDonline/nsgeo/pull/301
 [#302]: https://github.com/JamesZDonline/nsgeo/pull/302
 [#303]: https://github.com/JamesZDonline/nsgeo/pull/303
+[#307]: https://github.com/JamesZDonline/nsgeo/pull/307
 
 ## Why
 
