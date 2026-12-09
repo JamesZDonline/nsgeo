@@ -47,6 +47,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
+from nsgeo_qgis.instruments import LABELS, present
 from nsgeo_qgis.line_edit import SAME_M
 from nsgeo_qgis.log import log as _log
 from nsgeo_qgis.session import SiteSession
@@ -222,7 +223,7 @@ class SurveyDock(QgsDockWidget):
             self.status.setText("survey tree error — see the nsgeo log")
 
     def _rebuild(self) -> None:
-        root_expanded, known_grids, selected = self._capture_state()
+        root_expanded, known_grids, known_sections, selected = self._capture_state()
         self.tree.clear()
         if not self.session.is_open:
             self._update_status()
@@ -248,9 +249,25 @@ class SurveyDock(QgsDockWidget):
             line = self.session.line_for_key(key)
             grid_id = getattr(line.placement, "grid_id", None)
             by_grid.get(grid_id, loose).append((key, line))
+        # A site with any non-GPR grid lists one section per instrument, GPR
+        # first (spec 4.4). A GPR-only site keeps today's flat tree.
+        sections: dict[str, QTreeWidgetItem] = {}
+        if any(g.instrument != "gpr" for g in site.grids):
+            for instrument in present(self.session):
+                sections[instrument] = self._section_item(
+                    instrument, known_sections.get(instrument, True)
+                )
+                root.addChild(sections[instrument])
+                # Only an item in the tree can be expanded.
+                sections[instrument].setExpanded(known_sections.get(instrument, True))
+        in_section = bool(sections)
         for grid in site.grids:
+            parent = sections.get(grid.instrument, root)
             if grid.instrument == "mag":
-                root.addChild(self._mag_grid_item(grid, known_grids))
+                m_item = self._mag_grid_item(grid, known_grids, in_section=in_section)
+                parent.addChild(m_item)
+                # Only an item in the tree can be expanded.
+                m_item.setExpanded(known_grids.get(grid.id, False))
                 continue
             v = ""
             if grid.velocity is not None:
@@ -274,7 +291,7 @@ class SurveyDock(QgsDockWidget):
             g_item = QTreeWidgetItem([text])
             g_item.setData(0, ROLE_KIND, "grid")
             g_item.setData(0, ROLE_ID, grid.id)
-            root.addChild(g_item)
+            parent.addChild(g_item)
             # Cut spec plan call 12: a Cuts item before the lines, one child
             # per cut in drawing order. A grid with no cuts has none.
             cut_keys = self.session.cut_keys_on_grid(grid.id)
@@ -296,15 +313,28 @@ class SurveyDock(QgsDockWidget):
             for key, line in lines:
                 g_item.addChild(self._line_item(key, line))
         for key, line in loose:
-            root.addChild(self._line_item(key, line))
+            sections.get("gpr", root).addChild(self._line_item(key, line))
         self._restore_selection(selected)
         self._update_status()
         self._show_badges()
 
-    def _mag_grid_item(self, grid: Any, known_grids: dict[str, bool]) -> QTreeWidgetItem:
-        """A magnetometer grid row, with its one file (if any) beneath it."""
+    def _section_item(self, key: str, expanded: bool) -> QTreeWidgetItem:
+        """An instrument's section row: a heading with no action of its own."""
+        item = QTreeWidgetItem([LABELS.get(key, key)])
+        item.setData(0, ROLE_KIND, "section")
+        item.setData(0, ROLE_ID, key)
+        item.setExpanded(expanded)
+        return item
+
+    def _mag_grid_item(
+        self, grid: Any, known_grids: dict[str, bool], *, in_section: bool
+    ) -> QTreeWidgetItem:
+        """A magnetometer grid row, with its one file (if any) beneath it. Inside
+        a Magnetometer section the row leaves out the " · magnetometer" suffix."""
         mag = self.session.mag_file_on(grid.id)
-        text = f"{grid.id} · {grid.size_x:g} × {grid.size_y:g} m · magnetometer"
+        text = f"{grid.id} · {grid.size_x:g} × {grid.size_y:g} m"
+        if not in_section:
+            text += " · magnetometer"
         if mag is None:
             text += " · empty"
         item = QTreeWidgetItem([text])
@@ -327,7 +357,6 @@ class SurveyDock(QgsDockWidget):
             row.setData(0, ROLE_ID, self.session.mag_key(mag))
             row.setToolTip(0, str(mag.path))
             item.addChild(row)
-        item.setExpanded(known_grids.get(grid.id, False))
         return item
 
     def _line_item(self, key: str, line: Any) -> QTreeWidgetItem:
@@ -405,24 +434,32 @@ class SurveyDock(QgsDockWidget):
             _log(f"could not update the survey status label: {exc}", Qgis.MessageLevel.Critical)
 
     # ---- expansion/selection preservation ----------------------------------
-    def _capture_state(self) -> tuple[bool, dict[str, bool], tuple[str, str | None] | None]:
-        """(root expanded, {grid id: expanded}, identity of the current
-        item) as the tree stood just before rebuild() clears it, so a
+    def _capture_state(
+        self,
+    ) -> tuple[bool, dict[str, bool], dict[str, bool], tuple[str, str | None] | None]:
+        """(root expanded, {grid id: expanded}, {instrument: section expanded},
+        identity of the current item) as the tree stood just before rebuild() clears it, so a
         rebuild triggered by an unrelated change (adding grid B) does not
         silently collapse or deselect whatever the user had open in grid A.
         """
         root = self.tree.topLevelItem(0)
         root_expanded = root.isExpanded() if root is not None else True
         known_grids: dict[str, bool] = {}
-        if root is not None:
-            for i in range(root.childCount()):
-                child = root.child(i)
-                if self.kind_of(child) == "grid":
-                    grid_id = self.grid_id_of(child)
-                    if grid_id is not None:
-                        known_grids[grid_id] = child.isExpanded()
+        known_sections: dict[str, bool] = {}
+        # The whole tree: a grid sits under a section row on a mixed site.
+        it = QTreeWidgetItemIterator(self.tree)
+        while it.value():
+            item = it.value()
+            kind = self.kind_of(item)
+            if kind == "grid":
+                grid_id = self.grid_id_of(item)
+                if grid_id is not None:
+                    known_grids[grid_id] = item.isExpanded()
+            elif kind == "section":
+                known_sections[str(item.data(0, ROLE_ID))] = item.isExpanded()
+            it += 1
         self._capture_line_keys()
-        return root_expanded, known_grids, self._identity(self.tree.currentItem())
+        return root_expanded, known_grids, known_sections, self._identity(self.tree.currentItem())
 
     def _identity(self, item: QTreeWidgetItem | None) -> tuple[str, str | None] | None:
         kind = self.kind_of(item)
@@ -696,6 +733,8 @@ class SurveyDock(QgsDockWidget):
             menu = self.context_menu
             menu.clear()
             kind = self.kind_of(item)
+            if kind == "section":
+                return  # a heading: no menu, and nothing to remove
             grid_ids, keys = self._selected_targets()
             if (
                 kind in ("grid", "line", "cut", "magfile")
@@ -935,8 +974,9 @@ class SurveyDock(QgsDockWidget):
             items = [it for it in (self.item_for_key(k) for k in keys) if it is not None]
             for item in items if unfold else []:  # only a selection from the map unfolds
                 parent = item.parent()
-                if parent is not None:
+                while parent is not None:  # the grid, and the section above it
                     parent.setExpanded(True)
+                    parent = parent.parent()
             cur = self.item_for_key(current) if current else None
             if cur is not None:
                 self.tree.setCurrentItem(cur)  # moves the anchor; may toggle: fixed below

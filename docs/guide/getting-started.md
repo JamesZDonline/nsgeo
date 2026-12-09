@@ -122,7 +122,9 @@ out until a site is open, and **Pick** and **Velocity** until a line is open.
 QGIS docks the nsgeo panels around the map. You can drag, float or close them like
 any other QGIS panel.
 
-- **nsgeo Survey** (left) lists the site, its grids and the lines in each grid.
+- **nsgeo Survey** (left) lists the site, its grids and the lines in each grid. A site
+  with magnetometer grids lists a **GPR** section and a **Magnetometer** section
+  under the site, each holding its own grids. The section rows only fold and unfold.
   Click a line to open it. Right-click a grid for **Edit grid…**, **Edit
   lines…**, **Add GPR data…**, **Set velocity…** and **Remove grid**, which
   removes the grid along with its lines. **Edit lines…** is greyed out while the

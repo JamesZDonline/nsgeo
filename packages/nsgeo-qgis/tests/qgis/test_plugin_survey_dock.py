@@ -31,6 +31,7 @@ from qgis.PyQt.QtWidgets import (
     QInputDialog,
     QMenu,
     QMessageBox,
+    QTreeWidgetItemIterator,
 )
 
 GRID = Grid(
@@ -1764,8 +1765,12 @@ def gps_dock(qgis_app, tmp_path):
 
 def _mag_items(dock):
     """The tree's grid rows by id, and the one file row under M1."""
-    root = dock.tree.topLevelItem(0)
-    grids = {dock.grid_id_of(root.child(i)): root.child(i) for i in range(root.childCount())}
+    grids = {}
+    it = QTreeWidgetItemIterator(dock.tree)
+    while it.value():
+        if dock.kind_of(it.value()) == "grid":
+            grids[dock.grid_id_of(it.value())] = it.value()
+        it += 1
     return grids
 
 
@@ -1775,8 +1780,8 @@ def test_a_mag_grid_shows_its_file_as_one_row(mag_dock):
 
     session, dock = mag_dock
     grids = _mag_items(dock)
-    assert grids["M1"].text(0) == "M1 · 4 × 4 m · magnetometer"
-    assert grids["M2"].text(0) == "M2 · 4 × 4 m · magnetometer · empty"
+    assert grids["M1"].text(0) == "M1 · 4 × 4 m"
+    assert grids["M2"].text(0) == "M2 · 4 × 4 m · empty"
     (file_row,) = [grids["M1"].child(i) for i in range(grids["M1"].childCount())]
     assert file_row.text(0) == "m1.dat · 8 traverses × 32 readings"
     assert file_row.data(0, ROLE_KIND) == "magfile"
@@ -1787,7 +1792,7 @@ def test_a_mag_grid_shows_its_file_as_one_row(mag_dock):
     path = synthetic_grad601(session.root / "raw" / "mag", "m2.dat", missing=((0, 4, 8),))
     session.set_mag_file(MagFile.open(path, "M2", MagSetup()))
     grids = _mag_items(dock)
-    assert grids["M2"].text(0) == "M2 · 4 × 4 m · magnetometer"
+    assert grids["M2"].text(0) == "M2 · 4 × 4 m"
     assert grids["M2"].child(0).text(0) == "m2.dat · 8 traverses × 32 readings · 8 missing"
 
 
@@ -2701,3 +2706,134 @@ def test_move_to_grid_is_greyed_when_every_grid_is_a_mag_grid(gps_dock, answer_m
     menu = _right_click(dock, dock.item_for_key(KEYS[0]))
     move = _action(menu, "Move to grid")
     assert _texts(dock.move_menu) == [] and not move.isEnabled()
+
+
+# ---- M22: Survey sections per instrument (#244) --------------------------------
+
+
+def _children(item):
+    return [item.child(i) for i in range(item.childCount())]
+
+
+def _sections(dock):
+    return {
+        dock.tree.topLevelItem(0).child(i).data(0, ROLE_ID): dock.tree.topLevelItem(0).child(i)
+        for i in range(dock.tree.topLevelItem(0).childCount())
+        if dock.kind_of(dock.tree.topLevelItem(0).child(i)) == "section"
+    }
+
+
+def test_a_gpr_only_site_has_no_section_rows(dock):
+    session, dock = dock
+    root = dock.tree.topLevelItem(0)
+    assert [dock.kind_of(c) for c in _children(root)] == ["grid"]
+    assert _sections(dock) == {}
+
+
+def test_a_mixed_site_has_gpr_then_magnetometer_sections(mag_dock):
+    session, dock = mag_dock
+    root = dock.tree.topLevelItem(0)
+    kids = _children(root)
+    assert [c.text(0) for c in kids] == ["GPR", "Magnetometer"]
+    assert [c.data(0, ROLE_ID) for c in kids] == ["gpr", "mag"]
+    assert [dock.kind_of(c) for c in kids] == ["section", "section"]
+    gpr, mag = kids
+    assert [dock.grid_id_of(c) for c in _children(gpr)] == ["G1"]
+    assert [dock.grid_id_of(c) for c in _children(mag)] == ["M1", "M2"]
+    assert not any(c.text(0).endswith("· magnetometer") for c in _children(mag))
+    assert gpr.isExpanded() and mag.isExpanded()
+
+
+def test_lines_on_no_grid_sit_at_the_end_of_the_gpr_section(gps_dock):
+    from plugin_testing import CRS
+
+    session, dock = gps_dock
+    session.add_grid(Grid("A", (0.0, 0.0), 0.0, 10.0, 10.0, CRS, 0.5))
+    session.add_grid(Grid("M1", (20.0, 0.0), 0.0, 4.0, 4.0, CRS, 0.5, instrument="mag"))
+    assert list(_sections(dock)) == ["gpr", "mag"]
+    kids = _children(_sections(dock)["gpr"])
+    assert [dock.kind_of(c) for c in kids] == ["grid", "line", "line", "line"]
+    assert [dock.key_of(c) for c in kids[1:]] == KEYS
+
+
+def test_a_mag_only_site_has_a_magnetometer_section(qgis_app, tmp_path):
+    session = SiteSession()
+    dock = SurveyDock(session)
+    session.new_site(tmp_path)
+    session.add_grid(Grid("M1", (0.0, 0.0), 0.0, 4.0, 4.0, "EPSG:32616", 0.5, instrument="mag"))
+    root = dock.tree.topLevelItem(0)
+    assert [c.text(0) for c in _children(root)] == ["Magnetometer"]
+    assert [dock.grid_id_of(c) for c in _children(root.child(0))] == ["M1"]
+    dock.hide()
+    dock.deleteLater()
+
+
+def test_section_folding_survives_a_rebuild(mag_dock):
+    session, dock = mag_dock
+    sections = _sections(dock)
+    sections["mag"].setExpanded(False)
+    _mag_items(dock)["G1"].setExpanded(True)
+    _mag_items(dock)["M1"].setExpanded(True)
+    session.grids_changed.emit()
+    sections = _sections(dock)
+    assert not sections["mag"].isExpanded()
+    assert sections["gpr"].isExpanded()
+    assert _mag_items(dock)["G1"].isExpanded()
+    assert _mag_items(dock)["M1"].isExpanded()
+    assert not _mag_items(dock)["M2"].isExpanded()
+
+
+def test_a_section_row_ignores_click_delete_and_right_click(mag_dock, answer_modal, message_log):
+    session, dock = mag_dock
+    picked, heard, opened = [], [], []
+    dock.mag_grid_selected.connect(picked.append)
+    dock.gpr_item_clicked.connect(lambda: heard.append(1))
+    session.line_opened.connect(opened.append)
+    exec_calls = answer_modal(QMenu, "exec", None)
+    questions = answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Yes)
+    for section in _sections(dock).values():
+        _click(dock, section)
+        assert dock.tree.currentItem() is section
+        _press(dock, Qt.Key.Key_Delete)
+        menu = _right_click(dock, section)
+        assert menu.actions() == []
+    assert picked == [] and heard == [] and opened == []
+    assert questions == [] and exec_calls == []
+    assert len(session.mag_grids()) == 2 and session.mag_files() != []
+    assert message_log == []
+
+
+def test_selection_removal_and_follow_current_work_inside_sections(mag_dock, answer_modal):
+    session, dock = mag_dock
+    sections = _sections(dock)
+    dock.resize(400, 600)
+    dock.show()  # a tree unfolds to the current row only while it is shown
+    sections["gpr"].setExpanded(False)
+    _mag_items(dock)["G1"].setExpanded(False)
+    keys = session.keys()
+    session.open_line(keys[0])
+    assert sections["gpr"].isExpanded() and _mag_items(dock)["G1"].isExpanded()
+    assert dock.tree.currentItem() is dock.item_for_key(keys[0])
+    dock.select_lines([keys[1]])
+    assert dock.selected_line_keys() == [keys[1]]
+    answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Yes)
+    item = _mag_items(dock)["M2"]
+    _select(dock, item)
+    dock.remove_selected_action()
+    assert [g.id for g in session.mag_grids()] == ["M1"]
+
+
+def test_removing_the_last_mag_grid_drops_the_section_quietly(mag_dock, answer_modal, message_log):
+    session, dock = mag_dock
+    section = _sections(dock)["mag"]
+    file_row = _mag_items(dock)["M1"].child(0)
+    dock.tree.setCurrentItem(file_row)
+    file_row.setSelected(True)
+    section.setExpanded(False)
+    answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Yes)
+    dock.remove_grid_action("M1")
+    dock.remove_grid_action("M2")
+    assert "mag" not in _sections(dock) and "gpr" not in _sections(dock)
+    # As for any removed row today: nothing, or the site row, is current.
+    assert dock.tree.currentItem() in (None, dock.tree.topLevelItem(0))
+    assert message_log == []
