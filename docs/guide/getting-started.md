@@ -186,8 +186,11 @@ to close it. Below the ticks are three layouts:
 - **Slices work** keeps **nsgeo Survey** and **nsgeo Slices**, and closes Profile,
   Processing, Surfaces and Mag.
 - **Show all** opens all six again.
+- **Default layout** puts nsgeo's panels back in their places: Survey on the left,
+  Profile at the bottom, the rest as tabs on the right. A panel that is closed
+  stays closed.
 
-A layout only opens and closes panels: each one comes back at the size and in
+Apart from Default layout, a layout only opens and closes panels: each one comes back at the size and in
 the place you left it, and QGIS's own panels are left alone. **View → Panels**
 works too. The toolbar is under **View → Toolbars → nsgeo**.
 
