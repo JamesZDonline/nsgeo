@@ -56,7 +56,7 @@ Columns, ASCII headers so any spreadsheet or R reads them:
 
 | header | holds |
 |---|---|
-| `line` | the line's label as the dialog shows it (in a line's dialog too, so files combine) |
+| `line` | the line's label, without the grid dialog's `*` (in a line's dialog too, so files combine) |
 | `fit` | the fit's id, e.g. `fit-2` |
 | `apex_ns` | apex time, 1 decimal |
 | `apex_trace` | the apex's trace index |
@@ -74,7 +74,8 @@ table shows "—". UTF-8, written with Python's `csv` module.
 
 - The save dialog opens in the site's folder with the name `<line label>-velocity-fits.csv`
   or `<grid id>-velocity-fits.csv`, characters a file name cannot hold replaced by `_`. A write
-  that fails says why in a message box; nothing else changes.
+  that fails says why in a message box; nothing else changes. A name typed without a suffix
+  gets `.csv`.
 - The CSV rows come from a pure function (rows in, text out) so they are tested without QGIS.
 - σ_RDP = 2 · RDP · σ_v / v, as `velocity_fit_text` already does; factored into a helper in
   `nsgeo.velocity_display` so the column, the average and the CSV share it.
