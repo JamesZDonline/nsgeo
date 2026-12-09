@@ -358,3 +358,41 @@ def test_a_refusal_is_remembered_and_holds_no_frames(tmp_path, monkeypatch):
             engine.cleaned(m2[0], REFUSES, None)
         assert caught.value.title == "Destripe" and caught.value.index == 1
     assert runs == [1]
+
+
+def _m1_m2(tmp_path):
+    m1 = (_file(tmp_path), _grid(), ZERO)
+    m2 = (_file(tmp_path, "M2", "m2.dat"), _grid("M2", origin=(104.0, 100.0)), ZERO)
+    return m1, m2
+
+
+@pytest.mark.parametrize("how", ["deleted", "reshaped", "garbled"])
+def test_a_grid_whose_file_cannot_be_read_is_left_out_and_named(tmp_path, how):
+    """The owner's answer on #306: like a refusing grid, a grid whose file is gone,
+    reshaped on disk or no longer a Grad601 file is left out of Whole site and named."""
+    engine = MagEngine()
+    m1, m2 = _m1_m2(tmp_path)
+    path = m2[0].path
+    if how == "deleted":
+        path.unlink()
+    elif how == "reshaped":
+        synthetic_grad601(tmp_path, "m2.dat", rows=9)
+    else:
+        path.write_text("this is not a Grad601 file\n")
+    if path.exists():
+        stat = os.stat(path)
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+    shown = engine.mosaic([m1, m2], MagSettings())
+    assert shown.grids == ("M1",)
+    assert shown.unreadable == (("M2", "m2.dat"),)
+    assert shown.refused == ()
+    np.testing.assert_array_equal(shown.array, MagEngine().mosaic([m1], MagSettings()).array)
+
+
+def test_with_every_file_unreadable_the_first_reason_is_raised(tmp_path):
+    engine = MagEngine()
+    m1, m2 = _m1_m2(tmp_path)
+    m1[0].path.unlink()
+    m2[0].path.unlink()
+    with pytest.raises(FileNotFoundError):
+        engine.mosaic([m1, m2], MagSettings())

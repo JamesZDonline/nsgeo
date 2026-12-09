@@ -391,6 +391,12 @@ class MagDock(QgsDockWidget):
                 + ", ".join(f"{grid_id} ({exc.title})" for grid_id, exc in shown.refused)
                 + "."
             )
+        if shown.unreadable:
+            notes.append(
+                "Left out of the whole site, its file can't be read: "
+                + ", ".join(f"{grid_id} ({name})" for grid_id, name in shown.unreadable)
+                + "."
+            )
         if notes:
             status = " ".join(notes)
         self._set_map(shown, status, subtitle)

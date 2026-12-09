@@ -26,7 +26,15 @@ from typing import Any
 
 import numpy as np
 from nsgeo.geometry import Grid
-from nsgeo.mag import DEFAULT_CELL_M, MagFile, MagReadings, display_centre, grid_map, mosaic
+from nsgeo.mag import (
+    DEFAULT_CELL_M,
+    MagFile,
+    MagFileError,
+    MagReadings,
+    display_centre,
+    grid_map,
+    mosaic,
+)
 from nsgeo.processing import StepRefused, StepStack
 from nsgeo.render import PercentileClip
 from nsgeo.slices import CubeFrame, SiteLattice, limit_over_slices
@@ -59,6 +67,9 @@ class MagMosaic:
     zero_centred: bool = False
     #: Left out because a step refused their readings, with the refusal (#306).
     refused: tuple[tuple[str, StepRefused], ...] = ()
+    #: Left out because their file cannot be read (gone, moved, reshaped on disk
+    #: or no longer a Grad601 file), with the file's name (#306).
+    unreadable: tuple[tuple[str, str], ...] = ()
 
     def centre(self) -> float:
         return 0.0 if self.zero_centred else display_centre(self.array)
@@ -73,13 +84,17 @@ def _grid_key(grid: Grid) -> tuple[Any, ...]:
     return (grid.id, grid.origin, grid.azimuth, grid.size_x, grid.size_y, grid.crs)
 
 
+class MagFileChanged(ValueError):
+    """A grid's file no longer has the traverses and readings it was added with."""
+
+
 def _check_shape(mag: MagFile) -> None:
-    """`ValueError` when the file on disk no longer has the traverses and readings
-    it was added with: an edit outside nsgeo (#306). Its corrections are per
-    traverse, so it is not drawn in part."""
+    """`MagFileChanged` when the file on disk no longer has the traverses and
+    readings it was added with: an edit outside nsgeo (#306). Its corrections are
+    per traverse, so it is not drawn in part."""
     rows, readings = mag.readings().shape
     if (rows, readings) != (mag.n_rows, mag.n_readings):
-        raise ValueError(
+        raise MagFileChanged(
             f"{mag.path.name} has changed on disk: it now holds {rows} traverses of "
             f"{readings} readings, not {mag.n_rows} of {mag.n_readings}. "
             "Add it again to map it."
@@ -172,8 +187,9 @@ class MagEngine:
     ) -> MagMosaic | None:
         """Every grid in `items` on one lattice, in the CRS of the first.
         A grid in another CRS is left out and named, and so is one whose steps
-        refuse its readings (`refused`), unless no grid is left to draw: then
-        the first refusal is raised (#306). None for no items. The
+        refuse its readings (`refused`) or whose file cannot be read
+        (`unreadable`), unless no grid is left to draw: then the first grid's
+        reason is raised (#306). None for no items. The
         lattice doubles its pixel until it fits `max_pixels` and `max_covered`
         (the drawing's limits by default; an export passes its own).
         `difference=i` draws step `i`'s before minus after on every grid
@@ -186,6 +202,8 @@ class MagEngine:
         maps = []
         mapped: list[str] = []
         refused: list[tuple[str, StepRefused]] = []
+        unreadable: list[tuple[str, str]] = []
+        first: Exception | None = None
         for m, g, s in drawn:
             try:
                 maps.append(self.grid_map(m, g, settings, s, difference))
@@ -193,8 +211,12 @@ class MagEngine:
             except StepRefused as exc:
                 # Without its traceback: the map would keep the frames and their arrays.
                 refused.append((g.id, exc.with_traceback(None)))
-        if refused and not maps:
-            raise refused[0][1]
+                first = first or exc
+            except (OSError, MagFileError, MagFileChanged) as exc:
+                unreadable.append((g.id, m.path.name))
+                first = first or exc
+        if first is not None and not maps:
+            raise first
         lattice, array = mosaic(
             maps,
             settings.cell,
@@ -209,6 +231,7 @@ class MagEngine:
             left_out,
             zero_centred=difference is not None,
             refused=tuple(refused),
+            unreadable=tuple(unreadable),
         )
 
     def clear(self) -> None:

@@ -636,3 +636,24 @@ def test_a_hidden_panel_redraws_when_a_refused_grid_is_fixed(world, mag_site, mo
     dock.hide()
     session.set_mag_step_enabled("M2", 1, False)
     assert dock.current_map().grids == ("M1", "M2", "M3")
+
+
+def test_whole_site_leaves_a_grid_whose_file_is_gone_out_and_names_it(world, mag_site):
+    """The owner's answer on #306: a .dat deleted, moved or reshaped on disk leaves
+    its grid out of the whole site, named; the other grids are still drawn."""
+    session, root = mag_site
+    _third_grid(session, root)
+    dock = world.dock
+    dock.set_scope("site")
+    assert dock.current_map().grids == ("M1", "M2", "M3")
+    (root / "raw" / "mag" / "m2.dat").rename(root / "raw" / "mag" / "m2.dat.away")
+    dock.set_scope("grid")
+    dock.set_scope("site")
+    assert dock.current_map().grids == ("M1", "M3")
+    assert dock.status() == "Left out of the whole site, its file can't be read: M2 (m2.dat)."
+    assert world.errors == []
+    (root / "raw" / "mag" / "m2.dat.away").rename(root / "raw" / "mag" / "m2.dat")
+    dock.set_scope("grid")
+    dock.set_scope("site")
+    assert dock.current_map().grids == ("M1", "M2", "M3")
+    assert dock.status() == ""
