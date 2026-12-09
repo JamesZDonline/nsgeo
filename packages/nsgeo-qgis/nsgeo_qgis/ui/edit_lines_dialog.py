@@ -17,10 +17,13 @@ Modeless, like ImportDialog (plugin.py's open_edit_lines_dialog is the
 pattern): show() plus the finished signal, never exec(). The toolbar and the
 Survey dock stay clickable while it is open, so the site can close or be
 replaced, the grid can be removed, and a line can be edited elsewhere. The
-table does not re-read the site while it is open: it reads the grid's lines
-once, and OK re-checks everything (spec call 14) -- the site's identity, the
-grid, and each line's placement against the one the table saw, which
-`SiteSession.edit_lines` does and reports as skipped lines. Every method that
+table reads the grid's lines when it opens and again after each Apply, and not
+otherwise. Apply and OK re-check everything (spec call 14) -- the site's identity,
+the grid, and each line's placement against the one the table saw, which
+`SiteSession.edit_lines` does and reports as skipped lines. Apply writes and keeps the
+table open; Cancel (and Escape, and the close button) after an Apply puts every
+applied line and the survey order back as they were when the dialog opened, and
+`put_back_error` says why when it could not. Every method that
 reads the grid or the frames catches KeyError (a grid gone) and ProjectError
 (no site open) and says so on the status line instead of raising, because most
 of them are reached from a signal, where an uncaught exception is swallowed.
@@ -50,7 +53,7 @@ from nsgeo.geometry import (
 from nsgeo.model import Line
 from nsgeo.project import ProjectError
 from qgis.core import Qgis, QgsMessageLog
-from qgis.PyQt.QtCore import Qt, QTimer
+from qgis.PyQt.QtCore import QItemSelection, Qt, QTimer
 from qgis.PyQt.QtGui import QColor, QFocusEvent, QGuiApplication
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
@@ -58,12 +61,12 @@ from qgis.PyQt.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QLayout,
     QPushButton,
-    QStackedWidget,
     QTabBar,
     QTableWidget,
     QTableWidgetItem,
@@ -83,6 +86,7 @@ from nsgeo_qgis.edit_lines_panel import (
     HELP,
     MAG,
     NONE,
+    ORDER_HINT,
     Reach,
     RowFacts,
     parse_number,
@@ -172,10 +176,7 @@ TAB_CHANGES: dict[str, tuple[int, ...]] = {
     TAB_PLACEMENT: (COL_LABEL, COL_OFFSET, COL_DIR, COL_START, COL_GRID),
     TAB_GPS: (COL_SPACING, COL_SMOOTH),
 }
-ORDER_HINT = (
-    "Scale first, then Destagger: a wheel that reads short looks like stagger, "
-    "so measure after fitting."
-)
+ON_ANOTHER_GRID = "on another grid"
 # Grid is a combo box in its cell, not an editable item.
 EDITABLE = {COL_LABEL, COL_OFFSET, COL_DIR, COL_START, COL_SCALE, COL_DESTAGGER, COL_SMOOTH}
 SCALE_TIP = (
@@ -191,9 +192,9 @@ DESTAGGER_TIP = (
 MEASURE_TIP = (
     "Works out the destagger from the grid's own data: every line on the grid is "
     "compared with its neighbours walked the other way, over the whole record, "
-    "whatever is selected. The selection only chooses which rows get filled: the "
-    "Destagger box gets the grid's value and each selected row its line's value. "
-    "Nothing changes until OK."
+    "whatever is selected. The selection only chooses which rows get filled: each "
+    "selected row gets the grid's value, or its own when it clearly differs, in the "
+    "Destagger column. The box is left as it is. Nothing is written until Apply or OK."
 )
 MAG_SCALE_TIP = (
     "Grid metres per metre walked. 1 leaves the traverse as recorded; type a stretch "
@@ -299,6 +300,37 @@ class _PopupFocusCombo(QComboBox):
             )
 
 
+class _CurrentPage(QWidget):
+    """The panel's pages, one at a time, as tall as the page on show. (A QStackedWidget is as
+    tall as its tallest page, which left the table three or four rows on a laptop; spec §5.)
+    It has the stack's few methods: addWidget, widget, currentIndex and setCurrentIndex."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._column = QVBoxLayout(self)
+        self._column.setContentsMargins(0, 0, 0, 0)
+        self._pages: list[QWidget] = []
+        self._current = 0
+
+    def addWidget(self, page: QWidget) -> int:  # noqa: N802 -- the stack's name
+        self._column.addWidget(page)
+        self._pages.append(page)
+        page.setVisible(len(self._pages) == 1)
+        return len(self._pages) - 1
+
+    def widget(self, index: int) -> QWidget:
+        return self._pages[index]
+
+    def currentIndex(self) -> int:  # noqa: N802 -- the stack's name
+        return self._current
+
+    def setCurrentIndex(self, index: int) -> None:  # noqa: N802 -- the stack's name
+        self._current = index
+        for i, page in enumerate(self._pages):
+            page.setVisible(i == index)
+        self.updateGeometry()
+
+
 class EditLinesDialog(QDialog):
     def __init__(
         self,
@@ -318,6 +350,7 @@ class EditLinesDialog(QDialog):
         self._box_refused = False
         self._pending = False  # some row differs from what it was read as, or the order does
         self.put_back_outcome: EditOutcome | None = None
+        self.put_back_error = ""  # why Cancel could not put the lines back, for the opener
         self._applied: list[str] = []  # every key written since opening, first write first
         self._wrote = False  # an Apply or OK changed a line or the order
         self._reordered = False
@@ -415,7 +448,7 @@ class EditLinesDialog(QDialog):
         layout.addWidget(self.table, 1)
 
         self._make_controls()
-        self.panel = QStackedWidget()
+        self.panel = _CurrentPage()
         self._pages: dict[str, int] = {}
         if self._mag:
             self._pages[TAB_LINE_UP] = self.panel.addWidget(self._mag_page())
@@ -612,8 +645,14 @@ class EditLinesDialog(QDialog):
         return column
 
     @staticmethod
-    def _group(title: str, *rows: QLayout | QWidget) -> QGroupBox:
+    def _group(title: str, *rows: QLayout | QWidget, columns: int = 1) -> QGroupBox:
+        """A titled box of controls, one under another or in `columns` columns."""
         box = QGroupBox(title)
+        if columns > 1:
+            grid = QGridLayout(box)
+            for i, row in enumerate(rows):
+                grid.addLayout(row, i // columns, i % columns)  # type: ignore[arg-type]
+            return box
         column = QVBoxLayout(box)
         for row in rows:
             if isinstance(row, QWidget):
@@ -647,23 +686,28 @@ class EditLinesDialog(QDialog):
 
     def _placement_page(self) -> QWidget:
         page = QWidget()
-        column = QVBoxLayout(page)
-        column.setContentsMargins(0, 0, 0, 0)
-        column.addWidget(
+        side = QHBoxLayout(page)  # side by side, so the table keeps its height on a laptop
+        side.setContentsMargins(0, 0, 0, 0)
+        side.addWidget(
             self._group(
                 "Where the lines sit · tape lines",
                 self._control("start", "Start (m)", self.start_box),
                 self._control("snap", self.snap_button),
                 self._control("shift", "Shift offsets by (m)", self.offset_spin, self.shift_button),
                 self._control("flip", self.flip_button),
-            )
+                columns=2,
+            ),
+            3,
+            Qt.AlignmentFlag.AlignTop,
         )
-        column.addWidget(
+        side.addWidget(
             self._group(
                 "Grid and order · all lines",
                 self._control("move", "Move to grid", self.grid_combo, self.move_button),
                 self._control("order", "Order", self.up_button, self.down_button),
-            )
+            ),
+            2,
+            Qt.AlignmentFlag.AlignTop,
         )
         return page
 
@@ -797,15 +841,18 @@ class EditLinesDialog(QDialog):
         return [self._order[r] for r in rows if r < len(self._order)]
 
     def select_keys(self, keys: Iterable[str]) -> None:
+        # One step, with no empty selection in between: that would grey the panel and Qt
+        # would take the keyboard from a box the user is typing in.
         wanted = set(keys)
         model = self.table.selectionModel()
-        self.table.clearSelection()
+        chosen = QItemSelection()
         for r, key in enumerate(self._order):
             if key in wanted:
-                model.select(
-                    self.table.model().index(r, 0),
-                    model.SelectionFlag.Select | model.SelectionFlag.Rows,
-                )
+                chosen.select(self.table.model().index(r, 0), self.table.model().index(r, 0))
+        model.select(
+            chosen,
+            model.SelectionFlag.ClearAndSelect | model.SelectionFlag.Rows,
+        )
         self._selection_changed()
 
     def _say(self, text: str, tooltip: str = "") -> None:
@@ -815,8 +862,11 @@ class EditLinesDialog(QDialog):
 
     def _box_said(self, text: str) -> None:
         """A value box refused what was typed in it."""
-        self._box_refused = True
-        self._say(text)
+        try:
+            self._box_refused = True
+            self._say(text)
+        except Exception as exc:  # noqa: BLE001 -- a Qt slot must not raise
+            self._failed(exc)
 
     def _failed(self, exc: Exception) -> None:
         """The last-resort report of a slot: the specific handlers give the
@@ -858,12 +908,16 @@ class EditLinesDialog(QDialog):
         except (KeyError, ProjectError):
             facts = None  # `_refresh` says why
         reaches = {}
+        compared = 0
+        if facts is not None:
+            # The rows Measure would actually compare: on this grid, and ruled.
+            compared = sum(1 for k in self._order if not self._facts(k, frames).measure_skip)
         for control, chip in self.chips.items():
             if facts is None:
                 chip.setText("")
                 tone = NONE
             else:
-                r = reaches[control] = reach(control, facts, compared=len(self._order))
+                r = reaches[control] = reach(control, facts, compared=compared)
                 chip.setText(r.text)
                 tone = r.tone
             if chip.property("tone") != tone:
@@ -895,7 +949,14 @@ class EditLinesDialog(QDialog):
             span = span_m(self._traces[key], self._per_metre[key])
             length = length_along(frames[placed.grid_id], placed.axis)
             fitted = fit_scale(span, length) if span > 0 and length > 0 else None
-            facts = RowFacts(key, label, TAPE, has_length=span > 0, fitted_scale=fitted)
+            facts = RowFacts(
+                key,
+                label,
+                TAPE,
+                has_length=span > 0,
+                fitted_scale=fitted,
+                measure_skip=ON_ANOTHER_GRID if placed.grid_id != self.grid_id else "",
+            )
         self._facts_cache[key] = (edit, facts)
         return facts
 
@@ -909,17 +970,25 @@ class EditLinesDialog(QDialog):
         except (KeyError, ProjectError):
             return  # a grid or the site is gone; `_refresh` says so
         tape = [p for p in placed.values() if not isinstance(p, TrackPlacement)]
-        self.start_box.show_values([p.start_along for p in tape])
-        self.scale_box.show_values([p.scale for p in tape])
-        self.destagger_box.show_values([p.travel_shift for p in placed.values()])
-        # Smooth shows the GPS rows placed without RTK, the only ones it reaches.
-        self.smooth_box.show_values(
-            [
-                p.smooth_m
-                for k, p in placed.items()
-                if isinstance(p, TrackPlacement) and self._smoothable(self._edits[k])
-            ]
+        # A box with text typed and not yet finished is left alone: a Measure ending, or a
+        # click that takes no focus, must not lose it (spec goal 3).
+        shown = (
+            (self.start_box, [p.start_along for p in tape]),
+            (self.scale_box, [p.scale for p in tape]),
+            (self.destagger_box, [p.travel_shift for p in placed.values()]),
+            # Smooth shows the GPS rows placed without RTK, the only ones it reaches.
+            (
+                self.smooth_box,
+                [
+                    p.smooth_m
+                    for k, p in placed.items()
+                    if isinstance(p, TrackPlacement) and self._smoothable(self._edits[k])
+                ],
+            ),
         )
+        for box, values in shown:
+            if not box.typed():
+                box.show_values(values)
 
     # ---- acting on the selection ------------------------------------------------
     def _apply(
@@ -1191,8 +1260,10 @@ class EditLinesDialog(QDialog):
 
     def _gps_measure_skip(self, key: str, frames: Mapping[str, Grid]) -> str:
         """Why Measure cannot read this GPS line: "at an angle" to the grid's axes, "too short
-        to rule" or "" when it can."""
+        to rule", "on another grid" or "" when it can."""
         placed = self._live(self._edits[key], frames).placed(frames)
+        if placed.grid_id != self.grid_id:
+            return ON_ANOTHER_GRID
         flat_line, ruled = self._flat_ruling(key, placed, frames)
         if ruled is not None:
             return ""
@@ -1335,16 +1406,19 @@ class EditLinesDialog(QDialog):
             self._say(self._unavailable(exc))
             return
         if note is not None:
-            self._say(note)
+            text = note
         elif n == 0:
-            self._say("")
+            text = ""
         elif self._mag:
-            self._say(f"{n} traverse{'s' if n != 1 else ''} changed")
+            text = f"{n} traverse{'s' if n != 1 else ''} changed"
         else:
-            self._say(
+            text = (
                 f"{n} line{'s' if n != 1 else ''} changed · "
                 f"{m} pick{'s' if m != 1 else ''} will move with {'them' if n != 1 else 'it'}"
             )
+        if self._wrote and not text.endswith(CANCEL_NOTE):  # after an Apply, Cancel undoes it
+            text = f"{text} {CANCEL_NOTE}".strip()
+        self._say(text)
         if sel:
             self.select_keys(sel)
         else:
@@ -1458,7 +1532,6 @@ class EditLinesDialog(QDialog):
                         col not in self._editable
                         or (is_gps and col in GPS_BLANK)
                         or (col == COL_SMOOTH and not smoothable)
-                        or (not is_gps and col == COL_SPACING)
                         or col == COL_SPACING
                     ):
                         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
@@ -1764,6 +1837,7 @@ class EditLinesDialog(QDialog):
         opened, as one step. Lines the dialog never held, and lines that left the table, are
         not in it."""
         self.put_back_outcome = None
+        self.put_back_error = ""
         if not self._wrote or self._site_problem() is not None:
             return
         try:
@@ -1780,6 +1854,9 @@ class EditLinesDialog(QDialog):
                     slice_lines=self._opened_slice_lines if self._left_grid else None,
                 )
         except (KeyError, ProjectError, ValueError) as exc:
+            self.put_back_error = (
+                str(exc.args[0]) if isinstance(exc, KeyError) and exc.args else str(exc)
+            )
             QgsMessageLog.logMessage(
                 f"Edit lines · {self.grid_id}: could not put the lines back: {exc}",
                 "nsgeo",

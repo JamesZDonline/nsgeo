@@ -7,10 +7,11 @@ from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo_qgis.edit_lines_panel import CANCEL_NOTE
 from nsgeo_qgis.line_edit import CHANGED_ELSEWHERE, LineEdit
-from nsgeo_qgis.ui.edit_lines_dialog import COL_LABEL, EditLinesDialog
+from nsgeo_qgis.ui.edit_lines_dialog import COL_LABEL, TAB_LINE_UP, TAB_PLACEMENT, EditLinesDialog
 from plugin_testing import synthetic_dzt
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtTest import QTest
+from qgis.PyQt.QtWidgets import QApplication, QMessageBox
 from test_plugin_edit_lines_dialog import Spy, _changed, _site
 
 
@@ -290,3 +291,128 @@ def test_cancel_after_apply_on_a_mag_grid_puts_the_traverses_back(mag_site):
     assert back.scales == before.scales and back.shifts == before.shifts
     assert dlg.put_back_outcome.changed
     dlg.deleteLater()
+
+
+def test_enter_in_a_box_keeps_focus_so_a_second_enter_does_not_press_ok(table):
+    session, dialog = table
+    dialog.select_keys(dialog.keys()[:2])
+    QApplication.processEvents()
+    dialog.scale_box.setFocus()
+    assert QApplication.focusWidget() is dialog.scale_box
+    dialog.scale_box.selectAll()
+    QTest.keyClicks(dialog.scale_box, "0.97")
+    QTest.keyClick(dialog.scale_box, Qt.Key.Key_Return)
+    assert dialog.scale_box.text() == "0.9700"
+    assert dialog.scale_box.hasFocus()
+    QTest.keyClick(dialog.scale_box, Qt.Key.Key_Return)
+    assert dialog.isVisible()
+    assert dialog.result() != dialog.DialogCode.Accepted
+
+
+def test_typed_box_text_survives_a_refresh_and_ok_writes_it(table):
+    session, dialog = table
+    keys = dialog.keys()
+    dialog.select_keys(keys[:2])
+    dialog.scale_box.setFocus()
+    dialog.scale_box.selectAll()
+    QTest.keyClicks(dialog.scale_box, "0.97")
+    assert dialog.scale_box.typed()
+    dialog._update_panel()  # what a Measure landing, stopping or failing runs
+    assert dialog.scale_box.typed()
+    assert dialog.scale_box.text() == "0.97"
+    dialog.accept()
+    assert [session.line_for_key(k).placement.scale for k in keys[:3]] == [0.97, 0.97, 1.0]
+
+
+def test_a_box_not_typed_in_is_still_redrawn_by_a_refresh(table):
+    _, dialog = table
+    dialog.select_keys(dialog.keys()[:2])
+    dialog.set_scale(0.97)
+    dialog.destagger_box.setFocus()
+    dialog.destagger_box.selectAll()
+    QTest.keyClicks(dialog.destagger_box, "0.4")
+    dialog._update_panel()
+    assert dialog.scale_box.text() == "0.9700"
+    assert dialog.destagger_box.text() == "0.4"
+
+
+def test_tab_dots_clear_after_apply(table):
+    _, dialog = table
+    dialog.select_keys(dialog.keys()[:2])
+    dialog.set_scale(0.97)
+    dialog.flip()
+    assert all(dialog.tabs.tabText(i).endswith(" ●") for i in range(2))
+    dialog.apply()
+    assert not any("●" in dialog.tabs.tabText(i) for i in range(dialog.tabs.count()))
+
+
+def test_an_order_only_apply_then_cancel_puts_the_order_back(table):
+    session, dialog = table
+    order = session.keys_on_grid("Grid5")
+    dialog.select_keys(dialog.keys()[1:2])
+    dialog.move_selected(1)
+    dialog.apply()
+    assert session.keys_on_grid("Grid5") != order
+    dialog.reject()
+    assert session.keys_on_grid("Grid5") == order
+    assert dialog.put_back_outcome.reordered and not dialog.put_back_outcome.changed
+    assert dialog.put_back_outcome.put_back_message().startswith("put the order back as it was")
+
+
+def test_the_cancel_note_stays_on_the_status_line_after_an_apply(table):
+    _, dialog = table
+    dialog.select_keys(dialog.keys()[:2])
+    dialog.set_scale(0.97)
+    dialog.apply()
+    dialog.set_destagger(0.3)
+    assert dialog.status.text().startswith("2 lines changed")
+    assert dialog.status.text().endswith(CANCEL_NOTE)
+    dialog.set_destagger(0.3)
+    assert dialog.status.text().count(CANCEL_NOTE) == 1
+
+
+def test_a_failed_put_back_is_reported_on_the_message_bar(
+    fake_iface, tmp_path, message_log, answer_modal, monkeypatch
+):
+    import nsgeo_qgis
+    from nsgeo.geometry.grid import Grid
+    from test_plugin_edit_lines_dialog import _lines
+
+    plugin = nsgeo_qgis.classFactory(fake_iface)
+    plugin.initGui()
+    plugin.session.new_site(tmp_path)
+    plugin.session.add_grid(Grid("A", (500.0, 700.0), 0.0, 15.0, 15.0, "EPSG:32616", 0.5))
+    plugin.session.add_lines(_lines(tmp_path, "A"))
+    k = plugin.session.keys_on_grid("A")
+    plugin.open_edit_lines_dialog("A", [k[1]])
+    dialog = plugin._edit_lines_dialogs["A"]
+    dialog.snap_to_edge()
+    dialog.apply()
+
+    def boom(*a, **kw):
+        raise KeyError("grid gone")
+
+    monkeypatch.setattr(plugin.session, "edit_lines", boom)
+    dialog.reject()
+    assert "grid gone" in dialog.put_back_error
+    assert any(
+        "Edit lines · A: could not put the lines back" in m and "what Apply wrote stays" in m
+        for m in message_log
+    )
+    answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
+    plugin.unload()
+
+
+def test_the_table_takes_the_spare_height_and_the_panel_only_its_current_page(table):
+    _, dialog = table
+    dialog.resize(1100, 700)
+    heights = {}
+    for tab in (TAB_LINE_UP, TAB_PLACEMENT):
+        dialog.show_tab(tab)
+        QApplication.processEvents()
+        heights[tab] = (dialog.panel.height(), dialog.table.height())
+        panel, rows = heights[tab]
+        assert rows > panel  # the table gets what the panel leaves
+    # each tab's panel is as tall as its own page, not the tallest page on every tab
+    assert heights[TAB_LINE_UP][0] != heights[TAB_PLACEMENT][0]
+    assert heights[TAB_LINE_UP][1] != heights[TAB_PLACEMENT][1]

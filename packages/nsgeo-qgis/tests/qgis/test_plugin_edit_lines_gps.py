@@ -855,7 +855,7 @@ def test_the_measure_chip_names_a_gps_line_at_an_angle_or_too_short(mixed, tmp_p
     d = EditLinesDialog(s, "A")
     try:
         _select(d, ["ANG"])
-        assert d.chips["measure"].text().startswith("fills 0 of 1 · compares all 7 lines")
+        assert d.chips["measure"].text().startswith("fills 0 of 1 · compares all 5 lines")
         assert "ANG (at an angle)" in d.chips["measure"].text()
         _select(d, ["SHORT"])
         assert "SHORT (too short to rule)" in d.chips["measure"].text()
@@ -865,3 +865,13 @@ def test_the_measure_chip_names_a_gps_line_at_an_angle_or_too_short(mixed, tmp_p
     finally:
         d._measurer.shutdown()
         d.deleteLater()
+
+
+def test_the_measure_chip_leaves_out_a_row_that_now_sits_on_another_grid(mixed):
+    s, d = mixed
+    _select(d, ["T1", "G1"])
+    d.move_to("B")
+    _select(d, ORDER)
+    text = d.chips["measure"].text()
+    assert text.startswith("fills 3 of 5 · compares all 3 lines")
+    assert "G1 (on another grid)" in text

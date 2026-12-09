@@ -357,7 +357,8 @@ class EditOutcome:
         if n and self.reordered:
             text = f"put {n} line{s_} and the order back as they were when Edit lines opened"
         elif n:
-            text = f"put {n} line{s_} back as they were when Edit lines opened"
+            was = "it was" if n == 1 else "they were"
+            text = f"put {n} line{s_} back as {was} when Edit lines opened"
         elif self.reordered:
             text = "put the order back as it was when Edit lines opened"
         else:

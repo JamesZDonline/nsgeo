@@ -429,7 +429,12 @@ dot after its name. The dialog opens on **Line up the grid**.
 The **Kind** column says whether a line is a tape line ("tape · y") or a GPS line.
 Cells that cannot be typed in, or that do not apply to a line, are greyed.
 
-The panel under the table changes every selected line at once. On a magnetometer grid
+The panel under the table changes every selected line at once. Beside each control
+a small chip says how many of the selected lines it will change, and why it leaves
+the rest ("skips G1 and G2 (GPS)"); a control that reaches none of them is greyed.
+A line of help under each control says what it is for. The chip on **Measure** also
+says how many lines it will compare, leaving out lines it cannot read or that now
+sit on another grid. On a magnetometer grid
 there are no tabs: the table shows each traverse with its **Scale** and **Destagger (m)**,
 and one **Line up the grid** box changes them.
 
@@ -507,13 +512,13 @@ neighbours walked the other way, over the whole record: a line is judged against
 the lines beside it, and the grid's value is steadier from all of them. The
 selection only chooses which rows get filled. The first press reads every line,
 about 10 seconds for 60 lines; the dialog keeps what it read, so pressing again is
-quick. Each selected row
-gets the grid's value, or its own when it clearly differs (a line that changes partway along, or matches nothing,
-gets the grid's value and is named on the status line), and the status line gives
-the grid's value. Nothing changes until you
-press OK, and the numbers are a starting point: look at the lines, then adjust.
-Lines Measure cannot use are left as they were and named in the status, with the
-reason. While it runs the button reads **Stop**, and pressing it changes nothing.
+quick. Each selected row gets the grid's value, or its own when it clearly differs
+(a line that changes partway along, or matches nothing, gets the grid's value and is
+named on the status line), and the status line gives the grid's value. Nothing is
+written until you press **Apply** or **OK**, and the numbers are a starting point:
+look at the lines, then adjust. Lines Measure cannot use are left as they were and
+named in the status, with the reason. While it runs the button reads **Stop**, and
+pressing it changes nothing.
 
 ### Step 3a: Import GPS lines
 

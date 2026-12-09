@@ -314,7 +314,7 @@ def test_put_back_message():
     assert out.put_back_message() == "put 2 lines back as they were when Edit lines opened"
     one = EditOutcome(changed=("a",), skipped=(Skipped("c", "L1", CHANGED_ELSEWHERE),))
     assert one.put_back_message() == (
-        "put 1 line back as they were when Edit lines opened"
+        "put 1 line back as it was when Edit lines opened"
         "; L1 changed elsewhere while the table was open, so it was left as it is"
     )
     assert EditOutcome().put_back_message() == "nothing needed putting back"

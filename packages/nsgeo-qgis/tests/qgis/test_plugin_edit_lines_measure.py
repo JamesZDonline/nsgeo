@@ -170,7 +170,7 @@ def _refine_threads():
     return sum(t.name.startswith("nsgeo-refine") for t in threading.enumerate())
 
 
-def test_measure_fills_the_selected_rows_and_the_box(make):
+def test_measure_fills_the_selected_rows_and_leaves_the_box(make):
     canned = Canned({1: (LineStatus.OWN, 0.25)})
     session, dialog = make(canned)
     keys = dialog.keys()

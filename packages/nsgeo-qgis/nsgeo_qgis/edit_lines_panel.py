@@ -95,7 +95,8 @@ class RowFacts:
     smoothable: bool = False
     has_length: bool = True
     fitted_scale: float | None = None  # the Scale Fit would give a tape line
-    measure_skip: str = ""  # why Measure cannot rule this GPS line, or ""
+    # why Measure leaves this row out (GPS: at an angle, too short; any row: on another grid)
+    measure_skip: str = ""
 
 
 @dataclass(frozen=True)
@@ -118,9 +119,7 @@ def _skip_reason(control: str, row: RowFacts) -> str | None:
     if control == "destagger":
         return None
     if control == "measure":
-        if kind == GPS:
-            return row.measure_skip or None
-        return None
+        return row.measure_skip or None
     if control in ("start", "snap", "shift", "flip"):
         return "GPS" if kind == GPS else None
     if control in ("move", "order"):

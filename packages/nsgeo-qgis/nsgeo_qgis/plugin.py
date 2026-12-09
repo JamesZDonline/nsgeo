@@ -4008,6 +4008,12 @@ class NsgeoPlugin:
                         if dialog.outcome.skipped
                         else Qgis.MessageLevel.Info,
                     )
+                elif dialog.put_back_error:
+                    self.message(
+                        f"Edit lines · {grid_id}: could not put the lines back "
+                        f"({dialog.put_back_error}); what Apply wrote stays.",
+                        Qgis.MessageLevel.Warning,
+                    )
                 elif dialog.put_back_outcome is not None:
                     self.message(
                         f"Edit lines · {grid_id}: {dialog.put_back_outcome.put_back_message()}",

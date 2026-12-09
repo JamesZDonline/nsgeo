@@ -479,8 +479,7 @@ def test_cancel_after_apply_reports_what_was_put_back(
     dialog.reject()
     assert plugin.session.line_for_key(k[1]).placement.start_along == 16.0
     assert any(
-        "Edit lines · A: put 1 line back as they were when Edit lines opened" in m
-        for m in message_log
+        "Edit lines · A: put 1 line back as it was when Edit lines opened" in m for m in message_log
     )
     assert plugin._edit_lines_dialogs == {}
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
