@@ -115,7 +115,8 @@ class MagDock(QgsDockWidget):
         self._scope = "grid"
         self._map: MagMosaic | None = None
         #: What the map was last made from, `(grid id, grid key, file, steps)` for
-        #: each grid drawn; compared with the session while the panel is closed.
+        #: each grid the map was made from (left-out ones too); compared with the session
+        #: on a grid or file change, so only a change to one of these redraws.
         self._drawn: list[tuple[str, tuple[Any, ...], MagFile, str]] = []
         self._status = _IMPORT_FIRST
         self._subtitle = ""
@@ -357,11 +358,7 @@ class MagDock(QgsDockWidget):
             return
         items, status = self._items()
         shown = self.engine.mosaic(items, self.settings()) if items else None
-        self._drawn = (
-            [(g.id, _grid_key(g), m, s) for m, g, s in items if g.id in shown.grids]
-            if shown is not None
-            else []
-        )
+        self._drawn = [(g.id, _grid_key(g), m, s) for m, g, s in items] if shown is not None else []
         if shown is None:
             self._set_map(None, status, "")
             return

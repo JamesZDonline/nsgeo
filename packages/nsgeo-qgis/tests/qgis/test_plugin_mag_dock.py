@@ -215,6 +215,21 @@ def test_a_grid_in_another_crs_is_left_out_and_named(world, mag_site):
     assert world.drawn()
 
 
+def test_a_left_out_grid_does_not_make_a_gpr_change_redraw(world, mag_site):
+    session, root = mag_site
+    session.add_grid(Grid("M3", (200.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32617", 0.5, instrument="mag"))
+    session.set_mag_file(
+        MagFile.open(synthetic_grad601(root / "raw" / "mag", "m3.dat"), "M3", MagSetup())
+    )
+    dock = world.dock
+    dock.set_scope("site")
+    assert dock.current_map().grids == ("M1",)
+    serial = world.layer._serial
+    old = session.grid("G1")
+    session.replace_grid(dataclasses.replace(old, origin=(old.origin[0] + 1.0, old.origin[1])))
+    assert world.layer._serial == serial
+
+
 def test_the_panel_never_lists_a_gpr_grid(world):
     dock = world.dock
     ids = [dock.grid_combo.itemText(i) for i in range(dock.grid_combo.count())]
