@@ -310,7 +310,7 @@ far (see [What the map shows](#what-the-map-shows)).
    (m)** too. The azimuth is measured clockwise from north to the grid's +Y axis.
 6. **Velocity (m/ns)** is optional. Left at **from line headers**, each line
    uses the dielectric in its own file header for depths. The note beside the
-   box shows what the headers give, for example `header ε 14 ≈ 0.0801 m/ns`.
+   box shows what the headers give, for example `header ε 14 ≈ 0.080 m/ns`.
    The header value is only the instrument's setting, not a measurement, so
    enter a velocity when you have a better one, for example from a fit. You can
    change it later with **Set velocity…** on the grid's right-click menu, or

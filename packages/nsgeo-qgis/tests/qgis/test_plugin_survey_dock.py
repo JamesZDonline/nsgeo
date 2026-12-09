@@ -166,9 +166,9 @@ def test_line_tooltip_lists_fits_shallowest_first(dock):
     path = str(session.line_for_key(key).path)
     assert dock.item_for_key(key).toolTip(0) == (
         f"{path}\n3 saved fits, as measured when saved:\n"
-        "  15.6 ns · 0.0898 ± 0.0033 m/ns\n"
-        "  16.1 ns · 0.0905 ± 0.0036 m/ns\n"
-        "  31.0 ns · 0.0825 ± 0.0022 m/ns"
+        "  apex 15.6 ns · 0.090 ± 0.003 m/ns\n"
+        "  apex 16.1 ns · 0.090 ± 0.004 m/ns\n"
+        "  apex 31.0 ns · 0.083 ± 0.002 m/ns"
     )
 
 
@@ -177,7 +177,9 @@ def test_line_tooltip_singular(dock):
     key = "raw/FILE__002.DZT"
     session.add_velocity_fit(key, _fit(20.0, 0.09, 0.003))
     tip = dock.item_for_key(key).toolTip(0)
-    assert tip.endswith("\n1 saved fit, as measured when saved:\n  20.0 ns · 0.0900 ± 0.0030 m/ns")
+    assert tip.endswith(
+        "\n1 saved fit, as measured when saved:\n  apex 20.0 ns · 0.090 ± 0.003 m/ns"
+    )
 
 
 def test_grid_row_totals_fits_and_lines_with_singulars(dock):
