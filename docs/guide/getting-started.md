@@ -203,7 +203,8 @@ the same choice, and it is kept for your next session.
 
 **Set velocity…** on a grid's right-click menu opens the grid's velocity dialog.
 It lists every velocity fit saved on the grid's lines, with the line each one is
-on. Tick the fits you want and click **Use average**: the box takes their
+on. Each fit is listed with its apex time, its velocity and its relative
+permittivity (RDP), each with its ±. Tick the fits you want and click **Use average**: the box takes their
 average, weighted by each fit's ±, so tighter fits count for more. A warning
 says when ticked fits disagree, which can mean the ground is layered. You can
 also click one fit to use its velocity, or type a number. **Apply** sets the
@@ -461,7 +462,7 @@ A saved velocity fit follows its line's **Scale**: it is measured again from the
 traces you clicked at the line's new spacing, so its curve stays on its points
 and its velocity changes with the scale. A velocity you have already applied is
 never changed for you: the line's **Set velocity override…** dialog says so, for
-example `applied 0.0950; now measures 0.0998` beside the fit it came from, and
+example `applied 0.095; now measures 0.100` beside the fit it came from, and
 you can click the fit and **Apply** to take the new value. Migration still uses
 the trace spacing recorded in the file, not the fitted Scale. A site with
 corrections opened in nsgeo 0.3.0 draws the lines uncorrected, and drops the
@@ -614,7 +615,7 @@ traces you clicked, so its velocity can change. One whose points cross a carry i
 kept and listed with "crosses a carry, so it cannot be measured", and cannot be
 applied. A velocity you have already applied is never changed for you: where a fit
 it came from now gives another value, the velocity dialog says so, for example
-`L12's fit at 18.0 ns now gives 0.0912`, and you can apply it again. A GPS line
+`L12's fit at 18.0 ns now gives 0.091`, and you can apply it again. A GPS line
 whose file has no traces per metre has no wheel to measure by, so it is measured by
 its GPS, and while you fit, the Profile panel says "Measured by the GPS: this line
 has no traces per metre."

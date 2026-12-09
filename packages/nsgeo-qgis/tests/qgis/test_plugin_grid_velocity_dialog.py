@@ -15,6 +15,7 @@ from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo.processing import build_step
 from nsgeo.velocity import VelocityModel
+from nsgeo.velocity_display import rdp_from_velocity, rdp_number, rdp_sigma, velocity_number
 from nsgeo.velocity_fit import CROSSES_CARRY_FIT, StoredFit, fit_at_zero, fit_hyperbola
 from nsgeo.velocity_source import (
     METHOD_FIT,
@@ -88,6 +89,14 @@ def _keys(plugin):
     return plugin.session.keys()
 
 
+def _average_text(v, sg):
+    """What the average line reads for a mean v and its σ."""
+    return (
+        f"{velocity_number(v)} ± {velocity_number(sg)} m/ns · "
+        f"RDP {rdp_number(rdp_from_velocity(v))} ± {rdp_number(rdp_sigma(v, sg))}"
+    )
+
+
 def _stored(t0, v, sigma=0.002, apex=30, n=4, fitted_at="2026-11-12T00:00:00+00:00"):
     """A saved fit from real points on the synthetic lines' wheel: measured
     again, it gives these t0, v and σ."""
@@ -138,6 +147,24 @@ def _record(plugin, refs, applied_at="2026-11-01T00:00:00Z"):
     return record
 
 
+def test_the_columns_say_apex_and_rdp(plugin):
+    _save_spread(plugin)
+    dialog = _dialog(plugin)
+    headers = [
+        dialog.table.horizontalHeaderItem(c).text() for c in range(dialog.table.columnCount())
+    ]
+    assert headers == [
+        "",
+        "Line",
+        "Apex (ns)",
+        "v ± σ (m/ns)",
+        "RDP ± σ",
+        "rms (ns)",
+        "points",
+        "",
+    ]
+
+
 def test_grid_dialog_lists_every_fit_on_the_grids_lines_only(plugin, message_log):
     refs = _save_spread(plugin)
 
@@ -148,15 +175,15 @@ def test_grid_dialog_lists_every_fit_on_the_grids_lines_only(plugin, message_log
     assert lines == ["FILE__001", "FILE__001", "FILE__002", "FILE__003"]
     assert dialog.table.horizontalHeaderItem(1).text() == "Line"
     assert dialog.table.item(0, 2).text() == "12.0"
-    assert dialog.table.item(0, 3).text().startswith("0.0900")
+    assert dialog.table.item(0, 3).text().startswith("0.090")
     assert dialog.windowTitle() == "Velocity · A"
     assert dialog.velocity_hint.text() == HINT
     assert dialog.intro_text() == INTRO
     assert dialog.clear_button.text() == "Clear grid velocity"
     assert dialog.ticked_refs() == refs  # no record: every fit ticked
     v, sg = _saved_mean(plugin, refs)
-    assert dialog.average_text() == f"{v:.4f} ± {sg:.4f} m/ns"
-    assert dialog.average_meta_text() == "4 fits on 3 lines · t0 from 9.8 to 30.0 ns"
+    assert dialog.average_text() == _average_text(v, sg)
+    assert dialog.average_meta_text() == "4 fits on 3 lines · apex from 9.8 to 30.0 ns"
     assert message_log == []
 
 
@@ -232,7 +259,7 @@ def test_grid_dialog_stars_lines_with_their_own_velocity_and_names_them(plugin, 
         "FILE__003",
     ]
     assert dialog.starred_note_text() == (
-        "* FILE__002 has its own velocity (0.0889). Apply doesn't change it."
+        "* FILE__002 has its own velocity (0.089). Apply doesn't change it."
     )
     assert message_log == []
 
@@ -244,7 +271,7 @@ def test_grid_dialog_names_several_lines_with_their_own_velocities(plugin, messa
     s.apply_line_velocity(k3, VelocityModel.constant(0.0912), None)
     s.apply_line_velocity(k1, VelocityModel.constant(0.0889), None)
     assert _dialog(plugin).starred_note_text() == (
-        "* FILE__001 (0.0889) and FILE__003 (0.0912) have their own velocities. "
+        "* FILE__001 (0.089) and FILE__003 (0.091) have their own velocities. "
         "Apply doesn't change them."
     )
     assert message_log == []
@@ -421,7 +448,7 @@ def test_grid_dialog_the_all_box_ticks_every_usable_fit_across_lines(plugin, mes
     dialog.all_check.click()  # partly -> all
 
     assert dialog.ticked_refs() == refs
-    assert dialog.average_meta_text() == "4 fits on 3 lines · t0 from 9.8 to 30.0 ns"
+    assert dialog.average_meta_text() == "4 fits on 3 lines · apex from 9.8 to 30.0 ns"
     dialog.all_check.click()  # all -> none
     assert dialog.ticked_refs() == []
     assert dialog.average_text() == "No fits ticked"
@@ -560,11 +587,11 @@ def test_grid_dialog_a_typed_number_drops_the_record(plugin, drive_dialog, messa
     s = plugin.session
     refs = _save_spread(plugin)
     _record(plugin, refs[1:3])
-    drive_dialog(VelocityDialog, "show", lambda d: (d.spin.setValue(0.0777), d.accept()))
+    drive_dialog(VelocityDialog, "show", lambda d: (d.spin.setValue(0.078), d.accept()))
 
     plugin.open_grid_velocity_dialog("A")
 
-    assert s.grid("A").velocity == VelocityModel.constant(0.0777)
+    assert s.grid("A").velocity == VelocityModel.constant(0.078)
     assert s.grid("A").velocity_source is None
     assert message_log == []
 
@@ -677,7 +704,7 @@ def test_grid_dialog_with_no_fits_says_so_and_still_applies_a_typed_velocity(
 
 def test_grid_dialog_opens_on_the_grids_velocity(plugin, message_log):
     plugin.session.apply_grid_velocity("A", VelocityModel.constant(0.0888), None)
-    assert _dialog(plugin).spin.value() == pytest.approx(0.0888)
+    assert _dialog(plugin).spin.value() == pytest.approx(0.0888, abs=5e-4)
     assert message_log == []
 
 
@@ -833,9 +860,12 @@ def test_an_applied_velocity_whose_fit_changed_is_flagged_not_changed(gps_grid, 
 
     new = float(dialog.table.item(0, 3).text().split(" ± ")[0])
     note = dialog.source_note_text()
-    assert f"FILE__001's fit at {old.t0_ns:.1f} ns now gives {new:.4f}" in note
+    assert f"FILE__001's fit at {old.t0_ns:.1f} ns now gives {velocity_number(new)}" in note
     assert "time zero changed" not in note
-    assert f"applied {old.v_m_ns:.4f}; now measures {new:.4f}" in dialog.flag_text(0)
+    assert (
+        f"applied {velocity_number(old.v_m_ns)}; now measures {velocity_number(new)}"
+        in dialog.flag_text(0)
+    )
     assert "time zero" not in dialog.flag_text(0)
     session.apply_grid_velocity("G", dialog.velocity(), dialog.chosen_source())  # untouched
     grid = session.grid("G")
@@ -861,7 +891,7 @@ def test_a_fit_across_a_carry_is_listed_and_cannot_be_applied(gps_grid, message_
     assert _rows(dialog) == [(squeezed, "fit-1"), (carried, "fit-1")]
     assert CROSSES_CARRY_FIT in dialog.flag_text(1)
     assert "time zero" not in dialog.flag_text(1)
-    assert f"{old.v_m_ns:.4f}" not in dialog.table.item(1, 3).text()
+    assert f"{velocity_number(old.v_m_ns)}" not in dialog.table.item(1, 3).text()
     assert not dialog.table.item(1, 0).flags() & Qt.ItemFlag.ItemIsUserCheckable
     assert dialog.ticked_refs() == []  # the record's one member cannot be ticked
     assert f"FILE__002's fit at {old.t0_ns:.1f} ns: {CROSSES_CARRY_FIT}" in (
