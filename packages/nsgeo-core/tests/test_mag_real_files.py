@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pytest
 from nsgeo.geometry.grid import Grid
@@ -163,8 +165,6 @@ def test_real_missing_blocks_are_blank_on_the_map():
 def _median_neighbour_lag(shift):
     """The median |lag| (m), over neighbouring traverse pairs of example1, that best lines
     the two up: both placed along positions are put on a 0.0625 m axis and correlated."""
-    import dataclasses
-
     (path,) = [p for p in MAG_FILES if p.name == "example1.dat"]
     grid = Grid("M", (0.0, 0.0), 0.0, 30.0, 30.0, CRS, 0.5, instrument="mag")
     mag = MagFile.open(path, "M", MagSetup())
@@ -200,9 +200,9 @@ def test_a_quarter_metre_destagger_lines_up_real_neighbours():
     unshifted = _median_neighbour_lag(0.0)
     plus = _median_neighbour_lag(0.25)
     minus = _median_neighbour_lag(-0.25)
-    print(f"example1 median |lag|: 0 -> {unshifted}, +0.25 -> {plus}, -0.25 -> {minus}")
-    assert unshifted >= 0.375
-    assert min(plus, minus) <= 0.125
+    lags = f"example1's median |lag|: 0 -> {unshifted}, +0.25 -> {plus}, -0.25 -> {minus}"
+    assert unshifted >= 0.375, lags
+    assert min(plus, minus) <= 0.125, lags
 
 
 def _marked(name):

@@ -791,6 +791,11 @@ class SiteSession(MagSessionMixin, QObject):
         grid = self.grid(grid_id)
         keys = self.keys_on_grid(grid_id)
         mags = [m for m in site.mag_files if m.grid_id == grid_id]
+        if mags and not keys and not with_lines:
+            raise ValueError(
+                f"grid {grid_id!r} still has its magnetometer file {mags[0].path.name}; "
+                "remove it first"
+            )
         if (keys or mags) and not with_lines:
             raise ValueError(
                 f"grid {grid_id!r} still has {len(keys) + len(mags)} line(s); remove them first"

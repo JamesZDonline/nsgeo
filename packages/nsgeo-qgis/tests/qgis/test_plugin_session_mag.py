@@ -83,7 +83,7 @@ def test_removing_a_mag_grid_holding_a_file_needs_with_lines(mag_site):
     session.set_mag_view(grid="M1")
     session.save()
     changed = Spy(session.mag_changed)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"^grid 'M1' still has its magnetometer file m1\.dat;"):
         session.remove_grid("M1")
     assert changed.calls == [] and session.mag_file_on("M1") is not None
     session.remove_grid("M1", with_lines=True)

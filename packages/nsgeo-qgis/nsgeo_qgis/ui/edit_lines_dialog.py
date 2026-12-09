@@ -287,18 +287,18 @@ class EditLinesDialog(QDialog):
                         self._picks[key] = 0
             else:
                 self._grid_ids = [g.id for g in session.gpr_grids()] if session.site else []
-            for key in [] if self._mag else session.keys_on_grid(grid_id):
-                line = session.line_for_key(key)
-                self._order.append(key)
-                if isinstance(line.placement, TrackPlacement):
-                    self._edits[key] = TrackEdit(key, seen=line.placement)
-                    walked = line.distance_along()
-                    self._walked[key] = float(walked[-1] - walked[0]) if len(walked) else 0.0
-                else:
-                    self._edits[key] = LineEdit(key, seen=line.placement)  # type: ignore[arg-type]
-                self._traces[key] = line.n_traces
-                self._per_metre[key] = line.header.traces_per_metre
-                self._picks[key] = len(session.picks_for(key))
+                for key in session.keys_on_grid(grid_id):
+                    line = session.line_for_key(key)
+                    self._order.append(key)
+                    if isinstance(line.placement, TrackPlacement):
+                        self._edits[key] = TrackEdit(key, seen=line.placement)
+                        walked = line.distance_along()
+                        self._walked[key] = float(walked[-1] - walked[0]) if len(walked) else 0.0
+                    else:
+                        self._edits[key] = LineEdit(key, seen=line.placement)  # type: ignore[arg-type]
+                    self._traces[key] = line.n_traces
+                    self._per_metre[key] = line.header.traces_per_metre
+                    self._picks[key] = len(session.picks_for(key))
         except (KeyError, ProjectError):
             pass  # an empty table; _refresh says why
 
@@ -1292,9 +1292,10 @@ class EditLinesDialog(QDialog):
             edits: list[Any] = [e for e in self._edits.values() if self._changes(e, frames)]
             if self._mag:
                 self.outcome = self.session.edit_traverses(self.grid_id, edits)
-                super().accept()
-                return
-            self.outcome = self.session.edit_lines(edits, grid_id=self.grid_id, order=self.keys())
+            else:
+                self.outcome = self.session.edit_lines(
+                    edits, grid_id=self.grid_id, order=self.keys()
+                )
         except (KeyError, ValueError, ProjectError) as exc:
             self._say(str(exc))
             return
