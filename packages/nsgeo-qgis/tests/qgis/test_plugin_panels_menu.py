@@ -204,6 +204,36 @@ def test_a_survey_click_leaves_processing_in_front_of_an_open_mag_panel(shown_pl
     assert shown_plugin.mag_dock.grid_combo.currentData() == "M1"
 
 
+def test_a_survey_click_turns_an_open_gpr_page_to_mag_without_raising_the_panel(
+    shown_plugin, mag_site
+):
+    """Ruling R1: with the Map panel open on the GPR page the mag page is hidden, so
+    the panel's own state, not the mag page's, says whether the click must open it."""
+    _, root = mag_site
+    _mag_behind_processing(shown_plugin, root, "M2")
+    shown_plugin.map_dock.set_instrument("gpr")
+    assert shown_plugin.mag_dock.isHidden()
+    assert not shown_plugin.map_dock.isHidden()
+    assert _in_front(shown_plugin.processing_dock)
+    shown_plugin.survey_dock.mag_grid_selected.emit("M1")
+    QCoreApplication.processEvents()
+    assert _in_front(shown_plugin.processing_dock)
+    assert shown_plugin.map_dock.instrument() == "mag"
+    assert shown_plugin.mag_dock.grid_combo.currentData() == "M1"
+
+
+def test_a_survey_click_opens_a_closed_map_panel_that_was_on_the_mag_page(shown_plugin, mag_site):
+    _, root = mag_site
+    _open_mag_site(shown_plugin, root)
+    shown_plugin.show_mag_panel("M2")
+    _choose(shown_plugin, "Map")
+    assert shown_plugin.map_dock.isHidden()
+    assert shown_plugin.map_dock.instrument() == "mag"
+    shown_plugin.survey_dock.mag_grid_selected.emit("M1")
+    assert not shown_plugin.map_dock.isHidden()
+    assert shown_plugin.mag_dock.grid_combo.currentData() == "M1"
+
+
 def test_the_map_follows_a_survey_click_while_the_map_panel_is_behind_a_tab(shown_plugin, mag_site):
     from nsgeo_qgis.slice_layer import MAG_LAYER_NAME
     from qgis.core import QgsProject, QgsRectangle
