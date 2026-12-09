@@ -526,7 +526,7 @@ class GridDialog(QDialog):
             self._overlay_message = ""
             return
         assert self.canvas is not None
-        corners = [r for r in CORNER_ROLES if r in failed]
+        corners = [CORNER_ROLES[i] for i in CORNER_TABLE_ORDER if CORNER_ROLES[i] in failed]
         items = []
         if corners:
             noun = "corner" if len(corners) == 1 else "corners"
@@ -607,6 +607,9 @@ class GridDialog(QDialog):
         row_header = self.corner_table.verticalHeader()
         for visual, logical in enumerate(CORNER_TABLE_ORDER):
             row_header.moveSection(row_header.visualIndex(logical), visual)
+        # Tab follows the same order, not the role order the buttons were made in.
+        for a, b in zip(CORNER_TABLE_ORDER, CORNER_TABLE_ORDER[1:]):
+            QWidget.setTabOrder(self.pick_buttons[a], self.pick_buttons[b])
         self._set_headers()
         self.corner_table.itemChanged.connect(self._on_cell_edited)
         self.corners_crs.crsChanged.connect(self._on_corners_crs_changed)
@@ -1063,10 +1066,10 @@ class GridDialog(QDialog):
         self._refresh_derived()
 
     def _unreadable_row(self) -> str | None:
-        """Why Fit cannot use the table as it stands: the first row (in role
-        order) that holds text but no point, or None. Such a row is not an
+        """Why Fit cannot use the table as it stands: the first row (in
+        on-screen order) that holds text but no point, or None. Such a row is not an
         empty one, and dropping it would fit the others without saying."""
-        for row in range(4):
+        for row in CORNER_TABLE_ORDER:
             if self._corners[row] is not None:
                 continue
             texts = [self.corner_table.item(row, c).text().strip() for c in (COL_A, COL_B)]

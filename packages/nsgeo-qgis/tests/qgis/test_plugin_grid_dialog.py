@@ -1784,6 +1784,28 @@ def test_a_half_filled_row_reads_as_empty_and_blocks_fit(session):
     assert d.origin_x.value() == 0.0
 
 
+def test_the_unreadable_row_message_follows_the_screen_order(session):
+    d = _utm_dialog(session)
+    # +X (row 1) and +Y (row 3) each hold one coordinate; +Y shows higher.
+    d.corner_table.item(1, COL_A).setText(f"{SITE_CORNERS[1][0]:.6f}")
+    d.corner_table.item(3, COL_A).setText(f"{SITE_CORNERS[3][0]:.6f}")
+    d.fit_corners()
+    assert d.fit_status.text() == "+Y has only one coordinate: fill both or clear it"
+
+
+def test_the_pick_buttons_tab_in_the_tables_order(session):
+    d = _utm_dialog(session)
+    for a, b in zip(CORNER_TABLE_ORDER, CORNER_TABLE_ORDER[1:]):
+        chain = []
+        w = d.pick_buttons[a]
+        for _ in range(6):
+            w = w.nextInFocusChain()
+            chain.append(w)
+        # Skip any table cell Qt puts between the two buttons.
+        nxt = next(x for x in chain if x in d.pick_buttons)
+        assert nxt is d.pick_buttons[b]
+
+
 def test_fit_refuses_a_row_whose_text_did_not_parse(session):
     d = _utm_dialog(session)
     for row in (1, 2, 3):
