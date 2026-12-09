@@ -31,6 +31,8 @@ from nsgeo.velocity_display import (
     VELOCITY_DECIMALS,
     check_quantity,
     rdp_from_velocity,
+    same_velocity,
+    velocity_number,
 )
 
 __all__ = [
@@ -354,10 +356,10 @@ def radar_clock_note(
 
 def applied_fit_note(applied_v: float, current_v: float) -> str:
     """Says so when the velocity applied from a fit is not what the fit now
-    measures; "" when the two agree at 4 dp."""
-    if round(applied_v, 4) == round(current_v, 4):
+    measures; "" when the two read the same at `VELOCITY_DECIMALS`."""
+    if same_velocity(applied_v, current_v):
         return ""
-    return f"applied {applied_v:.4f}; now measures {current_v:.4f}"
+    return f"applied {velocity_number(applied_v)}; now measures {velocity_number(current_v)}"
 
 
 def unusable_fit_note(reason: str) -> str:

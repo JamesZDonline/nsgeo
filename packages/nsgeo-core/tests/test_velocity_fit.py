@@ -431,10 +431,11 @@ def test_radar_clock_note_without_velocities_has_no_middle_sentence():
     assert "Measured from" not in radar_clock_note(-0.48, 0.2165, None, 0.07)
 
 
-def test_applied_fit_note_is_quiet_when_the_velocities_agree_at_4dp():
+def test_applied_fit_note_is_quiet_when_the_velocities_agree_at_3dp():
     assert applied_fit_note(0.07031, 0.07034) == ""
+    assert applied_fit_note(0.0703, 0.0704) == ""
     # Neutral about the cause: a new time zero, or a new ruler (#262).
-    assert applied_fit_note(0.0703, 0.0712) == "applied 0.0703; now measures 0.0712"
+    assert applied_fit_note(0.0703, 0.0712) == "applied 0.070; now measures 0.071"
 
 
 def test_unusable_fit_note_carries_the_reason():
