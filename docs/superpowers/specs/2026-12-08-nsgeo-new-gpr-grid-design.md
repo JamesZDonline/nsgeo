@@ -61,3 +61,48 @@ The owner wants the tape workflow to match GPS lines and the magnetometer: add t
 - How the plugin knows a newly added grid came from the tape page's button, so that only that grid retargets the page past its "never move a half-built import" guard (`GridImportPage.retarget`, `AddDataDialog.retarget`).
 - The placeholder entry in the target combo and its interplay with `_lost` and `_chosen`.
 - Test updates: the toolbar's opening state in `test_plugin_add_data_dialog.py`, and the NO_GRID references.
+
+## After the walk (2026-12-08)
+
+All 15 walk checks passed. The owner asked for three changes, and all three go on this branch. The owner first proposed dropping the size filled in from the files (A3), then decided to keep it, so it stays as it is.
+
+### 1. The Grid page in the GPS page's order
+
+The page today runs: settings, then the buttons, then the table. It should run like the GPS page (Add files… above the table, settings below it), so Add files… stays in the same place when the user switches between Grid and GPS:
+
+1. the hand-on banner, as now;
+2. Add files…, Remove selected, ↑, ↓;
+3. the files table;
+4. **Target grid**, with **New GPR grid…** beside the combo on the same row;
+5. the other settings in their current order (Lines run along, Spacing across, First line at, Start along, Line length, Direction, Label from, Processing preset);
+6. the status line.
+
+Nothing else on the page changes.
+
+### 2. Import and add another
+
+This replaces "several grids in one Add data". It goes on the Grid page only.
+
+- **Import and add another** sits in the dialog's button row, left of Import. It is hidden on the GPS page and enabled whenever Import is.
+- It imports exactly as Import does: the same checks, the same messages on the message bar, and the remembered mode saved the same way.
+- The dialog then stays open, ready for the next grid:
+  - the table is emptied;
+  - the target goes back to —;
+  - a hand-on ends;
+  - the settings stay as they are: axis, spacing, First line at, Start along, Stretch, Direction, Label from and preset. The next grid from the same day usually uses the same settings. The preset box does what it does whenever the target changes, which starts it on the site's last choice, which is the one just used.
+- The status line reads "Imported {n} line(s) into {gid}. Choose a grid, or make one with New GPR grid…".
+- A failed import changes nothing and leaves its reason on the status line, as Import does.
+
+### 3. Clockwise corners
+
+The grid dialog's corners table reads origin, +Y, +X+Y, +X, clockwise from the origin, which is how the owner was trained. Pick all walks the corners in that order, and **⟳ Rotate** moves the origin one corner clockwise: the +Y corner becomes the origin, and the sizes swap as now. This applies to every grid dialog (Add grid…, Edit grid…, New GPR grid…, New mag grid…).
+
+### Calls made for the owner (correct any)
+
+- **Only the order on screen changes.** The table shows its rows in the new order, and Pick all takes them in that order. The corner roles' internal numbering (`CORNER_ROLES`), the fit, Fill from a polygon and the "out of order" and "mirrored" checks are untouched.
+- **Rotate turns clockwise**, matching the table.
+- **Import and add another is not added to the GPS page.** It would cost about the same there, if wanted later.
+
+### Non-goals
+
+- Any change to how the size is suggested, or to the Magnetometer dialog.
