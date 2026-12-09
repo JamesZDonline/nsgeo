@@ -1804,6 +1804,66 @@ def test_no_trims_writes_no_key(tmp_path, site):
     assert "trims" not in entry and "kept" not in entry
 
 
+def test_not_carries_round_trip_and_are_saved_only_when_set(tmp_path):
+    site, _ = _gps_site(tmp_path)
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    assert "not_carries" not in doc["lines"][0]["placement"]
+    assert doc["schema_version"] == TRACK_SCHEMA_VERSION
+    assert load_site(out).lines[0].placement.not_carries == ()
+
+    placement = dataclasses.replace(site.lines[0].placement, not_carries=((20, 28),))
+    site.lines = [dataclasses.replace(site.lines[0], placement=placement)]
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    assert doc["lines"][0]["placement"]["not_carries"] == [[20, 28]]
+    assert doc["schema_version"] == TRACK_SCHEMA_VERSION
+    assert load_site(out).lines[0].placement.not_carries == ((20, 28),)
+
+
+@pytest.mark.parametrize("bad", [[[28, 20]], [["a", 28]]])
+def test_an_ill_formed_not_carries_entry_refuses_the_file(tmp_path, bad):
+    site, _ = _gps_site(tmp_path)
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    doc["lines"][0]["placement"]["not_carries"] = bad
+    out.write_text(json.dumps(doc))
+    with pytest.raises(ProjectError, match="invalid placement for line"):
+        load_site(out)
+
+
+def test_real_carries_round_trip_and_are_saved_only_when_set(tmp_path):
+    site, _ = _gps_site(tmp_path)
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    assert "real_carries" not in doc["lines"][0]
+    assert load_site(out).lines[0].real_carries == ()
+
+    site.lines = [dataclasses.replace(site.lines[0], real_carries=((20, 28), (28, 29)))]
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    assert doc["lines"][0]["real_carries"] == [[20, 28], [28, 29]]
+    assert doc["schema_version"] == TRACK_SCHEMA_VERSION
+    assert load_site(out).lines[0].real_carries == ((20, 28), (28, 29))
+
+
+@pytest.mark.parametrize(
+    "bad", [[[28, 20]], [["a", 28]], [[20]], [20, 28], {"a": 1}, "x", [[1.0, 2]]]
+)
+def test_an_ill_formed_real_carries_entry_refuses_the_file(tmp_path, bad):
+    site, _ = _gps_site(tmp_path)
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    doc["lines"][0]["real_carries"] = bad
+    out.write_text(json.dumps(doc))
+    with pytest.raises(ProjectError, match="real_carries"):
+        load_site(out)
+
+
 def _mag_steps_site(tmp_path):
     from nsgeo.mag import default_mag_stack
 

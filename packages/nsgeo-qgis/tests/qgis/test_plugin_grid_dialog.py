@@ -12,6 +12,7 @@ from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo.velocity import VelocityModel
 from nsgeo.velocity_display import velocity_number
+from nsgeo_qgis.lookup import CORNER_TABLE_ORDER, SizeSuggestion
 from nsgeo_qgis.maptools.pick_tool import PickPointTool
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.grid_dialog import COL_A, COL_B, COL_FROM, COL_ROLE, GridDialog
@@ -1057,9 +1058,9 @@ def test_pick_flow_fills_the_row_and_restores_the_dialog(real_iface, tmp_path):
 
 
 def test_pick_all_walks_the_corners_with_skip_and_stop(real_iface, tmp_path):
-    # Spec §4.7: Pick all walks origin -> +X -> +X+Y -> +Y with "(n of 4)";
-    # a right-click skips the corner and leaves its row as it was, Esc
-    # stops and keeps what was picked.
+    # The 2026-12-08 spec's After the walk §3: Pick all walks origin -> +Y ->
+    # +X+Y -> +X with "(n of 4)"; a right-click skips the corner and leaves
+    # its row as it was, Esc stops and keeps what was picked.
     t = _pick_site(real_iface, tmp_path)
     t.dialog.pick_all_button.click()
     tool = t.canvas.mapTool()
@@ -1067,18 +1068,18 @@ def test_pick_all_walks_the_corners_with_skip_and_stop(real_iface, tmp_path):
     texts = [_bar(t.bar)]
     send_map_mouse(tool, "release", (408, 300))  # origin: snaps to G4
     texts.append(_bar(t.bar))
-    send_map_mouse(tool, "release", (200, 100), Qt.MouseButton.RightButton)  # skip +X
+    send_map_mouse(tool, "release", (200, 100), Qt.MouseButton.RightButton)  # skip +Y
     texts.append(_bar(t.bar))
     send_map_mouse(tool, "release", (600, 500))  # +X+Y: a free click
     texts.append(_bar(t.bar))
     assert t.dialog.isHidden()  # still picking
-    send_map_key(tool, Qt.Key.Key_Escape)  # stop before +Y
+    send_map_key(tool, Qt.Key.Key_Escape)  # stop before +X
 
     assert texts == [
         [PICK_ALL_TEXT.format("origin", 1)],
-        [PICK_ALL_TEXT.format("+X", 2)],
+        [PICK_ALL_TEXT.format("+Y", 2)],
         [PICK_ALL_TEXT.format("+X+Y", 3)],
-        [PICK_ALL_TEXT.format("+Y", 4)],
+        [PICK_ALL_TEXT.format("+X", 4)],
     ]
     assert [_row(t.dialog, r) for r in range(4)] == [
         ((400.0, 300.0), "G4 · gps"),
@@ -1096,14 +1097,18 @@ def test_pick_all_after_four_clicks_does_not_fit(real_iface, tmp_path):
     # C1: Fit runs only when Fit is pressed. Four picks fill four rows and
     # bring the dialog back; the form is untouched.
     t = _pick_site(real_iface, tmp_path)
+    centred = (t.dialog.origin_x.value(), t.dialog.origin_y.value())  # on the map view
     t.dialog.pick_all_button.click()
     tool = t.canvas.mapTool()
     corners = [(100.0, 100.0), (300.0, 100.0), (300.0, 250.0), (100.0, 250.0)]
     for xy in corners:
         send_map_mouse(tool, "release", xy)
 
-    assert [_row(t.dialog, r) for r in range(4)] == [(xy, "free click") for xy in corners]
-    assert (t.dialog.origin_x.value(), t.dialog.origin_y.value()) == (0.0, 0.0)
+    # the clicks walk the table clockwise: rows 0, 3, 2, 1
+    assert [_row(t.dialog, r) for r in range(4)] == [
+        (corners[i], "free click") for i in (0, 3, 2, 1)
+    ]
+    assert (t.dialog.origin_x.value(), t.dialog.origin_y.value()) == centred
     assert t.dialog.fit_status.text() == ""
     assert t.dialog.isVisible() and t.canvas.mapTool() is None
     assert _bar(t.bar) == []
@@ -1674,15 +1679,25 @@ def test_set_corner_converts_from_its_own_crs_and_reports_a_failed_transform(ses
     assert d.fit_status.text() == "could not convert that point into EPSG:32616"
 
 
+def test_the_corners_table_reads_clockwise_from_the_origin(session):
+    d = GridDialog(session)
+    header = d.corner_table.verticalHeader()
+    shown = [d.corner_table.item(header.logicalIndex(v), COL_ROLE).text() for v in range(4)]
+    assert shown == ["origin", "+Y", "+X+Y", "+X"]
+    ys = [d.corner_table.rowViewportPosition(r) for r in CORNER_TABLE_ORDER]
+    assert ys == sorted(ys) and len(set(ys)) == 4
+    d.reject()
+
+
 def test_rotate_carries_sources_and_swaps_typed_sizes(session):
     d = _utm_dialog(session)
     _type_row(d, 0, *SITE_CORNERS[0])
     _type_row(d, 2, *SITE_CORNERS[2])
     d.size_x.setValue(30.0)  # only size_x is typed; size_y stays at its default 10
     d.rotate_corners()
-    assert d.corner_point(1).x() == pytest.approx(SITE_CORNERS[2][0])
+    assert d.corner_point(1).x() == pytest.approx(SITE_CORNERS[0][0])
     assert d.corner_point(0) is None and d.corner_point(2) is None
-    assert d.corner_point(3).x() == pytest.approx(SITE_CORNERS[0][0])
+    assert d.corner_point(3).x() == pytest.approx(SITE_CORNERS[2][0])
     assert (d.size_x.value(), d.size_y.value()) == (10.0, 30.0)
     assert d.sizes_typed() == (False, True)
     assert d.corner_table.item(1, COL_FROM).text() == "typed"
@@ -1776,6 +1791,28 @@ def test_a_half_filled_row_reads_as_empty_and_blocks_fit(session):
     d.fit_corners()
     assert d.fit_status.text() == "+X has only one coordinate: fill both or clear it"
     assert d.origin_x.value() == 0.0
+
+
+def test_the_unreadable_row_message_follows_the_screen_order(session):
+    d = _utm_dialog(session)
+    # +X (row 1) and +Y (row 3) each hold one coordinate; +Y shows higher.
+    d.corner_table.item(1, COL_A).setText(f"{SITE_CORNERS[1][0]:.6f}")
+    d.corner_table.item(3, COL_A).setText(f"{SITE_CORNERS[3][0]:.6f}")
+    d.fit_corners()
+    assert d.fit_status.text() == "+Y has only one coordinate: fill both or clear it"
+
+
+def test_the_pick_buttons_tab_in_the_tables_order(session):
+    d = _utm_dialog(session)
+    for a, b in zip(CORNER_TABLE_ORDER, CORNER_TABLE_ORDER[1:]):
+        chain = []
+        w = d.pick_buttons[a]
+        for _ in range(6):
+            w = w.nextInFocusChain()
+            chain.append(w)
+        # Skip any table cell Qt puts between the two buttons.
+        nxt = next(x for x in chain if x in d.pick_buttons)
+        assert nxt is d.pick_buttons[b]
 
 
 def test_fit_refuses_a_row_whose_text_did_not_parse(session):
@@ -2108,7 +2145,7 @@ def test_rotate_carries_polygon_labels(qgis_app, session, plan_layer):
     _select_sole_feature(qgis_app, d, layer)
     d.fill_from_polygon()
     d.rotate_corners()
-    assert [d.corner_source(r) for r in range(4)] == ["v1 SE", "v2 NE", "v3 NW", "v0 SW"]
+    assert [d.corner_source(r) for r in range(4)] == ["v3 NW", "v0 SW", "v1 SE", "v2 NE"]
 
 
 def test_set_polygon_feature_sets_both_combos_and_chosen_polygon_reads_them(
@@ -2190,6 +2227,61 @@ def test_a_usable_project_crs_is_kept(session, project_crs, real_canvas):
     assert d.crs_hint.text() == ""
 
 
+def test_a_new_grid_with_no_location_is_centred_on_the_map_view(session, project_crs, real_canvas):
+    project_crs(UTM16)
+    d = GridDialog(session, canvas=real_canvas(UTM16, _site_extent(UTM16)))
+    ox, oy = SITE.origin
+    assert (d.origin_x.value(), d.origin_y.value(), d.azimuth.value()) == pytest.approx(
+        (ox - 5.0, oy - 5.0, 0.0), abs=1e-3
+    )
+
+
+def test_the_centred_grid_follows_its_size_until_an_origin_is_typed(
+    session, project_crs, real_canvas
+):
+    project_crs(UTM16)
+    d = GridDialog(session, canvas=real_canvas(UTM16, _site_extent(UTM16)))
+    ox, oy = SITE.origin
+    d.size_y.setValue(30.0)
+    assert d.origin_y.value() == pytest.approx(oy - 15.0, abs=1e-3)
+    d.origin_x.setValue(ox)  # a hand edit: the grid is located now
+    d.size_x.setValue(20.0)
+    assert (d.origin_x.value(), d.origin_y.value()) == pytest.approx((ox, oy - 15.0), abs=1e-3)
+
+
+def test_a_corner_fit_ends_the_centring(session, project_crs, real_canvas):
+    project_crs(UTM16)
+    d = GridDialog(session, canvas=real_canvas(UTM16, _site_extent(UTM16)))
+    d.corners_crs.setCrs(UTM16)
+    for row, p in enumerate(SITE_CORNERS):
+        d.set_corner(row, QgsPointXY(*p), UTM16, "typed")
+    d.fit_corners()
+    fitted = (d.origin_x.value(), d.origin_y.value())
+    d.size_x.setValue(25.0)
+    assert (d.origin_x.value(), d.origin_y.value()) == fitted
+
+
+def test_a_lon_lat_map_centres_the_grid_in_metres(session, project_crs, real_canvas):
+    project_crs(WGS84)
+    d = GridDialog(session, canvas=real_canvas(WGS84, _site_extent(WGS84)))
+    assert d.crs_widget.crs().authid() == "EPSG:32616"
+    assert (d.origin_x.value(), d.origin_y.value()) == pytest.approx(
+        (SITE.origin[0] - 5.0, SITE.origin[1] - 5.0), abs=0.05
+    )
+
+
+def test_an_existing_grid_is_never_moved_to_the_map_view(session, project_crs, real_canvas):
+    project_crs(UTM16)
+    session.add_grid(TRUE)
+    d = GridDialog(session, grid=TRUE, canvas=real_canvas(UTM16, _site_extent(UTM16)))
+    assert (d.origin_x.value(), d.origin_y.value()) == TRUE.origin
+
+
+def test_without_a_map_the_origin_stays_where_it_was(session):
+    d = GridDialog(session)
+    assert (d.origin_x.value(), d.origin_y.value()) == (0.0, 0.0)
+
+
 def test_a_4326_project_gets_the_canvas_centres_utm_zone(session, project_crs, real_canvas):
     project_crs(WGS84)
     d = GridDialog(session, canvas=real_canvas(WGS84, _site_extent(WGS84)))
@@ -2204,7 +2296,11 @@ def test_the_sites_crs_comes_first(session, project_crs, real_canvas):
     session.add_grid(Grid("B", (300_000.0, 4_000_000.0), 0.0, 10.0, 10.0, "EPSG:32617", 0.5))
     d = GridDialog(session, canvas=real_canvas(UTM16, _site_extent(UTM16)))
     assert d.crs_widget.crs().authid() == "EPSG:32617"
-    assert d.crs_hint.text() == "picked for you: the CRS the site's other grids use"
+    # (the grid sits on the map view, 0.3% off scale in that zone, so the hint says so too)
+    assert d.crs_hint.text() == (
+        "off by 0.30% at this origin -- distances will be slightly distorted"
+        " · picked for you: the CRS the site's other grids use"
+    )
 
 
 def test_fit_moves_an_automatic_crs_to_the_corners_zone(session, project_crs, real_canvas):
@@ -2642,7 +2738,7 @@ def test_a_non_finite_transform_is_reported_like_a_failed_one(
     monkeypatch.setattr(grid_dialog, "QgsCoordinateTransform", Nan)
     d._refresh_overlay()
     assert d.overlay.corners[2] is None
-    assert d.fit_status.text() == "the map cannot show the +X+Y corner in EPSG:32616"
+    assert d.fit_status.text() == "the map cannot show the +X+Y corner and the grid in EPSG:32616"
 
 
 def test_a_failure_while_drawing_leaves_the_overlay_as_it_was(
@@ -3005,3 +3101,41 @@ def test_a_proposed_grid_is_a_gpr_grid_and_its_instrument_is_fixed(session):
     assert d.instrument == "gpr" and not d.instrument_combo.isEnabled()
     assert not d.velocity.isHidden()
     assert (d.size_x.value(), d.size_y.value()) == (3.5, 17.0)
+
+
+SUGGESTED = SizeSuggestion(
+    11.0, 30.0, 0.25, "longest line 29.6 m; 21 line(s) × 0.5 m = 10.5 m across"
+)
+
+
+def test_a_suggested_size_fills_the_boxes_and_says_where_it_came_from(session):
+    d = GridDialog(session, suggested=SUGGESTED, lock_instrument=True)
+    assert (d.size_x.value(), d.size_y.value(), d.spacing.value()) == (11.0, 30.0, 0.25)
+    assert d.files_hint.text() == "From the files: " + SUGGESTED.text
+    assert not d.files_hint.isHidden()
+    assert d.sizes_typed() == (False, False)  # corners fitted later still win
+    assert d.instrument == "gpr" and not d.instrument_combo.isEnabled()
+
+
+def test_without_a_suggestion_there_is_no_files_hint(session):
+    d = GridDialog(session)
+    assert d.files_hint.isHidden() and d.instrument_combo.isEnabled()
+    assert (d.size_x.value(), d.size_y.value()) == (10.0, 10.0)
+
+
+def test_corners_fitted_after_a_suggestion_win_and_the_hint_stays(session, project_crs):
+    project_crs(UTM16)
+    d = GridDialog(session, suggested=SUGGESTED, lock_instrument=True)
+    d.corners_crs.setCrs(UTM16)
+    for row, p in enumerate(SITE_CORNERS):
+        d.set_corner(row, QgsPointXY(*p), UTM16, "typed")
+    d.fit_corners()
+    assert (d.size_x.value(), d.size_y.value()) == pytest.approx((20.0, 20.0), abs=1e-3)
+    assert not d.files_hint.isHidden()
+
+
+def test_an_instrument_switch_keeps_a_suggested_size(session):
+    d = GridDialog(session, suggested=SUGGESTED)
+    d.instrument_combo.setCurrentIndex(d.instrument_combo.findData("mag"))
+    assert (d.size_x.value(), d.size_y.value(), d.spacing.value()) == (11.0, 30.0, 0.25)
+    assert not d.files_hint.isHidden()

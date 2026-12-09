@@ -61,6 +61,8 @@ from nsgeo_qgis.crs_rule import (
 )
 from nsgeo_qgis.lookup import (
     CORNER_ROLES,
+    CORNER_TABLE_ORDER,
+    SizeSuggestion,
     compass_label,
     corner_frame,
     roles_from_ring,
@@ -168,6 +170,8 @@ class GridDialog(QDialog):
         instrument: str = "gpr",
         *,
         proposed: Grid | None = None,
+        suggested: SizeSuggestion | None = None,
+        lock_instrument: bool = False,
     ) -> None:
         super().__init__(parent)
         self.session = session
@@ -202,6 +206,10 @@ class GridDialog(QDialog):
         self._filling = False  # the dialog is writing cells: not a user edit
         self._sizing = False  # the dialog is writing a size box: not "typed"
         self._typed = [False, False]
+        self._suggested = False  # the tape files' size is in the boxes (new grid)
+        # A new grid nobody has located: centred on the map view, and kept
+        # centred as its size changes, until an origin is typed or corners fit.
+        self._centring = False
         self._measured: tuple[float | None, float | None] | None = None
         self._fit_line = ""  # the last Fit's message; errors only cover it
         # What the map overlay could not draw this refresh, and the message
@@ -270,6 +278,12 @@ class GridDialog(QDialog):
         self.size_hint.hide()
         self.use_measured_button.hide()
         form_bottom.addRow(_label("", label_width), hint_row)
+        # Where a suggested size came from (a new grid opened from the tape files).
+        self.files_hint = QLabel("")
+        self.files_hint.setWordWrap(True)
+        self.files_hint.setStyleSheet("color: gray;")
+        self.files_hint.hide()
+        form_bottom.addRow(_label("", label_width), self.files_hint)
         form_bottom.addRow(_label("Default spacing (m)", label_width), self.spacing)
         self._velocity_label.setMinimumWidth(label_width)
         form_bottom.addRow(self._velocity_label, vel_row)
@@ -311,6 +325,8 @@ class GridDialog(QDialog):
             w.valueChanged.connect(lambda _v, part=part: self._on_numbers_edited(part))
         self.size_x.valueChanged.connect(lambda _v: self._size_edited(0))
         self.size_y.valueChanged.connect(lambda _v: self._size_edited(1))
+        self.size_x.valueChanged.connect(self._recentre)
+        self.size_y.valueChanged.connect(self._recentre)
         for w in (self.origin_x, self.origin_y, self.azimuth, self.size_x, self.size_y):
             w.valueChanged.connect(self._refresh_derived)
         self.crs_widget.crsChanged.connect(self._refresh_derived)
@@ -346,6 +362,24 @@ class GridDialog(QDialog):
             self._settle_crs_at_open()
             self._set_instrument(instrument)
             self.instrument_combo.currentIndexChanged.connect(self._on_instrument_changed)
+            if lock_instrument:
+                self.instrument_combo.setEnabled(False)
+            if suggested is not None:
+                # Written as the dialog's own, not typed: corners fitted later win.
+                self._sizing = True
+                try:
+                    if suggested.size_x is not None:
+                        self.size_x.setValue(suggested.size_x)
+                    if suggested.size_y is not None:
+                        self.size_y.setValue(suggested.size_y)
+                finally:
+                    self._sizing = False
+                self.spacing.setValue(suggested.spacing)
+                self.files_hint.setText("From the files: " + suggested.text)
+                self.files_hint.show()
+                self._suggested = True
+            # Last: the sizes are settled, so the centre is the grid's centre.
+            self._centring = self._centre_on_canvas()
         # What the velocity box opened with: OK compares with this, not with
         # the grid now, because the dialog is modeless (`velocity_unchanged`).
         self._opening_velocity = self.velocity.value()
@@ -380,7 +414,7 @@ class GridDialog(QDialog):
         # Typed sizes, and sizes a Fit measured from the corners, are the
         # user's: a switch never overwrites them.
         if self.existing is not None or (
-            not starting and (any(self._typed) or self._measured is not None)
+            not starting and (any(self._typed) or self._measured is not None or self._suggested)
         ):
             return
         self._sizing = True
@@ -493,7 +527,7 @@ class GridDialog(QDialog):
             self._overlay_message = ""
             return
         assert self.canvas is not None
-        corners = [r for r in CORNER_ROLES if r in failed]
+        corners = [CORNER_ROLES[i] for i in CORNER_TABLE_ORDER if CORNER_ROLES[i] in failed]
         items = []
         if corners:
             noun = "corner" if len(corners) == 1 else "corners"
@@ -569,6 +603,14 @@ class GridDialog(QDialog):
             self.corner_table.setCellWidget(row, COL_PICK, button)
             self.pick_buttons.append(button)
         self._filling = False
+        # Show the rows clockwise from the origin. The hidden vertical header
+        # moves the rows on screen; the logical rows stay role-indexed.
+        row_header = self.corner_table.verticalHeader()
+        for visual, logical in enumerate(CORNER_TABLE_ORDER):
+            row_header.moveSection(row_header.visualIndex(logical), visual)
+        # Tab follows the same order, not the role order the buttons were made in.
+        for a, b in zip(CORNER_TABLE_ORDER, CORNER_TABLE_ORDER[1:]):
+            QWidget.setTabOrder(self.pick_buttons[a], self.pick_buttons[b])
         self._set_headers()
         self.corner_table.itemChanged.connect(self._on_cell_edited)
         self.corners_crs.crsChanged.connect(self._on_corners_crs_changed)
@@ -974,6 +1016,7 @@ class GridDialog(QDialog):
             return False
         if grid_crs != snapshot.crs:
             self._crs_message = ""  # the grid was rewritten by this Fit
+        self._centring = False
         self._write_numbers(grid_crs, fit.origin[0], fit.origin[1], fit.azimuth)
         self._sizing = True
         try:
@@ -1024,10 +1067,10 @@ class GridDialog(QDialog):
         self._refresh_derived()
 
     def _unreadable_row(self) -> str | None:
-        """Why Fit cannot use the table as it stands: the first row (in role
-        order) that holds text but no point, or None. Such a row is not an
+        """Why Fit cannot use the table as it stands: the first row (in
+        on-screen order) that holds text but no point, or None. Such a row is not an
         empty one, and dropping it would fit the others without saying."""
-        for row in range(4):
+        for row in CORNER_TABLE_ORDER:
             if self._corners[row] is not None:
                 continue
             texts = [self.corner_table.item(row, c).text().strip() for c in (COL_A, COL_B)]
@@ -1194,6 +1237,44 @@ class GridDialog(QDialog):
             return None
         return self._lonlat(extent.center(), self.canvas.mapSettings().destinationCrs())
 
+    def _centre_on_canvas(self) -> bool:
+        """Put a grid nobody has located at the map view's centre, square to
+        north. False, writing nothing, when there is no usable extent, the grid
+        CRS is not metric, or the centre cannot be transformed."""
+        if self.canvas is None:
+            return False
+        extent = self.canvas.extent()
+        if extent.isNull() or extent.isEmpty():
+            return False
+        crs = self.crs_widget.crs()
+        if not crs.isValid() or crs.mapUnits() != Qgis.DistanceUnit.Meters:
+            return False
+        try:
+            centre = QgsCoordinateTransform(
+                self.canvas.mapSettings().destinationCrs(), crs, QgsProject.instance()
+            ).transform(extent.center())
+        except QgsCsException:
+            return False
+        if not (math.isfinite(centre.x()) and math.isfinite(centre.y())):
+            return False
+        self._write_numbers(
+            crs,
+            centre.x() - self.size_x.value() / 2.0,
+            centre.y() - self.size_y.value() / 2.0,
+            0.0,
+        )
+        return True
+
+    def _recentre(self, *_: Any) -> None:
+        # size valueChanged slot: a centred grid keeps its centre at the view's.
+        if not self._centring:
+            return
+        try:
+            self._centring = self._centre_on_canvas()
+        except Exception as exc:  # noqa: BLE001 -- slot: show, don't raise
+            self._centring = False
+            self.fit_status.setText(f"could not centre the grid: {exc}")
+
     def _site_crs(self) -> QgsCoordinateReferenceSystem | None:
         crs = self.session.site_crs()
         return None if crs is None else QgsCoordinateReferenceSystem(crs)
@@ -1325,6 +1406,7 @@ class GridDialog(QDialog):
         # valueChanged slot: a hand edit (the dialog's own writes are guarded).
         if self._setting_numbers:
             return
+        self._centring = False
         try:
             crs = self.crs_widget.crs()
             ox, oy, az = self.origin_x.value(), self.origin_y.value(), self.azimuth.value()
