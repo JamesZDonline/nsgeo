@@ -246,6 +246,8 @@ class SiteSession(QObject):
     presets_changed = pyqtSignal()
     # M17c: a line's trims or kept rows changed; carries the line's key.
     trims_changed = pyqtSignal(str)
+    #: A GPS carry row was decided (Not a carry or Real carry, or undone); the line's key.
+    carries_changed = pyqtSignal(str)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -1100,6 +1102,87 @@ class SiteSession(QObject):
         self.lines_changed.emit()
         for key in reattached:
             self.stack_changed.emit(key)
+
+    def _carry_row_windows(self, line: Line, first: int, last: int) -> tuple[tuple[int, int], ...]:
+        """The anchor windows of the carry row `(first, last)` of `line`. A tape line raises
+        `ValueError("{stem} is not a GPS line")`, a range that is no row
+        `ValueError("traces {first}\u2013{last} are not a carry of {stem}")`."""
+        if not isinstance(line.placement, TrackPlacement):
+            raise ValueError(f"{line.path.stem} is not a GPS line")
+        for c in line.carries():
+            if (c.first, c.last) == (first, last):
+                return tuple(c.windows)
+        raise ValueError(f"traces {first}\u2013{last} are not a carry of {line.path.stem}")
+
+    def set_not_a_carry(self, key: str, first: int, last: int, rejected: bool) -> None:
+        """Reject (`rejected`) or restore the carry row `first..last` of a GPS line (a row's
+        range, `Line.carries()`): every window of the row is added to, or removed from, the
+        placement's `not_carries`, so the row's traces are placed evenly between its fixes by
+        the GPS and no step in it is a gap. One change, as `set_travel_shift`; then
+        `carries_changed(key)`.
+
+        Everything is checked first: an unknown key raises `KeyError`, a tape line
+        `ValueError("{stem} is not a GPS line")`, and rejecting a range that is no row of
+        the line a `ValueError`, each with the site untouched. Restoring a range with
+        nothing saved changes nothing and emits nothing.
+        """
+        self._require_site()
+        line = self.line_for_key(key)
+        placement = line.placement
+        if not isinstance(placement, TrackPlacement):
+            raise ValueError(f"{line.path.stem} is not a GPS line")
+        first, last = int(first), int(last)
+        saved = placement.not_carries
+        if rejected:
+            windows = self._carry_row_windows(line, first, last)
+            wanted = (*saved, *(w for w in windows if w not in saved))
+        else:
+            # A restored range with no row any more still clears what its pair saved.
+            rows = [c for c in line.carries() if (c.first, c.last) == (first, last)]
+            windows = tuple(rows[0].windows) if rows else ((first, last),)
+            wanted = tuple(p for p in saved if p not in windows)
+        if wanted == saved:
+            return
+        self._replace_line(
+            key,
+            dataclasses.replace(line, placement=dataclasses.replace(placement, not_carries=wanted)),
+        )
+        self._set_dirty(True)
+        # Before the signal, as `set_travel_shift`: the picks follow the new placement.
+        reattached = self._reattach_gps_sources([key])
+        self.lines_changed.emit()
+        for attached in reattached:
+            self.stack_changed.emit(attached)
+        self.carries_changed.emit(key)
+
+    def set_real_carry(self, key: str, first: int, last: int, real: bool) -> None:
+        """Mark (`real`) or unmark the carry row `first..last` as a real carry: its windows
+        go in, or out of, `Line.real_carries` (plain ints, sorted, no repeats). Nothing is
+        placed or drawn differently, so only `carries_changed(key)` follows, and only when
+        something changed.
+
+        The refusals are `set_not_a_carry`'s: a tape line, and marking a range that is no
+        row of the line.
+        """
+        self._require_site()
+        line = self.line_for_key(key)
+        first, last = int(first), int(last)
+        saved = tuple((int(a), int(b)) for a, b in line.real_carries)
+        if real:
+            windows = self._carry_row_windows(line, first, last)
+            wanted = {*saved, *((int(a), int(b)) for a, b in windows)}
+        else:
+            if not isinstance(line.placement, TrackPlacement):
+                raise ValueError(f"{line.path.stem} is not a GPS line")
+            rows = [c for c in line.carries() if (c.first, c.last) == (first, last)]
+            gone = {(int(a), int(b)) for a, b in rows[0].windows} if rows else {(first, last)}
+            wanted = set(saved) - gone
+        result = tuple(sorted(wanted))
+        if result == saved:
+            return
+        self._replace_line(key, dataclasses.replace(line, real_carries=result))
+        self._set_dirty(True)
+        self.carries_changed.emit(key)
 
     def trim(self, key: str, trim: Trim) -> None:
         """Trim traces `trim.first..trim.last` of the line. Overlap with an
