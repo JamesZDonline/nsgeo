@@ -133,6 +133,7 @@ release's notes list everything in it.
 | M17c | True-distance profiles, M17's third part, in four plans ([#134]): a GPS line's profile draws each trace at its true distance, with a gap where the cart was carried and a Spacing switch ([#260]); Trim traces finds the spin filler left where a cart was carried and spun, as suggestions you trim or mark Not filler, and trimmed traces leave the profile, slices, cuts, the 3D view, ParaView and surfaces, the DZT never changed ([#241], [#261]); velocity fits, the box tracer and migration measure a GPS line by the wheel, each carry a break a fit does not cross ([#262], [#264]); a GPS line in a grid is drawn on the grid's ruler, so lines walked back are mirrored and share a held zoom with their neighbours, destagger's Measure works on GPS lines, and new fitted grids point +Y the way the first line was walked ([#300]). A site with trims saves in a newer schema, which 0.4.0 cannot open | next release |
 | M21 | Radar formats beyond GSSI, in four plans: Sensors & Software DT1, MALÅ `.rd3`/`.rd7` and RadExplorer SEG-Y lines open the way a DZT does, imported onto a grid, drawn, processed, sliced and cut, through one shared header and a reader per format, so each new format is one module; of a MALÅ line chosen as both `.rd3` and `.rd7` only the `.rd7` is ticked, and SEG-Y reads as recorded with the export's static shift undone; their GPS logs place them in GPS mode, a track without RTK on its fixes with optional smoothing and no carries. A site with such a track saves as schema 6, which 0.4.0 cannot open ([#303]) | next release |
 | M19b Plan A | Magnetometer cleanup, M19b's first plan: Zero the grid, Destripe and Despike as steps in the Processing panel for a mag grid, added, repeated and reordered like a line's, saved per grid with presets kept apart from the GPR ones, and Apply to mag grids…; Difference on the Mag map shows what a step removed; the map and the export run each grid's steps, never changing the `.dat` file. A click on a mag grid in nsgeo Survey keeps Processing in front, and Whole site has no Source box ([#302]) | next release |
+| | Magnetometer follow-ups from M19a and M19b Plan A: a `.dat` edited on disk is read afresh, and one reshaped says why; a file gone mid-session leaves the Processing page its own rows; in Whole site a grid whose steps can't run is left out and named, the rest still drawn; cleaned readings are kept, so a new cell, interpolation or placement no longer re-runs every grid's steps, and Apply to mag grids… redraws the map once; Difference sits under **View**, as on a line's page; the mag steps are safe off the GUI thread, and the magnetometer session code has a module of its own ([#306]) | next release |
 
 ### In progress
 
@@ -391,6 +392,7 @@ Grouped by area. The order within a group is not a priority.
 [#301]: https://github.com/JamesZDonline/nsgeo/pull/301
 [#302]: https://github.com/JamesZDonline/nsgeo/pull/302
 [#303]: https://github.com/JamesZDonline/nsgeo/pull/303
+[#306]: https://github.com/JamesZDonline/nsgeo/issues/306
 
 ## Why
 
