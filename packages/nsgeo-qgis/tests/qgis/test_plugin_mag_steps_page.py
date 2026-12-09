@@ -441,7 +441,7 @@ def test_removing_the_file_unticks_difference(surface_plugin):
 def test_export_is_off_while_difference_is_on(surface_plugin):
     plugin, session, page = _plugin_with_mag(surface_plugin)
     session.open_mag_grid("M1")
-    plugin.mag_dock.refresh(closed_ok=True)
+    plugin.mag_dock.refresh()
     button = plugin.mag_dock.export_button
     normal = button.toolTip()
     assert button.isEnabled()
@@ -468,9 +468,9 @@ def test_difference_is_grey_and_leaves_the_own_colours_alone(surface_plugin):
     plugin, session, page = _plugin_with_mag(surface_plugin)
     mag, layer = plugin.mag_dock, plugin.mag_layer
     mag.show_grid("M1")
-    mag.refresh(closed_ok=True)
+    mag.refresh()
     mag.colours_combo.setCurrentIndex(1)
-    mag.refresh(closed_ok=True)
+    mag.refresh()
     assert layer.shows_own_colours()
     saved = dict(session.slice_colours("mag"))
     session.open_mag_grid("M1")

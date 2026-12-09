@@ -3,10 +3,11 @@
 One scope-and-settings panel in the mould of the Slices panel, without its
 GPR machinery. This grid draws the chosen mag grid; Whole site draws every mag
 grid that holds a file (plan call P11). The map is drawn on the GUI thread
-under the busy cursor and only while the panel is showing (P14): closing the
-panel leaves the layer as it was last drawn, and closing the site clears it.
-While the panel is closed, a change to a grid or file the layer shows redraws
-it (or clears it), so it never goes stale; anything else costs nothing.
+under the busy cursor whether or not the panel is showing, so a site opens
+with its mag map on the canvas (spec section 4.2; this retires M19a call P14).
+Closing the site clears it. A change to a grid or file the layer shows redraws
+it (or clears it), so it never goes stale; anything else, such as a change to
+a GPR grid, costs the map nothing.
 
 Every choice the user makes is remembered in the survey (`set_mag_view`), the
 whole set at once, but never on a site that has no magnetometer grid and no
@@ -312,15 +313,12 @@ class MagDock(QgsDockWidget):
             self.error.emit(f"could not show the mag grid: {exc}")
 
     # ---- drawing ----------------------------------------------------------
-    def refresh(self, *, closed_ok: bool = False) -> None:
-        """Make the map for what is chosen, then announce it. Only while the
-        panel is showing (or when `closed_ok`: a drawn grid changed under a
-        closed panel); a closed site always clears."""
+    def refresh(self) -> None:
+        """Make the map for what is chosen, then announce it, whether or not
+        the panel is showing; a closed site clears it."""
         try:
             if not self.session.is_open:
                 self._set_map(None, "", "")
-                return
-            if not (closed_ok or self.isVisible()):
                 return
             with busy_cursor():
                 self._compute()
@@ -416,7 +414,7 @@ class MagDock(QgsDockWidget):
                 self._difference = (grid_id, index)
                 self._difference_names = self._step_names(grid_id)
             if self.session.is_open:
-                self.refresh(closed_ok=True)
+                self.refresh()
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             self._difference = None
             self.error.emit(f"could not show the difference: {exc}")
@@ -436,17 +434,27 @@ class MagDock(QgsDockWidget):
         """A line or grid switch ends Difference: the map goes back to the panel's view."""
         self.set_difference(None, -1)
 
-    def _drawn_changed(self) -> bool:
-        """Whether a grid the layer shows was moved, resized or removed, or its
-        file replaced or removed, or its steps changed, since the map was made."""
-        grids = {g.id: g for g in self.session.mag_grids()}
-        for grid_id, key, mag, steps in self._drawn:
-            grid = grids.get(grid_id)
-            if grid is None or _grid_key(grid) != key:
+    def _out_of_date(self) -> bool:
+        """Whether what would be drawn now differs from what the map was made
+        from: a grid added, removed, moved or resized, a file replaced or
+        removed, or steps changed. A Difference view is judged by its own grid."""
+        items, _status = self._items()
+        if self._difference is not None:
+            grid_id, _index = self._difference
+            items = [item for item in items if item[1].id == grid_id]
+            if not items:
+                mag = self.session.mag_file_on(grid_id)
+                grid = next((g for g in self.session.mag_grids() if g.id == grid_id), None)
+                if mag is not None and grid is not None:
+                    items = [(mag, grid, self._steps_of(grid_id))]
+        if len(items) != len(self._drawn):
+            return True
+        for (mag, grid, steps), (grid_id, key, drawn_mag, drawn_steps) in zip(
+            items, self._drawn, strict=True
+        ):
+            if grid.id != grid_id or _grid_key(grid) != key:
                 return True
-            if self.session.mag_file_on(grid_id) is not mag:
-                return True
-            if self._steps_of(grid_id) != steps:
+            if mag is not drawn_mag or steps != drawn_steps:
                 return True
         return False
 
@@ -623,18 +631,17 @@ class MagDock(QgsDockWidget):
         try:
             self._fill_grids()
             self._sync_colours()
-            if self.isVisible():
+            if self._map is None or self._out_of_date():
+                # Never drawn, cleared, or no longer matching the session:
+                # redraw it, or clear it when nothing is left. A GPR change
+                # leaves a drawn map alone.
                 self.refresh()
-            elif self._map is not None and self._drawn_changed():
-                # Closed, with a map on the canvas that no longer matches the
-                # session: redraw it, or clear it when nothing is left.
-                self.refresh(closed_ok=True)
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             self.error.emit(f"could not update the Mag panel: {exc}")
 
     def _on_steps_changed(self, grid_id: str) -> None:
-        """`mag_steps_changed`: redraw when the grid is on the map; while closed, with
-        a map on the canvas, redraw it only if the change touches a drawn grid."""
+        """`mag_steps_changed`: redraw when the change touches a grid on the map (or
+        nothing is drawn yet); another grid's steps cost the map nothing."""
         try:
             if self._difference is not None:
                 grid, _index = self._difference
@@ -644,20 +651,11 @@ class MagDock(QgsDockWidget):
                     # A step was added, removed or moved: the selected row is another
                     # step. Back to the panel's view (the plugin unticks the page's button).
                     self._difference = None
-                self.refresh(closed_ok=True)  # an edit or a toggle: redraw and stay on
-            elif self.isVisible():
+                self.refresh()  # an edit or a toggle: redraw and stay on
+            elif self._map is None or self._out_of_date():
                 self.refresh()
-            elif self._map is not None and self._drawn_changed():
-                self.refresh(closed_ok=True)
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             self.error.emit(f"could not update the Mag panel: {exc}")
-
-    def showEvent(self, event: Any) -> None:  # noqa: N802 -- Qt override
-        super().showEvent(event)
-        try:
-            self.refresh()
-        except Exception as exc:  # noqa: BLE001 -- a Qt event handler
-            _log(f"could not draw the mag map on showing: {exc}")
 
     # ---- the user's changes ------------------------------------------------
     def _on_scope_button(self, scope: str) -> None:
@@ -701,7 +699,7 @@ class MagDock(QgsDockWidget):
             if self._seeding:
                 return
             self._remember()
-            if self.isVisible() and self._map is not None:
+            if self._map is not None:
                 self.map_changed.emit()
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             self.error.emit(f"could not change the mag palette: {exc}")
@@ -734,7 +732,7 @@ class MagDock(QgsDockWidget):
             if self.session.is_open and self._has_mag():
                 self.session.set_slice_colours("mag", own=index == 1)
             self._sync_colours()
-            if self.isVisible() and self._map is not None:
+            if self._map is not None:
                 self.map_changed.emit()
         except Exception as exc:  # noqa: BLE001 -- a slot on currentIndexChanged
             self.error.emit(f"could not change the mag colours: {exc}")
