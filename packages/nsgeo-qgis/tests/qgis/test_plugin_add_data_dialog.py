@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 
 import pytest
@@ -16,15 +17,16 @@ from nsgeo_qgis.ui.add_data_dialog import (
     AddDataDialog,
     opening_mode,
 )
+from nsgeo_qgis.ui.import_dialog import COL_DIR, COL_NOTE, COL_OFFSET, COL_START
 from plugin_testing import synthetic_dzt, synthetic_gps_dzt
 from qgis.core import QgsApplication, QgsCoordinateReferenceSystem, QgsProject, QgsSettings
-from qgis.PyQt.QtCore import QEvent
+from qgis.PyQt.QtCore import QEvent, QPoint
 from qgis.PyQt.QtWidgets import QMessageBox
 
 LAT0, LON0 = 45.2, 10.5
 M_PER_DEG = 6_371_000.0 * 3.141592653589793 / 180.0
 GRID_A = Grid("A", (500_000.0, 5_000_000.0), 0.0, 5.0, 11.0, "EPSG:32632", 0.5)
-NO_GRID = "This site has no grid yet. Add one with Add grid…, or place the lines by GPS."
+CHOOSE_GRID = "Choose a grid, or make one with New GPR grid…"
 
 
 def name_it(dialog, name="N1"):
@@ -229,7 +231,7 @@ def test_the_note_never_shows_in_gps_mode(session, tmp_path):
 
 def test_grid_mode_on_a_site_with_no_grid_says_so_and_gps_is_still_offered(bare_session, tmp_path):
     d = AddDataDialog(bare_session, mode=GRID)
-    assert d.grid_page.status.text() == NO_GRID
+    assert d.grid_page.status.text() == CHOOSE_GRID
     assert not d.import_button.isEnabled()
     assert d.windowTitle() == "Add GPR data"
     d.add_files([synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")])
@@ -383,11 +385,9 @@ def test_the_survey_panels_add_gpr_data_opens_it_on_that_grid_in_its_mode(plugin
     d.reject()
 
 
-def test_the_toolbar_opens_gps_on_new_grid_and_grid_on_the_panels_grid(
+def test_the_toolbar_opens_the_grid_page_on_no_grid_and_gps_on_new_grid(
     plugin, tmp_path, monkeypatch
 ):
-    # Walkthrough W5: the toolbar's GPR… opens GPS mode on New grid; the Survey
-    # panel's grid stays the Grid page's target. Raising the open dialog keeps it so.
     (tmp_path / "site").mkdir()
     plugin.session.new_site(tmp_path / "site")
     plugin.session.add_grid(GRID_A)
@@ -395,13 +395,192 @@ def test_the_toolbar_opens_gps_on_new_grid_and_grid_on_the_panels_grid(
     QgsSettings().setValue(MODE_KEY, GPS)
     plugin.act_add_gpr.trigger()
     d = plugin._add_data_dialog
-    assert d is not None and d.mode() == GPS
-    assert d.gps_page.target() is None and d.gps_page.target_combo.currentText() == "New grid"
-    assert d.grid_page.grid_combo.currentData() == "A"
-    plugin.act_add_gpr.trigger()  # raised, no files
-    assert plugin._add_data_dialog is d and d.gps_page.target() is None
+    assert d.mode() == GPS
+    assert d.grid_page.grid_combo.currentData() is None and d.gps_page.target() is None
     plugin.survey_dock.import_requested.emit("A")  # a grid's own Add GPR data…: that grid
-    assert d.gps_page.target() == "A"
+    assert d.grid_page.grid_combo.currentData() == "A" and d.gps_page.target() == "A"
+    d.reject()
+
+
+def test_new_gpr_grid_opens_a_gpr_grid_dialog_sized_from_the_files(plugin, tmp_path):
+    (tmp_path / "site").mkdir()
+    plugin.session.new_site(tmp_path / "site")
+    plugin.open_add_data_dialog(None, GRID)
+    d = plugin._add_data_dialog
+    d.add_files(
+        [synthetic_dzt(tmp_path / "raw", "FILE__001.DZT", n_traces=296, traces_per_metre=10.0)]
+    )
+    d.grid_page.new_grid_button.click()
+    g = plugin._grid_dialog
+    assert g is not None and g.instrument == "gpr" and not g.instrument_combo.isEnabled()
+    assert (g.size_x.value(), g.size_y.value()) == (1.0, 30.0)
+    assert (
+        g.files_hint.text()
+        == "From the files: longest line 29.60 m; 1 line(s) × 0.5 m = 0.50 m across"
+    )
+    g.reject()
+    d.reject()
+
+
+def test_ok_makes_the_new_grid_the_imports_target_even_with_files_and_a_grid(plugin, tmp_path):
+    (tmp_path / "site").mkdir()
+    plugin.session.new_site(tmp_path / "site")
+    plugin.session.add_grid(GRID_A)
+    plugin.open_add_data_dialog("A", GRID)
+    d = plugin._add_data_dialog
+    d.add_files([synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")])
+    d.grid_page.new_grid_button.click()
+    g = plugin._grid_dialog
+    g.id_edit.setText("G2")
+    g.accept()
+    assert d.grid_page.grid_combo.currentData() == "G2"
+    assert d.import_button.text() == "Import 1 line(s) into G2"
+    d.reject()
+
+
+def test_new_gpr_grid_with_no_files_opens_at_the_usual_size_and_still_adopts(plugin, tmp_path):
+    (tmp_path / "site").mkdir()
+    plugin.session.new_site(tmp_path / "site")
+    plugin.open_add_data_dialog(None, GRID)
+    d = plugin._add_data_dialog
+    d.grid_page.new_grid_button.click()
+    g = plugin._grid_dialog
+    assert (g.size_x.value(), g.size_y.value()) == (10.0, 10.0)
+    assert g.files_hint.isHidden() and not g.instrument_combo.isEnabled()
+    g.id_edit.setText("G1")
+    g.accept()
+    assert d.grid_page.grid_combo.currentData() == "G1"
+    d.reject()
+
+
+def test_new_gpr_grid_is_refused_while_another_grid_dialog_is_open(plugin, tmp_path):
+    (tmp_path / "site").mkdir()
+    plugin.session.new_site(tmp_path / "site")
+    shown = []
+    plugin.message = lambda text, level=None, **kw: shown.append(text)  # type: ignore[method-assign]
+    plugin.open_grid_dialog(None)
+    other = plugin._grid_dialog
+    plugin.open_add_data_dialog(None, GRID)
+    plugin._add_data_dialog.grid_page.new_grid_button.click()
+    assert plugin._grid_dialog is other and shown == ["Close the open grid dialog first."]
+    assert other.isVisible()
+    assert plugin._add_data_dialog.isVisible()
+    other.reject()
+    plugin._add_data_dialog.reject()
+
+
+def test_new_gpr_grid_hides_add_data_until_its_grid_dialog_closes(plugin, tmp_path):
+    (tmp_path / "site").mkdir()
+    plugin.session.new_site(tmp_path / "site")
+    plugin.open_add_data_dialog(None, GRID)
+    d = plugin._add_data_dialog
+    d.grid_page.new_grid_button.click()
+    g = plugin._grid_dialog
+    assert d.isHidden() and g.isVisible()
+    g.id_edit.setText("G2")
+    g.accept()
+    assert d.isVisible() and d.grid_page.grid_combo.currentData() == "G2"
+    d.grid_page.new_grid_button.click()
+    g = plugin._grid_dialog
+    assert d.isHidden()
+    g.reject()
+    assert d.isVisible() and d.grid_page.grid_combo.currentData() == "G2"
+    d.reject()
+
+
+def test_a_second_new_gpr_grid_click_raises_its_own_dialog_without_a_message(plugin, tmp_path):
+    (tmp_path / "site").mkdir()
+    plugin.session.new_site(tmp_path / "site")
+    shown = []
+    plugin.message = lambda text, level=None, **kw: shown.append(text)  # type: ignore[method-assign]
+    plugin.open_add_data_dialog(None, GRID)
+    d = plugin._add_data_dialog
+    d.grid_page.new_grid_button.click()
+    g = plugin._grid_dialog
+    g.hide()  # as while a corner is picked
+    d.grid_page.new_grid_button.click()
+    assert plugin._grid_dialog is g and g.isVisible()
+    assert shown == []
+    g.reject()
+    d.reject()
+
+
+def test_a_slot_failure_on_new_gpr_grid_is_reported_not_raised(plugin, tmp_path, monkeypatch):
+    (tmp_path / "site").mkdir()
+    plugin.session.new_site(tmp_path / "site")
+    shown = []
+    plugin.message = lambda text, level=None, **kw: shown.append(text)  # type: ignore[method-assign]
+    plugin.open_add_data_dialog(None, GRID)
+    d = plugin._add_data_dialog
+
+    def boom(*_a, **_k):
+        raise RuntimeError("no suggestion")
+
+    monkeypatch.setattr(d, "size_suggestion", boom)
+    d.grid_page.new_grid_button.click()
+    assert any("no suggestion" in m for m in shown)
+    d.reject()
+
+
+def test_adopting_a_new_grid_ends_a_hand_on(session, tmp_path):
+    d, _ = handed_on_dialog(session, tmp_path)
+    d.accept()
+    page = d.grid_page
+    assert page.banner.isVisibleTo(d) and not page.first_offset.isVisibleTo(d)
+    session.add_grid(dataclasses.replace(GRID_A, id="N1"))
+    page.adopt_grid("N1")
+    assert not page.banner.isVisibleTo(d)
+    assert page.first_offset.isVisibleTo(d)
+    assert page.direction_alternate.isVisibleTo(d)
+    d.reject()
+
+
+def test_a_grid_made_after_add_data_closed_is_added_and_retargets_nothing(plugin, tmp_path):
+    from qgis.core import Qgis
+
+    (tmp_path / "site").mkdir()
+    plugin.session.new_site(tmp_path / "site")
+    shown = []
+    plugin.message = lambda text, level=None, **kw: shown.append((text, level))  # type: ignore[method-assign]
+    plugin.open_add_data_dialog(None, GRID)
+    plugin._add_data_dialog.grid_page.new_grid_button.click()
+    g = plugin._grid_dialog
+    plugin._add_data_dialog.reject()
+    plugin.open_add_data_dialog(None, GRID)  # a different dialog now
+    reopened = plugin._add_data_dialog
+    g.id_edit.setText("G2")
+    g.accept()
+    assert plugin.session.grid("G2") is not None
+    assert reopened.grid_page.grid_combo.currentData() is None
+    assert not [t for t, lvl in shown if lvl == Qgis.MessageLevel.Critical]
+    reopened.reject()
+
+
+def test_a_failed_switch_still_adds_the_grid_and_warns(plugin, tmp_path, monkeypatch):
+    from qgis.core import Qgis
+
+    (tmp_path / "site").mkdir()
+    plugin.session.new_site(tmp_path / "site")
+    plugin.open_add_data_dialog(None, GRID)
+    d = plugin._add_data_dialog
+
+    def boom(grid_id):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(d, "adopt_grid", boom)
+    shown = []
+    plugin.message = lambda text, level=None, **kw: shown.append((text, level))  # type: ignore[method-assign]
+    d.grid_page.new_grid_button.click()
+    g = plugin._grid_dialog
+    g.id_edit.setText("G2")
+    g.accept()
+    assert plugin.session.grid("G2") is not None
+    assert (
+        "grid G2 was added, but Add data could not switch to it: boom",
+        Qgis.MessageLevel.Warning,
+    ) in shown
+    assert not [t for t, lvl in shown if lvl == Qgis.MessageLevel.Critical]
+    assert not [t for t, _ in shown if "could not save the grid" in t]
     d.reject()
 
 
@@ -440,32 +619,19 @@ def test_a_dialog_destroyed_without_finished_is_cleared_too(plugin, tmp_path):
 # ---- the grids move under an open dialog -------------------------------------------
 
 
-def test_a_grid_added_under_a_gridless_dialog_fills_the_combo_and_enables_import(
-    bare_session, tmp_path
-):
-    d = AddDataDialog(bare_session, mode=GRID)
-    d.add_files([synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")])
-    assert d.grid_page.grid_combo.count() == 0 and not d.import_button.isEnabled()
-    bare_session.add_grid(GRID_A)
-    assert d.grid_page.grid_combo.currentData() == "A"
-    assert d.import_button.isEnabled() and d.import_button.text() == "Import 1 line(s) into A"
-    assert d.windowTitle() == "Add GPR data into A"
-    assert d.grid_page.status.text() == ""
-    d.reject()
-
-
 def test_retarget_goes_ahead_while_the_dialog_has_files_but_no_grid(bare_session, tmp_path):
     d = AddDataDialog(bare_session, mode=GRID)
     d.add_files([synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")])
-    d.grid_page.session.add_grid(GRID_A)  # the combo fills with A
+    bare_session.add_grid(GRID_A)
     bare_session.add_grid(_grid("B", 600_000.0))
+    assert d.grid_page.grid_combo.currentData() is None  # on "—": nothing chosen it
+    d.retarget("A")  # files but no grid: goes ahead
     assert d.grid_page.grid_combo.currentData() == "A"
     d.retarget("B")  # files and a grid now: left alone
     assert d.grid_page.grid_combo.currentData() == "A"
     d.reject()
-    d = AddDataDialog(bare_session, grid_id="A", mode=GRID)
+    d = AddDataDialog(bare_session, mode=GRID)
     d.add_files([synthetic_dzt(tmp_path / "raw", "FILE__002.DZT")])
-    d.grid_page.grid_combo.clear()  # no grid selected, as on a gridless site
     d.retarget("B")
     assert d.grid_page.grid_combo.currentData() == "B"
     d.reject()
@@ -476,29 +642,66 @@ def test_an_added_grid_leaves_a_chosen_target_and_its_edits_alone(session, tmp_p
     d.add_files([synthetic_dzt(tmp_path / "raw", f"FILE__00{i}.DZT") for i in (1, 2)])
     d.grid_page.set_offset(1, 3.25)
     session.add_grid(_grid("B", 600_000.0))
-    assert d.grid_page.grid_combo.count() == 2
+    assert d.grid_page.grid_combo.count() == 3
     assert d.grid_page.grid_combo.currentData() == "A"
     assert d.grid_page.rows[1].offset == 3.25
     d.reject()
 
 
-def test_a_grid_removed_under_the_dialog_leaves_the_combo_and_import_refuses(session, tmp_path):
+# ---- a page that never picks a grid by itself ---------------------------------------
+
+
+def test_opened_without_a_grid_the_page_starts_on_none_even_when_the_site_has_grids(
+    session, tmp_path
+):
+    d = AddDataDialog(session, mode=GRID)
+    combo = d.grid_page.grid_combo
+    assert [combo.itemText(i) for i in range(combo.count())] == ["—", "A"]
+    assert combo.currentData() is None and d.grid_page.status.text() == CHOOSE_GRID
+    d.add_files([synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")])
+    assert not d.import_button.isEnabled() and d.import_button.text() == "Import 1 line(s)"
+    combo.setCurrentIndex(1)
+    assert d.import_button.isEnabled() and d.grid_page.status.text() == ""
+    d.reject()
+
+
+def test_without_a_grid_the_spacing_is_half_a_metre_and_reversed_lines_have_no_start(
+    bare_session, tmp_path
+):
+    d = AddDataDialog(bare_session, mode=GRID)
+    page = d.grid_page
+    assert page.spacing.value() == 0.5
+    d.add_files([synthetic_dzt(tmp_path / "raw", f"FILE__00{i}.DZT") for i in (1, 2)])
+    assert [page.table.item(r, COL_OFFSET).text() for r in (0, 1)] == ["0.25", "0.75"]
+    assert page.table.item(1, COL_DIR).text() == "−1"
+    assert (page.table.item(0, COL_START).text(), page.table.item(1, COL_START).text()) == (
+        "0.00",
+        "—",
+    )
+    assert "reversed direction" not in page.table.item(1, COL_NOTE).text()
+    d.reject()
+
+
+def test_a_grid_added_elsewhere_joins_the_list_but_is_not_chosen(bare_session, tmp_path):
+    d = AddDataDialog(bare_session, mode=GRID)
+    d.add_files([synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")])
+    bare_session.add_grid(GRID_A)
+    assert d.grid_page.grid_combo.findData("A") == 1
+    assert d.grid_page.grid_combo.currentData() is None and not d.import_button.isEnabled()
+    assert d.grid_page.status.text() == CHOOSE_GRID
+    d.reject()
+
+
+def test_a_chosen_grid_removed_goes_back_to_none_and_says_so(session, tmp_path):
     session.add_grid(_grid("B", 600_000.0))
     d = AddDataDialog(session, grid_id="A", mode=GRID)
     d.add_files([synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")])
     session.remove_grid("A")
-    assert d.grid_page.grid_combo.findData("A") < 0
-    d.accept()  # the combo fell back to B: it must not import there
-    assert "no longer exists" in d.grid_page.status.text()
-    assert session.keys() == []
+    assert d.grid_page.grid_combo.currentData() is None
+    assert d.grid_page.status.text() == "Grid A no longer exists. " + CHOOSE_GRID
+    d.accept()
+    assert session.keys() == [] and "no longer exists" in d.grid_page.status.text()
     d.reject()
-    only = AddDataDialog(session, grid_id="B", mode=GRID)
-    only.add_files([synthetic_dzt(tmp_path / "raw", "FILE__002.DZT")])
-    session.remove_grid("B")
-    assert only.grid_page.grid_combo.count() == 0
-    only.accept()
-    assert "no longer exists" in only.grid_page.status.text()
-    only.reject()
 
 
 def test_the_gps_page_opens_on_the_grid_the_dialog_was_opened_for(session):
@@ -513,7 +716,6 @@ def test_the_gps_page_opens_on_the_grid_the_dialog_was_opened_for(session):
 
 
 # ---- files GPS cannot place: the hand-on (M17b Task 6) ---------------------------
-from nsgeo_qgis.ui.import_dialog import COL_DIR, COL_NOTE, COL_OFFSET  # noqa: E402
 from qgis.PyQt.QtGui import QColor  # noqa: E402
 
 COS_LAT = math.cos(math.radians(LAT0))
@@ -841,10 +1043,12 @@ def test_a_removed_target_grid_draws_nothing_while_import_refuses(session, canva
     session.add_grid(GRID_B)
     d = tape_dialog(session, canvas, tmp_path)
     assert d.overlay.lines
-    session.remove_grid("A")  # the combo falls back to B, which Import will not use
-    assert d.grid_page.grid_combo.currentData() == "B"
+    session.remove_grid("A")  # the combo goes back to "—", and nothing is drawn
+    assert d.grid_page.grid_combo.currentData() is None
     assert d.overlay.lines == []
-    d.grid_page.grid_combo.activated.emit(d.grid_page.grid_combo.currentIndex())  # a pick
+    index = d.grid_page.grid_combo.findData("B")
+    d.grid_page.grid_combo.setCurrentIndex(index)
+    d.grid_page.grid_combo.activated.emit(index)  # a pick
     assert len(d.overlay.lines) == 3
     d.reject()
 
@@ -987,4 +1191,174 @@ def test_neither_gpr_page_offers_a_magnetometer_grid(mag_site):
     assert d.gps_page.target() is None  # New grid, not the mag grid it was opened for
     name_it(d, "M2")
     assert d.gps_page._name_problem() == "A grid named M2 already exists."
+    d.reject()
+
+
+def test_the_grid_page_has_a_new_gpr_grid_button_beside_the_target_grid(session):
+    d = AddDataDialog(session, mode=GRID)
+    page, seen = d.grid_page, []
+    assert page.new_grid_button.text() == "New GPR grid…"
+    assert (
+        page.new_grid_button.toolTip() == "Opens the grid dialog sized from the files in the table"
+    )
+    d.new_grid_requested.connect(lambda: seen.append(True))
+    page.new_grid_button.click()
+    assert seen == [True]
+    d.reject()
+
+
+def test_the_size_suggestion_comes_from_the_ticked_rows(bare_session, tmp_path):
+    d = AddDataDialog(bare_session, mode=GRID)
+    raw = tmp_path / "raw"
+    d.add_files(
+        [
+            synthetic_dzt(raw, "FILE__001.DZT", n_traces=296, traces_per_metre=10.0),
+            synthetic_dzt(raw, "FILE__002.DZT", n_traces=200, traces_per_metre=10.0),
+            synthetic_dzt(raw, "FILE__003.DZT", n_traces=200, traces_per_metre=10.0),
+        ]
+    )
+    s = d.size_suggestion()
+    assert (s.size_x, s.size_y, s.spacing) == (2.0, 30.0, 0.5)
+    assert s.text == "longest line 29.60 m; 3 line(s) × 0.5 m = 1.50 m across"
+    d.grid_page.set_include(0, False)  # a redone line
+    assert d.size_suggestion().text == "longest line 20.00 m; 2 line(s) × 0.5 m = 1.00 m across"
+    d.reject()
+
+
+def test_no_files_no_suggestion(bare_session):
+    d = AddDataDialog(bare_session, mode=GRID)
+    assert d.size_suggestion() is None
+    d.reject()
+
+
+def test_adopting_a_new_grid_targets_it_and_keeps_the_rows_and_their_edits(session, tmp_path):
+    d = AddDataDialog(session, grid_id="A", mode=GRID)
+    d.add_files([synthetic_dzt(tmp_path / "raw", f"FILE__00{i}.DZT") for i in (1, 2)])
+    d.grid_page.set_offset(1, 3.25)
+    session.add_grid(_grid("B", 600_000.0))
+    d.adopt_grid("B")
+    assert d.grid_page.grid_combo.currentData() == "B" and d.grid_page.rows[1].offset == 3.25
+    assert d.import_button.text() == "Import 2 line(s) into B"
+    assert d.windowTitle() == "Add GPR data into B"
+    assert d.gps_page.target() == "A"
+    d.reject()
+
+
+def test_the_grid_page_runs_files_then_target_then_settings(qgis_app, session):
+    d = AddDataDialog(session, mode=GRID)
+    d.show()
+    qgis_app.processEvents()
+    page = d.grid_page
+
+    def top(w):
+        return w.mapTo(page, QPoint(0, 0)).y()
+
+    def middle(w):
+        return w.mapTo(page, w.rect().center()).y()
+
+    assert top(page.add_button) < top(page.table) < top(page.grid_combo)
+    assert top(page.grid_combo) < top(page.axis_combo) < top(page.preset_box) < top(page.status)
+    for b in (page.remove_button, page.up_button, page.down_button):
+        assert abs(middle(b) - middle(page.add_button)) <= 4  # one row, above the table
+    assert abs(middle(page.new_grid_button) - middle(page.grid_combo)) <= 4  # beside the target
+    d.reject()
+
+
+# ---- Import and add another ----------------------------------------------------
+
+
+def test_import_and_add_another_is_on_the_grid_page_only(session, tmp_path):
+    d = AddDataDialog(session, grid_id="A", mode=GRID)
+    b = d.add_another_button
+    assert b.text() == "Import and add another"
+    assert b.toolTip() == "Imports these lines and keeps the dialog open for the next grid's files"
+    assert not b.isEnabled()
+    d.add_files(tape_files(tmp_path, 2))
+    assert b.isEnabled() and b.isEnabled() == d.import_button.isEnabled()
+    d.set_mode(GPS)
+    assert b.isHidden()
+    d.set_mode(GRID)
+    assert not b.isHidden()
+    d.reject()
+
+
+def test_import_and_add_another_imports_then_empties_the_page_for_the_next_grid(
+    session, canvas, tmp_path
+):
+    d = AddDataDialog(session, grid_id="A", mode=GRID, canvas=canvas)
+    page = d.grid_page
+    page.spacing.setValue(0.25)
+    page.start_along.setValue(0.5)
+    page.direction_forward.setChecked(True)
+    page.label_number.setChecked(True)
+    d.add_files(tape_files(tmp_path, 2))
+    assert len(d.overlay.lines) == 2
+    batches: list = []
+    finished: list = []
+    d.imported.connect(batches.append)
+    d.finished.connect(finished.append)
+    d.add_another_button.click()
+    assert len(page.imported_keys) == 2
+    assert set(page.imported_keys) <= set(session.keys())
+    assert batches == [[("imported 2 line(s)", False)]]
+    assert finished == []
+    assert page.rows == [] and page.grid_combo.currentData() is None
+    assert page.status.text() == "Imported 2 line(s) into A. " + CHOOSE_GRID
+    assert page.spacing.value() == 0.25 and page.start_along.value() == 0.5
+    assert page.direction_forward.isChecked() and page.label_number.isChecked()
+    assert not d.import_button.isEnabled() and not d.add_another_button.isEnabled()
+    assert d.windowTitle() == "Add GPR data"
+    assert d.overlay.lines == []
+    assert QgsSettings().value(MODE_KEY) == GRID
+    d.reject()
+
+
+def test_a_failed_import_and_add_another_changes_nothing(session, tmp_path):
+    d = AddDataDialog(session, grid_id="A", mode=GRID)
+    batches: list = []
+    d.imported.connect(batches.append)
+    files = tape_files(tmp_path, 2)
+    d.add_files(files)
+    d.add_another_button.click()
+    page = d.grid_page
+    page.grid_combo.setCurrentIndex(page.grid_combo.findData("A"))
+    d.add_files(files)
+    d.add_another_button.click()
+    assert "is already in the site" in page.status.text()
+    assert len(page.rows) == 2 and page.grid_combo.currentData() == "A"
+    assert len(batches) == 1
+    d.reject()
+
+
+def test_import_and_add_another_ends_a_hand_on(session, tmp_path):
+    d, _ = handed_on_dialog(session, tmp_path)
+    d.accept()
+    assert d.grid_page.banner.isVisibleTo(d)
+    d.add_another_button.click()
+    assert not d.grid_page.banner.isVisibleTo(d)
+    assert d.grid_page.rows == []
+    assert d.result() == 0
+    assert QgsSettings().value(MODE_KEY) == GPS
+    d.reject()
+
+
+def test_new_gpr_grid_after_import_and_add_another_targets_the_new_grid(plugin, tmp_path):
+    (tmp_path / "site").mkdir()
+    plugin.session.new_site(tmp_path / "site")
+    plugin.open_add_data_dialog(None, GRID)
+    d = plugin._add_data_dialog
+    d.add_files([synthetic_dzt(tmp_path / "raw1", "FILE__001.DZT")])
+    d.grid_page.new_grid_button.click()
+    plugin._grid_dialog.id_edit.setText("B")
+    plugin._grid_dialog.accept()
+    assert d.grid_page.grid_combo.currentData() == "B"
+    d.add_another_button.click()
+    assert d.grid_page.grid_combo.currentData() is None
+    d.add_files([synthetic_dzt(tmp_path / "raw2", "FILE__001.DZT")])
+    d.grid_page.new_grid_button.click()
+    assert d.isHidden()
+    plugin._grid_dialog.id_edit.setText("C")
+    plugin._grid_dialog.accept()
+    assert plugin._add_data_dialog is d
+    assert d.isVisible() and d.grid_page.grid_combo.currentData() == "C"
     d.reject()
