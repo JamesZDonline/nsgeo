@@ -41,7 +41,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from nsgeo_qgis.gps_import import count_with_gps, guess_tape_rows, neighbours
+from nsgeo_qgis.gps_import import count_with_gps, guess_hand_on
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.gps_import_dialog import GpsImportPage
 from nsgeo_qgis.ui.grid_overlay import GridOverlay
@@ -365,8 +365,9 @@ class AddDataDialog(QDialog):
     def _hand_on(self) -> bool:
         """After a GPS import that left files to place by the tapes: stay open,
         on the Grid page, with only those files and a guess for each from the
-        lines either side of it, this import's and the grid's own. False when
-        nothing was left over (the dialog closes as usual)."""
+        lines either side of it (`guess_hand_on`: this import's first, the
+        grid's where those give none). False when nothing was left over (the
+        dialog closes as usual)."""
         result = self.gps_page.last_import
         if result is None or not result.leftovers:
             return False
@@ -378,8 +379,7 @@ class AddDataDialog(QDialog):
                 for k in self.session.keys_on_grid(result.grid_id)
                 if k not in mine
             ]
-            order, placed = neighbours(result.order, result.placed, grid_lines, grid)
-            guesses = guess_tape_rows(order, placed, grid)
+            guesses = guess_hand_on(result.order, result.placed, grid_lines, grid)
         except Exception:  # noqa: BLE001 -- the GPS import happened; rows start as Grid mode starts them
             _log()
             guesses = {}

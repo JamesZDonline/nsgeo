@@ -721,3 +721,73 @@ def test_neighbours_keep_the_imports_own_entry_for_a_line_already_in_the_grid(tm
     assert order == [mine, leftover]
     assert set(placed) == {mine}
     assert placed[mine] is own
+
+
+def test_neighbours_give_the_grids_lines_to_files_reselected_as_already_in_the_site(tmp_path):
+    (row,) = plan([make(tmp_path, "A.DZT")])
+    raw = tmp_path / "raw"
+    order = [raw / "FILE__303.DZT", raw / "FILE__304.DZT", raw / "FILE__305.DZT"]
+    grid_lines = [_tape(row.line, order[0], 0.75), _tape(row.line, order[2], 1.75)]
+    order_out, placed = neighbours(order, {}, grid_lines, G0)
+    assert order_out == order
+    assert set(placed) == {order[0], order[2]}
+    g = guess_tape_rows(order_out, placed, G0)[order[1]]
+    assert (g.offset, g.note) == (pytest.approx(1.25), "between FILE__303 and FILE__305")
+
+
+from nsgeo_qgis.gps_import import guess_hand_on  # noqa: E402
+
+
+def _numbered(base, folder, numbers, first_x):
+    """Tape lines in `folder` named FILE__<n> for each n in `numbers`, half a
+    metre apart from `first_x`, zigzag, and the same as `placed` arrays."""
+    lines, placed = [], {}
+    for i, n in enumerate(numbers):
+        path = folder / f"FILE__{n:03d}.DZT"
+        x = first_x + 0.5 * i
+        lines.append(_tape(base, path, x, up=i % 2 == 0))
+        placed[path] = _along_y(x, up=i % 2 == 0)
+    return lines, placed
+
+
+def test_guess_hand_on_keeps_the_imports_guess_when_numbering_restarts(tmp_path):
+    (row,) = plan([make(tmp_path, "A.DZT")])
+    day1, _ = _numbered(row.line, tmp_path / "day1", range(1, 8), 0.25)
+    _, day2 = _numbered(row.line, tmp_path / "day2", range(1, 8), 5.25)
+    lost = tmp_path / "day2" / "FILE__004.DZT"
+    del day2[lost]
+    order = sorted([*day2, lost])
+    g = guess_hand_on(order, day2, day1, G0)[lost]
+    assert (g.offset, g.note) == (pytest.approx(6.75), "between FILE__003 and FILE__005")
+
+
+def test_guess_hand_on_keeps_the_imports_end_guess_beside_higher_numbers(tmp_path):
+    (row,) = plan([make(tmp_path, "A.DZT")])
+    grid_lines, _ = _numbered(row.line, tmp_path / "old", range(101, 108), 5.25)
+    _, mine = _numbered(row.line, tmp_path / "new", range(1, 8), 0.25)
+    lost = tmp_path / "new" / "FILE__007.DZT"
+    del mine[lost]
+    order = sorted([*mine, lost])
+    g = guess_hand_on(order, mine, grid_lines, G0)[lost]
+    assert (g.offset, g.note) == (pytest.approx(3.25), "1 spacing after FILE__006")
+
+
+def test_guess_hand_on_uses_the_grids_lines_where_the_import_gives_none(tmp_path):
+    (row,) = plan([make(tmp_path, "A.DZT")])
+    site, new = tmp_path / "site", tmp_path / "new"
+    grid_lines = [
+        _tape(row.line, site / "FILE__303.DZT", 0.75),
+        _tape(row.line, site / "FILE__305.DZT", 1.75, up=False),
+    ]
+    lone = new / "FILE__304.DZT"
+    g = guess_hand_on([lone], {}, grid_lines, G0)[lone]
+    assert (g.offset, g.note) == (pytest.approx(1.25), "between FILE__303 and FILE__305")
+    assert guess_hand_on([lone], {}, [], G0) == {}
+
+
+def test_handed_on_leaves_out_the_lesser_file_of_a_mala_pair(tmp_path):
+    rd7, rd3 = synthetic_mala_pair(tmp_path, "DAT_0004", n_traces=200)
+    write_cor(rd7.with_suffix(".cor"), _cor_rows())
+    rows = plan([rd3, rd7])
+    assert handed_on(rows, None) == []
+    assert place_by_defaults(rows) == {rd7: PLACE_FIXES}

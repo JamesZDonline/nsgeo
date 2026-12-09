@@ -869,7 +869,7 @@ def test_a_failing_guess_still_hands_the_files_on_without_one(session, tmp_path,
     def boom(*_a, **_k):
         raise RuntimeError("no guess today")
 
-    monkeypatch.setattr(mod, "guess_tape_rows", boom)
+    monkeypatch.setattr(mod, "guess_hand_on", boom)
     d, batches = handed_on_dialog(session, tmp_path)
     d.accept()
     assert len(session.site.lines) == 8 and d.mode() == GRID
@@ -964,6 +964,28 @@ def test_a_replacement_line_is_guessed_between_the_grids_lines(session, tmp_path
         "directions are guessed from the GPS lines either side of each one."
     )
     assert not any("imported 0 GPS line(s)" in t for batch in batches for t, _ in batch)
+
+
+def test_a_replacement_in_the_folder_selected_again_is_guessed_between_the_grids_lines(
+    session, tmp_path
+):
+    raw = tmp_path / "raw"
+    d = AddDataDialog(session, mode=GPS)
+    d.add_files(survey(raw, missing=(4,)))
+    d.gps_page.target_combo.setCurrentIndex(0)  # New grid
+    d.gps_page.name_edit.setText("G4")
+    d.accept()
+    d.reject()  # leave FILE__004 out
+    paths = survey(raw, missing=(), lost=(4,))  # FILE__004 walked again, into the same folder
+    d2 = AddDataDialog(session, mode=GPS)
+    d2.add_files(paths)
+    d2.gps_page.target_combo.setCurrentIndex(d2.gps_page.target_combo.findData("G4"))
+    assert d2.import_button.text() == "Hand on 1 file(s) to Grid"
+    d2.accept()
+    assert len(session.site.lines) == 9 and d2.mode() == GRID
+    page = d2.grid_page
+    assert [r.path for r in page.rows] == [paths[4]]
+    assert page.rows[0].guess == "between FILE__003 and FILE__005"
 
 
 # ---- the Grid-mode preview (#230) -------------------------------------------------

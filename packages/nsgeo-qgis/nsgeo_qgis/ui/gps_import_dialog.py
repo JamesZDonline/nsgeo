@@ -83,6 +83,7 @@ from nsgeo_qgis.gps_import import (
 from nsgeo_qgis.lookup import sort_files
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.preset_box import PRESET_GONE, PresetBox
+from nsgeo_qgis.ui.wheel_guard import guard_wheel
 
 COL_FILE, COL_TRACES, COL_FIXES, COL_GAP, COL_PLACE, COL_ENDS, COL_STATUS = range(7)
 HEADERS = ["File", "Traces", "RTK fixes", "Without RTK", "Place by", "Ends", "Status"]
@@ -181,6 +182,9 @@ class GpsImportPage(QWidget):
         self._planned: list[GpsRow] = []  # every file, planned in the CRS, before the target
         #: Place by as the user set it, by path: kept across re-plans (M17d).
         self._own_place: dict[Path, str] = {}
+        #: Each choosable line's Place by as `_judged` applied it, by path: the
+        #: lines planned ready without RTK, whatever the target grid did after.
+        self._choices: dict[Path, str] = {}
         self._pending_place: tuple[Path, str] | None = None
         self.rows: list[GpsRow] = []  # the planned rows judged against the target grid
         self.imported_keys: list[str] = []
@@ -585,29 +589,32 @@ class GpsImportPage(QWidget):
             return []
         return [self.session.line_for_key(k) for k in self.session.keys_on_grid(grid.id)]
 
-    def _judged(self) -> tuple[list[GpsRow], dict[Path, float], dict[Path, float]]:
+    def _judged(
+        self,
+    ) -> tuple[list[GpsRow], dict[Path, float], dict[Path, float], dict[Path, str]]:
         """The planned rows with Place by applied, then against the target grid:
-        (rows, outside for the ready ones, outside for every placed one). New
-        grid: the rows with Place by applied. Place by comes first, so a line
-        handed on to Grid is never refused for lying outside the grid."""
+        (rows, outside for the ready ones, outside for every placed one, each
+        choosable line's Place by). New grid: the rows with Place by applied.
+        Place by comes first, so a line handed on to Grid is never refused for
+        lying outside the grid."""
         grid = self._target_grid()
         defaults = place_by_defaults(self._planned, self._grid_lines(grid))
         choices = {p: self._own_place.get(p, c) for p, c in defaults.items()}
         planned = with_place_by(self._planned, choices)
         if grid is None:
-            return planned, {}, {}
+            return planned, {}, {}, choices
         every: dict[Path, float] = {}
         any_inside: dict[Path, bool] = {}
         for r in planned:
             if r.line is not None:
                 every[r.path], any_inside[r.path] = metres_outside(grid, r.line.trace_coords({}))
         rows, outside = with_grid(planned, grid, measured=(every, any_inside))
-        return rows, outside, every
+        return rows, outside, every, choices
 
     def _apply_target(self) -> None:
         """Judge the rows against the target, and for New grid measure, fit and
         propose. Draws nothing: `_refresh` does."""
-        self.rows, self._outside, self._outside_all = self._judged()
+        self.rows, self._outside, self._outside_all, self._choices = self._judged()
         self._proposal = None
         new = self.target() is None
         for w in self._new_grid_fields:
@@ -657,7 +664,11 @@ class GpsImportPage(QWidget):
         return len(handed_on(self.rows, self.target()))
 
     def _place_value(self, row: GpsRow) -> str | None:
-        """What the Place by cell shows: GPS, GPS fixes, Grid, or nothing."""
+        """What the Place by cell shows: GPS, GPS fixes, Grid, or nothing. A
+        line without RTK shows its choice even when the target grid refused
+        it, so the choice can be changed back."""
+        if row.path in self._choices:
+            return self._choices[row.path]
         if row.refusal is None:
             return PLACE_FIXES if row.anchor_on == ANCHOR_ALL else PLACE_RTK
         if handed_on([row], self.target()):
@@ -768,17 +779,18 @@ class GpsImportPage(QWidget):
         self.changed.emit()
 
     def _place_widget(self, r: int, row: GpsRow) -> None:
-        """A drop-down in the Place by cell of a line without RTK that is ready
-        or handed on; no widget anywhere else. Called from `_refresh` only,
-        which never runs inside a drop-down's own signal."""
-        choosable = row.anchor_on == ANCHOR_ALL and (row.refusal is None or row.refusal == LOST_RTK)
-        if not choosable:
+        """A drop-down in the Place by cell of a line planned ready without RTK,
+        whatever its choice and the target grid made of it; no widget anywhere
+        else. It takes the wheel only once clicked (#176). Called from
+        `_refresh` only, which never runs inside a drop-down's own signal."""
+        if row.path not in self._choices:
             self.table.removeCellWidget(r, COL_PLACE)
             return
         combo = QComboBox()
         combo.addItems([PLACE_FIXES, PLACE_GRID])
         combo.setCurrentText(self._place_value(row) or PLACE_GRID)
         combo.setToolTip(PLACE_TIP)
+        guard_wheel(combo, self.table)
         path = row.path
         combo.currentTextChanged.connect(lambda text, p=path: self._place_picked(p, text))
         self.table.setCellWidget(r, COL_PLACE, combo)

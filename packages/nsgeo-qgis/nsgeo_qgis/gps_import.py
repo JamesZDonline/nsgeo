@@ -357,10 +357,12 @@ def with_place_by(rows: Sequence[GpsRow], choices: Mapping[Path, str]) -> list[G
 def handed_on(rows: Sequence[GpsRow], gid: str | None) -> list[Path]:
     """The files the hand-on gives the Grid page, in row order: every refused
     row but those already in the site, outside the grid `gid`, outside what the
-    CRS can place (a position, decision 15), or unreadable (no trace count, so a
-    Grid row could never import it). LOST_RTK rows are among them."""
+    CRS can place (a position, decision 15), unreadable (no trace count, so a
+    Grid row could never import it), or the lesser file of a MALÅ pair (its
+    traces go in with the other file). LOST_RTK rows are among them."""
     outside = None if gid is None else OUTSIDE.format(gid=gid)
     crs_prefix = OUTSIDE_CRS.split("{", 1)[0]
+    pair_prefix = SAME_TRACES.split("{", 1)[0]
     return [
         r.path
         for r in rows
@@ -368,6 +370,7 @@ def handed_on(rows: Sequence[GpsRow], gid: str | None) -> list[Path]:
         and r.refusal != ALREADY_IN_SITE
         and r.refusal != outside
         and not r.refusal.startswith(crs_prefix)
+        and not r.refusal.startswith(pair_prefix)
         and r.n_traces is not None
     ]
 
@@ -525,10 +528,13 @@ def neighbours(
     """`order` and `placed` with the lines already on `grid` added, for
     `guess_tape_rows` (M17d): a replacement line is guessed between the grid's
     lines as well as this import's. A GPS line placed without RTK stays out,
-    its scatter being no guide; a tape line joins. A grid line that is the
-    same file as one of the import's (by `Path.resolve()`) gives way to it.
-    The order is file order (`lookup.sort_files`) over them all."""
-    mine = {Path(p).resolve() for p in order}
+    its scatter being no guide; a tape line joins. Files are matched by
+    `Path.resolve()`: a grid line gives way to the import's own placed line,
+    and lends its coordinates to the import's entry for a file the import did
+    not place (one selected again, already in the site). The order is file
+    order (`lookup.sort_files`) over them all."""
+    in_order = {Path(p).resolve(): Path(p) for p in order}
+    seen = {Path(p).resolve() for p in placed}
     joined: dict[Path, np.ndarray] = dict(placed)
     extra: list[Path] = []
     for ln in grid_lines:
@@ -536,9 +542,33 @@ def neighbours(
         if isinstance(pl, TrackPlacement) and pl.anchor_on != ANCHOR_RTK:
             continue
         path = Path(ln.path)
-        if path.resolve() in mine:
+        key = path.resolve()
+        if key in seen:
             continue
-        mine.add(path.resolve())
-        joined[path] = ln.trace_coords({grid.id: grid})
-        extra.append(path)
+        seen.add(key)
+        coords = ln.trace_coords({grid.id: grid})
+        if key in in_order:
+            joined[in_order[key]] = coords
+        else:
+            joined[path] = coords
+            extra.append(path)
     return sort_files([*order, *extra]), joined
+
+
+def guess_hand_on(
+    order: Sequence[Path],
+    placed: Mapping[Path, np.ndarray],
+    grid_lines: Sequence[Line],
+    grid: Grid,
+) -> dict[Path, TapeGuess]:
+    """The hand-on's guesses (M17d): from this import's own lines first, as
+    before M17d, and from the grid's lines too (`neighbours`) only for a file
+    that gets no guess that way, such as a replacement line added on its own.
+    Merging by file number alone would let another day's numbering (restarted,
+    or in a higher run) cut into guesses the import's own lines make well."""
+    guesses = guess_tape_rows(order, placed, grid)
+    left = [p for p in order if p not in placed and p not in guesses]
+    if left and grid_lines:
+        more = guess_tape_rows(*neighbours(order, placed, grid_lines, grid), grid)
+        guesses.update({p: more[p] for p in left if p in more})
+    return guesses

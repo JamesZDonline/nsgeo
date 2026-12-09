@@ -15,8 +15,10 @@ from nsgeo_qgis.ui.add_data_dialog import GRID as MODE_GRID
 from nsgeo_qgis.ui.gps_import_dialog import (
     COL_ENDS,
     COL_GAP,
+    COL_OUTSIDE,
     COL_PLACE,
     COL_STATUS,
+    COL_STATUS_OUTSIDE,
     EMPTY_STATUS,
     HEADERS,
     NEW_GRID_NEEDS_GPS,
@@ -1224,4 +1226,50 @@ def test_an_existing_grid_takes_a_hand_on_with_nothing_for_gps(session, tmp_path
     assert d.last_import.leftovers == [b]
     assert d.last_import.placed == {}
     assert not any("imported 0" in t for t, _ in d.messages)
+    d_dlg.reject()
+
+
+def test_the_wheel_over_an_unfocused_place_by_changes_nothing(session, tmp_path, qgis_app):
+    from plugin_testing import wheel_event
+    from qgis.PyQt.QtTest import QTest
+    from qgis.PyQt.QtWidgets import QApplication
+
+    b = gps_file(tmp_path / "raw", "FILE__002.DZT", FLOAT)
+    d_dlg = gps_dialog(session)
+    d = d_dlg.gps_page
+    d.add_files([b])
+    ready(d)
+    d_dlg.show()
+    d_dlg.activateWindow()
+    assert QTest.qWaitForWindowActive(d_dlg)
+    d.table.setFocus()
+    combo = place_combo(d, 0)
+    assert combo.focusPolicy() == Qt.FocusPolicy.StrongFocus
+    QApplication.sendEvent(combo, wheel_event(-120))
+    qgis_app.processEvents()
+    assert d.place_by(b) == "GPS fixes" and d.n_hand_on == 0
+    assert d_dlg.import_button.text() == "Import 1 line(s) into new grid G1"
+    d_dlg.reject()
+
+
+def test_a_lost_line_outside_the_grid_set_to_gps_fixes_can_be_set_back(session, tmp_path):
+    raw = tmp_path / "raw"
+    first_dlg = gps_dialog(session)
+    first_dlg.gps_page.add_files([gps_file(raw, "FILE__001.DZT")])
+    ready(first_dlg.gps_page, "G1")
+    first_dlg.accept()
+    far = gps_file(raw, "FILE__002.DZT", FLOAT, lon=LON0 + 0.0002)  # some 15 m east
+    d_dlg = gps_dialog(session)
+    d = d_dlg.gps_page
+    d.add_files([far])
+    d.target_combo.setCurrentIndex(d.target_combo.findData("G1"))
+    assert d.place_by(far) == "Grid"
+    d.set_place_by(far, "GPS fixes")
+    assert cells(d, 0)[COL_OUTSIDE] == "all 19.9 m"
+    assert cells(d, 0)[COL_STATUS_OUTSIDE] == "outside G1"
+    assert d.place_by(far) == "GPS fixes"
+    assert place_combo(d, 0).currentText() == "GPS fixes"
+    d.set_place_by(far, "Grid")
+    assert d.place_by(far) == "Grid" and d.n_hand_on == 1
+    assert d_dlg.import_button.text() == "Hand on 1 file(s) to Grid"
     d_dlg.reject()

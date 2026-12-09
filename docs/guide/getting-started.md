@@ -597,14 +597,17 @@ again.
 Files GPS cannot place (no GPS log, or fewer than two positions in it) and
 lines without RTK set to **Grid** are not dropped. After the GPS lines go in,
 the dialog stays open, switched to **Grid** on the same grid, holding only
-those files. Each one's **Offset** and **Dir** are guessed from the lines
-either side of it in file order, the GPS lines just imported and the lines
-already in the grid alike, and shown in amber, with a note in the **Note**
-column (for example *between FILE__003 and FILE__005*). So a line walked again
-after it lost its fix, added on its own to the grid that holds the rest, is
-guessed between its neighbours there. A GPS line in the grid placed without
-RTK is not used for a guess: its scatter is no guide. **Direction** and
-**First line at** are hidden while the guesses stand.
+those files. Each one's **Offset** and **Dir** are guessed from the GPS lines
+either side of it in file order and shown in amber, with a note in the
+**Note** column (for example *between FILE__003 and FILE__005*). A file the
+import's own lines give no guess for, such as a line added on its own to a
+grid that already holds the rest, is guessed from the lines already in the
+grid instead, by file number: a line left out of the first import keeps its
+number, so it lands between the lines numbered either side of it. A line
+walked again later under a new number is guessed by that number, so check it
+against your tapes. A GPS line in the grid placed without RTK is not used for
+a guess: its scatter is no guide. **Direction** and **First line at** are
+hidden while the guesses stand.
 Check them against your tapes and change any that are wrong (changing a row's
 **Offset** or **Dir** takes the amber and the note off both of that row's cells),
 then click **Import** to place them by the tapes, or

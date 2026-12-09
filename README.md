@@ -146,11 +146,11 @@ release's notes list everything in it.
   hyperbola model, read from pulseEKKO-converted DZT headers ([#301], [#296]).
 - **M17d: a line that lost its RTK fix** ([#134]): in a GPS survey with RTK,
   a line whose GPS never fixed is handed on to Grid and placed by the tapes,
-  its offset and direction guessed from the lines either side of it, the
-  grid's own lines included, so a line walked again is guessed between its
-  neighbours. A **Place by** column on the GPS page changes it per line, both
-  ways; a survey without RTK keeps placing such lines on their fixes. Built,
-  in review.
+  its offset and direction guessed from the lines either side of it in file
+  order, the grid's own lines standing in when the import has none, as for a
+  line added on its own. A **Place by** column on the GPS page changes it per
+  line, both ways; a survey without RTK keeps placing such lines on their
+  fixes. Built, in review.
 
 ### Next, in order
 
