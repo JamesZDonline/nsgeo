@@ -51,6 +51,8 @@ from nsgeo_qgis.ui.preset_box import _log
 if TYPE_CHECKING:
     from qgis.gui import QgsMapCanvas
 
+    from nsgeo_qgis.lookup import SizeSuggestion
+
 GRID, GPS = "grid", "gps"
 MODE_KEY = "nsgeo/addDataMode"  # QgsSettings; absent means GRID (decision 15)
 GPS_NOTE_MANY = "{n} of {m} files have a GPS log beside them."
@@ -81,6 +83,8 @@ def opening_mode(session: SiteSession, grid_id: str | None) -> str:
 class AddDataDialog(QDialog):
     #: One batch per Import: (text, is_warning). The first is plain news.
     imported = pyqtSignal(list)
+    #: The Grid page's New GPR grid... button, relayed for the plugin.
+    new_grid_requested = pyqtSignal()
 
     def __init__(
         self,
@@ -93,9 +97,10 @@ class AddDataDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         """`grid_id` targets the Grid page, and the GPS page too unless
-        `gps_on_grid` is False: the toolbar passes the Survey panel's grid as
-        a default for tape lines only, and GPS lines then start on New grid
-        (walkthrough W5). A grid's own Add GPR data… targets both."""
+        `gps_on_grid` is False, which keeps `grid_id` off the GPS page only
+        (GPS lines then start on New grid, walkthrough W5). The toolbar no
+        longer uses either: it passes no grid, and the Grid page opens on "—".
+        A grid's own Add GPR data… targets both."""
         super().__init__(parent)
         self.session = session
         self.canvas = canvas
@@ -142,6 +147,14 @@ class AddDataDialog(QDialog):
         ok = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
         assert ok is not None
         self.import_button: QPushButton = ok
+        self.add_another_button = self.buttons.addButton(
+            "Import and add another", QDialogButtonBox.ButtonRole.ActionRole
+        )
+        assert self.add_another_button is not None
+        self.add_another_button.setToolTip(
+            "Imports these lines and keeps the dialog open for the next grid's files"
+        )
+        self.add_another_button.clicked.connect(self._import_and_add_another)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
@@ -151,6 +164,7 @@ class AddDataDialog(QDialog):
         if grid_id and gps_on_grid:
             self.gps_page.retarget(grid_id)
         self.grid_page.changed.connect(self._page_changed)
+        self.grid_page.new_grid_requested.connect(self.new_grid_requested)
         self.gps_page.changed.connect(self._page_changed)
         self.grid_page.table.itemSelectionChanged.connect(self._update_preview)
         if canvas is not None:
@@ -194,6 +208,7 @@ class AddDataDialog(QDialog):
         self.stack.setCurrentWidget(self.grid_page if grid else self.gps_page)
         self.grid_button.setChecked(grid)
         self.gps_button.setChecked(not grid)
+        self.add_another_button.setVisible(grid)
         self._page_changed()
 
     def _page_changed(self) -> None:
@@ -203,6 +218,7 @@ class AddDataDialog(QDialog):
             self.setWindowTitle(page.title())
             self.import_button.setText(page.import_text())
             self.import_button.setEnabled(page.can_import())
+            self.add_another_button.setEnabled(self._mode == GRID and page.can_import())
             self._update_note()
             self._update_preview()
         except Exception as exc:  # noqa: BLE001 -- a slot: see plugin.py's module docstring
@@ -298,12 +314,20 @@ class AddDataDialog(QDialog):
     def retarget(self, grid_id: str, *, gps: bool = True) -> None:
         """Point the dialog at `grid_id`, but only while it has no files (or no
         grid yet: the files then wait for one). `gps` False leaves the GPS
-        page's target alone (the toolbar: see `__init__`)."""
+        page's target alone (no longer used by the toolbar: see `__init__`)."""
         if self._page().paths() and self.grid_page.grid_combo.currentData():
             return
         self.grid_page.retarget(grid_id)
         if gps and not self.gps_page.paths():
             self.gps_page.retarget(grid_id)
+
+    def size_suggestion(self) -> SizeSuggestion | None:
+        return self.grid_page.size_suggestion()
+
+    def adopt_grid(self, grid_id: str) -> None:
+        """Target the grid just made from the Grid page's button, keeping its
+        files and edits. The GPS page is left alone."""
+        self.grid_page.adopt_grid(grid_id)
 
     # ---- import ------------------------------------------------------------------
     def accept(self) -> None:
@@ -323,6 +347,20 @@ class AddDataDialog(QDialog):
             page.status.setText(f"could not import: {exc}")
             return
         super().accept()
+
+    def _import_and_add_another(self, *_: Any) -> None:
+        # A slot (clicked): reports through the page's status, never raises.
+        page = self.grid_page
+        try:
+            if self._mode != GRID or not page.import_lines():
+                return
+            if not self._handed_on:
+                QgsSettings().setValue(MODE_KEY, self._mode)
+            self._handed_on = False
+            self.imported.emit(list(page.messages))
+            page.start_next()
+        except Exception as exc:  # noqa: BLE001 -- a slot: see plugin.py's module docstring
+            page.status.setText(f"could not import: {exc}")
 
     def _hand_on(self) -> bool:
         """After a GPS import that left files GPS cannot place: stay open, on

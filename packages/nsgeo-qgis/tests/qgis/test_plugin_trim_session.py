@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import dataclasses
+import json
+import math
 import time
 
+import numpy as np
 import pytest
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
@@ -12,7 +16,7 @@ from nsgeo.suggest import Suggestion
 from nsgeo_qgis import suggestions as suggestions_mod
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.suggestions import SuggestionService
-from plugin_testing import synthetic_dzt
+from plugin_testing import CRS, carried_line, synthetic_dzt
 from qgis.PyQt.QtCore import QCoreApplication
 
 N = 60
@@ -335,3 +339,230 @@ def test_the_finder_gets_the_lines_traces_per_metre(setup, monkeypatch):
     service.request([key])
     assert _wait(service, session, key) == []
     assert [k["traces_per_metre"] for k in seen] == [10.0]
+
+
+class _Count:
+    def __init__(self, signal):
+        self.n = 0
+        signal.connect(self._bump)
+
+    def _bump(self, *_):
+        self.n += 1
+
+
+def _carried_in(session, tmp_path, **kw):
+    session.add_lines([carried_line(tmp_path, **kw)])
+    return session.keys()[-1]
+
+
+@pytest.fixture
+def gps_session(qgis_app, tmp_path):
+    session = SiteSession()
+    session.new_site(tmp_path)
+    session.set_site_crs(CRS)
+    session.save()
+    return session, tmp_path
+
+
+def test_not_a_carry_is_one_change_and_undo_puts_it_back(gps_session):
+    session, tmp_path = gps_session
+    key = _carried_in(session, tmp_path)
+    changed = _Count(session.lines_changed)
+    session.set_not_a_carry(key, 39, 40, True)
+    assert changed.n == 1 and session.dirty
+    assert session.line_for_key(key).placement.not_carries == ((39, 40),)
+    session.set_not_a_carry(key, 39, 40, True)
+    assert changed.n == 1
+    session.set_not_a_carry(key, 39, 40, False)
+    assert changed.n == 2
+    assert session.line_for_key(key).placement.not_carries == ()
+
+
+def test_not_a_carry_refuses_a_tape_line_an_unknown_key_and_a_non_carry(gps_session):
+    session, tmp_path = gps_session
+    session.add_grid(Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, CRS, 0.5))
+    key = _carried_in(session, tmp_path)
+    path = synthetic_dzt(tmp_path / "raw", "FILE__009.DZT", n_traces=N, traces_per_metre=10.0)
+    session.add_lines([Line.open(path, GridPlacement("A", "y", 1.0, 0.0, 1, "one"))])
+    tape = session.keys()[-1]
+    session.save()
+    changed = _Count(session.lines_changed)
+    with pytest.raises(KeyError):
+        session.set_not_a_carry("nope", 39, 40, True)
+    with pytest.raises(ValueError, match="FILE__009 is not a GPS line"):
+        session.set_not_a_carry(tape, 39, 40, True)
+    with pytest.raises(ValueError, match="traces 10\u201320 are not a carry of FILE__003"):
+        session.set_not_a_carry(key, 10, 20, True)
+    assert changed.n == 0 and not session.dirty
+    assert session.line_for_key(key).placement.not_carries == ()
+    session.set_not_a_carry(key, 10, 20, False)  # nothing saved: a no-op
+    assert changed.n == 0 and not session.dirty
+
+
+def test_not_a_carry_leaves_trims_and_kept_rows_alone(gps_session):
+    session, tmp_path = gps_session
+    key = _carried_in(session, tmp_path)
+    session.trim(key, Trim(41, 45))
+    session.keep(key, Trim(30, 38))
+    before = session.line_for_key(key)
+    session.set_not_a_carry(key, 39, 40, True)
+    session.set_not_a_carry(key, 39, 40, False)
+    after = session.line_for_key(key)
+    assert after.trims == before.trims and after.kept == before.kept
+
+
+def test_not_a_carry_with_numpy_ints_stores_plain_ints(gps_session):
+    session, tmp_path = gps_session
+    key = _carried_in(session, tmp_path)
+    session.set_not_a_carry(key, np.int64(39), np.int64(40), True)
+    saved = session.line_for_key(key).placement.not_carries
+    assert saved == ((39, 40),)
+    assert all(type(t) is int for t in saved[0])
+    session.set_not_a_carry(key, np.int64(39), np.int64(40), False)
+    assert session.line_for_key(key).placement.not_carries == ()
+
+
+def test_a_trim_inside_a_rejected_window_is_untouched_by_the_edit_and_its_undo(gps_session):
+    session, tmp_path = gps_session
+    key = _carried_in(session, tmp_path, first=34)
+    session.trim(key, Trim(36, 37))
+    before = session.line_for_key(key)
+    session.set_not_a_carry(key, 34, 40, True)
+    rejected = session.line_for_key(key)
+    assert rejected.trims == before.trims and rejected.kept == before.kept
+    session.set_not_a_carry(key, 34, 40, False)
+    after = session.line_for_key(key)
+    assert after.trims == before.trims and after.kept == before.kept
+
+
+def test_a_pick_on_a_gps_line_follows_a_rejected_carry(gps_session):
+    from nsgeo_qgis.layers import SiteLayers
+    from qgis.core import QgsProject
+
+    session, tmp_path = gps_session
+    project = QgsProject.instance()
+    project.clear()
+    layers = SiteLayers(session, project=project)
+    try:
+        key = _carried_in(session, tmp_path, first=34)
+        session.open_line(key)
+        session.add_pick(key, 37, 20.0)
+
+        def where():
+            p = next(layers.layers["picks"].getFeatures()).geometry().asPoint()
+            return p.x(), p.y()
+
+        before = where()
+        session.set_not_a_carry(key, 34, 40, True)
+        moved = where()
+        line = session.line_for_key(key)
+        assert moved == pytest.approx(tuple(line.trace_coords({})[37]), abs=1e-6)
+        assert math.hypot(moved[0] - before[0], moved[1] - before[1]) > 0.1
+        session.set_not_a_carry(key, 34, 40, False)
+        assert where() == pytest.approx(before, abs=1e-6)
+    finally:
+        layers.detach()
+        project.clear()
+
+
+def _signals(session):
+    names = (
+        "lines_changed",
+        "trims_changed",
+        "stack_changed",
+        "carries_changed",
+        "picks_changed",
+        "preview_changed",
+    )
+    seen = []
+    for name in names:
+        getattr(session, name).connect(lambda *_a, n=name: seen.append(n))
+    return seen
+
+
+def test_not_a_carry_rejects_and_restores_every_window_of_a_row(gps_session):
+    session, tmp_path = gps_session
+    key = _carried_in(session, tmp_path, step=1.0)
+    (row,) = session.line_for_key(key).carries()
+    assert row.windows == ((39, 40), (40, 41))
+    seen = _signals(session)
+    session.set_not_a_carry(key, row.first, row.last, True)
+    assert session.line_for_key(key).placement.not_carries == ((39, 40), (40, 41))
+    assert seen[-1] == "carries_changed" and seen.count("lines_changed") == 1
+    (rejected,) = session.line_for_key(key).carries()
+    assert rejected.rejected
+    n = len(seen)
+    session.set_not_a_carry(key, row.first, row.last, True)  # again: nothing
+    assert len(seen) == n
+    session.set_not_a_carry(key, row.first, row.last, False)
+    assert session.line_for_key(key).placement.not_carries == ()
+    assert seen[n:].count("carries_changed") == 1
+    n = len(seen)
+    session.set_not_a_carry(key, row.first, row.last, False)  # nothing saved: silent
+    assert len(seen) == n
+
+
+def test_a_partly_saved_row_reads_carry_and_rejects_fully(gps_session):
+    session, tmp_path = gps_session
+    key = _carried_in(session, tmp_path, step=1.0)
+    line = session.line_for_key(key)
+    session._replace_line(
+        key,
+        dataclasses.replace(
+            line, placement=dataclasses.replace(line.placement, not_carries=((40, 41),))
+        ),
+    )
+    (row,) = session.line_for_key(key).carries()
+    assert not row.rejected
+    session.set_not_a_carry(key, row.first, row.last, True)
+    assert set(session.line_for_key(key).placement.not_carries) == {(39, 40), (40, 41)}
+    session.set_not_a_carry(key, row.first, row.last, False)
+    assert session.line_for_key(key).placement.not_carries == ()
+
+
+def test_real_carry_is_light_and_undo_puts_it_back(gps_session):
+    session, tmp_path = gps_session
+    key = _carried_in(session, tmp_path, step=1.0)
+    session.save()
+    placement = session.line_for_key(key).placement
+    seen = _signals(session)
+    session.set_real_carry(key, 39, 41, True)
+    assert seen == ["carries_changed"] and session.dirty
+    line = session.line_for_key(key)
+    assert line.placement is placement
+    assert line.real_carries == ((39, 40), (40, 41))
+    assert line.carries()[0].real
+    session.set_real_carry(key, 39, 41, True)
+    assert seen == ["carries_changed"]
+    session.save()
+    reopened = SiteSession()
+    reopened.open_site(session._require_path())
+    assert reopened.line_for_key(reopened.keys()[-1]).real_carries == ((39, 40), (40, 41))
+    session.set_real_carry(key, 39, 41, False)
+    assert seen == ["carries_changed", "carries_changed"]
+    assert session.line_for_key(key).real_carries == ()
+    session.set_real_carry(key, 39, 41, False)
+    assert len(seen) == 2
+
+
+def test_real_carry_normalises_numpy_ints_and_refuses(gps_session):
+    session, tmp_path = gps_session
+    session.add_grid(Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, CRS, 0.5))
+    key = _carried_in(session, tmp_path, step=1.0)
+    path = synthetic_dzt(tmp_path / "raw", "FILE__009.DZT", n_traces=N, traces_per_metre=10.0)
+    session.add_lines([Line.open(path, GridPlacement("A", "y", 1.0, 0.0, 1, "one"))])
+    tape = session.keys()[-1]
+    session.set_real_carry(key, np.int64(39), np.int64(41), True)
+    saved = session.line_for_key(key).real_carries
+    assert saved == ((39, 40), (40, 41))
+    assert all(type(v) is int for pair in saved for v in pair)
+    json.dumps(saved)
+    with pytest.raises(KeyError):
+        session.set_real_carry("nope", 39, 41, True)
+    with pytest.raises(ValueError, match="FILE__009 is not a GPS line"):
+        session.set_real_carry(tape, 39, 41, True)
+    with pytest.raises(ValueError, match="traces 10\u201320 are not a carry of FILE__003"):
+        session.set_real_carry(key, 10, 20, True)
+    assert session.line_for_key(key).real_carries == saved
+    session.set_real_carry(key, 10, 20, False)  # nothing saved for it: a no-op
+    assert session.line_for_key(key).real_carries == saved

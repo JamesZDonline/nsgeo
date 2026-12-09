@@ -181,3 +181,12 @@ def test_a_destagger_moves_the_ruled_distance(tmp_path):
     assert base is not None and moved is not None
     rise = (moved.distance - base.distance)[10:-10]
     np.testing.assert_allclose(rise, 0.3, rtol=0, atol=1e-6)
+
+
+def test_a_rejected_carry_is_no_carry_on_the_ruler(tmp_path):
+    plain = _line(tmp_path, _gps())
+    np.testing.assert_array_equal(plain.ruled(GRID).carries, gap_steps(plain.distance_along()))
+    assert plain.ruled(GRID).carries.any()
+    line = _line(tmp_path, _gps(not_carries=((300, 301),)))
+    assert line.placement.rejected_windows() == ((300, 301),)
+    assert not line.ruled(GRID).carries.any()
