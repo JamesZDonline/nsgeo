@@ -130,10 +130,12 @@ def test_the_switch_follows_grids_added_and_removed(qgis_app, tmp_path):
     assert dock.buttons["gpr"].isChecked()
 
 
-def test_closing_on_the_mag_page_then_opening_a_gpr_site_shows_gpr(qgis_app, tmp_path):
-    session = _site(tmp_path / "a", MAG)
+def test_closing_on_the_mag_page_then_opening_a_gpr_site_shows_gpr(mag_site, tmp_path):
+    session, _ = mag_site
     dock, _, _ = _dock(session)
     session.site_opened.emit()
+    assert not dock.switch.isHidden()
+    dock.set_instrument("mag")
     assert dock.instrument() == "mag"
     session.close_site()
     assert dock.instrument() == "gpr"
@@ -142,6 +144,7 @@ def test_closing_on_the_mag_page_then_opening_a_gpr_site_shows_gpr(qgis_app, tmp
     session.add_grid(GPR)
     session.site_opened.emit()
     assert dock.instrument() == "gpr"
+    assert dock.switch.isHidden()
 
 
 def test_an_unknown_instrument_does_nothing(qgis_app):
