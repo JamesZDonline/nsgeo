@@ -147,6 +147,14 @@ class AddDataDialog(QDialog):
         ok = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
         assert ok is not None
         self.import_button: QPushButton = ok
+        self.add_another_button = self.buttons.addButton(
+            "Import and add another", QDialogButtonBox.ButtonRole.ActionRole
+        )
+        assert self.add_another_button is not None
+        self.add_another_button.setToolTip(
+            "Imports these lines and keeps the dialog open for the next grid's files"
+        )
+        self.add_another_button.clicked.connect(self._import_and_add_another)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
@@ -200,6 +208,7 @@ class AddDataDialog(QDialog):
         self.stack.setCurrentWidget(self.grid_page if grid else self.gps_page)
         self.grid_button.setChecked(grid)
         self.gps_button.setChecked(not grid)
+        self.add_another_button.setVisible(grid)
         self._page_changed()
 
     def _page_changed(self) -> None:
@@ -209,6 +218,7 @@ class AddDataDialog(QDialog):
             self.setWindowTitle(page.title())
             self.import_button.setText(page.import_text())
             self.import_button.setEnabled(page.can_import())
+            self.add_another_button.setEnabled(self._mode == GRID and page.can_import())
             self._update_note()
             self._update_preview()
         except Exception as exc:  # noqa: BLE001 -- a slot: see plugin.py's module docstring
@@ -337,6 +347,20 @@ class AddDataDialog(QDialog):
             page.status.setText(f"could not import: {exc}")
             return
         super().accept()
+
+    def _import_and_add_another(self, *_: Any) -> None:
+        # A slot (clicked): reports through the page's status, never raises.
+        page = self.grid_page
+        try:
+            if self._mode != GRID or not page.import_lines():
+                return
+            if not self._handed_on:
+                QgsSettings().setValue(MODE_KEY, self._mode)
+            self._handed_on = False
+            self.imported.emit(list(page.messages))
+            page.start_next()
+        except Exception as exc:  # noqa: BLE001 -- a slot: see plugin.py's module docstring
+            page.status.setText(f"could not import: {exc}")
 
     def _hand_on(self) -> bool:
         """After a GPS import that left files GPS cannot place: stay open, on

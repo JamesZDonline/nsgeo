@@ -370,6 +370,11 @@ becomes the page's target, even with files already in the table. Add data steps
 aside while the grid window is open and comes back when it closes, with its files
 kept.
 
+**Import and add another** imports the lines as **Import** does, then keeps the
+dialog open for the next grid. The table empties and the target goes back to
+**—**, while the settings stay. Use it to bring in a day's grids one after
+another.
+
 1. Choose the **Target grid**, and say which way **Lines run along** (the grid's
    Y or X axis).
 2. Set **Spacing across** (the line spacing), **First line at** (the offset of

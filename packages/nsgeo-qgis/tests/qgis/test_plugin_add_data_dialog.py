@@ -1262,3 +1262,103 @@ def test_the_grid_page_runs_files_then_target_then_settings(qgis_app, session):
         assert abs(middle(b) - middle(page.add_button)) <= 4  # one row, above the table
     assert abs(middle(page.new_grid_button) - middle(page.grid_combo)) <= 4  # beside the target
     d.reject()
+
+
+# ---- Import and add another ----------------------------------------------------
+
+
+def test_import_and_add_another_is_on_the_grid_page_only(session, tmp_path):
+    d = AddDataDialog(session, grid_id="A", mode=GRID)
+    b = d.add_another_button
+    assert b.text() == "Import and add another"
+    assert b.toolTip() == "Imports these lines and keeps the dialog open for the next grid's files"
+    assert not b.isEnabled()
+    d.add_files(tape_files(tmp_path, 2))
+    assert b.isEnabled() and b.isEnabled() == d.import_button.isEnabled()
+    d.set_mode(GPS)
+    assert b.isHidden()
+    d.set_mode(GRID)
+    assert not b.isHidden()
+    d.reject()
+
+
+def test_import_and_add_another_imports_then_empties_the_page_for_the_next_grid(
+    session, canvas, tmp_path
+):
+    d = AddDataDialog(session, grid_id="A", mode=GRID, canvas=canvas)
+    page = d.grid_page
+    page.spacing.setValue(0.25)
+    page.start_along.setValue(0.5)
+    page.direction_forward.setChecked(True)
+    page.label_number.setChecked(True)
+    d.add_files(tape_files(tmp_path, 2))
+    assert len(d.overlay.lines) == 2
+    batches: list = []
+    finished: list = []
+    d.imported.connect(batches.append)
+    d.finished.connect(finished.append)
+    d.add_another_button.click()
+    assert len(page.imported_keys) == 2
+    assert set(page.imported_keys) <= set(session.keys())
+    assert batches == [[("imported 2 line(s)", False)]]
+    assert finished == []
+    assert page.rows == [] and page.grid_combo.currentData() is None
+    assert page.status.text() == "Imported 2 line(s) into A. " + CHOOSE_GRID
+    assert page.spacing.value() == 0.25 and page.start_along.value() == 0.5
+    assert page.direction_forward.isChecked() and page.label_number.isChecked()
+    assert not d.import_button.isEnabled() and not d.add_another_button.isEnabled()
+    assert d.windowTitle() == "Add GPR data"
+    assert d.overlay.lines == []
+    assert QgsSettings().value(MODE_KEY) == GRID
+    d.reject()
+
+
+def test_a_failed_import_and_add_another_changes_nothing(session, tmp_path):
+    d = AddDataDialog(session, grid_id="A", mode=GRID)
+    batches: list = []
+    d.imported.connect(batches.append)
+    files = tape_files(tmp_path, 2)
+    d.add_files(files)
+    d.add_another_button.click()
+    page = d.grid_page
+    page.grid_combo.setCurrentIndex(page.grid_combo.findData("A"))
+    d.add_files(files)
+    d.add_another_button.click()
+    assert "is already in the site" in page.status.text()
+    assert len(page.rows) == 2 and page.grid_combo.currentData() == "A"
+    assert len(batches) == 1
+    d.reject()
+
+
+def test_import_and_add_another_ends_a_hand_on(session, tmp_path):
+    d, _ = handed_on_dialog(session, tmp_path)
+    d.accept()
+    assert d.grid_page.banner.isVisibleTo(d)
+    d.add_another_button.click()
+    assert not d.grid_page.banner.isVisibleTo(d)
+    assert d.grid_page.rows == []
+    assert d.result() == 0
+    assert QgsSettings().value(MODE_KEY) == GPS
+    d.reject()
+
+
+def test_new_gpr_grid_after_import_and_add_another_targets_the_new_grid(plugin, tmp_path):
+    (tmp_path / "site").mkdir()
+    plugin.session.new_site(tmp_path / "site")
+    plugin.open_add_data_dialog(None, GRID)
+    d = plugin._add_data_dialog
+    d.add_files([synthetic_dzt(tmp_path / "raw1", "FILE__001.DZT")])
+    d.grid_page.new_grid_button.click()
+    plugin._grid_dialog.id_edit.setText("B")
+    plugin._grid_dialog.accept()
+    assert d.grid_page.grid_combo.currentData() == "B"
+    d.add_another_button.click()
+    assert d.grid_page.grid_combo.currentData() is None
+    d.add_files([synthetic_dzt(tmp_path / "raw2", "FILE__001.DZT")])
+    d.grid_page.new_grid_button.click()
+    assert d.isHidden()
+    plugin._grid_dialog.id_edit.setText("C")
+    plugin._grid_dialog.accept()
+    assert plugin._add_data_dialog is d
+    assert d.isVisible() and d.grid_page.grid_combo.currentData() == "C"
+    d.reject()

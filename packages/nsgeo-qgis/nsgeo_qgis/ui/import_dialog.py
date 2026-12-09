@@ -132,6 +132,7 @@ HAND_ON_GUESSED = " Offsets and directions are guessed from the GPS lines either
 #: ever leaves it because somebody chose a grid.
 NO_GRID_ITEM = "—"
 CHOOSE_GRID = "Choose a grid, or make one with New GPR grid…"
+ADDED_ANOTHER = "Imported {n} line(s) into {gid}. " + CHOOSE_GRID
 LOST_GRID = "Grid {gid} no longer exists. " + CHOOSE_GRID
 
 
@@ -189,7 +190,6 @@ class GridImportPage(QWidget):
         self.start_along = QDoubleSpinBox()
         self.start_along.setRange(-1e4, 1e4)
         self.start_along.setDecimals(3)
-        # The New GPR grid... button is created below with the other buttons.
         self.new_grid_button = QPushButton("New GPR grid…")
         self.new_grid_button.setToolTip("Opens the grid dialog sized from the files in the table")
         self.new_grid_button.clicked.connect(self._new_grid_clicked)
@@ -509,6 +509,22 @@ class GridImportPage(QWidget):
             self.grid_combo.blockSignals(False)
         self._lost = None
         self._grid_changed()
+
+    def start_next(self) -> None:
+        """Empty the page for the next grid's files, after an import: no rows,
+        the target back to "—", a hand-on ended, every setting kept."""
+        gid = self.grid_combo.currentData()
+        n = len(self.imported_keys)
+        self.end_hand_on()
+        self.rows = []
+        self._lost = None
+        # "—" is the first item. Signals are not blocked: _grid_changed
+        # refreshes the preset box and table (run by hand if "—" is current).
+        if self.grid_combo.currentIndex() == 0:
+            self._grid_changed()
+        else:
+            self.grid_combo.setCurrentIndex(0)
+        self.status.setText(ADDED_ANOTHER.format(n=n, gid=gid))
 
     def _picked(self, *_: Any) -> None:
         self._lost = None
