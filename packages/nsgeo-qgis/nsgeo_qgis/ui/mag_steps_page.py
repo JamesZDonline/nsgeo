@@ -14,7 +14,6 @@ from typing import Any
 
 from nsgeo.processing import StepRefused, grouped_steps, step_title
 from qgis.PyQt.QtCore import Qt, pyqtSignal
-from qgis.PyQt.QtGui import QBrush
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -34,7 +33,14 @@ from qgis.PyQt.QtWidgets import (
 from nsgeo_qgis.log import log as _log
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.param_form import ParamForm
-from nsgeo_qgis.ui.step_list import REFUSAL_COLOUR, dest_index, menu_heading
+from nsgeo_qgis.ui.step_list import (
+    confirm_overwrite,
+    dest_index,
+    mark_row,
+    menu_heading,
+    move_selected,
+    refusal_note,
+)
 from nsgeo_qgis.ui.warnings_panel import REFUSAL, Entry, WarningsPanel
 
 NO_FILE_TEXT = "Grid {id} has no magnetometer file yet."
@@ -242,22 +248,14 @@ class MagStepsPage(QWidget):
                         notes[i] = out.notes[-1]
         except StepRefused as exc:
             refusal = exc
-        text = ""
-        if refusal is not None:
-            reason = str(refusal)
-            if not reason.endswith("."):
-                reason += "."
-            text = REFUSAL_TEXT.format(title=refusal.title, n=refusal.index + 1, reason=reason)
+        text = refusal_note(REFUSAL_TEXT, refusal) if refusal is not None else ""
         self._updating += 1
         try:
             for i in range(min(self.list.count(), len(entries))):
                 step, enabled = entries[i]
                 refused = refusal is not None and refusal.index == i
                 label = f"{step.title} · {notes[i]}" if enabled and i in notes else step.title
-                item = self.list.item(i)
-                item.setText(("⛔ " if refused else "") + label)
-                item.setForeground(QBrush(REFUSAL_COLOUR) if refused else QBrush())
-                item.setToolTip(f"{step.name}\n\n{text}" if refused else step.name)
+                mark_row(self.list.item(i), label, step.name, refused, text)
         finally:
             self._updating -= 1
         return text
@@ -405,12 +403,11 @@ class MagStepsPage(QWidget):
 
     def move_selected(self, delta: int) -> None:
         try:
-            grid_id, row = self.grid_id(), self.list.currentRow()
-            dst = row + delta
-            if grid_id is None or row < 0 or not 0 <= dst < self.list.count():
-                return
-            self.session.move_mag_step(grid_id, row, dst)
-            self.list.setCurrentRow(dst)
+            grid_id = self.grid_id()
+            if grid_id is not None:
+                move_selected(
+                    self.list, delta, lambda src, dst: self.session.move_mag_step(grid_id, src, dst)
+                )
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             _log(f"MagStepsPage.move_selected: {exc}")
             self.status.setText(f"Could not move the step: {exc}")
@@ -474,15 +471,10 @@ class MagStepsPage(QWidget):
             grid_id = self.grid_id()
             if grid_id is None:
                 return
-            if confirm and name.strip() in self.session.mag_preset_names():
-                answer = QMessageBox.question(
-                    self,
-                    "Overwrite preset",
-                    f"A preset named {name.strip()!r} already exists. Replace it with "
-                    "the current steps?",
-                )
-                if answer != QMessageBox.StandardButton.Yes:
-                    return
+            if confirm and not confirm_overwrite(
+                self, name, self.session.mag_preset_names(), "steps"
+            ):
+                return
             self.session.save_mag_preset(name, grid_id)
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             _log(f"MagStepsPage.save_preset_named: {exc}")

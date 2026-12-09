@@ -24,7 +24,6 @@ from nsgeo.processing import (
 )
 from qgis.gui import QgsDockWidget
 from qgis.PyQt.QtCore import QEvent, QSize, Qt, pyqtSignal
-from qgis.PyQt.QtGui import QBrush
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -50,7 +49,14 @@ from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.add_step_dialog import AddStepDialog
 from nsgeo_qgis.ui.mag_steps_page import MagStepsPage
 from nsgeo_qgis.ui.param_form import ParamForm
-from nsgeo_qgis.ui.step_list import REFUSAL_COLOUR, REFUSAL_TEXT, dest_index, menu_heading
+from nsgeo_qgis.ui.step_list import (
+    confirm_overwrite,
+    dest_index,
+    mark_row,
+    menu_heading,
+    move_selected,
+    refusal_note,
+)
 from nsgeo_qgis.ui.warnings_panel import REFUSAL, Entry, WarningsPanel
 from nsgeo_qgis.velocity_records import line_label
 
@@ -66,6 +72,11 @@ from nsgeo_qgis.velocity_records import line_label
 #: nothing.
 _VELOCITY_MISMATCH_FRACTION = 0.02
 PROCESSING_ON_CUT_TEXT = "Processing does not apply to a cut."
+#: The refusal note under the step list, worded for a line (the mag page has its own).
+REFUSAL_TEXT = (
+    "{title} (step {n}) can't run on this line: {reason} "
+    "The profile won't update until this is fixed."
+)
 LINE_LABEL_TEXT = "<b>{name}</b>{grid}"
 PREVIEW_SUFFIX = " · the profile is previewing {name}"
 
@@ -484,12 +495,7 @@ class ProcessingDock(QgsDockWidget):
                 except Exception as exc:
                     _log(f"_check_refusal: {exc}")
         self._refusal = refusal
-        note = ""
-        if refusal is not None:
-            reason = str(refusal)
-            if not reason.endswith("."):
-                reason += "."
-            note = REFUSAL_TEXT.format(title=refusal.title, n=refusal.index + 1, reason=reason)
+        note = refusal_note(REFUSAL_TEXT, refusal) if refusal is not None else ""
         self._updating += 1
         try:
             if key is not None and not is_cut_key(key):
@@ -498,9 +504,7 @@ class ProcessingDock(QgsDockWidget):
                     step = entries[i][0]
                     item = self.list.item(i)
                     refused = refusal is not None and refusal.index == i
-                    item.setText(("⛔ " if refused else "") + self.row_label(step, key))
-                    item.setForeground(QBrush(REFUSAL_COLOUR) if refused else QBrush())
-                    item.setToolTip(f"{step.name}\n\n{note}" if refused else step.name)
+                    mark_row(item, self.row_label(step, key), step.name, refused, note)
         finally:
             self._updating -= 1
         self.warnings.set_entries([Entry(REFUSAL, note)] if note else [])
@@ -633,15 +637,8 @@ class ProcessingDock(QgsDockWidget):
         # unprompted data loss (a preset saved over another one, its old
         # stack simply gone) is a UI-layer decision, made here rather
         # than pushed into the pure session.
-        if confirm and name.strip() in self.session.preset_names():
-            answer = QMessageBox.question(
-                self,
-                "Overwrite preset",
-                f"A preset named {name.strip()!r} already exists. Replace it with "
-                "the current stack?",
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                return
+        if confirm and not confirm_overwrite(self, name, self.session.preset_names(), "stack"):
+            return
         self.session.save_preset(name, key)
 
     def apply_preset_named(self, name: str) -> None:
@@ -910,12 +907,8 @@ class ProcessingDock(QgsDockWidget):
 
     def move_selected(self, delta: int) -> None:
         key = self.key()
-        row = self.list.currentRow()
-        dst = row + delta
-        if key is None or row < 0 or not 0 <= dst < self.list.count():
-            return
-        self.session.move_step(key, row, dst)
-        self.list.setCurrentRow(dst)
+        if key is not None:
+            move_selected(self.list, delta, lambda src, dst: self.session.move_step(key, src, dst))
 
     def apply_to_grid(self, confirm: bool = True) -> list[str]:
         key = self.key()

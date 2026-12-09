@@ -18,12 +18,12 @@ from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.param_form import RowSpinBox
 from nsgeo_qgis.ui.processing_dock import (
     PREVIEW_SUFFIX,
-    REFUSAL_COLOUR,
     REFUSAL_TEXT,
     ProcessingDock,
     dest_index,
     needs_dialog,
 )
+from nsgeo_qgis.ui.step_list import REFUSAL_COLOUR
 from nsgeo_qgis.ui.warnings_panel import REFUSAL, Entry
 from plugin_testing import REAL_DZT, needs_real_data, synthetic_dzt
 from qgis.PyQt.QtCore import QCoreApplication, QModelIndex, Qt
