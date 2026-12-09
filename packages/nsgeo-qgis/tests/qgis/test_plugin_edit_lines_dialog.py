@@ -682,6 +682,18 @@ def test_a_bad_box_value_is_named_and_changes_nothing(table):
     assert all(dialog.edit_for(k).scale is None for k in list(dialog.keys()))
 
 
+def test_ok_with_a_refused_box_value_keeps_the_dialog_open(table):
+    session, dialog = table
+    keys = dialog.keys()
+    dialog.select_keys(keys)
+    _type_into(dialog.scale_box, "abc")  # no Enter: OK finishes the edit
+    dialog.accept()
+    assert dialog.outcome is None
+    assert dialog.result() != dialog.DialogCode.Accepted
+    assert dialog.status.text() == "'abc' is not a scale above 0; unchanged"
+    assert all(session.line_for_key(k).placement.scale == 1.0 for k in keys)
+
+
 def test_no_selection_leaves_the_boxes_empty(table):
     _, dialog = table
     dialog.select_keys([])
