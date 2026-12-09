@@ -348,3 +348,19 @@ def test_different_spacings_write_a_max_distance_per_grid_in_grid_order(shown, a
     reach = plugin.mag_dock.settings().finish.max_distance_spacings
     assert meta["NSGEO_GRIDS"] == "M1,M2"
     assert meta["NSGEO_MAX_DISTANCE_M"] == f"{reach * 0.5},{reach * 0.25}"
+
+
+def test_an_export_writes_the_cleaned_map(shown, answer_modal):
+    plugin, root = shown
+    target = root / "mag-clean.tif"
+    _save_as(answer_modal, target)
+    plugin.mag_dock.export_requested.emit()
+    (band,) = read_bands(target)
+    assert float(np.nanmedian(band)) == pytest.approx(0.0, abs=0.2)
+    plugin.session.set_mag_step_enabled("M1", 0, False)
+    raw = root / "mag-raw.tif"
+    _save_as(answer_modal, raw)
+    plugin.mag_dock.refresh(closed_ok=True)
+    plugin.mag_dock.export_requested.emit()
+    (band,) = read_bands(raw)
+    assert float(np.nanmedian(band)) == pytest.approx(6.5, abs=0.5)

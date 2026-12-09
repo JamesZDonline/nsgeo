@@ -604,7 +604,10 @@ class NsgeoPlugin:
         self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.mag_dock)
         self.docks.append(self.mag_dock)
         self.mag_dock.hide()
-        self.survey_dock.mag_grid_selected.connect(self.show_mag_panel)
+        self.survey_dock.mag_grid_selected.connect(self._mag_grid_clicked)
+        # M19b: choosing a mag grid (in Survey, or This grid) points the Processing panel at it.
+        self.survey_dock.mag_grid_selected.connect(self._open_mag_grid)
+        self.mag_dock.grid_chosen.connect(self._open_mag_grid)
         self._build_panels_menu()
 
         # The active slice on the map: owned here (not by the dock) for
@@ -627,6 +630,13 @@ class NsgeoPlugin:
         self.mag_dock.export_requested.connect(self._export_mag)
         self.mag_dock.map_changed.connect(self._on_mag_map_changed)
         self.session.site_closed.connect(self._clear_mag_layer)
+        # Difference on the mag map (M19b): the page's toggle draws it; a switch,
+        # a close or an added, removed or moved step ends it, and the page's button follows.
+        self.processing_dock.mag_page.difference_toggled.connect(self.mag_dock.follow_difference)
+        self.session.processing_target_changed.connect(self._untick_mag_difference)
+        self.session.mag_steps_changed.connect(self._untick_mag_difference)
+        self.session.mag_changed.connect(self._untick_mag_difference)
+        self.session.site_closed.connect(self._untick_mag_difference)
         self._live_ramp = LiveRamp(
             self._own_slice_layer,
             self.iface.mainWindow(),
@@ -1526,6 +1536,18 @@ class NsgeoPlugin:
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not draw the mag map: {exc}", Qgis.MessageLevel.Warning)
 
+    def _untick_mag_difference(self, *_: object) -> None:
+        """The mag map no longer shows a difference: untick the page's button so
+        the page and the map agree. A slot: never raises."""
+        try:
+            # The Mag panel (connected first) has already ended Difference, or kept it.
+            if self.processing_dock is not None and (
+                self.mag_dock is None or not self.mag_dock.difference_on()
+            ):
+                self.processing_dock.mag_page.diff_button.setChecked(False)
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not untick Difference: {exc}", Qgis.MessageLevel.Warning)
+
     def _clear_mag_layer(self) -> None:
         """`site_closed`: no mag map is left on the canvas. A slot."""
         try:
@@ -1558,6 +1580,30 @@ class NsgeoPlugin:
             self.message(
                 f"could not open the Mag layer's Symbology page: {exc}", Qgis.MessageLevel.Warning
             )
+
+    def _open_mag_grid(self, grid_id: str) -> None:
+        """`mag_grid_selected` / `MagDock.grid_chosen`: the Processing panel shows the
+        grid's steps. A slot: never raises."""
+        try:
+            if self.session is not None:
+                self.session.open_mag_grid(grid_id)
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not show the grid's steps: {exc}", Qgis.MessageLevel.Warning)
+
+    def _mag_grid_clicked(self, grid_id: str) -> None:
+        """`mag_grid_selected`: a closed Mag panel opens in front on the grid; an open
+        one, even behind another tab, only takes the grid. The click also shows the
+        grid's steps in Processing (M19b walkthrough S2). A slot: never raises."""
+        try:
+            dock = self.mag_dock
+            if dock is None:
+                return
+            if dock.isHidden():
+                self.show_mag_panel(grid_id)
+            else:
+                dock.show_grid(grid_id)
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not show the Mag panel: {exc}", Qgis.MessageLevel.Warning)
 
     def show_mag_panel(self, grid_id: str) -> None:
         """Open the Mag panel, in front, on `grid_id` (an import calls this)."""

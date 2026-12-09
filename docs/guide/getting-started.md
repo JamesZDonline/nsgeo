@@ -1447,7 +1447,11 @@ magnetometer grid.
 The **nsgeo Mag** panel opens on the grid you imported. **This grid** maps that
 grid and **Whole site** maps every magnetometer grid that holds a file. Choose
 the **Cell** size, the **Interpolation**, and the **Colours** and **Palette**.
-Clicking a magnetometer grid in **nsgeo Survey** shows it in the panel too.
+Clicking a magnetometer grid in **nsgeo Survey** shows it in the panel too; if
+the panel is already open behind another tab, it changes grid and the tab you
+are on stays in front. In **Whole site** the panel has no **Source** box: the map
+is every grid, and **nsgeo Survey** shows each file, its missing readings and
+**Change setup…**.
 
 To destagger or stretch the traverses, right-click the grid (or its file) and
 choose **Edit lines…**. Each row is one traverse. Type a **Destagger** (m) or a
@@ -1458,14 +1462,14 @@ are offset, try a quarter of a metre, one sign or the other. Only Scale and
 Destagger can be changed here. The map redraws with the new values.
 
 If the setup was wrong, for example the wrong start corner, change it after the
-import: click **Change setup…** beside the file in **nsgeo Mag**, or right-click
-the file row in **nsgeo Survey**. The form is the one the import used, with the
-file's own setup in it. The status under it shows how many readings would be
-missing and whether the file still fits its grid. Each traverse keeps the
-destagger and scale you typed. Tick **Use this setup for every magnetometer
-file on the site** to change every file at once, each keeping its own
-corrections. The setup also becomes the one the next import starts from. Click
-**Apply**. Nothing in the `.dat` file is changed.
+import: click **Change setup…** beside the file in **nsgeo Mag** (in **This
+grid**), or right-click the file row in **nsgeo Survey**. The form is the one
+the import used, with the file's own setup in it. The status under it shows how
+many readings would be missing and whether the file still fits its grid. Each
+traverse keeps the destagger and scale you typed. Tick **Use this setup for
+every magnetometer file on the site** to change every file at once, each keeping
+its own corrections. The setup also becomes the one the next import starts from.
+Click **Apply**. Nothing in the `.dat` file is changed.
 
 To keep the map, click **Export GeoTIFF…** under Display in **nsgeo Mag**. It
 writes what the panel shows, **This grid** or **Whole site**, at the panel's
@@ -1477,6 +1481,24 @@ on, so QGIS draws it as you saw it. The layer is added just under the live **Mag
 to see the export. Your GPR slice exports go directly above it. If the file you
 choose is already a layer in the project, nsgeo asks before replacing it and its
 layer. A map too large to export at the cell is refused: choose a coarser cell.
+
+**Clean up a grid.** A magnetometer grid has three cleanup steps, shown in the
+**nsgeo Processing** panel while a magnetometer grid is the one you chose last
+(in **nsgeo Survey**, or in **This grid** in **nsgeo Mag**); choosing a line
+shows the line's steps again. **Zero the grid** is on: it subtracts the median,
+so the grid's readings centre on zero. **Destripe** is off: by default it evens out
+the stripes left by each sensor and walking direction. Its **Balance** choice
+sets either those sensor-and-direction groups (the default) or each traverse; each
+traverse also erases features that run along the traverses. **Despike** is off: it replaces single-reading
+spikes. Tick a step to turn it on, select it to change its values, and
+**Add step**, **Remove**, **↑** and **↓** work as they do for a line (you can
+repeat a step). **Difference** shows on the **nsgeo Mag** map what the selected
+step removed. Each step that ran says what it did beside its name, and the map
+in **nsgeo Mag** redraws. **Presets** saves the grid's steps under a name, applies
+a saved one or deletes it; magnetometer and GPR presets are kept apart.
+**Apply to mag grids…** replaces the steps on every other magnetometer grid that
+holds a file with this grid's steps, after one confirmation. Nothing in the
+`.dat` file is changed.
 
 Measure on a magnetometer grid is not built yet.
 

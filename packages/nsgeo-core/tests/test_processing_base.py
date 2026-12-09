@@ -20,7 +20,7 @@ from nsgeo.processing.base import (
 )
 
 from tests.real_data import DATA, real_radargram
-from tests.synthetic import write_dzt
+from tests.synthetic import gpr_steps, write_dzt
 
 
 def rg(n_samples=8, n_traces=4, dt_ns=0.2, t0_ns=0.0):
@@ -393,7 +393,7 @@ def test_the_pass_through_list_covers_every_step_but_time_zero():
     import nsgeo.processing  # noqa: F401  (registers every step)
 
     names = {n for n, _ in _PASS_THROUGH}
-    assert names | {"time_zero"} == set(available_steps())
+    assert names | {"time_zero"} == set(gpr_steps())
 
 
 @pytest.mark.parametrize("name, params", _PASS_THROUGH)

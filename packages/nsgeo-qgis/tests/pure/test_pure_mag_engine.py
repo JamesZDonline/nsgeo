@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 
 import numpy as np
@@ -62,8 +63,8 @@ def test_a_moved_grid_is_mapped_afresh(tmp_path):
 def test_a_grid_in_another_crs_is_left_out(tmp_path):
     engine = MagEngine()
     items = [
-        (_file(tmp_path, "M1", "a.dat"), _grid("M1")),
-        (_file(tmp_path, "M2", "b.dat"), _grid("M2", (104.0, 100.0), crs="EPSG:32617")),
+        (_file(tmp_path, "M1", "a.dat"), _grid("M1"), ""),
+        (_file(tmp_path, "M2", "b.dat"), _grid("M2", (104.0, 100.0), crs="EPSG:32617"), ""),
     ]
     result = engine.mosaic(items, MagSettings())
     assert result is not None
@@ -78,7 +79,7 @@ def test_no_items_is_no_mosaic():
 
 def test_the_limit_is_the_95th_percentile_about_the_median(tmp_path):
     engine = MagEngine()
-    result = engine.mosaic([(_file(tmp_path), _grid())], MagSettings())
+    result = engine.mosaic([(_file(tmp_path), _grid(), "")], MagSettings())
     assert result is not None
     finite = result.array[np.isfinite(result.array)].astype(float)
     centre = float(np.median(finite))
@@ -117,7 +118,7 @@ def test_the_cache_is_bounded_and_clearable(tmp_path):
 
 def test_mosaic_takes_export_limits(tmp_path):
     engine = MagEngine()
-    items = [(_file(tmp_path), _grid())]
+    items = [(_file(tmp_path), _grid(), "")]
     settings = MagSettings()
     default = engine.mosaic(items, settings)
     roomy = engine.mosaic(items, settings, max_pixels=100_000_000, max_covered=100_000_000)
@@ -129,3 +130,32 @@ def test_mosaic_takes_export_limits(tmp_path):
     from nsgeo_qgis.mag_engine import MAG_EXPORT_MAX_PIXELS
 
     assert MAG_EXPORT_MAX_PIXELS == 100_000_000
+
+
+def test_the_steps_and_the_difference_are_part_of_the_cache_key(tmp_path):
+    engine = MagEngine()
+    mag, grid = _file(tmp_path), _grid()
+    steps = json.dumps([{"step": "mag_zero", "params": {}, "enabled": True}], sort_keys=True)
+    raw = engine.grid_map(mag, grid, MagSettings())[1]
+    zeroed = engine.grid_map(mag, grid, MagSettings(), steps)[1]
+    assert zeroed is not raw
+    assert engine.grid_map(mag, grid, MagSettings(), steps)[1] is zeroed
+    assert np.nanmedian(zeroed) == pytest.approx(0.0, abs=0.2)
+    assert np.nanmedian(raw) > 5.0
+    diff = engine.grid_map(mag, grid, MagSettings(), steps, 0)[1]
+    assert diff is not zeroed
+    np.testing.assert_allclose(
+        np.nanmedian(diff), np.nanmedian(raw) - np.nanmedian(zeroed), atol=0.2
+    )
+    # Nothing the engine cached was written into.
+    assert np.nanmedian(raw) > 5.0
+    assert engine.grid_map(mag, grid, MagSettings())[1] is raw
+
+
+def test_an_empty_stack_draws_the_raw_readings(tmp_path):
+    engine = MagEngine()
+    mag, grid = _file(tmp_path), _grid()
+    np.testing.assert_array_equal(
+        engine.grid_map(mag, grid, MagSettings(), "[]")[1],
+        engine.grid_map(mag, grid, MagSettings())[1],
+    )

@@ -75,3 +75,11 @@ def write_dzt(
         (np.transpose(stack, (2, 0, 1)).astype(np.int64) + centre).astype(dtype).reshape(-1)
     )
     path.write_bytes(bytes(blob) + interleaved.tobytes())
+
+
+def gpr_steps() -> list[str]:
+    """Every registered step that runs on a Radargram. The mag steps run on
+    MagReadings and have their own sweeps in test_mag_steps.py."""
+    from nsgeo.processing.base import available_steps, step_instrument
+
+    return [n for n in available_steps() if step_instrument(n) == "gpr"]

@@ -387,7 +387,7 @@ def transform_names() -> list[str]:
     """
     return [
         name
-        for _, names in grouped_steps()
+        for _, names in grouped_steps("gpr")
         for name in names
         if getattr(get_step(name), "unipolar", False)
     ]

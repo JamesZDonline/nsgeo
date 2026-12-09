@@ -18,6 +18,7 @@ from nsgeo_qgis.ui.mag_dock import MagDock, draw_mag_layer
 from plugin_testing import synthetic_grad601
 from qgis.core import QgsProject, QgsRectangle
 from qgis.PyQt.QtCore import QCoreApplication
+from qgis.PyQt.QtWidgets import QGroupBox
 
 REAL_MAG = Path(__file__).resolve().parents[3] / "nsgeo-core/tests/data/local/mag-data/example1.dat"
 
@@ -427,3 +428,60 @@ def test_change_setup_is_offered_for_the_shown_file(world):
     assert asked == ["M1"]
     dock.show_grid("M2")
     assert not dock.setup_button.isEnabled()
+
+
+def _source_box(dock):
+    (box,) = [b for b in dock.findChildren(QGroupBox) if b.title() == "Source"]
+    return box
+
+
+def test_whole_site_hides_the_source_box(world):
+    """M19b walkthrough X1: Whole site draws every grid, so one grid's file, missing
+    count and Change setup… would mislead there; nsgeo Survey has them."""
+    dock = world.dock
+    dock.show_grid("M1")
+    assert _source_box(dock).isVisible()
+    dock.set_scope("site")
+    assert not _source_box(dock).isVisible()
+    dock.set_scope("grid")
+    assert _source_box(dock).isVisible()
+
+
+def test_a_site_reopened_in_whole_site_starts_without_the_source_box(world, mag_site):
+    session, _ = mag_site
+    session.set_mag_view(scope="site")
+    session.site_opened.emit()
+    QCoreApplication.processEvents()
+    assert world.dock.scope() == "site"
+    assert not _source_box(world.dock).isVisible()
+
+
+def test_whole_site_gives_metres_only_for_a_spacing_every_file_shares(world, mag_site):
+    session, root = mag_site
+    dock = world.dock
+    label = dock.finish_panel.max_distance_metres
+    dock.show_grid("M2")  # M2 holds no file yet
+    dock.set_scope("site")  # only M1's file is drawn: its spacing
+    assert label.text() == f"= {dock.finish_panel.max_distance_spin.value() * 0.5:g} m"
+    wide = MagFile.open(
+        synthetic_grad601(root / "raw" / "mag", "m2.dat"), "M2", MagSetup(spacing_m=1.0)
+    )
+    session.set_mag_file(wide)
+    assert dock.current_map().grids == ("M1", "M2")
+    assert label.text() == ""  # 0.5 m and 1.0 m: no one number of metres is true
+
+
+def test_the_map_follows_the_grids_steps(world):
+    dock = world.dock
+    dock.show_grid("M1")
+
+    def median():
+        finite = dock.current_map().array
+        return float(np.median(finite[np.isfinite(finite)]))
+
+    assert median() == pytest.approx(0.0, abs=0.2)
+    world.session.set_mag_step_enabled("M1", 0, False)
+    QCoreApplication.processEvents()
+    assert median() == pytest.approx(6.5, abs=0.5)
+    world.session.set_mag_step_enabled("M1", 0, True)
+    assert median() == pytest.approx(0.0, abs=0.2)
