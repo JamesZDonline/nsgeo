@@ -151,8 +151,10 @@ release's notes list everything in it.
   in and pull request [#302] open; the walkthrough is next.
 - **New GPR grid…** on Add data's Grid page: tape files first, the grid made
   from them (design
-  `docs/superpowers/specs/2026-12-08-nsgeo-new-gpr-grid-design.md`). Built; the
-  walkthrough is next.
+  `docs/superpowers/specs/2026-12-08-nsgeo-new-gpr-grid-design.md`). Walked (15 of 15
+  checks passed); the three changes asked for on the walk are built (the Grid
+  page in the GPS page's order, Import and add another, clockwise corners), and
+  a short re-walk is next.
 
 ### Next, in order
 

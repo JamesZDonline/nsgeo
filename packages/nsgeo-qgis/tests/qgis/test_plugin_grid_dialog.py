@@ -1049,9 +1049,9 @@ def test_pick_flow_fills_the_row_and_restores_the_dialog(real_iface, tmp_path):
 
 
 def test_pick_all_walks_the_corners_with_skip_and_stop(real_iface, tmp_path):
-    # Spec §4.7: Pick all walks origin -> +Y -> +X+Y -> +X with "(n of 4)";
-    # a right-click skips the corner and leaves its row as it was, Esc
-    # stops and keeps what was picked.
+    # The 2026-12-08 spec's After the walk §3: Pick all walks origin -> +Y ->
+    # +X+Y -> +X with "(n of 4)"; a right-click skips the corner and leaves
+    # its row as it was, Esc stops and keeps what was picked.
     t = _pick_site(real_iface, tmp_path)
     t.dialog.pick_all_button.click()
     tool = t.canvas.mapTool()

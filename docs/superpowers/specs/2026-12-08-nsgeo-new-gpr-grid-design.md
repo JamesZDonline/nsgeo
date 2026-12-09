@@ -102,6 +102,7 @@ The grid dialog's corners table reads origin, +Y, +X+Y, +X, clockwise from the o
 - **Only the order on screen changes.** The table shows its rows in the new order, and Pick all takes them in that order. The corner roles' internal numbering (`CORNER_ROLES`), the fit, Fill from a polygon and the "out of order" and "mirrored" checks are untouched.
 - **Rotate turns clockwise**, matching the table.
 - **Import and add another is not added to the GPS page.** It would cost about the same there, if wanted later.
+- **Import and add another follows the platform's button order.** It is a Qt action button, so it sits left of Import on Linux, KDE and macOS, and right of it on Windows, as other dialogs' extra buttons do.
 
 ### Non-goals
 

@@ -287,8 +287,8 @@ with it.
      round, with the origin at the corner whose +Y edge points closest to north.
      **from** shows each one as, for example, `v2 NE`.
    - **⟳ Rotate** moves the origin one corner clockwise, however the rows were filled,
-     if the origin landed on the wrong corner. The two **Size** boxes swap with
-     them. Four presses return to the start.
+     if the origin landed on the wrong corner. The two **Size** boxes swap as it
+     turns. Four presses return to the start.
    - **Clear** empties the table.
 
    Picking and filling never fit the grid by themselves.
@@ -375,19 +375,7 @@ dialog open for the next grid. The table empties and the target goes back to
 **—**, while the settings stay. Use it to bring in a day's grids one after
 another.
 
-1. Choose the **Target grid**, and say which way **Lines run along** (the grid's
-   Y or X axis).
-2. Set **Spacing across** (the line spacing), **First line at** (the offset of
-   the first line), **Start along** (where a line run in the + direction
-   begins), and the **Direction**: **alternate (zigzag)**, **all +1** or
-   **all -1**. **First line at** starts at half the spacing, so the first line
-   sits in the middle of its strip like the others, and follows **Spacing
-   across** until you type a value of your own. Tick **Stretch or compress each
-   line to the grid's length** if your lines were walked edge to edge but the
-   wheel read long or short; it greys out **Start along**, because a fitted line starts
-   on the grid's edge. It is off by default, so lines run long or short on
-   purpose stay as recorded.
-3. Click **Add files…** and choose the radar files: GSSI DZT files,
+1. Click **Add files…** and choose the radar files: GSSI DZT files,
    Sensors & Software DT1 files (each with its HD beside it), or MALÅ RD3 or
    RD7 files (each with its RAD beside it), or SEG-Y files exported by
    RadExplorer (`.sgy` or `.segy`). The file list shows every kind at
@@ -398,6 +386,18 @@ another.
    on its own. SEG-Y written by software other than RadExplorer is listed
    unticked, with the reason: its times and fields mean other things, and nsgeo
    does not guess.
+2. Choose the **Target grid** (or click **New GPR grid…**, which sizes a grid from the files), and say which way **Lines run along** (the grid's
+   Y or X axis).
+3. Set **Spacing across** (the line spacing), **First line at** (the offset of
+   the first line), **Start along** (where a line run in the + direction
+   begins), and the **Direction**: **alternate (zigzag)**, **all +1** or
+   **all -1**. **First line at** starts at half the spacing, so the first line
+   sits in the middle of its strip like the others, and follows **Spacing
+   across** until you type a value of your own. Tick **Stretch or compress each
+   line to the grid's length** if your lines were walked edge to edge but the
+   wheel read long or short; it greys out **Start along**, because a fitted line starts
+   on the grid's edge. It is off by default, so lines run long or short on
+   purpose stay as recorded.
 4. Correct the table where the field day did not go to plan. Untick the box at
    the left of a row to leave out an abandoned line, and edit a row's **Label**,
    **Offset (m)** or **Dir**. Use **↑** and **↓** to fix the order. Leaving out
@@ -416,7 +416,8 @@ another.
    with its traces evenly spaced, and its row says where the jump was. A CMP sounding (a DT1
    whose header calls it CMP or WARR) is listed but cannot be ticked: it
    measures velocity at one place, so it is not a line to place.
-5. Click **Import**. The lines appear on the map and under the grid in **nsgeo
+5. Click **Import**, or **Import and add another** to keep the dialog open for
+   the next grid. The lines appear on the map and under the grid in **nsgeo
    Survey**. They are drawn as thin dashed lines in the grid's colour, and are
    hidden when you zoom out far enough that they would run together (beyond
    1:400 at 0.5 m spacing). Grid outlines and picks stay at every scale.
