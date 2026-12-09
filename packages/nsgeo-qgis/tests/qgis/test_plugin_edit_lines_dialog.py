@@ -446,12 +446,45 @@ def test_open_edit_lines_dialog_opens_one_table_per_grid_and_reports_on_ok(
     assert any("Edit lines · A: changed" in m for m in message_log)
     assert plugin._edit_lines_dialogs == {}
 
-    plugin.open_edit_lines_dialog("A", [])
+    plugin.open_edit_lines_dialog("A", [k[0]])
     left_open = plugin._edit_lines_dialogs["A"]
+    left_open.snap_to_edge()
+    left_open.apply()
+    session = plugin.session
+    applied = session.line_for_key(k[0]).placement.start_along
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
     plugin.unload()
     assert left_open.result() != left_open.DialogCode.Accepted
+    assert left_open.put_back_outcome is None
     assert plugin._edit_lines_dialogs == {}
+    assert applied == 0.0 and session.line_for_key(k[0]).placement.start_along == applied
+
+
+def test_cancel_after_apply_reports_what_was_put_back(
+    fake_iface, tmp_path, message_log, answer_modal
+):
+    import nsgeo_qgis
+
+    plugin = nsgeo_qgis.classFactory(fake_iface)
+    plugin.initGui()
+    plugin.session.new_site(tmp_path)
+    plugin.session.add_grid(Grid("A", (500.0, 700.0), 0.0, 15.0, 15.0, "EPSG:32616", 0.5))
+    plugin.session.add_lines(_lines(tmp_path, "A"))
+    k = plugin.session.keys_on_grid("A")
+    plugin.open_edit_lines_dialog("A", [k[1]])
+    dialog = plugin._edit_lines_dialogs["A"]
+    dialog.snap_to_edge()
+    dialog.apply()
+    assert plugin.session.line_for_key(k[1]).placement.start_along == 15.0
+    dialog.reject()
+    assert plugin.session.line_for_key(k[1]).placement.start_along == 16.0
+    assert any(
+        "Edit lines · A: put 1 line back as they were when Edit lines opened" in m
+        for m in message_log
+    )
+    assert plugin._edit_lines_dialogs == {}
+    answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
+    plugin.unload()
 
 
 def test_a_header_with_one_line_is_singular(qgis_app, tmp_path):

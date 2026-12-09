@@ -78,6 +78,7 @@ from nsgeo_qgis.destagger_job import (
     tape_ruled,
 )
 from nsgeo_qgis.edit_lines_panel import (
+    CANCEL_NOTE,
     CONTROLS,
     HELP,
     MAG,
@@ -97,6 +98,7 @@ from nsgeo_qgis.line_edit import (
     fit_scale,
     length_along,
     placement_note,
+    put_back,
     same_placement,
     span_m,
     traverse_key,
@@ -314,6 +316,12 @@ class EditLinesDialog(QDialog):
         self._opened_against = session.json_path
         self._updating = False
         self._box_refused = False
+        self._pending = False  # some row differs from what it was read as, or the order does
+        self.put_back_outcome: EditOutcome | None = None
+        self._applied: list[str] = []  # every key written since opening, first write first
+        self._wrote = False  # an Apply or OK changed a line or the order
+        self._reordered = False
+        self._left_grid = False  # an applied line left this grid
         self._order: list[str] = []
         self._edits: dict[str, LineEdit | TrackEdit] = {}
         self._walked: dict[str, float] = {}  # a GPS row's walked length, m, without its destagger
@@ -350,19 +358,19 @@ class EditLinesDialog(QDialog):
             else:
                 self._grid_ids = [g.id for g in session.gpr_grids()] if session.site else []
             for key in [] if self._mag else session.keys_on_grid(grid_id):
-                line = session.line_for_key(key)
                 self._order.append(key)
-                if isinstance(line.placement, TrackPlacement):
-                    self._edits[key] = TrackEdit(key, seen=line.placement)
-                    walked = line.distance_along()
-                    self._walked[key] = float(walked[-1] - walked[0]) if len(walked) else 0.0
-                else:
-                    self._edits[key] = LineEdit(key, seen=line.placement)  # type: ignore[arg-type]
-                self._traces[key] = line.n_traces
-                self._per_metre[key] = line.header.traces_per_metre
-                self._picks[key] = len(session.picks_for(key))
+                self._read_line(key)
         except (KeyError, ProjectError):
             pass  # an empty table; _refresh says why
+        # What Cancel puts back: the placements, the survey order and the grid's remembered
+        # slice lines as they were when the dialog opened.
+        self._opened = {k: e.seen for k, e in self._edits.items()}
+        self._opened_order = list(self._order)
+        self._opened_slice_lines: list[str] | None = None
+        if session.site is not None:
+            remembered = session.site.slice_sources.get(grid_id, {}).get("lines")
+            if isinstance(remembered, list):
+                self._opened_slice_lines = list(remembered)
 
         self.setWindowTitle(
             f"Edit lines · {grid_id} · magnetometer" if self._mag else f"Edit lines · {grid_id}"
@@ -401,16 +409,7 @@ class EditLinesDialog(QDialog):
         self.table.horizontalHeaderItem(COL_SMOOTH).setToolTip(SMOOTH_TIP)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self._combos: list[QComboBox] = []
-        for r in range(0 if self._mag else len(self._order)):
-            combo = _PopupFocusCombo(self._focus_table)
-            combo.addItems(self._grid_ids)
-            combo.currentTextChanged.connect(lambda text, r=r: self._on_grid_picked(r, text))
-            guard_wheel(combo, self.table)
-            combo.activated.connect(self._focus_table)
-            self.table.setCellWidget(r, COL_GRID, combo)
-            self._combos.append(combo)
-        self._spacing_combos: dict[int, QComboBox] = {}  # by row; `_render` keeps them
+        self._make_row_widgets()
         self.table.itemChanged.connect(self._on_item_changed)
         self.table.itemSelectionChanged.connect(self._selection_changed)
         layout.addWidget(self.table, 1)
@@ -441,12 +440,49 @@ class EditLinesDialog(QDialog):
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
+        self.apply_button = self.buttons.addButton(QDialogButtonBox.StandardButton.Apply)
+        self.apply_button.clicked.connect(self.apply)
+        self.apply_button.setEnabled(False)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
+        for box in self._boxes():
+            box.textEdited.connect(self._update_apply)
+            box.textChanged.connect(self._update_apply)
         layout.addWidget(self.buttons)
 
         self._refresh()
         self.select_keys(select)
+
+    def _make_row_widgets(self) -> None:
+        """A Grid combo per row (a row's index is captured by its slots, so a table that lost
+        rows is made again). The Spacing combos are made by `_render`."""
+        self._combos: list[QComboBox] = []
+        self._spacing_combos: dict[int, QComboBox] = {}  # by row; `_render` keeps them
+        self.table.setRowCount(0)  # drops the old rows' widgets
+        self.table.setRowCount(len(self._order))
+        for r in range(0 if self._mag else len(self._order)):
+            combo = _PopupFocusCombo(self._focus_table)
+            combo.addItems(self._grid_ids)
+            combo.currentTextChanged.connect(lambda text, r=r: self._on_grid_picked(r, text))
+            guard_wheel(combo, self.table)
+            combo.activated.connect(self._focus_table)
+            self.table.setCellWidget(r, COL_GRID, combo)
+            self._combos.append(combo)
+
+    def _read_line(self, key: str) -> None:
+        """Read `key`'s line into a fresh edit against its current placement, with its traces,
+        walked length and picks."""
+        session = self.session
+        line = session.line_for_key(key)
+        if isinstance(line.placement, TrackPlacement):
+            self._edits[key] = TrackEdit(key, seen=line.placement)
+            walked = line.distance_along()
+            self._walked[key] = float(walked[-1] - walked[0]) if len(walked) else 0.0
+        else:
+            self._edits[key] = LineEdit(key, seen=line.placement)  # type: ignore[arg-type]
+        self._traces[key] = line.n_traces
+        self._per_metre[key] = line.header.traces_per_metre
+        self._picks[key] = len(session.picks_for(key))
 
     # ---- layout: the controls, and a page of them per tab ----------------------------
     def _make_controls(self) -> None:
@@ -1252,6 +1288,10 @@ class EditLinesDialog(QDialog):
         self.status.setToolTip(full if full != summary else "")
 
     def done(self, r: int) -> None:
+        # Hiding the dialog makes a focused box finish its edit; a closing dialog takes no more
+        # values (Cancel has put everything back by now).
+        for box in self._boxes():
+            box.blockSignals(True)
         # Joins the worker, so nothing lands in a closed dialog and no thread outlives it.
         try:
             self._progress.stop()
@@ -1266,6 +1306,7 @@ class EditLinesDialog(QDialog):
         given, replaces the status (a refused cell edit)."""
         try:
             self._redraw(note)
+            self._update_apply()
         except Exception as exc:  # noqa: BLE001 -- a Qt slot must not raise
             self._failed(exc)
 
@@ -1288,7 +1329,9 @@ class EditLinesDialog(QDialog):
                     )
             self._render(frames, grid)
             n, m = self._counts(frames)
+            self._pending = n > 0 or self._order != self._order_read
         except (KeyError, ProjectError) as exc:
+            self._pending = False
             self._say(self._unavailable(exc))
             return
         if note is not None:
@@ -1583,23 +1626,24 @@ class EditLinesDialog(QDialog):
             return
         self._refresh(note)
 
-    # ---- accept -----------------------------------------------------------------
-    def accept(self) -> None:
-        # Reached from buttons.accepted as well as called directly: every
-        # failure reports through `status` and returns, never raises (see the
-        # module docstring). Re-checks the site, then the grid, then lets
-        # SiteSession.edit_lines re-check every line (spec call 14).
+    # ---- apply, accept, cancel ----------------------------------------------------
+    def _boxes(self) -> tuple[ValueBox, ...]:
+        return (self.start_box, self.scale_box, self.destagger_box, self.smooth_box)
+
+    def _update_apply(self) -> None:
+        """Apply is on while a row or the order has a change, or a box holds typed text."""
         try:
-            # A value typed in a box and not yet finished still counts (spec §4.4). A
-            # refused one stays on the status line and the dialog stays open.
-            self._box_refused = False
-            for box in (self.start_box, self.scale_box, self.destagger_box, self.smooth_box):
-                box.commit()
-            if self._box_refused:
-                return
-            self._accept()
+            self.apply_button.setEnabled(self._pending or any(b.typed() for b in self._boxes()))
         except Exception as exc:  # noqa: BLE001 -- a Qt slot must not raise
             self._failed(exc)
+
+    def _commit_boxes(self) -> bool:
+        """A value typed in a box and not yet finished still counts (spec §4.4). False when a
+        box refused its text: it is on the status line and nothing is written."""
+        self._box_refused = False
+        for box in self._boxes():
+            box.commit()
+        return not self._box_refused
 
     def _site_problem(self) -> str | None:
         """Why this table can no longer act on the open site, or None."""
@@ -1609,25 +1653,135 @@ class EditLinesDialog(QDialog):
             return "a different site was opened while the table was open; nothing was changed"
         return None
 
-    def _accept(self) -> None:
+    def _write(self) -> EditOutcome | None:
+        """Re-check the site and grid, then write every pending edit and the order, as one step
+        (spec call 14; `SiteSession` re-checks each line). None when it could not, and why is
+        on the status line. Apply and OK both write through here."""
         problem = self._site_problem()
         if problem:
             self._say(problem)
-            return
+            return None
         try:
             self._grid()
         except KeyError:
             self._say(f"grid {self.grid_id!r} no longer exists; nothing was changed")
-            return
+            return None
         try:
             frames = self._frames()
             edits: list[Any] = [e for e in self._edits.values() if self._changes(e, frames)]
             if self._mag:
-                self.outcome = self.session.edit_traverses(self.grid_id, edits)
-                super().accept()
-                return
-            self.outcome = self.session.edit_lines(edits, grid_id=self.grid_id, order=self.keys())
+                outcome = self.session.edit_traverses(self.grid_id, edits)
+            else:
+                outcome = self.session.edit_lines(edits, grid_id=self.grid_id, order=self.keys())
         except (KeyError, ValueError, ProjectError) as exc:
             self._say(str(exc))
+            return None
+        self._applied.extend(k for k in outcome.changed if k not in self._applied)
+        self._wrote = self._wrote or bool(outcome.changed) or outcome.reordered
+        self._reordered = self._reordered or outcome.reordered
+        if not self._mag:
+            for key in outcome.changed:
+                if self.session.line_for_key(key).placement.grid_id != self.grid_id:
+                    self._left_grid = True
+        return outcome
+
+    def apply(self) -> None:
+        """Write what is pending and keep the table open: every row is read again, so the
+        table shows the site as it now is."""
+        try:
+            if self._commit_boxes() and (outcome := self._write()) is not None:
+                self._after_apply(outcome)
+        except (KeyError, ProjectError) as exc:
+            self._say(self._unavailable(exc))
+        except Exception as exc:  # noqa: BLE001 -- a Qt slot must not raise
+            self._failed(exc)
+
+    def _after_apply(self, outcome: EditOutcome) -> None:
+        selected = self.selected_keys()
+        gone: list[str] = []
+        if self._mag:
+            mag = self.session.mag_file_on(self.grid_id)
+            now = {}
+            if mag is not None:
+                mag_key = self.session.mag_key(mag)
+                now = {
+                    traverse_key(mag_key, t.row): t.placement for t in mag.traverses(self._grid())
+                }
+            for key in self._order:
+                if key in now:
+                    self._edits[key] = LineEdit(key, seen=now[key])
+                else:
+                    gone.append(key)
+        else:
+            for key in self._order:
+                try:
+                    self._read_line(key)
+                except KeyError:
+                    gone.append(key)
+        notes = [
+            f"{self._label_of(k)} was removed from the site, so it left the table." for k in gone
+        ]
+        for key in gone:
+            self._order.remove(key)
+            for held in (self._edits, self._walked, self._traces, self._per_metre, self._picks):
+                held.pop(key, None)
+        self._facts_cache.clear()  # facts depend on the frames and traces as well as the edit
+        self._order_read = list(self._order)
+        if gone:
+            self._make_row_widgets()
+        self._refresh(" ".join([f"Applied: {outcome.message()}.", *notes, CANCEL_NOTE]))
+        self.select_keys(selected)
+
+    def accept(self) -> None:
+        # Reached from buttons.accepted as well as called directly: every failure reports
+        # through `status` and returns, never raises (see the module docstring). A refused box
+        # value stays on the status line and the dialog stays open.
+        try:
+            if not self._commit_boxes() or (outcome := self._write()) is None:
+                return
+            # Everything since the dialog opened, not only this write.
+            self.outcome = EditOutcome(tuple(self._applied), self._reordered, outcome.skipped)
+            super().accept()
+        except Exception as exc:  # noqa: BLE001 -- a Qt slot must not raise
+            self._failed(exc)
+
+    def reject(self) -> None:
+        """Cancel, Escape and the window's close button: put back what Apply wrote."""
+        try:
+            self._put_back()
+        except Exception as exc:  # noqa: BLE001 -- closing must not raise
+            self._failed(exc)
+        super().reject()
+
+    def close_keeping(self) -> None:
+        """Close without putting back, for quitting QGIS: what was applied stays, and the
+        save prompt decides."""
+        self.put_back_outcome = None
+        super().reject()
+
+    def _put_back(self) -> None:
+        """Write every applied line, and the survey order, back as they were when the dialog
+        opened, as one step. Lines the dialog never held, and lines that left the table, are
+        not in it."""
+        self.put_back_outcome = None
+        if not self._wrote or self._site_problem() is not None:
             return
-        super().accept()
+        try:
+            self._grid()
+            keys = [k for k in self._applied if k in self._edits and k in self._opened]
+            edits = [put_back(k, self._edits[k].seen, self._opened[k]) for k in keys]
+            if self._mag:
+                self.put_back_outcome = self.session.edit_traverses(self.grid_id, edits)
+            else:
+                self.put_back_outcome = self.session.edit_lines(
+                    edits,
+                    grid_id=self.grid_id,
+                    order=self._opened_order,
+                    slice_lines=self._opened_slice_lines if self._left_grid else None,
+                )
+        except (KeyError, ProjectError, ValueError) as exc:
+            QgsMessageLog.logMessage(
+                f"Edit lines · {self.grid_id}: could not put the lines back: {exc}",
+                "nsgeo",
+                Qgis.MessageLevel.Warning,
+            )

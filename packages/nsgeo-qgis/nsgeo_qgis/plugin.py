@@ -956,7 +956,7 @@ class NsgeoPlugin:
         # cleanup instead of leaving it dangling with a reference to a
         # session this method is about to tear down.
         for edit_dialog in list(self._edit_lines_dialogs.values()):
-            edit_dialog.reject()
+            edit_dialog.close_keeping()
         # Same reasoning again: LineChoiceDialog is modeless too, so it
         # can still be open here, and reject() (not close()) is what runs
         # its finished-signal cleanup instead of leaving it dangling with
@@ -4006,6 +4006,13 @@ class NsgeoPlugin:
                         f"Edit lines · {grid_id}: {dialog.outcome.message()}",
                         Qgis.MessageLevel.Warning
                         if dialog.outcome.skipped
+                        else Qgis.MessageLevel.Info,
+                    )
+                elif dialog.put_back_outcome is not None:
+                    self.message(
+                        f"Edit lines · {grid_id}: {dialog.put_back_outcome.put_back_message()}",
+                        Qgis.MessageLevel.Warning
+                        if dialog.put_back_outcome.skipped
                         else Qgis.MessageLevel.Info,
                     )
             except Exception as exc:  # noqa: BLE001 -- see the module docstring

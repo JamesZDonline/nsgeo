@@ -75,8 +75,8 @@ class ValueBox(QLineEdit):
             event.accept()
             return
         if key == Qt.Key.Key_Escape and self._typed:
-            self.setText(self._shown)
             self._typed = False
+            self.setText(self._shown)
             event.accept()
             return
         super().keyPressEvent(event)

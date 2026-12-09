@@ -318,3 +318,16 @@ def test_put_back_message():
         "; L1 changed elsewhere while the table was open, so it was left as it is"
     )
     assert EditOutcome().put_back_message() == "nothing needed putting back"
+    both = EditOutcome(changed=("a", "b"), reordered=True)
+    assert both.put_back_message() == (
+        "put 2 lines and the order back as they were when Edit lines opened"
+    )
+    one_and_order = EditOutcome(changed=("a",), reordered=True)
+    assert one_and_order.put_back_message() == (
+        "put 1 line and the order back as they were when Edit lines opened"
+    )
+    order = EditOutcome(reordered=True, skipped=(Skipped("c", "L1", CHANGED_ELSEWHERE),))
+    assert order.put_back_message() == (
+        "put the order back as it was when Edit lines opened"
+        "; L1 changed elsewhere while the table was open, so it was left as it is"
+    )

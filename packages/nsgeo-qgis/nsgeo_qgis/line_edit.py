@@ -353,11 +353,15 @@ class EditOutcome:
 
     def put_back_message(self) -> str:
         n = len(self.changed)
-        text = (
-            f"put {n} line{'' if n == 1 else 's'} back as they were when Edit lines opened"
-            if n
-            else "nothing needed putting back"
-        )
+        s_ = "" if n == 1 else "s"
+        if n and self.reordered:
+            text = f"put {n} line{s_} and the order back as they were when Edit lines opened"
+        elif n:
+            text = f"put {n} line{s_} back as they were when Edit lines opened"
+        elif self.reordered:
+            text = "put the order back as it was when Edit lines opened"
+        else:
+            text = "nothing needed putting back"
         for s in self.skipped:
             text += f"; {s.label} {s.reason}, so it was left as it is"
         return text

@@ -434,8 +434,13 @@ there are no tabs: the table shows each traverse with its **Scale** and **Destag
 and one **Line up the grid** box changes them.
 
 The **Note** column flags a line that starts off its edge, or that lies outside
-the grid's width. Nothing changes until you click **OK**, and then everything
-changes as one step. Picks move with their lines.
+the grid's width. Nothing changes until you click **Apply** or **OK**. **Apply**
+writes your changes as one step, redraws the map and keeps the table open, showing
+the lines as they now are. **OK** applies anything still pending and closes.
+**Cancel** (or Escape, or the window's close button) after an Apply puts every line
+and the survey order back as they were when Edit lines opened. If QGIS quits with the
+table open, what you applied stays and the save prompt decides. Picks move with
+their lines.
 
 Changing a grid's length in **Edit grid…** moves its reversed lines with the far
 edge. The message bar tells you how many moved.
