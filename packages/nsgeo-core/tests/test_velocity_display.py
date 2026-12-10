@@ -46,16 +46,16 @@ def test_velocity_text_in_each_quantity():
     assert velocity_text(0.1, QUANTITY_RDP) == "RDP = 9.0"
 
 
-def test_fit_text_converts_the_plus_minus():
-    # sigma_RDP = 2 * RDP * sigma_v / v: 2 * 8.776 * 0.0034 / 0.1012 = 0.59
-    assert velocity_fit_text(0.1012, 0.0034, QUANTITY_RDP) == "RDP =  8.8 ±  0.6"
-    assert velocity_fit_text(0.1012, 0.0034, QUANTITY_VELOCITY) == "v = 0.101 ± 0.003 m/ns"
+def test_velocity_fit_text_has_no_sigma():
+    assert velocity_fit_text(0.101, QUANTITY_VELOCITY) == "v = 0.101 m/ns"
+    assert velocity_fit_text(0.101, QUANTITY_RDP) == f"RDP = {rdp_from_velocity(0.101):4.1f}"
+    assert velocity_fit_text(0.1012, QUANTITY_RDP) == "RDP =  8.8"
 
 
 @pytest.mark.parametrize("quantity", QUANTITIES)
 def test_fit_text_keeps_its_width(quantity):
     # The strip is monospaced and formatted to a fixed width (no tabular figures).
-    widths = {len(velocity_fit_text(v, 0.001, quantity)) for v in (0.05, 0.1, 0.2)}
+    widths = {len(velocity_fit_text(v, quantity)) for v in (0.05, 0.1, 0.2)}
     assert len(widths) == 1
 
 
@@ -63,7 +63,7 @@ def test_an_unknown_quantity_is_refused():
     with pytest.raises(ValueError):
         velocity_text(0.1, "depth")
     with pytest.raises(ValueError):
-        velocity_fit_text(0.1, 0.001, "depth")
+        velocity_fit_text(0.1, "depth")
 
 
 def test_numbers_at_the_display_precision():

@@ -373,8 +373,7 @@ class SurveyDock(QgsDockWidget):
             )
             for f in fits:
                 v = velocity_number(f.v_m_ns)
-                sigma = velocity_number(f.v_stderr_m_ns)
-                tip += f"\n  apex {f.t0_ns:.1f} ns · {v} ± {sigma} m/ns"
+                tip += f"\n  apex {f.t0_ns:.1f} ns · {v} m/ns"
         item = QTreeWidgetItem([text])
         item.setData(0, ROLE_KIND, "line")
         item.setData(0, ROLE_ID, key)

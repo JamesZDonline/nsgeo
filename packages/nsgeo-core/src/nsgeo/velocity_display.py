@@ -84,14 +84,13 @@ def velocity_text(v_m_ns: float, quantity: str) -> str:
     return f"v = {v_m_ns:.{VELOCITY_DECIMALS}f} m/ns"
 
 
-def velocity_fit_text(v_m_ns: float, sigma_m_ns: float, quantity: str) -> str:
-    """A fit's value and standard error, padded to a fixed width for a
-    monospaced read-out: `v = 0.101 ± 0.003 m/ns` or `RDP =  8.8 ±  0.6`."""
+def velocity_fit_text(v_m_ns: float, quantity: str) -> str:
+    """A single fit's value, padded to a fixed width for a monospaced
+    read-out: `v = 0.101 m/ns` or `RDP =  8.8`. No ±: one fit's own standard
+    error is too optimistic to show."""
     check_quantity(quantity)
     if quantity == QUANTITY_RDP:
-        rdp = rdp_from_velocity(v_m_ns)
-        sigma = rdp_sigma(v_m_ns, sigma_m_ns)
         d, w = RDP_DECIMALS, RDP_DECIMALS + 3
-        return f"RDP = {rdp:{w}.{d}f} ± {sigma:{w}.{d}f}"
+        return f"RDP = {rdp_from_velocity(v_m_ns):{w}.{d}f}"
     d, w = VELOCITY_DECIMALS, VELOCITY_DECIMALS + 2
-    return f"v = {v_m_ns:{w}.{d}f} ± {sigma_m_ns:{w}.{d}f} m/ns"
+    return f"v = {v_m_ns:{w}.{d}f} m/ns"

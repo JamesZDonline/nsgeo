@@ -397,7 +397,7 @@ How a velocity is written for the user: in m/ns, or as relative dielectric permi
 | `rdp_number` | An RDP to `RDP_DECIMALS`: `6.6`. |
 | `rdp_sigma` | The σ of the RDP a velocity implies: 2 · RDP · σv / v. |
 | `same_velocity` | Whether two velocities read the same at `VELOCITY_DECIMALS`. |
-| `velocity_fit_text` | A fit's value and standard error at a fixed width: `v = 0.101 ± 0.003 m/ns` or `RDP =  8.8 ±  0.6` (σ of RDP is 2 · RDP · σv / v). |
+| `velocity_fit_text` | A single fit's value at a fixed width, with no ±: `v = 0.101 m/ns` or `RDP =  8.8`. |
 
 ### `nsgeo.destagger`
 
