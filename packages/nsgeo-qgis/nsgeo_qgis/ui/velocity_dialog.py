@@ -24,7 +24,6 @@ on.
 
 from __future__ import annotations
 
-import re
 import traceback
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
@@ -45,12 +44,8 @@ from nsgeo.velocity_fit import (
     applied_fit_note,
     unusable_fit_note,
 )
-from nsgeo.velocity_source import (
-    METHOD_FIT,
-    METHOD_WEIGHTED_MEAN,
-    VelocitySource,
-    weighted_mean,
-)
+from nsgeo.velocity_source import METHOD_FIT, VelocitySource
+from nsgeo.velocity_spread import fit_spread
 from qgis.core import Qgis, QgsMessageLog
 from qgis.PyQt.QtCore import QEvent, QObject, Qt, pyqtSignal
 from qgis.PyQt.QtWidgets import (
@@ -108,7 +103,7 @@ _DISAGREE_WARNING = (
     "Some ticked fits disagree with each other. The ground may be layered, "
     "and one number may not suit every depth."
 )
-_WEIGHT_NOTE = "Weighted by each fit's ±: tighter fits count for more."
+_WEIGHT_NOTE = "Each fit counts once."
 
 
 def _plural(n: int, noun: str) -> str:
@@ -186,7 +181,7 @@ class VelocityDialog(QDialog):
         self._fill_kind = "none"
         self._fill_refs: tuple[Ref, ...] = ()
         self._fill_value = 0.0
-        self._average: tuple[float, float] | None = None
+        self._average: tuple[float, float | None] | None = None
 
         layout = QVBoxLayout(self)
         form = QFormLayout()
@@ -499,24 +494,30 @@ class VelocityDialog(QDialog):
             text = "No fits ticked"
         else:
             fits = [self._by_ref[r] for r in refs]
-            try:
-                v, sigma = weighted_mean([(f.v_m_ns, f.v_stderr_m_ns) for f in fits])
-            except ValueError as exc:
-                text = self._cannot_weight(refs, exc)
+            spread = fit_spread([f.v_m_ns for f in fits])
+            v, se = spread.mean, spread.se
+            self._average = (v, se)
+            if se is None or len(fits) < 3:
+                text = f"{velocity_number(v)} m/ns · RDP {rdp_number(rdp_from_velocity(v))}"
             else:
-                self._average = (v, sigma)
                 text = (
-                    f"{velocity_number(v)} ± {velocity_number(sigma)} m/ns · "
-                    f"RDP {rdp_number(rdp_from_velocity(v))} ± {rdp_number(rdp_sigma(v, sigma))}"
+                    f"{velocity_number(v)} ± {velocity_number(se)} m/ns · "
+                    f"RDP {rdp_number(rdp_from_velocity(v))} ± {rdp_number(rdp_sigma(v, se))}"
                 )
-                count = _plural(len(fits), "fit")
-                if self.grid_id is not None:
-                    count += f" on {_plural(len({r[0] for r in refs}), 'line')}"
-                t0s = [f.t0_ns for f in fits]
-                if len(fits) == 1:
-                    meta = f"{count} · apex {t0s[0]:.1f} ns"
+            count = _plural(len(fits), "fit")
+            if self.grid_id is not None:
+                count += f" on {_plural(len({r[0] for r in refs}), 'line')}"
+            t0s = [f.t0_ns for f in fits]
+            if len(fits) == 1:
+                meta = f"{count} · apex {t0s[0]:.1f} ns"
+            else:
+                meta = f"{count} · apex from {min(t0s):.1f} to {max(t0s):.1f} ns"
+                if len(fits) == 2:
+                    meta += f" · v {velocity_number(spread.lo)} and {velocity_number(spread.hi)}"
                 else:
-                    meta = f"{count} · apex from {min(t0s):.1f} to {max(t0s):.1f} ns"
+                    meta += (
+                        f" · v from {velocity_number(spread.lo)} to {velocity_number(spread.hi)}"
+                    )
             if disagreeing_fit_ids({r: self._by_ref[r] for r in refs}):
                 warning = _DISAGREE_WARNING
         self._average_label.setText(text)
@@ -541,16 +542,6 @@ class VelocityDialog(QDialog):
         if self.grid_id is not None:
             return f"{self._labels[ref[0]]}'s {t0}"
         return f"The {t0}" if start else f"the {t0}"
-
-    def _cannot_weight(self, refs: list[Ref], exc: ValueError) -> str:
-        """`weighted_mean`'s refusal, with its "fit N" (N-th of `refs`)
-        named as the row is."""
-        found = re.match(r"fit (\d+) has σ \S+; (.*)$", str(exc))
-        if found and 1 <= int(found.group(1)) <= len(refs):
-            ref = refs[int(found.group(1)) - 1]
-            s = self._by_ref[ref].v_stderr_m_ns
-            return f"{self._who(ref, start=True)} has σ {s}; {found.group(2)}."
-        return f"These fits cannot be averaged: {exc}"
 
     def ticked_refs(self) -> list[Ref]:
         """The ticked rows' (line key, fit id), in table order."""
@@ -594,7 +585,7 @@ class VelocityDialog(QDialog):
         if record is None:
             return ""
         when = f" (applied {record.applied_at[:10]})" if record.applied_at else ""
-        if record.method == METHOD_WEIGHTED_MEAN:
+        if record.is_average:
             lines = [f"This velocity is the average of {len(record.members)} fits{when}."]
         else:
             m = record.members[0]
@@ -930,7 +921,7 @@ class VelocityDialog(QDialog):
                 continue
             if not any(m.line_key == key and m.names(fit_id, stored) for m in record.members):
                 continue
-            if record.method == METHOD_WEIGHTED_MEAN:
+            if record.is_average:
                 sentences.append(
                     f"This fit is part of {whose} velocity, the average of "
                     f"{len(record.members)} fits."

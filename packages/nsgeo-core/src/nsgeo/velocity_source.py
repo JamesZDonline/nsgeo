@@ -1,7 +1,7 @@
 """Where a velocity came from: a record of the fits that made it.
 
 A line's or a grid's velocity can be set from one saved hyperbola fit or from
-the weighted mean of several. The record copies each member's numbers as they
+the plain mean of several. The record copies each member's numbers as they
 were used, so it stays reproducible after a member fit is deleted, its line
 is removed or moved, or its line's time zero changes (grid velocity spec §7).
 """
@@ -14,9 +14,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from nsgeo.velocity_fit import StoredFit
+from nsgeo.velocity_spread import fit_spread
 
 __all__ = [
     "METHOD_FIT",
+    "METHOD_MEAN",
     "METHOD_WEIGHTED_MEAN",
     "SourceFit",
     "VelocitySource",
@@ -24,8 +26,9 @@ __all__ = [
 ]
 
 METHOD_FIT = "fit"
-METHOD_WEIGHTED_MEAN = "weighted mean"
-_METHODS = (METHOD_FIT, METHOD_WEIGHTED_MEAN)
+METHOD_MEAN = "mean"
+METHOD_WEIGHTED_MEAN = "weighted mean"  # read from old files, never written
+_METHODS = (METHOD_FIT, METHOD_MEAN, METHOD_WEIGHTED_MEAN)
 
 
 def weighted_mean(values: Sequence[tuple[float, float]]) -> tuple[float, float]:
@@ -140,8 +143,9 @@ def _text(value: object) -> str:
 @dataclass(frozen=True)
 class VelocitySource:
     """The record behind a velocity: `method` is `fit` (exactly one member,
-    whose numbers are the velocity) or `weighted mean` (several members and
-    their inverse-variance mean). `applied_at` is when it was applied, None
+    whose numbers are the velocity), `mean` (several members, their plain mean
+    and its standard error) or `weighted mean` (an older file's inverse-variance
+    mean, still read, never written). `applied_at` is when it was applied, None
     for a record migrated from an older file."""
 
     method: str
@@ -157,8 +161,14 @@ class VelocitySource:
         if len(members) == 1:
             m = members[0]
             return cls(METHOD_FIT, (m,), m.v_m_ns, m.v_stderr_m_ns, applied_at)
-        v, s = weighted_mean([(m.v_m_ns, m.v_stderr_m_ns) for m in members])
-        return cls(METHOD_WEIGHTED_MEAN, tuple(members), v, s, applied_at)
+        spread = fit_spread([m.v_m_ns for m in members])
+        assert spread.se is not None  # two or more members
+        return cls(METHOD_MEAN, tuple(members), spread.mean, spread.se, applied_at)
+
+    @property
+    def is_average(self) -> bool:
+        """True for a record of several fits, new or old."""
+        return self.method in (METHOD_MEAN, METHOD_WEIGHTED_MEAN)
 
     def summary(self) -> str:
         if self.method == METHOD_FIT:

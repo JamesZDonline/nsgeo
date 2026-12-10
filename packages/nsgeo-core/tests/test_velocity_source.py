@@ -8,7 +8,7 @@ import pytest
 from nsgeo.velocity_fit import StoredFit
 from nsgeo.velocity_source import (
     METHOD_FIT,
-    METHOD_WEIGHTED_MEAN,
+    METHOD_MEAN,
     SourceFit,
     VelocitySource,
     weighted_mean,
@@ -90,9 +90,9 @@ def test_one_member_is_a_fit_record_and_several_an_average():
     assert (one.v_m_ns, one.v_stderr_m_ns) == (0.09, 0.003)
     assert one.summary() == "fit on FILE__003"
     two = VelocitySource.from_fits([a, b], None)
-    assert two.method == METHOD_WEIGHTED_MEAN
-    v, s = weighted_mean([(0.09, 0.003), (0.08, 0.002)])
-    assert (two.v_m_ns, two.v_stderr_m_ns) == (v, s)
+    assert two.method == METHOD_MEAN
+    assert two.v_m_ns == pytest.approx(0.085)
+    assert two.v_stderr_m_ns == pytest.approx(0.005)
     assert two.summary() == "average of 2 fits"
     assert two.members == (a, b)
 
@@ -163,3 +163,32 @@ def test_from_dict_refuses_a_missing_key():
     del doc["v_stderr_m_ns"]
     with pytest.raises(ValueError):
         VelocitySource.from_dict(doc)
+
+
+def test_two_or_more_fits_make_a_plain_mean():
+    src = VelocitySource.from_fits(
+        [_member(v=0.10, sigma=0.001), _member(v=0.12, sigma=0.01), _member(v=0.14, sigma=0.002)],
+        None,
+    )
+    assert src.method == METHOD_MEAN and src.is_average
+    assert src.v_m_ns == pytest.approx(0.12) and src.v_stderr_m_ns == pytest.approx(0.011547005)
+
+
+def test_two_fits_store_their_standard_error():
+    src = VelocitySource.from_fits(
+        [_member(v=0.109, sigma=0.003), _member(v=0.136, sigma=0.005)], None
+    )
+    assert src.v_m_ns == pytest.approx(0.1225) and src.v_stderr_m_ns == pytest.approx(0.0135)
+
+
+def test_a_mean_record_round_trips_and_an_old_weighted_one_still_loads():
+    src = VelocitySource.from_fits(
+        [_member(v=0.10, sigma=0.001), _member(v=0.12, sigma=0.002)], "2026-12-09T00:00:00Z"
+    )
+    assert VelocitySource.from_dict(src.to_dict()) == src
+    old = VelocitySource.from_dict({**src.to_dict(), "method": "weighted mean"})
+    assert old.is_average and old.summary() == "average of 2 fits"
+
+
+def test_one_fit_is_not_an_average():
+    assert not VelocitySource.from_fits([_member(v=0.1, sigma=0.002)], None).is_average
