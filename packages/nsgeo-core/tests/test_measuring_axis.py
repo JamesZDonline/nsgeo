@@ -153,3 +153,17 @@ def test_crosses_carry_clamps_to_the_line():
     assert axis.crosses_carry(9, 40) is False
     assert axis.crosses_carry(8, 40) is True
     assert axis.crosses_carry(3, 3) is False
+
+
+def test_a_rejected_carry_is_no_break(tmp_path):
+    fixes = tuple(
+        TrackFix(trace=t, x=x, y=0.0, lat=45.2, lon=10.5, quality=4)
+        for t, x in ((0, 0.0), (20, 0.34), (28, 2.44), (48, 2.78))
+    )
+    placement = TrackPlacement(fixes=fixes, crs="LOCAL")
+    line = _line(tmp_path, placement, n_traces=49)
+    assert line.measuring_axis().carries[27]
+    rejected = TrackPlacement(fixes=fixes, crs="LOCAL", not_carries=((20, 28),))
+    axis = _line(tmp_path, rejected, n_traces=49).measuring_axis()
+    assert not axis.carries.any()
+    np.testing.assert_allclose(np.diff(axis.metres), STEP, rtol=0, atol=1e-9)

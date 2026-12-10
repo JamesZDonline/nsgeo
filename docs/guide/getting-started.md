@@ -264,14 +264,18 @@ single file with nothing beside it. Keeping the radar files inside the site fold
 
 ### Step 2: Place a grid
 
-nsgeo imports lines into a grid, so place the grid first. Click **Add grid…**
-(or right-click the site in **nsgeo Survey**). The **New grid** window opens. It
+nsgeo imports lines into a grid, so have a grid ready. Click **Add grid…**
+(or right-click the site in **nsgeo Survey**), or make one from Add data with
+**New GPR grid…** (see Step 3). The **New grid** window opens. It
 stays open while you work on the map, and the map shows what you have entered so
-far (see [What the map shows](#what-the-map-shows)).
+far (see [What the map shows](#what-the-map-shows)). A new grid given no
+corners is centred on the middle of the map view, square to north. That is only
+a stand-in: **Edit grid…** places it properly later, and its tape lines move
+with it.
 
 1. Type an **Id** for the grid.
-2. Fill the **Corners** table. It has four rows: **origin**, **+X**, **+X+Y** and
-   **+Y**. Fill as many as you have, and any of these ways in any mix:
+2. Fill the **Corners** table. It has four rows, clockwise from the origin: **origin**,
+   **+Y**, **+X+Y** and **+X**. Fill as many as you have, and any of these ways in any mix:
    - **Type** a corner's two coordinates. Choose the CRS they are in with
      **Corners in** first (it can be latitude and longitude, such as GPS
      readings). The **from** column says `typed`.
@@ -280,16 +284,16 @@ far (see [What the map shows](#what-the-map-shows)).
      a nearby point (such as a GPS point) or, failing that, to a vertex, and **from** names
      what it snapped to, for example `G4 · gps`, or `free click` when there was
      nothing close. Right-click or **Esc** cancels.
-   - **Pick all** walks the four corners in order. Right-click skips a corner and
+   - **Pick all** walks the four corners in that order. Right-click skips a corner and
      leaves its row as it was. **Esc** stops and keeps what you have picked.
    - **Fill** from a polygon. Choose a polygon in the layer list and the feature
      list (or click **Pick on map** and click the polygon), then click **Fill**. The polygon must
      have four corners. nsgeo gives them their roles so the grid is the right way
      round, with the origin at the corner whose +Y edge points closest to north.
      **from** shows each one as, for example, `v2 NE`.
-   - **⟳ Rotate** moves the roles one corner round, however the rows were filled,
-     if the origin landed on the wrong corner. The two **Size** boxes swap with
-     them. Four presses return to the start.
+   - **⟳ Rotate** moves the origin one corner clockwise, however the rows were filled,
+     if the origin landed on the wrong corner. The two **Size** boxes swap as it
+     turns. Four presses return to the start.
    - **Clear** empties the table.
 
    Picking and filling never fit the grid by themselves.
@@ -306,8 +310,9 @@ far (see [What the map shows](#what-the-map-shows)).
 4. Check the numbers, and change any you like. **off by** in the table shows, for
    each corner, how far in metres it is from the matching corner of the grid as
    the form describes it now. It is blank until that grid can be drawn: the
-   origin must not be (0, 0), both sizes must be above 0, and the CRS must be
-   usable there.
+   origin must not be (0, 0) (a grid opened over a map starts with one, in the
+   middle of the view), both sizes must be above 0, and the CRS must be usable
+   there.
 5. **Size.** A size you type is kept, and the grid extends from the origin by
    that amount. If the corners measure something different, a note under the size
    says so, for example `the corners measure 20.41 × 19.87 m · your size is kept`.
@@ -355,26 +360,27 @@ you move the group, it stays where you put it.
 ### Step 3: Import radar files
 
 Click **Add data ▾**, then **GPR…** (or right-click the grid, then **Add GPR
-data…**), and leave **Place lines by** on **Grid**. The toolbar button opens on
-the grid selected in **nsgeo Survey**, or the grid of the selected lines, or the
-grid of the line that is open. The dialog's title and its **Import** button name
-the grid the lines will go into. On a site with no grid yet the page says so;
-add a grid first, or place the lines by GPS. When some of the files have a GPS
-log beside them, a note beside the switch says how many.
+data…**), and leave **Place lines by** on **Grid**. From the toolbar, the Grid
+page opens on **—** (no grid), and the status reads "Choose a grid, or make one
+with New GPR grid…". A grid's own **Add GPR data…** in **nsgeo Survey** still
+opens on that grid. The dialog's title and its **Import** button name the grid
+the lines will go into. When some of the files have a GPS log beside them, a
+note beside the switch says how many. The page runs top to bottom like the GPS
+page: the files, then the target grid, then the settings.
 
-1. Choose the **Target grid**, and say which way **Lines run along** (the grid's
-   Y or X axis).
-2. Set **Spacing across** (the line spacing), **First line at** (the offset of
-   the first line), **Start along** (where a line run in the + direction
-   begins), and the **Direction**: **alternate (zigzag)**, **all +1** or
-   **all -1**. **First line at** starts at half the spacing, so the first line
-   sits in the middle of its strip like the others, and follows **Spacing
-   across** until you type a value of your own. Tick **Stretch or compress each
-   line to the grid's length** if your lines were walked edge to edge but the
-   wheel read long or short; it greys out **Start along**, because a fitted line starts
-   on the grid's edge. It is off by default, so lines run long or short on
-   purpose stay as recorded.
-3. Click **Add files…** and choose the radar files: GSSI DZT files,
+**New GPR grid…**, next to **Target grid**, opens the grid window sized from the
+ticked files, with a "From the files: …" line saying where the numbers came
+from. Corners you pick or fit win over that size. Click OK and the new grid
+becomes the page's target, even with files already in the table. Add data steps
+aside while the grid window is open and comes back when it closes, with its files
+kept.
+
+**Import and add another** imports the lines as **Import** does, then keeps the
+dialog open for the next grid. The table empties and the target goes back to
+**—**, while the settings stay. Use it to bring in a day's grids one after
+another.
+
+1. Click **Add files…** and choose the radar files: GSSI DZT files,
    Sensors & Software DT1 files (each with its HD beside it), or MALÅ RD3 or
    RD7 files (each with its RAD beside it), or SEG-Y files exported by
    RadExplorer (`.sgy` or `.segy`). The file list shows every kind at
@@ -385,6 +391,18 @@ log beside them, a note beside the switch says how many.
    on its own. SEG-Y written by software other than RadExplorer is listed
    unticked, with the reason: its times and fields mean other things, and nsgeo
    does not guess.
+2. Choose the **Target grid** (or click **New GPR grid…**, which sizes a grid from the files), and say which way **Lines run along** (the grid's
+   Y or X axis).
+3. Set **Spacing across** (the line spacing), **First line at** (the offset of
+   the first line), **Start along** (where a line run in the + direction
+   begins), and the **Direction**: **alternate (zigzag)**, **all +1** or
+   **all -1**. **First line at** starts at half the spacing, so the first line
+   sits in the middle of its strip like the others, and follows **Spacing
+   across** until you type a value of your own. Tick **Stretch or compress each
+   line to the grid's length** if your lines were walked edge to edge but the
+   wheel read long or short; it greys out **Start along**, because a fitted line starts
+   on the grid's edge. It is off by default, so lines run long or short on
+   purpose stay as recorded.
 4. Correct the table where the field day did not go to plan. Untick the box at
    the left of a row to leave out an abandoned line, and edit a row's **Label**,
    **Offset (m)** or **Dir**. Use **↑** and **↓** to fix the order. Leaving out
@@ -403,7 +421,8 @@ log beside them, a note beside the switch says how many.
    with its traces evenly spaced, and its row says where the jump was. A CMP sounding (a DT1
    whose header calls it CMP or WARR) is listed but cannot be ticked: it
    measures velocity at one place, so it is not a line to place.
-5. Click **Import**. The lines appear on the map and under the grid in **nsgeo
+5. Click **Import**, or **Import and add another** to keep the dialog open for
+   the next grid. The lines appear on the map and under the grid in **nsgeo
    Survey**. They are drawn as thin dashed lines in the grid's colour, and are
    hidden when you zoom out far enough that they would run together (beyond
    1:400 at 0.5 m spacing). Grid outlines and picks stay at every scale.
@@ -831,22 +850,36 @@ While **Trim traces** is on:
   lists the stretches, one row each, with its state, its trace numbers and its reason.
   It covers the bottom of the picture rather than shrinking it, so the profile keeps its
   size and scale when you turn **Trim traces** on or off. The header counts the rows
-  still to decide (**2 to check**, or **all decided**). Click a row to select its
+  still to decide (**2 to check**, or **all decided**): suggestions, and carry rows you
+  have not marked **Real carry** or **Not a carry**. Click a row to select its
   outline; the profile scrolls to it.
 - The states are **Suggested · Spin filler**, **Trimmed · Spin filler**,
-  **Trimmed · Yours** and **Not filler · Spin filler**. A suggestion has two buttons.
+  **Trimmed · Yours**, **Not filler · Spin filler**, **Carry · GPS**, **Real carry ·
+  GPS** and **Not a carry · GPS**. A suggestion has two buttons.
   **Trim** cuts it out. **Not filler** says you looked and it is real data, and nsgeo
   does not suggest it again. A trimmed or **Not filler** row has **Undo**, which puts
   the row back as it was: a **Not filler** stretch is suggested again, and a trimmed
   one is data again.
+- On a GPS line, every hatched gap is a row, **Carry · GPS**, with the GPS distance
+  across it and the wheel's. Its traces are the fixes either side of the gap. It has
+  two buttons. **Real carry** says the cart was carried here: nsgeo keeps the gap and
+  stops asking, and the row reads **Real carry · GPS** with **Undo**. Nothing on the
+  profile changes. **Not a carry** says the profile shows no break there. The traces
+  are then placed by the GPS between the fixes, the gap closes on the profile, the
+  map, slices, fits and Measure, and the row reads **Not a carry · GPS** with
+  **Undo**. A tape line, a GPS line with no wheel, and a track without RTK have no
+  carry rows.
+- Select a carry row and the profile outlines its traces, fix to fix, in solid
+  orange. The outline has no handles and cannot be dragged: a press inside it
+  still starts a trim.
 - To move an edge, click an outline, which turns solid with a handle on each side,
   and drag a handle. It snaps to whole traces, and stops at a neighbouring trimmed
   stretch. A trimmed stretch never overlaps another.
 - To mark a stretch of your own, drag across the profile where there is no outline.
   Those traces are trimmed at once, as **Trimmed · Yours**, and the row has **Undo**.
 - The read-out over a suggestion adds "suggested: spin filler".
-- The Survey panel shows, beside every line with suggestions still to decide, how
-  many there are. A line with trims and nothing left to decide shows a grey "3
+- The Survey panel shows, beside every line with suggestions or carry rows still to
+  decide, how many there are. A line with trims and nothing left to decide shows a grey "3
   trimmed". The map circles the suggestions on the open line.
 
 With **Trim traces** off, nothing about suggestions shows anywhere. Trimmed traces
