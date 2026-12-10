@@ -16,10 +16,9 @@ writes the spin box as the velocity, and opening the dialog only to delete a
 bad fit must not set a velocity on the way.
 
 Fits are listed by line in survey order, then by apex time (shallowest first); a
-column header click sorts by that column. A pair whose velocities differ by
-more than 2 * sqrt(s1^2 + s2^2) is flagged. That is a passive diagnostic, not a
-refusal: it says the ground looks layered, which a later Dix conversion acts
-on.
+column header click sorts by that column. The average's depth check is a
+passive diagnostic, not a refusal: with four or more fits ticked, a clear trend
+of velocity with apex time says the ground may be layered.
 """
 
 from __future__ import annotations
@@ -45,8 +44,8 @@ from nsgeo.velocity_fit import (
     poorly_constrained,
     unusable_fit_note,
 )
-from nsgeo.velocity_source import METHOD_FIT, VelocitySource
-from nsgeo.velocity_spread import far_from_others, fit_spread
+from nsgeo.velocity_source import METHOD_FIT, METHOD_WEIGHTED_MEAN, VelocitySource
+from nsgeo.velocity_spread import TREND_MIN_FITS, apex_trend, far_from_others, fit_spread
 from qgis.core import Qgis, QgsMessageLog
 from qgis.PyQt.QtCore import QEvent, QObject, Qt, pyqtSignal
 from qgis.PyQt.QtWidgets import (
@@ -73,7 +72,7 @@ from qgis.PyQt.QtWidgets import (
 from nsgeo_qgis.qtcompat import event_pos
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.busy import busy_cursor
-from nsgeo_qgis.ui.velocity_fits import Ref, disagreeing_fit_ids, fits_at_line_zero
+from nsgeo_qgis.ui.velocity_fits import Ref, fits_at_line_zero
 from nsgeo_qgis.velocity_csv import FitRow, csv_file_name, fits_csv
 from nsgeo_qgis.velocity_records import applied_now, fit_record, line_label
 
@@ -100,10 +99,7 @@ _GRID_INTRO = (
     "Saved hyperbola fits on this grid's lines. Tick fits to average them; "
     "pick one to use its velocity."
 )
-_DISAGREE_WARNING = (
-    "Some ticked fits disagree with each other. The ground may be layered, "
-    "and one number may not suit every depth."
-)
+_TOO_FEW_FOR_DEPTH = "Too few fits to check for a change with depth."
 _WEIGHT_NOTE = "Each fit counts once."
 
 
@@ -248,12 +244,14 @@ class VelocityDialog(QDialog):
         group_layout = QVBoxLayout(group)
         self._average_label = QLabel()
         self._meta_label = QLabel()
+        self._depth_note_label = QLabel()
         self._warning_label = QLabel()
         self._warning_label.setWordWrap(True)
         self.use_average_button = QPushButton("Use average")
         self.use_average_button.setToolTip("Put the average in the velocity box.")
         group_layout.addWidget(self._average_label)
         group_layout.addWidget(self._meta_label)
+        group_layout.addWidget(self._depth_note_label)
         group_layout.addWidget(self._warning_label)
         group_layout.addWidget(QLabel(_WEIGHT_NOTE))
         use_row = QHBoxLayout()
@@ -487,7 +485,7 @@ class VelocityDialog(QDialog):
         refs = sorted(self.ticked_refs(), key=self._canonical)
         usable = self._usable_rows()
         self._average = None
-        meta = warning = ""
+        meta = warning = depth_note = ""
         if not self._refs:
             text = (
                 "No fits on this grid's lines yet"
@@ -522,10 +520,23 @@ class VelocityDialog(QDialog):
                     meta += (
                         f" · v from {velocity_number(spread.lo)} to {velocity_number(spread.hi)}"
                     )
-            if disagreeing_fit_ids({r: self._by_ref[r] for r in refs}):
-                warning = _DISAGREE_WARNING
+            if len(fits) < TREND_MIN_FITS:
+                if len(fits) >= 2:
+                    depth_note = _TOO_FEW_FOR_DEPTH
+            else:
+                trend = apex_trend([(f.t0_ns, f.v_m_ns) for f in fits])
+                if trend is not None and trend.clear:
+                    word = "rises" if trend.slope > 0 else "falls"
+                    warning = (
+                        f"Velocity {word} with apex time, from about "
+                        f"{velocity_number(trend.v_lo)} at {trend.t_lo:.1f} ns to "
+                        f"{velocity_number(trend.v_hi)} at {trend.t_hi:.1f} ns; "
+                        "one number may not suit every depth."
+                    )
         self._average_label.setText(text)
         self._meta_label.setText(meta)
+        self._depth_note_label.setText(depth_note)
+        self._depth_note_label.setVisible(bool(depth_note))
         self._warning_label.setText(warning)
         self._warning_label.setVisible(bool(warning))
         self.use_average_button.setEnabled(self._average is not None)
@@ -570,6 +581,9 @@ class VelocityDialog(QDialog):
     def average_meta_text(self) -> str:
         return self._meta_label.text()
 
+    def depth_note_text(self) -> str:
+        return self._depth_note_label.text()
+
     def average_warning_text(self) -> str:
         return self._warning_label.text()
 
@@ -589,7 +603,16 @@ class VelocityDialog(QDialog):
         if record is None:
             return ""
         when = f" (applied {record.applied_at[:10]})" if record.applied_at else ""
-        if record.is_average:
+        if record.method == METHOD_WEIGHTED_MEAN:
+            first = (
+                f"This velocity is the average of {len(record.members)} fits{when}, "
+                "weighted the old way"
+            )
+            now = self._plain_mean_of_members(record)
+            if now is not None and not same_velocity(now, record.v_m_ns):
+                first += f"; these fits now average {velocity_number(now)}"
+            lines = [first + "."]
+        elif record.is_average:
             lines = [f"This velocity is the average of {len(record.members)} fits{when}."]
         else:
             m = record.members[0]
@@ -612,6 +635,19 @@ class VelocityDialog(QDialog):
             if fit is not None and not same_velocity(fit.v_m_ns, m.v_m_ns):
                 lines.append(f"{who} now gives {velocity_number(fit.v_m_ns)}")
         return "\n".join(lines)
+
+    def _plain_mean_of_members(self, record: VelocitySource) -> float | None:
+        """The plain mean of the record's members that can still be measured,
+        each at its line's current zero; None when none can."""
+        vs = []
+        for m in record.members:
+            ref = (m.line_key, m.fit_id)
+            if self.session.member_state(m, self.grid_id) != "present":
+                continue
+            if ref not in self._by_ref or self._crosses_carry(ref) or ref in self._unusable:
+                continue
+            vs.append(self._by_ref[ref].v_m_ns)
+        return fit_spread(vs).mean if vs else None
 
     def _refresh_starred(self) -> None:
         self._starred_label.setText(self._starred())

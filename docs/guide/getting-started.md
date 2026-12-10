@@ -75,7 +75,7 @@ reading that way. If the site has picks, it also puts any pick that had drifted
 off its line back onto it, with its depth at the line's current velocity, and
 the message bar says how many picks it updated.
 
-Two things stop an older version reading a site that 0.4.0 has saved:
+Three things stop an older version reading a site that 0.4.0 has saved:
 
 - **After you open a site in 0.4.0, do not reopen it in 0.3.0.** 0.3.0 drops
   the picks table's `zero_ns` column. A pick made or moved on a profile that
@@ -205,12 +205,19 @@ the same choice, and it is kept for your next session.
 
 **Set velocity…** on a grid's right-click menu opens the grid's velocity dialog.
 It lists every velocity fit saved on the grid's lines, with the line each one is
-on. Each fit is listed with its apex time, and with its velocity and its
-relative permittivity (RDP), both with their ±. Tick the fits you want and
-click **Use average**: the box takes their plain average: each fit counts
-once. A warning says when ticked fits disagree, which can mean the ground is layered. You can also click one fit to use its
-velocity, or type a number. **Apply** sets the grid's velocity, and the grid
-remembers which fits it came from: the Survey panel shows, for example,
+on. Each fit is listed with its apex time, its velocity and its relative
+permittivity (RDP). A single fit has no ± of its own. A fit can carry a flag:
+**far from the other fits** when its velocity lies more than two standard
+deviations from the others listed (once five or more are listed), or **poorly constrained** when its
+points leave its velocity uncertain. Tick the fits you want and click **Use
+average**: the box takes their plain mean, and each fit counts once. With three
+or more ticked, the average's ± and the range of velocities come from how far the
+fits scatter from one another. With four or more ticked, the dialog also checks
+for a change with depth. It warns when velocity clearly rises or falls with apex
+time, which can mean the ground is layered, and with two or three ticked it says
+there are too few fits to check. You can also click one fit to use its velocity,
+or type a number. **Apply** sets the grid's velocity, and the grid remembers
+which fits it came from: the Survey panel shows, for example,
 `v 0.090 (average of 6 fits)`. Slices and cuts on the grid use the grid's
 velocity. Lines with their own override are starred, and **Apply** leaves their
 overrides alone. A line's **Set velocity override…** has the same ticks and

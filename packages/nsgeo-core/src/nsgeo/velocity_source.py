@@ -22,49 +22,12 @@ __all__ = [
     "METHOD_WEIGHTED_MEAN",
     "SourceFit",
     "VelocitySource",
-    "weighted_mean",
 ]
 
 METHOD_FIT = "fit"
 METHOD_MEAN = "mean"
 METHOD_WEIGHTED_MEAN = "weighted mean"  # read from old files, never written
 _METHODS = (METHOD_FIT, METHOD_MEAN, METHOD_WEIGHTED_MEAN)
-
-
-def weighted_mean(values: Sequence[tuple[float, float]]) -> tuple[float, float]:
-    """Inverse-variance mean of `(v, sigma)` pairs and its standard error.
-
-    ValueError names the first fit (1-based, in `values` order) that cannot be
-    used: one whose own weight is unusable, or one whose weight overflows the
-    total of the fits before it."""
-    if not values:
-        raise ValueError("no fits")
-    weights: list[float] = []
-    for i, (_, sigma) in enumerate(values, start=1):
-        weight = _weight(sigma)
-        if weight is None:
-            raise ValueError(f"fit {i} has σ {sigma}; it cannot be weighted")
-        weights.append(weight)
-        if not math.isfinite(sum(weights)):
-            raise ValueError(
-                f"fit {i} has σ {sigma}; it cannot be weighted with the fits before it"
-            )
-    if len(values) == 1:
-        return values[0]  # one fit averages exactly to itself, with no rounding
-    total = sum(weights)
-    mean = sum(v * w for (v, _), w in zip(values, weights)) / total
-    return mean, 1.0 / math.sqrt(total)
-
-
-def _weight(sigma: float) -> float | None:
-    """`1/σ²`, or None when σ is not finite and positive or the weight is not."""
-    if not math.isfinite(sigma) or sigma <= 0:
-        return None
-    try:
-        weight = 1.0 / (sigma * sigma)
-    except ZeroDivisionError:
-        return None
-    return weight if math.isfinite(weight) and weight > 0 else None
 
 
 @dataclass(frozen=True)

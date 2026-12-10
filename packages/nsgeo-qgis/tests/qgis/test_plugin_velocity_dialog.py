@@ -25,7 +25,7 @@ from nsgeo.velocity_fit import (
     fit_at_zero,
     fit_hyperbola,
 )
-from nsgeo.velocity_spread import fit_spread
+from nsgeo.velocity_spread import apex_trend, fit_spread
 from nsgeo_qgis.ui.velocity_dialog import VelocityDialog
 from plugin_testing import (
     CARRIED_WALK,
@@ -1338,17 +1338,63 @@ def test_a_partly_ticked_table_shows_the_all_box_partly_checked(plugin, message_
     assert message_log == []
 
 
-def test_disagreeing_ticked_fits_show_the_warning_and_agreeing_ones_do_not(plugin, message_log):
-    warning = (
-        "Some ticked fits disagree with each other. The ground may be layered, "
-        "and one number may not suit every depth."
+_RISING = ((5.0, 0.100, 0.002), (15.0, 0.112, 0.002), (25.0, 0.118, 0.002), (35.0, 0.131, 0.002))
+
+
+def _depth_warning(fits, word):
+    saved = [_stored(t0, v, sg) for t0, v, sg in fits]
+    trend = apex_trend([(f.t0_ns, f.v_m_ns) for f in saved])
+    return (
+        f"Velocity {word} with apex time, from about {velocity_number(trend.v_lo)} "
+        f"at {trend.t_lo:.1f} ns to {velocity_number(trend.v_hi)} at {trend.t_hi:.1f} ns; "
+        "one number may not suit every depth."
     )
-    ids = _save_three(plugin, ((10.0, 0.090, 0.002), (20.0, 0.091, 0.002), (30.0, 0.140, 0.002)))
+
+
+def test_a_clear_rise_with_apex_time_is_warned(plugin, message_log):
+    _save_three(plugin, _RISING)
     dialog = _dialog(plugin)
-    assert dialog.average_warning_text() == warning
-    dialog.set_ticked(_refs(plugin, ids[:2]))
-    assert dialog.average_warning_text() == ""
+    assert dialog.average_warning_text() == _depth_warning(_RISING, "rises")
+    assert dialog.average_warning_text().startswith(
+        "Velocity rises with apex time, from about 0.100 at 5.0 ns to 0.13"
+    )
+    assert dialog.depth_note_text() == ""
     assert dialog.use_average_button.isEnabled()  # a warning never blocks
+    assert message_log == []
+
+
+def test_a_falling_trend_says_falls(plugin, message_log):
+    falling = tuple((t, v, sg) for (t, _, sg), v in zip(_RISING, (0.131, 0.118, 0.112, 0.100)))
+    _save_three(plugin, falling)
+    dialog = _dialog(plugin)
+    assert dialog.average_warning_text() == _depth_warning(falling, "falls")
+    assert dialog.average_warning_text().startswith("Velocity falls with apex time")
+    assert message_log == []
+
+
+def test_scatter_without_a_trend_is_not_warned(plugin, message_log):
+    scatter = tuple(
+        (t, v, 0.002) for t, v in zip((5.0, 15.0, 25.0, 35.0), (0.110, 0.125, 0.105, 0.122))
+    )
+    _save_three(plugin, scatter)
+    dialog = _dialog(plugin)
+    assert dialog.average_warning_text() == ""
+    assert dialog.depth_note_text() == ""
+    assert message_log == []
+
+
+def test_two_or_three_ticked_say_too_few(plugin, message_log):
+    ids = _save_three(plugin)
+    dialog = _dialog(plugin)
+    too_few = "Too few fits to check for a change with depth."
+    assert dialog.depth_note_text() == too_few
+    assert dialog.average_warning_text() == ""
+    dialog.set_ticked(_refs(plugin, ids[:2]))
+    assert dialog.depth_note_text() == too_few
+    dialog.set_ticked(_refs(plugin, ids[:1]))
+    assert dialog.depth_note_text() == ""
+    dialog.set_ticked([])
+    assert dialog.depth_note_text() == ""
     assert message_log == []
 
 
@@ -1596,6 +1642,63 @@ def test_a_record_with_every_member_unchanged_has_no_change_lines(plugin, messag
     note = _dialog(plugin).source_note_text()
     assert note == "This velocity is the average of 3 fits (applied 2026-11-01)."
     assert _dialog_without_record(plugin) is not None
+    assert message_log == []
+
+
+def _old_weighted_record(plugin, ids, v):
+    """A record as 0.4.0-era files wrote it: method "weighted mean"."""
+    from nsgeo.velocity_source import METHOD_WEIGHTED_MEAN, SourceFit, VelocitySource
+
+    s, key = plugin.session, plugin.session.keys()[0]
+    line = s.line_for_key(key)
+    members = tuple(SourceFit.of(key, i, line.path.stem, line.velocity_fits[i]) for i in ids)
+    record = VelocitySource(METHOD_WEIGHTED_MEAN, members, v, 0.001, "2026-11-01T00:00:00Z")
+    s.apply_line_velocity(key, VelocityModel.constant(v), record)
+    return record
+
+
+def test_old_weighted_record_note_names_the_plain_mean(plugin, message_log):
+    ids = _save_three(plugin, ((9.8, 0.10, 0.001), (15.0, 0.12, 0.010), (22.4, 0.14, 0.002)))
+    _old_weighted_record(plugin, ids, 0.10809523809523809)
+    mean = fit_spread([_stored(t, v).v_m_ns for t, v in ((9.8, 0.10), (15.0, 0.12), (22.4, 0.14))])
+    note = _dialog(plugin).source_note_text()
+    assert note.split("\n")[0] == (
+        "This velocity is the average of 3 fits (applied 2026-11-01), weighted the old way; "
+        f"these fits now average {velocity_number(mean.mean)}."
+    )
+    assert "0.120" in note
+    assert message_log == []
+
+
+def test_old_record_whose_plain_mean_agrees_has_no_clause(plugin, message_log):
+    ids = _save_three(plugin, ((9.8, 0.10, 0.002), (15.0, 0.12, 0.002), (22.4, 0.14, 0.002)))
+    mean = fit_spread([_stored(t, v).v_m_ns for t, v in ((9.8, 0.10), (15.0, 0.12), (22.4, 0.14))])
+    _old_weighted_record(plugin, ids, mean.mean)
+    assert _dialog(plugin).source_note_text() == (
+        "This velocity is the average of 3 fits (applied 2026-11-01), weighted the old way."
+    )
+    assert message_log == []
+
+
+def test_old_record_with_no_members_left(plugin, message_log):
+    s, key = plugin.session, plugin.session.keys()[0]
+    ids = _save_three(plugin)
+    _old_weighted_record(plugin, ids, 0.0911)
+    for i in ids:
+        s.remove_velocity_fit(key, i)
+    note = _dialog(plugin).source_note_text()
+    first = note.split("\n")[0]
+    assert first == (
+        "This velocity is the average of 3 fits (applied 2026-11-01), weighted the old way."
+    )
+    assert message_log == []
+
+
+def test_a_new_mean_record_note_is_unchanged(plugin, message_log):
+    ids = _save_three(plugin)
+    _record_of(plugin, ids)
+    first = _dialog(plugin).source_note_text().split("\n")[0]
+    assert first == "This velocity is the average of 3 fits (applied 2026-11-01)."
     assert message_log == []
 
 
