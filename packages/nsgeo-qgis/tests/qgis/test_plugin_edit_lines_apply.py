@@ -7,7 +7,13 @@ from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo_qgis.edit_lines_panel import CANCEL_NOTE
 from nsgeo_qgis.line_edit import CHANGED_ELSEWHERE, LineEdit
-from nsgeo_qgis.ui.edit_lines_dialog import COL_LABEL, TAB_LINE_UP, TAB_PLACEMENT, EditLinesDialog
+from nsgeo_qgis.ui.edit_lines_dialog import (
+    COL_LABEL,
+    COL_OFFSET,
+    TAB_LINE_UP,
+    TAB_PLACEMENT,
+    EditLinesDialog,
+)
 from plugin_testing import synthetic_dzt
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtTest import QTest
@@ -416,3 +422,37 @@ def test_the_table_takes_the_spare_height_and_the_panel_only_its_current_page(ta
     # each tab's panel is as tall as its own page, not the tallest page on every tab
     assert heights[TAB_LINE_UP][0] != heights[TAB_PLACEMENT][0]
     assert heights[TAB_LINE_UP][1] != heights[TAB_PLACEMENT][1]
+
+
+def test_a_line_moved_away_and_back_keeps_its_tick_in_the_slice_lines(table):
+    """Moved off the grid by one Apply and back by OK, a line keeps its place in the grid's
+    remembered slice lines, and one that was not ticked stays unticked (#299 walk, Q2)."""
+    session, dialog = table
+    keys = dialog.keys()
+    session.remember_slice_source("Grid5", preset="p", lines=tuple(keys[:3]))
+    d = EditLinesDialog(session, "Grid5")
+    d.select_keys([keys[0], keys[4]])
+    d.move_to("B")
+    d.apply()
+    assert session.site.slice_sources["Grid5"]["lines"] == [keys[1], keys[2]]
+    d.select_keys([keys[0], keys[4]])
+    d.move_to("Grid5")
+    d.accept()
+    assert d.result() == d.DialogCode.Accepted
+    assert session.keys_on_grid("Grid5") == keys
+    assert session.site.slice_sources["Grid5"]["lines"] == list(keys[:3])
+    d.deleteLater()
+
+
+def test_enter_in_the_shift_amount_shifts_and_keeps_the_dialog_open(table):
+    """Enter in the Shift amount presses Shift, not OK (#299 walk, Q3)."""
+    session, dialog = table
+    dialog.select_keys([dialog.keys()[0]])  # offset 0.25
+    QApplication.processEvents()
+    dialog.offset_spin.setFocus()
+    dialog.offset_spin.selectAll()
+    QTest.keyClicks(dialog.offset_spin, "0.25")
+    QTest.keyClick(dialog.offset_spin, Qt.Key.Key_Return)
+    assert dialog.isVisible()
+    assert dialog.result() != dialog.DialogCode.Accepted
+    assert dialog.table.item(0, COL_OFFSET).text() == "0.50"

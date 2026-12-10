@@ -429,16 +429,18 @@ the grid and choose **Edit lines…**. A table opens with every line on the grid
 in survey order, and a tab bar above it with one tab for each job. The table keeps
 its rows and your selection when you change tab; the tab chooses which columns it
 shows and which controls sit under it. A tab with a change not yet applied has a
-dot after its name. The dialog opens on **Line up the grid**.
+dot after its name. The dialog opens on **Alignment**.
 
-- **Line up the grid** is for **Scale** and **Destagger (m)**. Do **Scale** first
-  (type a value and press Enter, or press **Fit to grid edges**), then **Destagger**
-  (type a value, or press **Measure**): a wheel that reads short looks like stagger,
-  so measure after fitting.
+- **Alignment** is for **Scale** and **Destagger (m)**. Neither is needed every time.
+  Set **Scale** by typing a value and pressing Enter, or with **Fit to grid edges**.
+  Set **Destagger** by typing a value, or with **Measure**. If a line needs both, set
+  **Scale** first: a wheel that reads short looks like stagger, so measure after
+  fitting.
 - **Fix placement** is for a line that went in with the wrong place. You can change a
-  line's **Label**, **Offset (m)**, **Dir**, **Start (m)** and **Grid**. Under the table,
-  **Where the lines sit · tape lines** has **Start (m)** with **Snap to grid edge**,
-  **Shift offsets by (m)** with **Shift**, and **Flip**; **Grid and order · all lines**
+  line's **Label**, **Offset (m)**, **Dir**, **Line start (m)** and **Grid**. Under the
+  table, **Where the lines sit · tape lines** has **Line start (m)** with **Snap to grid
+  edge**, **Shift line(s) by (m)** with **Shift**, and **Flip** on its own row. Enter in
+  the **Shift line(s) by** box presses **Shift**. **Grid and order · all lines**
   has **Move to grid** with **Move**, and **↑** and **↓**, which set the order the Survey
   panel shows. Closing a **Grid** list hands the keyboard back to the table, so scrolling
   the table never changes a line's grid. A **Grid** box takes the mouse wheel only when
@@ -446,7 +448,7 @@ dot after its name. The dialog opens on **Line up the grid**.
 - **GPS lines** appears only when the grid holds a GPS line (see below).
 
 The **Kind** column says whether a line is a tape line ("tape · y") or a GPS line.
-Cells that cannot be typed in, or that do not apply to a line, are greyed.
+Cells that do not apply to a line, such as a GPS line's **Scale**, show "—" in grey.
 
 The panel under the table changes every selected line at once. Beside each control
 a small chip says how many of the selected lines it will change, and why it leaves
@@ -455,12 +457,13 @@ A line of help under each control says what it is for. The chip on **Measure** a
 says how many lines it will compare, leaving out lines it cannot read or that now
 sit on another grid. On a magnetometer grid
 there are no tabs: the table shows each traverse with its **Scale** and **Destagger (m)**,
-and one **Line up the grid** box changes them.
+and one **Alignment** box changes them.
 
 The **Note** column flags a line that starts off its edge, or that lies outside
 the grid's width. Nothing changes until you click **Apply** or **OK**. **Apply**
 writes your changes as one step, redraws the map and keeps the table open, showing
-the lines as they now are. **OK** applies anything still pending and closes.
+the lines as they now are. **OK** applies anything still pending and closes. A line
+moved to another grid and back again keeps its tick in the grid's **Choose lines…**.
 **Cancel** (or Escape, or the window's close button) after an Apply puts every line
 and the survey order back as they were when Edit lines opened. If QGIS quits with the
 table open, what you applied stays and the save prompt decides. Picks move with
@@ -470,7 +473,7 @@ Changing a grid's length in **Edit grid…** moves its reversed lines with the f
 edge. The message bar tells you how many moved.
 
 A GPS line can be in the table too. It is placed by its track, so its **Offset**,
-**Dir**, **Start** and **Scale** read **—** and cannot change; only its **Label**,
+**Dir**, **Line start** and **Scale** read **—** and cannot change; only its **Label**,
 **Destagger**, **Spacing**, **Grid** and, for a line placed without RTK, **Smooth (m)**
 can. On a tape line the **Spacing** cell is
 greyed and cannot be typed in. A change to a whole selection leaves GPS rows alone and

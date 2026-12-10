@@ -35,8 +35,7 @@ CONTROLS = (
 ALL, SOME, NONE = "all", "some", "none"
 
 ORDER_HINT = (
-    "Scale first, then Destagger: a wheel that reads short looks like stagger, "
-    "so measure after fitting."
+    "If a line needs both, set Scale before Destagger: a wheel that reads short looks like stagger."
 )
 CANCEL_NOTE = "Cancel puts back the values from when you opened Edit lines."
 
@@ -46,7 +45,7 @@ HELP: dict[str, str] = {
         "1 = as recorded."
     ),
     "fit": (
-        "Sets Scale and Start so the first and last traces sit on the grid's edges. "
+        "Sets Scale and Line start so the first and last traces sit on the grid's edges. "
         "Leave out lines that stopped short."
     ),
     "destagger": (
@@ -57,12 +56,9 @@ HELP: dict[str, str] = {
         "Works it out from the data. Most lines get the grid's value; "
         "a line that clearly differs gets its own."
     ),
-    "start": "Where the line began on its tape. Change it only when that was recorded wrong.",
-    "snap": "Puts Start on the edge the line was walked from.",
-    "shift": (
-        "Moves the lines across the grid by this much, "
-        "e.g. when they were laid from the wrong tape mark."
-    ),
+    "start": "Change it only when it was recorded wrong.",
+    "snap": "Puts Line start on the edge the line was walked from.",
+    "shift": "Across the grid, e.g. when the lines were laid from the wrong tape mark.",
     "flip": "Reverses the direction walked; the line keeps its inset from its edge.",
     "move": "Puts the lines on another grid. A GPS line stays where its track put it.",
     "order": "The order the Survey panel lists them in.",

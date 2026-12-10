@@ -301,30 +301,30 @@ def test_a_grid_without_gps_lines_has_no_gps_tab(table):
         TAB_TITLES[TAB_LINE_UP],
         TAB_TITLES[TAB_PLACEMENT],
     ]
-    assert TAB_TITLES[TAB_LINE_UP] == "Line up the grid" and TAB_DOT == " ●"
+    assert TAB_TITLES[TAB_LINE_UP] == "Alignment" and TAB_DOT == " ●"
 
 
 def test_a_pending_change_marks_its_tab(table):
     _, dialog = table
     dialog.select_keys(dialog.keys()[:2])
-    assert _titles(dialog) == ["Line up the grid", "Fix placement"]
+    assert _titles(dialog) == ["Alignment", "Fix placement"]
     dialog.set_scale(0.97)
-    assert _titles(dialog) == ["Line up the grid ●", "Fix placement"]
+    assert _titles(dialog) == ["Alignment ●", "Fix placement"]
     dialog.flip()
-    assert _titles(dialog) == ["Line up the grid ●", "Fix placement ●"]
+    assert _titles(dialog) == ["Alignment ●", "Fix placement ●"]
 
 
 def test_a_label_edit_or_a_move_in_the_order_marks_placement_only(table):
     _, dialog = table
     dialog.table.item(2, COL_LABEL).setText("renamed")
-    assert _titles(dialog) == ["Line up the grid", "Fix placement ●"]
+    assert _titles(dialog) == ["Alignment", "Fix placement ●"]
     dialog.table.item(2, COL_LABEL).setText("line 3")
-    assert _titles(dialog) == ["Line up the grid", "Fix placement"]
+    assert _titles(dialog) == ["Alignment", "Fix placement"]
     dialog.select_keys(dialog.keys()[1:2])
     dialog.move_selected(1)
-    assert _titles(dialog) == ["Line up the grid", "Fix placement ●"]
+    assert _titles(dialog) == ["Alignment", "Fix placement ●"]
     dialog.move_selected(-1)
-    assert _titles(dialog) == ["Line up the grid", "Fix placement"]
+    assert _titles(dialog) == ["Alignment", "Fix placement"]
 
 
 def test_selecting_lines_again_keeps_the_tab(table):

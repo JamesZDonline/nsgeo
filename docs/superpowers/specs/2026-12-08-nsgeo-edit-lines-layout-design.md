@@ -355,3 +355,16 @@ of Set, the chips, and Apply/Cancel.
   back (the dialog already holds each row's placement from when it opened, as `seen`).
 - Exact wording of chips, help lines and status messages, within §4.5 and §4.7.
 - Tests, and a walk-through page with real data for the owner, as for earlier milestones.
+
+## Changes from the walk (2026-12-10)
+
+The owner walked the branch and asked for these. They replace what is written above where the two differ.
+
+- The first tab is named **Alignment**, not "Line up the grid". A mag grid's one box has the same name.
+- The **① Scale** and **② Destagger** boxes are now just **Scale** and **Destagger**, because the numbers made both steps look mandatory. The hint above them reads: *"If a line needs both, set Scale before Destagger: a wheel that reads short looks like stagger."*
+- **Start (m)** is now **Line start (m)**, both as the box label and as the column header. **Shift offsets by (m)** is now **Shift line(s) by (m)**. Their help lines are shorter, since the names now say most of it.
+- **Flip** sits on its own row. Before, it shared a row with Shift, which made it look related. Shift and Flip each span the box's full width, so their help lines don't wrap. At 690 px every tab still shows 8 or more rows.
+- Only cells that don't apply to a row are grey. Read-only cells (Kind, Length, Traces, Picks, Note) keep plain text, so a GPS row no longer looks switched off.
+- Q1: a Label change marks only **Fix placement** with the dot, as built.
+- Q2: a line that this dialog moves off the grid and back keeps its tick in the grid's remembered slice lines. A line that wasn't ticked when the dialog opened stays unticked.
+- Q3: Enter in the Shift amount presses **Shift**, not OK.

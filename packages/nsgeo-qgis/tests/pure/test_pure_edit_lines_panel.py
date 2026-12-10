@@ -90,8 +90,8 @@ def test_help_covers_every_control():
 
 def test_fixed_copy():
     assert ORDER_HINT == (
-        "Scale first, then Destagger: a wheel that reads short looks like stagger, "
-        "so measure after fitting."
+        "If a line needs both, set Scale before Destagger: a wheel that reads short looks "
+        "like stagger."
     )
     assert CANCEL_NOTE == "Cancel puts back the values from when you opened Edit lines."
 

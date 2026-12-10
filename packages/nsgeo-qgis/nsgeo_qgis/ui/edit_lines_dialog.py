@@ -134,7 +134,7 @@ HEADERS = [
     "Kind",
     "Offset (m)",
     "Dir",
-    "Start (m)",
+    "Line start (m)",
     "Grid",
     "Spacing",
     "Smooth (m)",
@@ -148,7 +148,7 @@ HEADERS = [
 # One tab per job (#299). The table keeps every row and edit; a tab chooses the columns shown.
 TAB_LINE_UP, TAB_PLACEMENT, TAB_GPS = "lineup", "placement", "gps"
 TAB_TITLES = {
-    TAB_LINE_UP: "Line up the grid",
+    TAB_LINE_UP: "Alignment",
     TAB_PLACEMENT: "Fix placement",
     TAB_GPS: "GPS lines",
 }
@@ -186,7 +186,7 @@ SCALE_TIP = (
 )
 DESTAGGER_TIP = (
     "Moves every trace of the line this far forward along its direction of "
-    "travel, kept apart from Start. If features on lines walked one way sit "
+    "travel, kept apart from Line start. If features on lines walked one way sit "
     "behind the same features on lines walked the other way, increase it."
 )
 MEASURE_TIP = (
@@ -213,7 +213,7 @@ SPACING_TIP = (
 )
 SPACING_CHOICES = ("True distance", "Even")
 SPACING_SKIP = "Left {n} tape line(s) alone: Spacing applies to GPS lines only."
-GPS_TIP = "A GPS line is placed by its track: Offset, Dir, Start and Scale do not apply."
+GPS_TIP = "A GPS line is placed by its track: Offset, Dir, Line start and Scale do not apply."
 SMOOTH_TIP = (
     "Lines placed without RTK only: averages each GPS fix with those within half this "
     "distance along the track. 0 places them as recorded."
@@ -298,6 +298,28 @@ class _PopupFocusCombo(QComboBox):
             QgsMessageLog.logMessage(
                 f"grid combo focus: {exc!r}", "nsgeo", Qgis.MessageLevel.Warning
             )
+
+
+class _EnterSpin(QDoubleSpinBox):
+    """The Shift amount: Enter presses Shift instead of the dialog's OK (#299 walk). A spin box
+    passes Enter on to the dialog, whose default button would close it without shifting."""
+
+    def __init__(self, on_enter: Callable[[], None]) -> None:
+        super().__init__()
+        self._on_enter = on_enter
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 -- Qt override
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.interpretText()
+            event.accept()
+            try:
+                self._on_enter()
+            except Exception as exc:  # noqa: BLE001 -- a Qt override
+                QgsMessageLog.logMessage(
+                    f"shift amount: {exc!r}", "nsgeo", Qgis.MessageLevel.Warning
+                )
+            return
+        super().keyPressEvent(event)
 
 
 class _CurrentPage(QWidget):
@@ -554,11 +576,11 @@ class EditLinesDialog(QDialog):
         self.smooth_box.committed.connect(self.set_smooth)
         self.smooth_box.refused.connect(self._box_said)
         self.smooth_box.setToolTip(SMOOTH_TIP)
-        self.offset_spin = QDoubleSpinBox()
+        self.shift_button = QPushButton("Shift")
+        self.offset_spin = _EnterSpin(self.shift_button.click)  # nothing while Shift is greyed
         self.offset_spin.setRange(-1e4, 1e4)
         self.offset_spin.setDecimals(3)
         self.offset_spin.setValue(0.5)
-        self.shift_button = QPushButton("Shift")
         self.shift_button.clicked.connect(lambda: self.shift_offset(self.offset_spin.value()))
         self.flip_button = QPushButton("Flip")
         self.flip_button.clicked.connect(self.flip)
@@ -645,13 +667,20 @@ class EditLinesDialog(QDialog):
         return column
 
     @staticmethod
-    def _group(title: str, *rows: QLayout | QWidget, columns: int = 1) -> QGroupBox:
-        """A titled box of controls, one under another or in `columns` columns."""
+    def _group(title: str, *rows: QLayout | QWidget | None, columns: int = 1) -> QGroupBox:
+        """A titled box of controls, one under another or in `columns` columns. A control
+        followed by None, or last in its row, widens over the cells it leaves empty."""
         box = QGroupBox(title)
         if columns > 1:
             grid = QGridLayout(box)
             for i, row in enumerate(rows):
-                grid.addLayout(row, i // columns, i % columns)  # type: ignore[arg-type]
+                if row is None:
+                    continue
+                r, c = divmod(i, columns)
+                span = 1
+                while c + span < columns and (i + span >= len(rows) or rows[i + span] is None):
+                    span += 1
+                grid.addLayout(row, r, c, 1, span)  # type: ignore[arg-type]
             return box
         column = QVBoxLayout(box)
         for row in rows:
@@ -669,14 +698,14 @@ class EditLinesDialog(QDialog):
         side = QHBoxLayout()
         side.addWidget(
             self._group(
-                "① Scale",
+                "Scale",
                 self._control("scale", "Scale", self.scale_box, tip=SCALE_TIP),
                 self._control("fit", self.fit_button),
             )
         )
         side.addWidget(
             self._group(
-                "② Destagger",
+                "Destagger",
                 self._control("destagger", "Destagger (m)", self.destagger_box, tip=DESTAGGER_TIP),
                 self._control("measure", self.measure_button),
             )
@@ -691,9 +720,10 @@ class EditLinesDialog(QDialog):
         side.addWidget(
             self._group(
                 "Where the lines sit · tape lines",
-                self._control("start", "Start (m)", self.start_box),
+                self._control("start", "Line start (m)", self.start_box),
                 self._control("snap", self.snap_button),
-                self._control("shift", "Shift offsets by (m)", self.offset_spin, self.shift_button),
+                self._control("shift", "Shift line(s) by (m)", self.offset_spin, self.shift_button),
+                None,  # Flip on a row of its own: it is not part of Shift (#299 walk)
                 self._control("flip", self.flip_button),
                 columns=2,
             ),
@@ -736,7 +766,7 @@ class EditLinesDialog(QDialog):
         column.setContentsMargins(0, 0, 0, 0)
         column.addWidget(
             self._group(
-                "Line up the grid",
+                "Alignment",
                 self._control("scale", "Scale", self.scale_box, tip=MAG_SCALE_TIP),
                 self._control(
                     "destagger", "Destagger (m)", self.destagger_box, tip=MAG_DESTAGGER_TIP
@@ -1041,7 +1071,7 @@ class EditLinesDialog(QDialog):
 
     def set_start(self, value: float) -> None:
         self._apply(
-            lambda e, f: dataclasses.replace(e, start_along=float(value)), tape_only="Start"
+            lambda e, f: dataclasses.replace(e, start_along=float(value)), tape_only="Line start"
         )
 
     def set_scale(self, value: float) -> None:
@@ -1129,7 +1159,7 @@ class EditLinesDialog(QDialog):
         self._refresh("; ".join(notes) if notes else None)
 
     def snap_to_edge(self) -> None:
-        self._apply(lambda e, f: e.snapped(), tape_only="Start")
+        self._apply(lambda e, f: e.snapped(), tape_only="Line start")
 
     def shift_offset(self, delta: float) -> None:
         self._apply(lambda e, f: e.shifted(delta, f), tape_only="Offset")
@@ -1526,17 +1556,18 @@ class EditLinesDialog(QDialog):
                 )
                 for col, text in values.items():
                     item = QTableWidgetItem(text)
-                    # Read-only cells, and cells that do not apply to this row, are grey.
+                    # Only cells that do not apply to this row are grey; read-only cells keep
+                    # plain text, so a GPS row does not look switched off (#299 walk).
                     # The Grid and (GPS) Spacing cells are covered by a combo box.
-                    if (
-                        col not in self._editable
-                        or (is_gps and col in GPS_BLANK)
+                    blank = (
+                        (is_gps and col in GPS_BLANK)
                         or (col == COL_SMOOTH and not smoothable)
-                        or col == COL_SPACING
-                    ):
+                        or (col == COL_SPACING and not is_gps)
+                    )
+                    if blank or col not in self._editable or col == COL_SPACING:
                         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                        if col != COL_GRID and not (is_gps and col == COL_SPACING):
-                            item.setForeground(Qt.GlobalColor.gray)
+                    if blank:
+                        item.setForeground(Qt.GlobalColor.gray)
                     if col == COL_SMOOTH and not smoothable:
                         item.setToolTip(SMOOTH_NA_TIP)
                     if is_gps and col in GPS_BLANK:
@@ -1756,7 +1787,31 @@ class EditLinesDialog(QDialog):
             for key in outcome.changed:
                 if self.session.line_for_key(key).placement.grid_id != self.grid_id:
                     self._left_grid = True
+            self._retick_returned(outcome.changed)
         return outcome
+
+    def _retick_returned(self, changed: Iterable[str]) -> None:
+        """A line this dialog moved off the grid and back keeps its tick in the grid's
+        remembered slice lines (#299 walk): moving it off dropped it, and moving it back
+        would not add it again. A line that was not ticked when the dialog opened stays so."""
+        opened = self._opened_slice_lines
+        site = self.session.site
+        if opened is None or site is None:
+            return
+        remembered = site.slice_sources.get(self.grid_id, {}).get("lines")
+        if not isinstance(remembered, list):
+            return
+        back = {
+            k
+            for k in changed
+            if k in opened
+            and k not in remembered
+            and self.session.line_for_key(k).placement.grid_id == self.grid_id
+        }
+        if back:
+            lines = [k for k in opened if k in remembered or k in back]
+            lines += [k for k in remembered if k not in opened]
+            self.session.edit_lines([], grid_id=self.grid_id, slice_lines=lines)
 
     def apply(self) -> None:
         """Write what is pending and keep the table open: every row is read again, so the

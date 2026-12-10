@@ -151,7 +151,7 @@ def test_the_table_lists_tape_and_gps_lines_in_survey_order(mixed):
             assert _cell(d, r, COL_KIND) == "tape · y"
             assert _cell(d, r, COL_OFFSET) != "—"
     assert GPS_TIP == (
-        "A GPS line is placed by its track: Offset, Dir, Start and Scale do not apply."
+        "A GPS line is placed by its track: Offset, Dir, Line start and Scale do not apply."
     )
 
 
@@ -171,23 +171,30 @@ def test_a_gps_change_marks_the_gps_tab_and_a_move_marks_placement(mixed):
     s, d = mixed
     _select(d, ["G1"])
     d.set_spacing(True)
-    assert _titles(d) == ["Line up the grid", "Fix placement", "GPS lines ●"]
+    assert _titles(d) == ["Alignment", "Fix placement", "GPS lines ●"]
     d.set_spacing(False)
-    assert _titles(d) == ["Line up the grid", "Fix placement", "GPS lines"]
+    assert _titles(d) == ["Alignment", "Fix placement", "GPS lines"]
     d.set_destagger(0.2)
-    assert _titles(d) == ["Line up the grid ●", "Fix placement", "GPS lines"]
+    assert _titles(d) == ["Alignment ●", "Fix placement", "GPS lines"]
     _select(d, ["T1"])
     d.move_selected(1)
     assert _titles(d)[1] == "Fix placement ●"
 
 
-def test_read_only_and_not_applicable_cells_are_grey(mixed):
+def test_only_cells_that_do_not_apply_are_grey(mixed):
+    """Read-only cells keep plain text, so a GPS row does not look switched off (#299 walk)."""
     s, d = mixed
     grey = QColor(Qt.GlobalColor.gray)
     tape, gps = d.keys().index(_k("T1")), d.keys().index(_k("G1"))
-    assert d.table.item(tape, COL_TRACES).foreground().color() == grey
     assert d.table.item(gps, COL_SCALE).foreground().color() == grey
-    assert d.table.item(tape, COL_SCALE).foreground().color() != grey
+    for row, col in (
+        (tape, COL_TRACES),
+        (tape, COL_SCALE),
+        (gps, COL_KIND),
+        (gps, COL_LENGTH),
+        (gps, COL_DESTAGGER),
+    ):
+        assert d.table.item(row, col).foreground().color() != grey, (row, col)
 
 
 def test_set_smooth_reaches_no_tape_line(mixed):
@@ -236,8 +243,8 @@ def _select(d, names):
     [
         (lambda d: d.shift_offset(0.5), "Offset"),
         (lambda d: d.flip(), "Dir"),
-        (lambda d: d.set_start(2.0), "Start"),
-        (lambda d: d.snap_to_edge(), "Start"),
+        (lambda d: d.set_start(2.0), "Line start"),
+        (lambda d: d.snap_to_edge(), "Line start"),
         (lambda d: d.set_scale(1.1), "Scale"),
         (lambda d: d.fit_to_edges(), "Fit to grid edges"),
     ],
@@ -251,7 +258,7 @@ def test_tape_only_bulk_changes_leave_a_gps_row_alone_and_say_so(mixed, act, wha
     assert d.edit_for(_k("G1")) == seen[_k("G1")]
     assert d.edit_for(_k("T3")) == seen[_k("T3")]
     assert d.edit_for(_k("T1")) != seen[_k("T1")]
-    assert d.edit_for(_k("T2")) != seen[_k("T2")] or what == "Start"
+    assert d.edit_for(_k("T2")) != seen[_k("T2")] or what == "Line start"
 
 
 def test_bulk_offset_changes_the_tapes_and_names_the_skip(mixed):
@@ -590,7 +597,7 @@ def test_edit_lines_has_no_gap_over_column(fine):
         "Kind",
         "Offset (m)",
         "Dir",
-        "Start (m)",
+        "Line start (m)",
         "Grid",
         "Spacing",
         "Smooth (m)",
