@@ -55,3 +55,10 @@ def test_a_falling_trend_has_a_negative_slope():
 def test_no_trend_from_three_fits_or_one_apex_time():
     assert apex_trend([(5, 0.1), (15, 0.11), (25, 0.12)]) is None
     assert apex_trend([(5, 0.1), (5, 0.11), (5, 0.12), (5, 0.13)]) is None
+
+
+def test_seven_equal_fits_flag_nothing_and_a_lone_differing_one_is_flagged():
+    assert far_from_others({i: 0.1 for i in range(7)}) == frozenset()
+    fits = {i: 0.1 for i in range(6)}
+    fits[6] = 0.12
+    assert far_from_others(fits) == {6}

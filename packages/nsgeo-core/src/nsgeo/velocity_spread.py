@@ -72,12 +72,12 @@ def far_from_others(values: Mapping[K, float]) -> frozenset[K]:
     far = []
     for i, (key, v) in enumerate(items):
         others = [o for j, (_, o) in enumerate(items) if j != i]
-        mean = fmean(others)
         sd = stdev(others)
         if sd == 0:
-            if v != mean:
+            # All others are one value; fmean of equal floats may not return it exactly.
+            if v != others[0]:
                 far.append(key)
-        elif abs(v - mean) > FAR_SIGMAS * sd:
+        elif abs(v - fmean(others)) > FAR_SIGMAS * sd:
             far.append(key)
     return frozenset(far)
 
