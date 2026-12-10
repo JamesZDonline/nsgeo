@@ -159,6 +159,7 @@ from nsgeo.velocity_fit import (
     fit_hyperbola,
     hyperbola_sample_x,
     hyperbola_time,
+    poorly_constrained,
     radar_clock_note,
 )
 from nsgeo.velocity_source import METHOD_WEIGHTED_MEAN, VelocitySource
@@ -2935,9 +2936,7 @@ class ProfileDock(QgsDockWidget):
             saved, saved_reason = (None, "") if self._velocity_points else self._saved_fit_state()
             if not self._velocity_points:
                 if saved is not None:
-                    numbers = velocity_fit_text(
-                        saved.v_m_ns, saved.v_stderr_m_ns, self._velocity_quantity
-                    )
+                    numbers = velocity_fit_text(saved.v_m_ns, self._velocity_quantity)
                     self.velocity_readout.setText(
                         f"Fit saved: {numbers}."
                         " Find it in the line's Set velocity override\u2026 dialog"
@@ -2968,10 +2967,10 @@ class ProfileDock(QgsDockWidget):
                     curve = self.velocity_curve_points(fit, axis.metres, zero)
                     self._velocity_fit = fit
                     readout = (
-                        velocity_fit_text(fit.v_m_ns, fit.v_stderr_m_ns, self._velocity_quantity)
+                        velocity_fit_text(fit.v_m_ns, self._velocity_quantity)
                         + f" · rms {fit.rms_ns:5.2f} ns · {fit.n_points:2d} pts"
                     )
-                    if fit.v_stderr_m_ns / fit.v_m_ns > 0.2:
+                    if poorly_constrained(fit.v_m_ns, fit.v_stderr_m_ns):
                         # Advice, not a gate (spec §5.4): sigma is what makes
                         # "the tool can tell you it fitted badly" true.
                         readout += (
