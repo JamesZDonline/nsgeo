@@ -162,7 +162,7 @@ from nsgeo.velocity_fit import (
     poorly_constrained,
     radar_clock_note,
 )
-from nsgeo.velocity_source import METHOD_WEIGHTED_MEAN, VelocitySource
+from nsgeo.velocity_source import VelocitySource
 from qgis.core import Qgis, QgsSettings
 from qgis.gui import QgsDockWidget
 from qgis.PyQt.QtCore import QEvent, QObject, QPoint, QSize, Qt, pyqtSignal
@@ -430,7 +430,7 @@ def velocity_source(session: SiteSession, key: str) -> str:
     if resolved == line.velocity:
         # A measured velocity stays distinguishable from a typed one (spec §6.1).
         record = line.velocity_source
-        if record is not None and record.method == METHOD_WEIGHTED_MEAN:
+        if record is not None and record.is_average:
             return f"line override, {record.summary()}"
         fit = line.velocity_fits.get(line.velocity_from_fit) if line.velocity_from_fit else None
         if fit is not None:

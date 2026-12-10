@@ -462,10 +462,10 @@ Where a line's or a grid's velocity came from: the saved fits that made it.
 
 | Name | Purpose |
 |---|---|
-| `VelocitySource` | The record on a `Line` or `Grid`: how the velocity was made (`fit` or `weighted mean`), its member fits, the velocity and its standard error, and when it was applied. `from_fits` builds it, `summary` names it, `to_dict` and `from_dict` give the survey-JSON form. |
+| `VelocitySource` | The record on a `Line` or `Grid`: how the velocity was made (`fit` or `mean`; an older file's `weighted mean` still loads), its member fits, the velocity and its standard error, and when it was applied. `from_fits` builds it (the plain mean and its standard error for several fits), `is_average` is true for `mean` and old `weighted mean` records, `summary` names it, `to_dict` and `from_dict` give the survey-JSON form. |
 | `SourceFit` | One member of a record: the line key, fit id and `fitted_at` that identify the fit, and a copy of its numbers (t0, velocity, standard error, zero) as used, so the record holds after the fit is deleted or its line changes. `of` copies a `StoredFit`. |
 | `weighted_mean` | Inverse-variance mean of velocity and standard-error pairs, with its standard error. Raises `ValueError` for no fits, a standard error that is zero, negative or not finite, or one so small that its weight overflows the total; the last two name the fit (`fit N`, counted from 1). |
-| `METHOD_FIT`, `METHOD_WEIGHTED_MEAN` | The two ways a record's velocity is made: one picked fit, or the weighted mean of several. |
+| `METHOD_FIT`, `METHOD_MEAN`, `METHOD_WEIGHTED_MEAN` | The ways a record's velocity is made: one picked fit, the plain mean of several, or (read from older files, never written) their inverse-variance mean. |
 
 ### `nsgeo.velocity_spread`
 

@@ -26,11 +26,11 @@ from nsgeo.velocity_display import (
 from nsgeo.velocity_fit import CROSSES_CARRY_FIT, StoredFit, fit_at_zero, fit_hyperbola
 from nsgeo.velocity_source import (
     METHOD_FIT,
-    METHOD_WEIGHTED_MEAN,
+    METHOD_MEAN,
     SourceFit,
     VelocitySource,
-    weighted_mean,
 )
+from nsgeo.velocity_spread import fit_spread
 from nsgeo_qgis.ui.velocity_dialog import VelocityDialog
 from plugin_testing import (
     CARRIED_WALK,
@@ -97,7 +97,10 @@ def _keys(plugin):
 
 
 def _average_text(v, sg):
-    """What the average line reads for a mean v and its σ."""
+    """What the average line reads for a mean v and its standard error `sg`
+    (None for one or two fits, which show no ±)."""
+    if sg is None:
+        return f"{velocity_number(v)} m/ns · RDP {rdp_number(rdp_from_velocity(v))}"
     return (
         f"{velocity_number(v)} ± {velocity_number(sg)} m/ns · "
         f"RDP {rdp_number(rdp_from_velocity(v))} ± {rdp_number(rdp_sigma(v, sg))}"
@@ -137,9 +140,11 @@ def _save_spread(plugin):
 
 
 def _saved_mean(plugin, refs):
-    """The weighted mean of the fits `refs` as saved: their measured numbers."""
+    """The plain mean of the fits `refs` as saved, and the standard error the
+    average line shows (None for fewer than three)."""
     fits = [plugin.session.line_for_key(k).velocity_fits[i] for k, i in refs]
-    return weighted_mean([(f.v_m_ns, f.v_stderr_m_ns) for f in fits])
+    spread = fit_spread([f.v_m_ns for f in fits])
+    return spread.mean, (spread.se if len(fits) >= 3 else None)
 
 
 def _record(plugin, refs, applied_at="2026-11-01T00:00:00Z"):
@@ -190,7 +195,9 @@ def test_grid_dialog_lists_every_fit_on_the_grids_lines_only(plugin, message_log
     assert dialog.ticked_refs() == refs  # no record: every fit ticked
     v, sg = _saved_mean(plugin, refs)
     assert dialog.average_text() == _average_text(v, sg)
-    assert dialog.average_meta_text() == "4 fits on 3 lines · apex from 9.8 to 30.0 ns"
+    assert dialog.average_meta_text() == (
+        "4 fits on 3 lines · apex from 9.8 to 30.0 ns · v from 0.090 to 0.092"
+    )
     assert message_log == []
 
 
@@ -380,7 +387,7 @@ def test_grid_dialog_apply_of_an_average_sets_grid_velocity_and_record_not_line_
     grid = s.grid("A")
     assert grid.velocity.surface_velocity == pytest.approx(expected, rel=1e-12)  # unrounded
     record = grid.velocity_source
-    assert record.method == METHOD_WEIGHTED_MEAN
+    assert record.method == METHOD_MEAN
     assert [(m.line_key, m.fit_id) for m in record.members] == refs
     assert [m.line_label for m in record.members] == [
         "FILE__001",
@@ -436,7 +443,7 @@ def test_grid_dialog_a_real_click_in_a_tick_cell_off_the_box_does_not_pick(
     assert dialog.highlighted_ref() == refs[3]  # selected, for the curve
     assert dialog.spin.value() == held
     source = dialog.chosen_source()
-    assert source.method == METHOD_WEIGHTED_MEAN  # the average stays the record
+    assert source.method == METHOD_MEAN  # the average stays the record
     assert [(m.line_key, m.fit_id) for m in source.members] == refs
 
     click_table_cell(dialog.table, 2, 3)  # a data cell does pick: line 2's fit-1
@@ -456,7 +463,9 @@ def test_grid_dialog_the_all_box_ticks_every_usable_fit_across_lines(plugin, mes
     dialog.all_check.click()  # partly -> all
 
     assert dialog.ticked_refs() == refs
-    assert dialog.average_meta_text() == "4 fits on 3 lines · apex from 9.8 to 30.0 ns"
+    assert dialog.average_meta_text() == (
+        "4 fits on 3 lines · apex from 9.8 to 30.0 ns · v from 0.090 to 0.092"
+    )
     dialog.all_check.click()  # all -> none
     assert dialog.ticked_refs() == []
     assert dialog.average_text() == "No fits ticked"
@@ -1036,12 +1045,12 @@ def test_real_grid2_lines_list_and_average_their_fits(qgis_app, tmp_path, messag
     for m in record.members:
         assert m.v_m_ns == expected[m.line_key].v_m_ns
         assert m.zero_ns == expected[m.line_key].zero_ns
-    mean, _ = weighted_mean([(f.v_m_ns, f.v_stderr_m_ns) for f in expected.values()])
+    mean = fit_spread([f.v_m_ns for f in expected.values()]).mean
     assert s.grid("G2").velocity.surface_velocity == pytest.approx(mean, rel=1e-12)
-    # The record and the velocity survive a save and a reload, in schema 3.
+    # The record and the velocity survive a save and a reload, in schema 7.
     s.save(allow_absolute=True)  # the real lines live outside the temporary site
     saved = json.loads((tmp_path / SURVEY_FILE).read_text())
-    assert saved["schema_version"] == 3
+    assert saved["schema_version"] == 7
     back = SiteSession()
     back.open_site(tmp_path / SURVEY_FILE)
     assert back.grid("G2").velocity_source == record

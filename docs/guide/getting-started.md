@@ -82,6 +82,8 @@ Two things stop an older version reading a site that 0.4.0 has saved:
   Time zero relabelled would then read 0.5 to 1.5 ns off.
 - **A site with cuts saves as schema version 2, and 0.3.0 refuses to open it.**
   A site without cuts still saves as version 1.
+- **A site with an average applied by this version saves as schema version 7,
+  which older versions refuse.**
 
 A cube saved before 0.4.0, whose preset has a Time zero step, comes back
 shifted by the median line zero when you restore it, so its slices sit at the
@@ -205,9 +207,8 @@ the same choice, and it is kept for your next session.
 It lists every velocity fit saved on the grid's lines, with the line each one is
 on. Each fit is listed with its apex time, and with its velocity and its
 relative permittivity (RDP), both with their ±. Tick the fits you want and
-click **Use average**: the box takes their average, weighted by each fit's ±,
-so tighter fits count for more. A warning says when ticked fits disagree,
-which can mean the ground is layered. You can also click one fit to use its
+click **Use average**: the box takes their plain average: each fit counts
+once. A warning says when ticked fits disagree, which can mean the ground is layered. You can also click one fit to use its
 velocity, or type a number. **Apply** sets the grid's velocity, and the grid
 remembers which fits it came from: the Survey panel shows, for example,
 `v 0.090 (average of 6 fits)`. Slices and cuts on the grid use the grid's
