@@ -1518,7 +1518,16 @@ a saved one or deletes it; magnetometer and GPR presets are kept apart.
 holds a file with this grid's steps, after one confirmation. Nothing in the
 `.dat` file is changed.
 
-Measure on a magnetometer grid is not built yet.
+**Measure the destagger.** Measure works on a magnetometer grid as on a GPR
+grid: in **Edit lines…**, select the traverses to fill and press **Measure**. It
+compares each traverse with its neighbours walked the other way, using the
+file's own readings. The grid's steps and any destagger already typed are
+ignored, so pressing it twice gives the same value, and nothing is compared
+across missing readings. The **Destagger** box gets the grid's value, and each
+selected traverse gets the grid's value or, where it is clearly off on its own,
+its own. The summary under the table names the traverses that get their own
+value, change partway along or have no clear match. **Stop** stops it, and
+nothing changes until **OK**.
 
 ---
 
