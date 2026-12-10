@@ -453,6 +453,8 @@ Radar velocity from a diffraction hyperbola, with its standard error.
 | `radar_clock_note` | The note for a fit made on the radar's own clock when the first break is more than half a sample from zero; says what the velocity would be from the first break, in m/ns or as RDP (keyword `quantity`). |
 | `applied_fit_note` | Says so when a velocity applied from a fit is no longer what that fit measures. |
 | `unusable_fit_note` | The text for a stored fit that cannot be measured again, with the reason. |
+| `poorly_constrained` | Whether a fit's standard error is over a fifth of its velocity: strictly greater, so exactly 0.2 is not flagged. |
+| `POORLY_CONSTRAINED_RATIO` | The fraction `poorly_constrained` tests against (0.2). |
 
 ### `nsgeo.velocity_source`
 
@@ -464,6 +466,20 @@ Where a line's or a grid's velocity came from: the saved fits that made it.
 | `SourceFit` | One member of a record: the line key, fit id and `fitted_at` that identify the fit, and a copy of its numbers (t0, velocity, standard error, zero) as used, so the record holds after the fit is deleted or its line changes. `of` copies a `StoredFit`. |
 | `weighted_mean` | Inverse-variance mean of velocity and standard-error pairs, with its standard error. Raises `ValueError` for no fits, a standard error that is zero, negative or not finite, or one so small that its weight overflows the total; the last two name the fit (`fit N`, counted from 1). |
 | `METHOD_FIT`, `METHOD_WEIGHTED_MEAN` | The two ways a record's velocity is made: one picked fit, or the weighted mean of several. |
+
+### `nsgeo.velocity_spread`
+
+How much a set of hyperbola fits scatter, in place of each fit's own optimistic standard error.
+
+| Name | Purpose |
+|---|---|
+| `Spread` | The mean, sample SD, standard error (SD over root n) and range of some velocities; SD and standard error are `None` for one value. |
+| `fit_spread` | The `Spread` of a list of values. Raises `ValueError` for none, or one that is not finite. |
+| `far_from_others` | The keys whose value lies more than `FAR_SIGMAS` sample SDs from the mean of all the other values (others taken by position, so equal values count separately). When the others have no spread, any differing value is far. Fewer than `FAR_MIN_FITS` values give an empty set. |
+| `FAR_SIGMAS`, `FAR_MIN_FITS` | The far-from-others rule's limits: 2.0 SDs, and at least 5 fits. |
+| `ApexTrend` | A least-squares line of velocity against apex time: slope and its error (m/ns per ns), the shallowest and deepest apex, and the line's velocity at each. `clear` is true when the slope is over `TREND_SIGMAS` times its error. |
+| `apex_trend` | Fits `(apex_ns, v)` pairs by ordinary least squares; `None` with fewer than `TREND_MIN_FITS` pairs or when every apex time is equal. |
+| `TREND_SIGMAS`, `TREND_MIN_FITS` | The trend rule's limits: 2.0 errors, and at least 4 fits. |
 
 ### `nsgeo.vtkxml`
 

@@ -7,6 +7,7 @@ from nsgeo.velocity_fit import (
     fit_at_zero,
     fit_hyperbola,
     fit_number,
+    poorly_constrained,
     radar_clock_note,
     refit,
     unusable_fit_note,
@@ -457,3 +458,8 @@ def test_unusable_fit_note_carries_the_reason():
 )
 def test_fit_number_reads_n_of_a_fit_n_id_and_0_otherwise(fit_id, n):
     assert fit_number(fit_id) == n
+
+
+def test_poorly_constrained_is_strictly_over_a_fifth():
+    assert not poorly_constrained(0.1, 0.02)
+    assert poorly_constrained(0.1, 0.0201)
