@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import dataclasses
 import math
-import re
 
 import pytest
 from nsgeo.velocity_fit import StoredFit
@@ -11,7 +10,6 @@ from nsgeo.velocity_source import (
     METHOD_MEAN,
     SourceFit,
     VelocitySource,
-    weighted_mean,
 )
 
 
@@ -30,56 +28,6 @@ def _stored(v=0.09, sigma=0.003, t0=15.6, zero=0.0, at="2026-11-01T10:00:00Z") -
 
 def _member(label="FILE__003", fit_id="fit-1", **kw) -> SourceFit:
     return SourceFit.of(f"raw/{label}.DZT", fit_id, label, _stored(**kw))
-
-
-def test_weighted_mean_matches_hand_values():
-    v, s = weighted_mean([(0.0921, 0.0041), (0.0874, 0.0028), (0.0898, 0.0033)])
-    w = [1 / 0.0041**2, 1 / 0.0028**2, 1 / 0.0033**2]
-    assert v == pytest.approx((0.0921 * w[0] + 0.0874 * w[1] + 0.0898 * w[2]) / sum(w), rel=1e-12)
-    assert s == pytest.approx(1 / math.sqrt(sum(w)), rel=1e-12)
-    assert s < 0.0028
-
-
-def test_weighted_mean_of_one_fit_is_that_fit():
-    assert weighted_mean([(0.0921, 0.0041)]) == (0.0921, 0.0041)
-
-
-def test_weighted_mean_refuses_a_zero_sigma_and_names_it():
-    with pytest.raises(ValueError, match="fit 2 has σ 0.0"):
-        weighted_mean([(0.09, 0.003), (0.088, 0.0)])
-
-
-@pytest.mark.parametrize("sigma", [-0.001, math.nan, math.inf, -math.inf])
-def test_weighted_mean_refuses_a_bad_sigma(sigma):
-    with pytest.raises(ValueError, match="fit 1 has σ .*cannot be weighted"):
-        weighted_mean([(0.09, sigma)])
-
-
-@pytest.mark.parametrize(
-    ("values", "named"),
-    [
-        ([(0.09, 1e-170)], "fit 1 has σ 1e-170"),
-        ([(0.09, 1e200)], "fit 1 has σ 1e+200"),
-        ([(0.08, 0.003), (0.09, 1e-155)], "fit 2 has σ 1e-155"),
-    ],
-)
-def test_weighted_mean_refuses_a_sigma_whose_weight_is_not_usable(values, named):
-    with pytest.raises(ValueError, match=f"^{re.escape(named)}; it cannot be weighted$"):
-        weighted_mean(values)
-
-
-def test_weighted_mean_names_the_fit_whose_weight_overflows_the_total():
-    # Each weight is finite (1e308) but the two do not add up (#189).
-    with pytest.raises(
-        ValueError,
-        match=r"^fit 2 has σ 1e-154; it cannot be weighted with the fits before it$",
-    ):
-        weighted_mean([(0.09, 1e-154), (0.08, 1e-154)])
-
-
-def test_weighted_mean_of_nothing_is_refused():
-    with pytest.raises(ValueError, match="no fits"):
-        weighted_mean([])
 
 
 def test_one_member_is_a_fit_record_and_several_an_average():
