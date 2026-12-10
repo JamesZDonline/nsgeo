@@ -163,17 +163,24 @@ def test_measure_reads_the_pending_scale_not_the_destagger(make):  # Review Focu
     assert len(lines) == N_ROWS  # every traverse is compared, whatever is selected
 
 
-def test_cleanup_steps_do_not_change_the_measure(make):
-    session, dialog = make()
-    for i in range(3):
-        session.set_mag_step_enabled("M1", i, False)
+def test_measure_is_given_the_raw_readings_not_the_cleaned_ones(make):  # final review
+    """Measure compares each traverse's own readings in walked order, whatever the grid's
+    steps (Zero the grid, Destripe, Despike) do to the map: not one cleaned reading."""
+    canned = Canned()
+    session, dialog = make(canned)
+    for i in range(len(session.mag_steps("M1"))):
+        session.set_mag_step_enabled("M1", i, True)
+    mag = session.mag_file_on("M1")
+    raw = mag.readings()
+    cleaned = session.mag_stack_for("M1").result().data
+    assert not np.allclose(cleaned, raw, equal_nan=True)  # the steps do change the map
     _measure_rows(dialog, range(4))
-    none = dialog.destagger_spin.value(), [_shift(dialog, r) for r in range(4)]
-    session2, dialog2 = make()
-    for i in range(3):
-        session2.set_mag_step_enabled("M1", i, True)
-    _measure_rows(dialog2, range(4))
-    assert (dialog2.destagger_spin.value(), [_shift(dialog2, r) for r in range(4)]) == none
+    (lines,) = canned.seen
+    given = {ln.key: ln.readings for ln in lines}
+    traverses = mag.traverses(session.grid("M1"))
+    assert sorted(given) == sorted(dialog.keys())
+    for key, t in zip(dialog.keys(), traverses):
+        assert np.array_equal(given[key], t.walked(raw[t.row]), equal_nan=True), key
 
 
 def test_a_one_way_mag_grid_says_there_is_nothing_to_measure(make):
