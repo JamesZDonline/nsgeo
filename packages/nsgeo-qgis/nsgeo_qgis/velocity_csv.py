@@ -17,7 +17,6 @@ from dataclasses import dataclass
 from nsgeo.velocity_display import (
     rdp_from_velocity,
     rdp_number,
-    rdp_sigma,
     velocity_number,
 )
 
@@ -29,8 +28,7 @@ class FitRow:
     apex_ns: float
     apex_trace: int
     apex_distance_m: float | None  # None: the line has no distance calibration
-    v_m_ns: float | None  # None (with sigma and rms): the fit crosses a carry
-    v_sigma_m_ns: float | None
+    v_m_ns: float | None  # None (with rms): the fit crosses a carry
     rms_ns: float | None
     points: int
     flag: str
@@ -43,9 +41,7 @@ CSV_HEADER: tuple[str, ...] = (
     "apex_trace",
     "apex_distance_m",
     "v_m_ns",
-    "v_sigma_m_ns",
     "rdp",
-    "rdp_sigma",
     "rms_ns",
     "points",
     "flag",
@@ -53,7 +49,7 @@ CSV_HEADER: tuple[str, ...] = (
 
 
 def _fields(row: FitRow) -> list[str]:
-    v, sigma = row.v_m_ns, row.v_sigma_m_ns
+    v = row.v_m_ns
     return [
         row.line,
         row.fit_id,
@@ -61,9 +57,7 @@ def _fields(row: FitRow) -> list[str]:
         str(row.apex_trace),
         "" if row.apex_distance_m is None else f"{row.apex_distance_m:.2f}",
         "" if v is None else velocity_number(v),
-        "" if sigma is None else velocity_number(sigma),
         "" if v is None else rdp_number(rdp_from_velocity(v)),
-        "" if v is None or sigma is None else rdp_number(rdp_sigma(v, sigma)),
         "" if row.rms_ns is None else f"{row.rms_ns:.2f}",
         str(row.points),
         row.flag,

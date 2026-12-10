@@ -42,10 +42,11 @@ from nsgeo.velocity_fit import (
     CROSSES_CARRY_FIT,
     StoredFit,
     applied_fit_note,
+    poorly_constrained,
     unusable_fit_note,
 )
 from nsgeo.velocity_source import METHOD_FIT, VelocitySource
-from nsgeo.velocity_spread import fit_spread
+from nsgeo.velocity_spread import far_from_others, fit_spread
 from qgis.core import Qgis, QgsMessageLog
 from qgis.PyQt.QtCore import QEvent, QObject, Qt, pyqtSignal
 from qgis.PyQt.QtWidgets import (
@@ -83,8 +84,8 @@ _HEADER_TEXT = {
     "tick": "",
     "line": "Line",
     "apex": "Apex (ns)",
-    "v": "v ± σ (m/ns)",
-    "rdp": "RDP ± σ",
+    "v": "v (m/ns)",
+    "rdp": "RDP",
     "rms": "rms (ns)",
     "points": "points",
     "flag": "",
@@ -340,9 +341,11 @@ class VelocityDialog(QDialog):
         self._by_ref = by_ref
         # Store order breaks ties in apex time: survey order, then each line's fits as saved.
         self._rank = {ref: i for i, ref in enumerate(by_ref)}
-        # A fit across a carry has no velocity to disagree with.
-        self._flagged = disagreeing_fit_ids(
-            {ref: fit for ref, fit in by_ref.items() if not self._crosses_carry(ref)}
+        # Far from the others: over every listed fit that can be measured, however
+        # the ticks stand. A fit across a carry or one that cannot be measured has
+        # no velocity to compare.
+        self._flagged = far_from_others(
+            {ref: fit.v_m_ns for ref, fit in by_ref.items() if ref not in self._unusable}
         )
 
     def _crosses_carry(self, ref: Ref) -> bool:
@@ -371,7 +374,11 @@ class VelocityDialog(QDialog):
     def _flags(self, ref: Ref, applied: Ref | None, model: VelocityModel | None) -> str:
         flags = []
         if ref in self._flagged:
-            flags.append("disagrees with another fit")
+            flags.append("far from the other fits")
+        if ref not in self._unusable and poorly_constrained(
+            self._by_ref[ref].v_m_ns, self._by_ref[ref].v_stderr_m_ns
+        ):
+            flags.append("poorly constrained")
         if self._crosses_carry(ref):
             flags.append(CROSSES_CARRY_FIT)
         elif ref in self._unusable:
@@ -425,11 +432,8 @@ class VelocityDialog(QDialog):
                 self.table.setItem(row, _TICK_COLUMN, tick)
                 cells = {
                     "apex": f"{fit.t0_ns:.1f}",
-                    "v": f"{velocity_number(fit.v_m_ns)} ± {velocity_number(fit.v_stderr_m_ns)}",
-                    "rdp": (
-                        f"{rdp_number(rdp_from_velocity(fit.v_m_ns))} ± "
-                        f"{rdp_number(rdp_sigma(fit.v_m_ns, fit.v_stderr_m_ns))}"
-                    ),
+                    "v": velocity_number(fit.v_m_ns),
+                    "rdp": rdp_number(rdp_from_velocity(fit.v_m_ns)),
                     "rms": f"{fit.rms_ns:.2f}",
                     "points": str(len(fit.points)),
                     "flag": flags[ref],
@@ -680,7 +684,6 @@ class VelocityDialog(QDialog):
                     apex_trace=fit.apex_trace,
                     apex_distance_m=distance,
                     v_m_ns=None if carried else fit.v_m_ns,
-                    v_sigma_m_ns=None if carried else fit.v_stderr_m_ns,
                     rms_ns=None if carried else fit.rms_ns,
                     points=len(fit.points),
                     flag=self.flag_text(row),
@@ -937,7 +940,7 @@ class VelocityDialog(QDialog):
                 return
             key, fit_id = ref
             fit = self._by_ref[ref]
-            numbers = f"{velocity_number(fit.v_m_ns)} ± {velocity_number(fit.v_stderr_m_ns)} m/ns"
+            numbers = f"{velocity_number(fit.v_m_ns)} m/ns"
             if self._crosses_carry(ref):
                 numbers = CROSSES_CARRY_FIT
             text = f"Delete {self._who(ref)} ({numbers})?"

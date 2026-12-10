@@ -102,15 +102,15 @@ def _dialog(plugin, key=None):
     return VelocityDialog(plugin.session, key)
 
 
-def _flagged(plugin, a, b):
-    """Save two fits, each (v, sigma), and return their ids, the ids the
-    dialog flags, and the dialog."""
+def _save_fits(plugin, spec):
+    """Save one fit per (v, sigma) on the first line, and return their ids and
+    the dialog."""
     s, key = plugin.session, plugin.session.keys()[0]
-    ids = [
-        s.add_velocity_fit(key, _stored(18.0 + 23 * i, v, sg)) for i, (v, sg) in enumerate((a, b))
-    ]
-    dialog = _dialog(plugin)
-    return ids, dialog.flagged_fit_ids(), dialog
+    ids = [s.add_velocity_fit(key, _stored(12.0 + 9 * i, v, sg)) for i, (v, sg) in enumerate(spec)]
+    return ids, _dialog(plugin)
+
+
+_FIVE = ((0.10, 0.002), (0.11, 0.002), (0.12, 0.002), (0.13, 0.002), (0.141, 0.002))
 
 
 def _row_text(dialog, row):
@@ -130,9 +130,9 @@ def test_the_dialog_lists_every_saved_fit_for_the_line(plugin):
     dialog = _dialog(plugin)
 
     assert dialog.table.rowCount() == 2
-    for expected in ("18.0", "0.090", "0.002", f"{shallow.rms_ns:.2f}", "5"):
+    for expected in ("18.0", "0.090", f"{shallow.rms_ns:.2f}", "5"):
         assert expected in _row_text(dialog, 0), _row_text(dialog, 0)
-    for expected in ("41.0", "0.120", "0.003", f"{deep.rms_ns:.2f}", "7"):
+    for expected in ("41.0", "0.120", f"{deep.rms_ns:.2f}", "7"):
         assert expected in _row_text(dialog, 1), _row_text(dialog, 1)
 
 
@@ -338,59 +338,51 @@ def test_applying_a_fit_stores_its_exact_velocity_not_the_spin_boxs_rounding(plu
     assert dialog.velocity() == VelocityModel.constant(exact)  # spin shows 0.0900
 
 
-# ---- the disagreement flag, pinned with literal numbers ---------------------
+# ---- the far-from-the-others flag, pinned with literal numbers ---------------
 
 
-def test_two_fits_far_apart_are_flagged(plugin):
-    # sigma 0.002 each: 2*hypot = 0.00566; the gap is 0.030
-    ids, flagged, dialog = _flagged(plugin, (0.090, 0.002), (0.120, 0.002))
-    assert flagged == frozenset(ids)
-    assert dialog.flag_text(0) and dialog.flag_text(1)  # the rows say so too
+def test_a_fit_far_from_four_others_is_flagged_and_ticking_does_not_move_it(plugin):
+    # others 0.10..0.13: mean 0.115, SD 0.0129, so 0.141 is 2.0x... over 2 SD
+    ids, dialog = _save_fits(plugin, _FIVE)
+    assert dialog.flagged_fit_ids() == {ids[4]}
+    row = next(r for r in range(5) if dialog.fit_id_at_row(r) == ids[4])
+    assert dialog.flag_text(row) == "far from the other fits"
+    dialog.set_ticked([(plugin.session.keys()[0], ids[0]), (plugin.session.keys()[0], ids[1])])
+    assert dialog.flagged_fit_ids() == {ids[4]}
+    dialog.set_ticked([])
+    assert dialog.flagged_fit_ids() == {ids[4]}
+    assert dialog.flag_text(row) == "far from the other fits"
 
 
-def test_the_walkthrough_pair_one_sigma_apart_is_not_flagged(plugin):
-    # Real fits from the M13 walkthrough: 0.0701 +- 0.0018 and 0.0733 +- 0.0024.
-    # Gap 0.0032, hypot 0.0030 (1.07 sigma): indistinguishable. The old 1-sigma
-    # rule flagged this pair; 2*hypot is 0.0060.
-    _, flagged, dialog = _flagged(plugin, (0.0701, 0.0018), (0.0733, 0.0024))
-    assert flagged == frozenset()
-    assert not dialog.flag_text(0) and not dialog.flag_text(1)
+def test_four_fits_flag_nothing_however_far(plugin):
+    _, dialog = _save_fits(plugin, [(0.10, 0.002)] * 3 + [(0.20, 0.002)])
+    assert dialog.flagged_fit_ids() == frozenset()
+    assert all(dialog.flag_text(r) == "" for r in range(4))
 
 
-def test_a_gap_of_about_two_and_a_half_sigma_is_not_flagged_which_a_summed_sigma_would_flag(plugin):
-    # sigma 0.002 each: gap 0.0050 is under 2*hypot (0.00566) but over the sum
-    # of the sigmas (0.004)
-    _, flagged, _ = _flagged(plugin, (0.0900, 0.002), (0.0950, 0.002))
-    assert flagged == frozenset()
+def test_a_poorly_constrained_fit_is_flagged(plugin):
+    ids, dialog = _save_fits(plugin, [(0.1, 0.025), (0.1, 0.02)])
+    by_id = {dialog.fit_id_at_row(r): dialog.flag_text(r) for r in range(2)}
+    assert by_id[ids[0]] == "poorly constrained"
+    assert by_id[ids[1]] == ""
 
 
-def test_a_gap_just_over_two_combined_sigma_is_flagged(plugin):
-    # sigma 0.002 each: gap 0.0060 is over 2*hypot (0.00566), under 3*hypot (0.0085)
-    ids, flagged, _ = _flagged(plugin, (0.0900, 0.002), (0.0960, 0.002))
-    assert flagged == frozenset(ids)
+def test_both_flags_read_far_then_poorly(plugin):
+    spec = list(_FIVE[:4]) + [(0.141, 0.03)]
+    ids, dialog = _save_fits(plugin, spec)
+    row = next(r for r in range(5) if dialog.fit_id_at_row(r) == ids[4])
+    assert dialog.flag_text(row) == "far from the other fits; poorly constrained"
 
 
-def test_unequal_sigmas_a_gap_inside_twice_the_quadrature_sum_is_not_flagged(plugin):
-    # sigmas 0.001 and 0.004: 2*hypot = 0.00825. A gap of 0.0080 is inside it,
-    # though well beyond hypot alone (0.00412).
-    _, flagged, _ = _flagged(plugin, (0.0900, 0.001), (0.0980, 0.004))
-    assert flagged == frozenset()
-
-
-def test_unequal_sigmas_a_gap_beyond_twice_the_quadrature_sum_is_flagged(plugin):
-    # the same sigmas, gap 0.0084 over 0.00825
-    ids, flagged, _ = _flagged(plugin, (0.0900, 0.001), (0.0984, 0.004))
-    assert flagged == frozenset(ids)
-
-
-def test_flagging_is_per_pair_so_the_fit_that_agrees_with_both_neighbours_is_not_flagged(plugin):
-    # sigma 0.003 each: 2*hypot = 0.00849. a-b gap 0.0050 and b-c gap 0.0050
-    # are inside it; a-c gap 0.0100 is outside it.
-    s, key = plugin.session, plugin.session.keys()[0]
-    a = s.add_velocity_fit(key, _stored(10.0, 0.0900, 0.003))
-    s.add_velocity_fit(key, _stored(30.0, 0.0950, 0.003))
-    c = s.add_velocity_fit(key, _stored(50.0, 0.1000, 0.003))
-    assert _dialog(plugin).flagged_fit_ids() == frozenset({a, c})
+def test_the_table_has_no_plus_minus(plugin):
+    _save_fits(plugin, [(0.1, 0.002)])
+    dialog = _dialog(plugin)
+    headers = [
+        dialog.table.horizontalHeaderItem(c).text() for c in range(dialog.table.columnCount())
+    ]
+    assert "v (m/ns)" in headers and "RDP" in headers
+    assert not any("±" in h or "σ" in h for h in headers)
+    assert "±" not in _row_text(dialog, 0)
 
 
 def test_a_single_fit_is_never_flagged(plugin):
@@ -524,16 +516,30 @@ def test_answering_no_keeps_the_fit(plugin, answer_modal):
     assert dialog.table.rowCount() == 1
 
 
-def test_deleting_the_odd_fit_out_clears_the_disagreement_flag_on_the_rest(plugin, answer_modal):
-    ids, flagged, dialog = _flagged(plugin, (0.090, 0.002), (0.150, 0.002))
-    assert flagged == frozenset(ids)
+def test_delete_asks_without_sigma(plugin, answer_modal):
+    s, key = plugin.session, plugin.session.keys()[0]
+    fit_id = s.add_velocity_fit(key, _stored(6.0, 0.128))
+    asked = _answer_delete(answer_modal, QMessageBox.StandardButton.No)
+    dialog = _dialog(plugin)
+    dialog.select_fit(fit_id)
+
+    dialog.delete_button.click()
+
+    (args, _), *_ = asked
+    assert args[2].splitlines()[0] == "Delete the fit at 6.0 ns (0.128 m/ns)?", args[2]
+    assert "±" not in args[2]
+
+
+def test_deleting_the_odd_fit_out_clears_the_far_flag_on_the_rest(plugin, answer_modal):
+    ids, dialog = _save_fits(plugin, _FIVE)
+    assert dialog.flagged_fit_ids() == {ids[4]}
     _answer_delete(answer_modal, QMessageBox.StandardButton.Yes)
-    dialog.select_fit(ids[1])
+    dialog.select_fit(ids[4])
 
     dialog.delete_button.click()
 
     assert dialog.flagged_fit_ids() == frozenset()
-    assert dialog.flag_text(0) == ""
+    assert all(dialog.flag_text(r) == "" for r in range(4))
 
 
 def test_deleting_the_fit_behind_the_velocity_says_the_velocity_stays(plugin, answer_modal):
@@ -1391,7 +1397,7 @@ def test_the_columns_say_apex_and_rdp(plugin):
     headers = [
         dialog.table.horizontalHeaderItem(c).text() for c in range(dialog.table.columnCount())
     ]
-    assert headers == ["", "Apex (ns)", "v ± σ (m/ns)", "RDP ± σ", "rms (ns)", "points", ""]
+    assert headers == ["", "Apex (ns)", "v (m/ns)", "RDP", "rms (ns)", "points", ""]
 
 
 def test_a_fit_shows_its_velocity_and_rdp_at_display_precision(plugin):
@@ -1399,8 +1405,8 @@ def test_a_fit_shows_its_velocity_and_rdp_at_display_precision(plugin):
     s.add_velocity_fit(key, _stored(20.0, 0.1, 0.002))
     dialog = _dialog(plugin)
     assert dialog.table.item(0, 1).text() == "20.0"
-    assert dialog.table.item(0, 2).text() == "0.100 ± 0.002"
-    assert dialog.table.item(0, 3).text() == "9.0 ± 0.4"
+    assert dialog.table.item(0, 2).text() == "0.100"
+    assert dialog.table.item(0, 3).text() == "9.0"
 
 
 def test_a_header_click_sorts_by_rdp(plugin):
@@ -1702,7 +1708,7 @@ def test_a_gps_fit_is_listed_at_its_wheel_velocity(gps_site, even, message_log):
     dialog = _gps_dialog(session, key)
 
     cell = dialog.table.item(0, 2).text()
-    v = float(cell.split(" ± ")[0])
+    v = float(cell)
     assert v == pytest.approx(0.1, abs=5e-4)  # the wheel's, not the GPS's
     assert dialog.flag_text(0) == ""
     dialog.select_row(0)
@@ -1721,7 +1727,7 @@ def test_an_applied_velocity_whose_fit_changed_is_flagged_not_changed(gps_site, 
 
     dialog = _gps_dialog(session, key)
 
-    new = float(dialog.table.item(0, 2).text().split(" ± ")[0])
+    new = float(dialog.table.item(0, 2).text())
     note = dialog.source_note_text()
     assert f"FILE__001's fit at {old.t0_ns:.1f} ns now gives {velocity_number(new)}" in note
     assert "time zero changed" not in note
@@ -1892,7 +1898,7 @@ def test_export_writes_every_fit_in_table_order(plugin, answer_modal, tmp_path, 
     assert [r["fit"] for r in rows] == [ids[0], ids[2], ids[1]]
     metres = synthetic_metres()
     for row, line in zip(range(3), rows, strict=True):
-        assert line["v_m_ns"] == dialog.table.item(row, 2).text().split(" ± ")[0]
+        assert line["v_m_ns"] == dialog.table.item(row, 2).text()
         assert line["apex_distance_m"] == f"{metres[int(line['apex_trace'])]:.2f}"
         assert line["flag"] == dialog.flag_text(row)
     assert message_log == []

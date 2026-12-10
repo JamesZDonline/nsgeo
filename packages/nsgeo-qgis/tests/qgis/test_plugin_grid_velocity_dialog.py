@@ -169,8 +169,8 @@ def test_the_columns_say_apex_and_rdp(plugin):
         "",
         "Line",
         "Apex (ns)",
-        "v ± σ (m/ns)",
-        "RDP ± σ",
+        "v (m/ns)",
+        "RDP",
         "rms (ns)",
         "points",
         "",
@@ -350,25 +350,26 @@ def test_grid_dialog_delete_warns_of_a_member_of_the_grids_or_its_lines_velocity
     assert message_log == []
 
 
-def test_grid_dialog_flags_disagreement_across_lines(plugin, message_log):
+def test_grid_dialog_flags_far_fits_across_lines(plugin, message_log):
     s = plugin.session
     k1, k2, k3, _ = _keys(plugin)
-    # 0.090 and 0.100 are 0.010 apart, over 2 x 0.0028: they disagree. 0.095
-    # sits within 2σ of both. Each line's own fit-1, so a flag keyed by bare
-    # fit id could not tell line 2's from the others.
-    s.add_velocity_fit(k1, _stored(10.0, 0.0900))
-    s.add_velocity_fit(k1, _stored(20.0, 0.0950))
-    s.add_velocity_fit(k2, _stored(15.0, 0.0950))
-    s.add_velocity_fit(k3, _stored(25.0, 0.1000))
+    # Five fits on two lines, each line's own fit ids (a flag keyed by bare fit
+    # id could not tell line 2's fit-1 from line 1's). 0.141 is far from the
+    # other four (0.10 to 0.13) wherever it sits.
+    s.add_velocity_fit(k1, _stored(10.0, 0.10))
+    s.add_velocity_fit(k1, _stored(20.0, 0.11))
+    s.add_velocity_fit(k2, _stored(15.0, 0.12))
+    s.add_velocity_fit(k2, _stored(25.0, 0.13))
+    s.add_velocity_fit(k3, _stored(30.0, 0.141))
 
     dialog = _dialog(plugin)
 
-    assert dialog.flagged_refs() == {(k1, "fit-1"), (k3, "fit-1")}
-    flags = [dialog.flag_text(r) for r in range(4)]
-    assert ["disagrees" in f for f in flags] == [True, False, False, True]
-    assert dialog.average_warning_text().startswith("Some ticked fits disagree")
-    dialog.set_ticked([(k1, "fit-2"), (k2, "fit-1"), (k3, "fit-1")])
-    assert dialog.average_warning_text() == ""
+    assert dialog.flagged_refs() == {(k3, "fit-1")}
+    assert dialog.flagged_fit_ids() == {"fit-1"}
+    flags = [dialog.flag_text(r) for r in range(5)]
+    assert flags == ["", "", "", "", "far from the other fits"]
+    dialog.set_ticked([(k1, "fit-1")])
+    assert dialog.flagged_refs() == {(k3, "fit-1")}
     assert message_log == []
 
 
@@ -435,7 +436,7 @@ def test_grid_dialog_a_real_click_in_a_tick_cell_off_the_box_does_not_pick(
     dialog.use_average_button.click()
     held = dialog.spin.value()
     # The cell shows the fit's own number, which is not what the box holds.
-    assert dialog.table.item(3, 3).text().split(" ± ")[0] != velocity_number(held)
+    assert dialog.table.item(3, 3).text() != velocity_number(held)
 
     click_table_cell(dialog.table, 3, 0, right_edge=True)
 
@@ -859,9 +860,9 @@ def test_a_gps_fit_is_listed_at_its_wheel_velocity(gps_grid, message_log):
     dialog = _gps_dialog(session)
 
     assert _rows(dialog) == [(squeezed, "fit-1")]
-    v = float(dialog.table.item(0, 3).text().split(" ± ")[0])
+    v = float(dialog.table.item(0, 3).text())
     assert v == pytest.approx(0.1, abs=5e-4)  # the wheel's, not the GPS's
-    assert dialog.average_text().startswith(dialog.table.item(0, 3).text().split(" ± ")[0])
+    assert dialog.average_text().startswith(dialog.table.item(0, 3).text())
     assert message_log == []
 
 
@@ -875,7 +876,7 @@ def test_an_applied_velocity_whose_fit_changed_is_flagged_not_changed(gps_grid, 
 
     dialog = _gps_dialog(session)
 
-    new = float(dialog.table.item(0, 3).text().split(" ± ")[0])
+    new = float(dialog.table.item(0, 3).text())
     note = dialog.source_note_text()
     assert f"FILE__001's fit at {old.t0_ns:.1f} ns now gives {velocity_number(new)}" in note
     assert "time zero changed" not in note
@@ -971,7 +972,8 @@ def test_export_of_a_fit_across_a_carry_has_blank_numbers(gps_grid, answer_modal
 
     rows = _read_csv(target)
     assert [r["v_m_ns"] != "" for r in rows] == [True, False]
-    assert rows[1]["rdp"] == rows[1]["rms_ns"] == rows[1]["v_sigma_m_ns"] == ""
+    assert rows[1]["rdp"] == rows[1]["rms_ns"] == rows[1]["v_m_ns"] == ""
+    assert "v_sigma_m_ns" not in rows[1] and "rdp_sigma" not in rows[1]
     assert CROSSES_CARRY_FIT in rows[1]["flag"]
 
 
@@ -1059,3 +1061,22 @@ def test_real_grid2_lines_list_and_average_their_fits(qgis_app, tmp_path, messag
     # since timing tests have flaked here before (#165).
     print(f"grid velocity dialog over 4 uncached Grid 2 lines opened in {opened:.2f} s")
     assert message_log == []
+
+
+def test_far_pool_leaves_out_fits_across_a_carry(gps_grid, message_log):
+    # Four measurable fits and a fifth across a carry whose stored velocity is
+    # far from them: the carried fit is out of the pool, so the count is 4.
+    import dataclasses
+
+    session, (squeezed, carried) = gps_grid
+    ruler = session.line_for_key(squeezed).distance_along()
+    for _ in range(4):
+        session.add_velocity_fit(squeezed, fit_saved_on(ruler))
+    odd = fit_saved_on(np.arange(WALK_N) / WALK_TPM)
+    session.add_velocity_fit(carried, dataclasses.replace(odd, v_m_ns=0.3))
+
+    dialog = _gps_dialog(session)
+
+    assert dialog.table.rowCount() == 5
+    assert dialog.flagged_refs() == frozenset()
+    assert all("far from" not in dialog.flag_text(r) for r in range(5))
