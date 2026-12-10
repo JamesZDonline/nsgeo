@@ -98,7 +98,7 @@ The survey data model.
 |---|---|
 | `CUT_KEY_PREFIX` | The prefix (`cut:`) of a cut's key, which no line key can have. |
 | `Cut` | A path drawn on a grid, in grid metres, whose vertical section the cube gives. |
-| `Line` | One collected survey line; headers are eager, samples are lazy. |
+| `Line` | One collected survey line; headers are eager, samples are lazy. `carries()` gives a GPS line's carry rows, one per hatch of `gap_flags()`; `real_carries` holds the windows of rows marked Real carry. |
 | `Profile` | One channel of one radargram; its data is raw and never mutated. |
 | `Site` | The grids, lines, step stacks, presets, saved cubes, slice sources and site view of a survey. |
 | `TRIM_KINDS` | The kinds of a trimmed row: `spin` for a suggested spin filler, `yours` for the user's own. |
@@ -129,9 +129,10 @@ Coordinate frames and trace placement.
 | `GridPlacement` | A line positioned parametrically within a grid frame. |
 | `Placement` | How traces are positioned; the protocol placements satisfy. |
 | `fit_grid_from_corners` | Least-squares rigid fit of grid-local metres to world coordinates. |
-| `TrackPlacement` | A line placed along its GPS track. RTK-fixed fixes place traces, or every fix for a line without RTK (`anchor_on`), optionally smoothed (`smooth_m`); a dropout is bridged by a straight segment (`bridges`), the ends run on by wheel at the line's heading (`end_runs`), and `travel_shift` moves every trace forward along the walked path. |
+| `TrackPlacement` | A line placed along its GPS track. RTK-fixed fixes place traces, or every fix for a line without RTK (`anchor_on`), optionally smoothed (`smooth_m`); a dropout is bridged by a straight segment (`bridges`), the ends run on by wheel at the line's heading (`end_runs`), and `travel_shift` moves every trace forward along the walked path. `windows()` lists its anchor windows, and `not_carries` holds the windows of hatches the user called not a carry (`rejected_windows()` keeps those that are anchor windows; a pair that is not one, or any pair on a track without RTK or a line with no wheel, changes nothing). |
 | `TrackFix` | One fix of a track: trace, projected x and y (NaN with no position), latitude and longitude as read, altitude, geoid height and quality. |
 | `Bridge` | A dropout: the anchor trace before and after it and the straight distance between them. |
+| `Carry` | One row of a GPS line's carries, a hatch (`Line.carries()`): the anchor traces either side, the anchor windows it spans, the GPS and wheel distances between its ends, and whether every window was rejected (`not_carries`) or marked real (`Line.real_carries`). |
 | `anchor_rule` | Whether a `DzgLog` places on its RTK fixes (two or more) or on all its fixes. |
 | `gps_length_note` | A note when a line's thinned GPS track and its wheel disagree on its length by more than 20 %. |
 | `track_from_log` | Projects a `DzgLog` with an injected `to_xy(lon, lat)` into a `TrackPlacement`, anchored by `anchor_rule`. Raises `ValueError` when there is no position, or only one. |
@@ -143,13 +144,13 @@ Coordinate frames and trace placement.
 | `measure_spacing` | The median gap between neighbouring along lines, or `None` with fewer than two or no main direction. |
 | `metres_outside` | Metres of trace-to-trace steps whose midpoint lies outside a `Grid`, and whether any trace lies inside. |
 | `MIN_GAP_M` | 0.5 m: a gap is a stretch of steps each longer than 10 usual steps that adds up to at least this. |
-| `gap_steps` | Per step along a GPS line: is it part of a gap (a stretch of steps each longer than 10 usual steps, adding up to `MIN_GAP_M` or more). |
+| `gap_steps` | Per step along a GPS line: is it part of a gap (a stretch of steps each longer than 10 usual steps, adding up to `MIN_GAP_M` or more). `ordinary` marks steps never counted as long, which break a run. |
 | `CARRY_RATIO` | 2.0: a GPS carry needs the GPS distance between two anchors to be at least this many times the wheel's, and `MIN_GAP_M` more. |
 | `carry_windows` | The `(i, j)` anchor-trace pairs that are GPS carries: not an RTK bridge, and only on a line with a wheel. `TrackPlacement` places a carry's traces by the wheel from the first anchor. |
 | `SQUEEZE_FACTOR`, `SQUEEZE_MIN_TRACES` | 0.25 usual steps and 10 traces: the size of a squeezed stretch. |
 | `squeezed` | Stretches `(first, last)` of at least 10 traces whose steps are each under a quarter of the usual step: the GPS barely moved while the wheel turned. |
 | `usual_step` | The median step between neighbouring traces along a line. |
-| `wheel_with_carries` | A GPS line's distance laid out by the wheel, one trace every 1 / traces per metre, with each gap step kept at its GPS length; and the gap flags. `None` without a usable traces per metre. |
+| `wheel_with_carries` | A GPS line's distance laid out by the wheel, one trace every 1 / traces per metre, with each gap step kept at its GPS length; and the gap flags; `gaps` gives the flags to use in place of the gap rule. `None` without a usable traces per metre. |
 | `MeasuringAxis` | Metres along a line as fits, the tracer and migration measure them (`Line.measuring_axis()`): `metres` per trace, `carries` per step (a break no measurement reaches across, `crosses_carry(first, last)`), and `by_gps` for a GPS line measured by its GPS for want of traces per metre. |
 | `GridRun`, `grid_run` | Which grid axis a grid-local track runs along (within `ALONG_DEG`; `None` at an angle or under `MIN_VOTE_M` long), its `direction` (+1/-1) and mean cross `offset`. |
 | `RuledLine` | A line on its grid's ruler (`Line.ruled(grid)`): `axis`, `direction`, `offset`, `distance` per trace in metres on the ruler, and `carries` per step. A GPS line's is its projection on the axis it runs along, kept from turning back; its walked distance is untouched. |
