@@ -149,9 +149,13 @@ release's notes list everything in it.
 - **M18: issue cleanup**, in small batches, each its own pull request (the
   batches so far are in Done above). Open now: the antenna separation in the
   hyperbola model, read from pulseEKKO-converted DZT headers ([#301], [#296]).
-- **M17d: Place by GPS** ([#134]): a tape line with a DZG beside it switched
-  to GPS placement in place, keeping its processing, velocity fits and picks.
-  Being designed.
+- **M17d: a line that lost its RTK fix** ([#134]): in a GPS survey with RTK,
+  a line whose GPS never fixed is handed on to Grid and placed by the tapes,
+  its offset and direction guessed from the lines either side of it in file
+  order, the grid's own lines standing in when the import has none, as for a
+  line added on its own. A **Place by** column on the GPS page changes it per
+  line, both ways; a survey without RTK keeps placing such lines on their
+  fixes. Built, in review.
 
 ### Next, in order
 
@@ -165,9 +169,11 @@ than reworking M16–M17 afterwards.
    with GPS lines drawn on their grid's ruler (reversed lines mirrored, as
    tape lines are) and their destagger measured, both moved up from M17d at
    the M17b walkthrough, merged above, with Not a carry ([#263]), its last
-   follow-up; and **M17d**, Place by GPS, in progress (above). M17d's other
-   half, grid outlines with holes, was set aside on 2026-12-08 and waits in
-   the wishlist.
+   follow-up; and **M17d**, a line that lost its RTK fix placed by the tapes
+   among its neighbours, in progress (above). The GPS lines spec's Place by
+   GPS (a tape line moved onto its track, C9) was dropped from M17d on
+   2026-12-09, and its grid outlines with holes were set aside on 2026-12-08
+   and wait in the wishlist.
 2. **M18: issue cleanup.** Work through the backlog of open bugs and review
    follow-ups in the [issues](https://github.com/JamesZDonline/nsgeo/issues).
    In progress (above).

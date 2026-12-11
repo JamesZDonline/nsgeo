@@ -164,3 +164,23 @@ def test_add_datas_gps_note_counts_mala_and_segy_lines(qgis_app, tmp_path):
     dialog._update_note()
     assert dialog.gps_note.text() == "2 of 2 files have a GPS log beside them."
     dialog.reject()
+
+
+def test_the_lesser_file_of_a_mala_pair_is_neither_placed_nor_handed_on(plugin, tmp_path):
+    from plugin_testing import synthetic_mala_pair
+    from tests.mala_data import write_cor
+
+    rd7, rd3 = synthetic_mala_pair(tmp_path / "site" / "raw", "DAT_0004", n_traces=200)
+    write_cor(rd7.with_suffix(".cor"), cor_rows())
+    plugin.open_add_data_dialog(None, GPS)
+    dialog = plugin._add_data_dialog
+    d = dialog.gps_page
+    d.add_files([rd3, rd7])
+    d.name_edit.setText("M1")
+    d.spacing.setValue(2.0)  # one line: nothing to measure it from
+    assert (d.place_by(rd3), d.place_by(rd7)) == (None, "GPS fixes")
+    assert d.n_hand_on == 0
+    assert dialog.import_button.text() == "Import 1 line(s) into new grid M1"
+    dialog.accept()
+    assert len(plugin.session.site.lines) == 1
+    assert plugin._add_data_dialog is None  # closed: nothing was handed on

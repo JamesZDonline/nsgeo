@@ -646,29 +646,55 @@ again.
 4. Set **Destagger (m)** if you already know it. It applies to every line in
    the import, and you can change it per line afterwards (below).
 5. A line whose log never reached an RTK fix (every MALÅ and SEG-Y line so far,
-   and any DZT whose GPS never fixed) is placed on its GPS fixes as recorded, and
-   its **Status** says so: *ready · no RTK fix: placed on its 283 GPS fixes as
-   recorded*. Ordinary GPS scatters by a metre or two, so such a line can
-   zig-zag. **Smooth (m)** evens it out: each fix is averaged with the fixes
-   within half that distance along the track. It applies to every line placed
-   without RTK in the import, and you can change it per line afterwards in
-   **Edit lines** (below). 0 leaves the fixes as recorded, and they are always
-   kept, so smoothing can be changed or undone.
+   and any DZT whose GPS never fixed) goes one of two ways, shown in its
+   **Place by** cell. A line with RTK fixes always says **GPS**.
+   * In a survey without RTK, where no line in the import and no GPS line
+     already in the target grid has an RTK fix, the line is placed on its GPS
+     fixes as recorded (**GPS fixes**), and its **Status** says so: *ready · no
+     RTK fix: placed on its 283 GPS fixes as recorded*. Ordinary GPS scatters
+     by a metre or two, so such a line can zig-zag. **Smooth (m)** evens it
+     out: each fix is averaged with the fixes within half that distance along
+     the track. It applies to every line placed without RTK in the import, and
+     you can change it per line afterwards in **Edit lines** (below). 0 leaves
+     the fixes as recorded, and they are always kept, so smoothing can be
+     changed or undone.
+   * In a survey with RTK, a line without it has most likely lost its fix,
+     and its ordinary GPS would put it a metre or two out among neighbours
+     placed to a few centimetres. Its **Place by** is **Grid**: it is handed on
+     to be placed by the tapes (below), and its **Status** says *no RTK fix,
+     where other lines have one: handed on to Grid*.
+
+   Choose the other one in **Place by** to change where a line goes: **Grid**
+   in a survey without RTK, or **GPS fixes** when its own fixes are the best
+   placement you will get. Your choice stays while you add files or change
+   the target grid or **Smooth**, until the dialog closes.
 6. A row also says when the GPS and the survey wheel disagree on how long the
    line is by more than a fifth, for example *its GPS track is 176 m but its
    wheel says 83 m: check which is right*. nsgeo does not choose: GPS placement
    uses the GPS, and Grid placement uses the wheel. Look at the line on the map
    against something you know.
 7. Click **Import**. The button names what it will do, for example **Import 60
-   line(s) into new grid North**. A new grid is made and the lines are added in
-   one step; if adding the lines fails, the new grid is taken away again.
+   line(s) into new grid North**, or **Import 59 line(s) into new grid North,
+   hand on 1 to Grid** when a line goes on to be placed by the tapes. A new grid
+   is made and the lines are added in one step; if adding the lines fails, the
+   new grid is taken away again. Into a grid the site already has, Import goes
+   ahead when every file is to be handed on (**Hand on 1 file(s) to Grid**); a
+   new grid needs at least one line placed by GPS to be fitted around.
 
-Files GPS cannot place (no GPS log, or fewer than two positions in it) are not
-dropped. After the GPS lines go in, the dialog stays open, switched to **Grid**
-on the same grid, holding only those files. Each one's **Offset** and **Dir**
-are guessed from the GPS lines either side of it in file order and shown in
-amber, with a note in the **Note** column (for example *between FILE__003 and
-FILE__005*); **Direction** and **First line at** are hidden while they stand.
+Files GPS cannot place (no GPS log, or fewer than two positions in it) and
+lines without RTK set to **Grid** are not dropped. After the GPS lines go in,
+the dialog stays open, switched to **Grid** on the same grid, holding only
+those files. Each one's **Offset** and **Dir** are guessed from the GPS lines
+either side of it in file order and shown in amber, with a note in the
+**Note** column (for example *between FILE__003 and FILE__005*). A file the
+import's own lines give no guess for, such as a line added on its own to a
+grid that already holds the rest, is guessed from the lines already in the
+grid instead, by file number: a line left out of the first import keeps its
+number, so it lands between the lines numbered either side of it. A line
+walked again later under a new number is guessed by that number, so check it
+against your tapes. A GPS line in the grid placed without RTK is not used for
+a guess: its scatter is no guide. **Direction** and **First line at** are
+hidden while the guesses stand.
 Check them against your tapes and change any that are wrong (changing a row's
 **Offset** or **Dir** takes the amber and the note off both of that row's cells),
 then click **Import** to place them by the tapes, or
