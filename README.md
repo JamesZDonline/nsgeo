@@ -83,7 +83,7 @@ issues and smaller gaps are tracked in the
 
 ## Roadmap
 
-*Last updated 2026-12-10.* Large pieces of work are numbered milestones (M0,
+*Last updated 2026-12-11.* Large pieces of work are numbered milestones (M0,
 M1, …), each designed in [`docs/superpowers/specs/`](docs/superpowers/specs/)
 before it is built. Smaller requests are issues. This list is updated whenever
 a milestone merges or the plan changes.
@@ -152,6 +152,10 @@ release's notes list everything in it.
 - **M17d: Place by GPS** ([#134]): a tape line with a DZG beside it switched
   to GPS placement in place, keeping its processing, velocity fits and picks.
   Being designed.
+- **Wavelength on the profile** ([#315]): λ beside the velocity, from the
+  line's own dominant frequency after processing (before any gain step), as a
+  yardstick for the smallest thing the radargram resolves. Designed; being
+  built.
 
 ### Next, in order
 
@@ -412,6 +416,7 @@ Grouped by area. The order within a group is not a priority.
 [#309]: https://github.com/JamesZDonline/nsgeo/pull/309
 [#310]: https://github.com/JamesZDonline/nsgeo/pull/310
 [#312]: https://github.com/JamesZDonline/nsgeo/pull/312
+[#315]: https://github.com/JamesZDonline/nsgeo/issues/315
 
 ## Why
 
