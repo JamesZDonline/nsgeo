@@ -78,6 +78,10 @@ HELP: dict[str, str] = {
         "Moves each traverse along the way it was walked, so out and return traverses "
         "move opposite ways."
     ),
+    "mag_measure": (
+        "Works it out from the grid's own readings: each traverse against its neighbours "
+        "walked the other way."
+    ),
 }
 
 
@@ -150,11 +154,13 @@ def reach(control: str, rows: Sequence[RowFacts], *, compared: int = 0) -> Reach
         else:
             skipped.setdefault(why, []).append(row)
     applies = len(reached)
+    traverses = all(r.kind == MAG for r in rows)
     if control == "measure":
-        text = f"fills {applies} of {selected} · compares all {compared} lines"
+        noun = "traverses" if traverses else "lines"
+        text = f"fills {applies} of {selected} · compares all {compared} {noun}"
     else:
         text = f"{applies} of {selected}"
-        if all(r.kind == MAG for r in rows):
+        if traverses:
             text += " traverses"
     if skipped:
         text += " · skips " + ", ".join(f"{_who(g)} ({why})" for why, g in skipped.items())

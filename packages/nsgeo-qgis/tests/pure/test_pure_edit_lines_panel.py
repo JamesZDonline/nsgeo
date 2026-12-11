@@ -62,6 +62,9 @@ def test_measure_skips_a_gps_line_it_cannot_rule():
 
 def test_mag_rows_are_traverses():
     assert reach("scale", MAG8) == Reach(8, 8, ALL, "8 of 8 traverses")
+    assert reach("measure", MAG8[:3], compared=8) == Reach(
+        3, 3, ALL, "fills 3 of 3 · compares all 8 traverses"
+    )
 
 
 def test_no_selection_reaches_nothing_and_says_nothing():
@@ -81,7 +84,7 @@ def test_box_text_shows_one_value_or_the_range():
 
 
 def test_help_covers_every_control():
-    assert set(HELP) == set(CONTROLS) | {"mag_scale", "mag_destagger"}
+    assert set(HELP) == set(CONTROLS) | {"mag_scale", "mag_destagger", "mag_measure"}
     assert HELP["measure"] == (
         "Works it out from the data. Most lines get the grid's value; "
         "a line that clearly differs gets its own."

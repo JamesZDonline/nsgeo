@@ -50,6 +50,7 @@ from nsgeo.geometry import (
     TrackPlacement,
     grid_run,
 )
+from nsgeo.mag import MagSetup
 from nsgeo.model import Line
 from nsgeo.project import ProjectError
 from qgis.core import Qgis, QgsMessageLog
@@ -76,6 +77,7 @@ from qgis.PyQt.QtWidgets import (
 
 from nsgeo_qgis.destagger_job import (
     JobLine,
+    MagMeasureJob,
     MeasureJob,
     measure_summary,
     tape_ruled,
@@ -106,6 +108,7 @@ from nsgeo_qgis.line_edit import (
     same_placement,
     span_m,
     traverse_key,
+    traverse_row,
     width_across,
 )
 from nsgeo_qgis.refine import Refiner
@@ -204,6 +207,20 @@ MAG_DESTAGGER_TIP = (
     DESTAGGER_TIP + " On a magnetometer grid each traverse moves along the way it was "
     "walked, so outbound and return traverses move opposite ways."
 )
+MAG_MEASURE_TIP = (
+    "Works out the destagger from the grid's own readings: every traverse is compared "
+    "with its neighbours walked the other way, over its whole length, whatever is "
+    "selected. The grid's steps (Zero the grid, Destripe, Despike) are not used, and "
+    "nothing is compared across missing readings. The selection only chooses which rows "
+    "get filled: each selected traverse gets the grid's value, or its own when it clearly "
+    "differs, in the Destagger column. The box is left as it is. Nothing is written until "
+    "Apply or OK."
+)
+MAG_MEASURE_NO_TARGETS = "Select the traverses to fill, then press Measure."
+MAG_FILE_REPLACED = (
+    "The grid's file or its setup changed since this table opened, so nothing was "
+    "measured. Close Edit lines and open it again."
+)
 # A magnetometer row can change only these two cells.
 MAG_EDITABLE = {COL_SCALE, COL_DESTAGGER}
 SPACING_TIP = (
@@ -263,8 +280,8 @@ class _MeasureRun:
     snapshot: dict[str, GridPlacement | TrackPlacement]
     targets: list[str]
     labels: dict[str, str]
-    job: MeasureJob
-    paths: dict[str, str]  # row key -> resolved file path, the cache's key
+    job: MeasureJob | MagMeasureJob
+    paths: dict[str, str]  # row key -> resolved file path, the cache's key (GPR only)
     gps_note: str = ""  # the GPS rows Measure left alone: at an angle, or too short
 
 
@@ -388,6 +405,10 @@ class EditLinesDialog(QDialog):
         self._grid_ids: list[str] = []
         # A magnetometer grid lists its file's traverses, not lines (mag plan B, Q2-Q4).
         self._mag = False
+        # The file the traverses were listed from (key, setup, rows, readings): Measure
+        # refuses another file, or this one under another setup, whose traverses would
+        # not be the rows the table shows.
+        self._mag_seen: tuple[str, MagSetup, int, int] | None = None
         # Measure (#159): created before the first _refresh, which reads `busy`.
         self._measurer = Refiner(self)
         self._bins: dict[str, EnvelopeBins] = {}
@@ -403,6 +424,7 @@ class EditLinesDialog(QDialog):
                 mag = session.mag_file_on(grid_id)
                 if mag is not None:
                     mag_key = session.mag_key(mag)
+                    self._mag_seen = (mag_key, mag.setup, mag.n_rows, mag.n_readings)
                     for t in mag.traverses(session.grid(grid_id)):
                         key = traverse_key(mag_key, t.row)
                         self._order.append(key)
@@ -564,7 +586,7 @@ class EditLinesDialog(QDialog):
         self.destagger_box.refused.connect(self._box_said)
         self.destagger_box.setToolTip(destagger_tip)
         self.measure_button = QPushButton("Measure")
-        self.measure_button.setToolTip(MEASURE_TIP)
+        self.measure_button.setToolTip(MAG_MEASURE_TIP if self._mag else MEASURE_TIP)
         self.measure_button.clicked.connect(self.measure)
         self.true_spacing_button = QPushButton("True distance")
         self.true_spacing_button.clicked.connect(lambda: self.set_spacing(False))
@@ -596,8 +618,8 @@ class EditLinesDialog(QDialog):
 
     def _make_chips(self) -> None:
         """A chip (which selected lines the control changes) and a help line per control the
-        grid shows: every control on a GPR grid, Scale and Destagger on a mag grid."""
-        shown = ("scale", "destagger") if self._mag else CONTROLS
+        grid shows: every control on a GPR grid; Scale, Destagger and Measure on a mag grid."""
+        shown = ("scale", "destagger", "measure") if self._mag else CONTROLS
         self.chips: dict[str, QLabel] = {}
         self.help_labels: dict[str, QLabel] = {}
         for control in shown:
@@ -631,7 +653,6 @@ class EditLinesDialog(QDialog):
             self.start_box,
             self.snap_button,
             self.fit_button,
-            self.measure_button,
             self.true_spacing_button,
             self.even_spacing_button,
             self.smooth_box,
@@ -771,6 +792,7 @@ class EditLinesDialog(QDialog):
                 self._control(
                     "destagger", "Destagger (m)", self.destagger_box, tip=MAG_DESTAGGER_TIP
                 ),
+                self._control("measure", self.measure_button),  # M19b Plan B
             )
         )
         return page
@@ -1210,7 +1232,10 @@ class EditLinesDialog(QDialog):
             return
         targets = self.selected_keys()
         if not targets:
-            self._say(MEASURE_NO_TARGETS)
+            self._say(MAG_MEASURE_NO_TARGETS if self._mag else MEASURE_NO_TARGETS)
+            return
+        if self._mag:
+            self._measure_mag(targets)
             return
         try:
             frames = self._frames()
@@ -1267,9 +1292,42 @@ class EditLinesDialog(QDialog):
         }
         cached = {k: self._bins[p] for k, p in paths.items() if p in self._bins}
         job = MeasureJob(lines, cached)
-        self._run = run = _MeasureRun(site, snapshot, targets, labels, job, paths, gps_note)
+        self._start(_MeasureRun(site, snapshot, targets, labels, job, paths, gps_note))
+
+    def _measure_mag(self, targets: list[str]) -> None:
+        """Measure on a magnetometer grid: every traverse of the grid's file as the table
+        places it, at destagger 0 (C1). Never another file's readings than the rows were
+        listed from, nor this file's under another setup (M19b Plan B)."""
+        mag = self.session.mag_file_on(self.grid_id)
+        if mag is None or self._mag_seen != (
+            self.session.mag_key(mag),
+            mag.setup,
+            mag.n_rows,
+            mag.n_readings,
+        ):
+            self._say(MAG_FILE_REPLACED)
+            return
+        try:
+            frames = self._frames()
+            snapshot = self._measure_snapshot(frames)
+            grid = frames[self.grid_id]
+        except (KeyError, ProjectError) as exc:
+            self._say(self._unavailable(exc))
+            return
+        rows = {
+            key: (traverse_row(key), placement)
+            for key, placement in snapshot.items()
+            if isinstance(placement, GridPlacement)
+        }
+        labels = {k: self._label_of(k) for k in self._order}
+        job = MagMeasureJob(mag, grid, rows)
+        self._start(_MeasureRun(self.session.site, snapshot, targets, labels, job, {}, ""))
+
+    def _start(self, run: _MeasureRun) -> None:
+        """Run `run`'s job in the background; Stop cancels it."""
+        self._run = run
         self._measurer.start(
-            [job],
+            [run.job],
             lambda landed: self._measure_landed(run, landed),
             lambda message: self._measure_error(run, message),
         )
@@ -1331,7 +1389,7 @@ class EditLinesDialog(QDialog):
             if done < total:
                 self._say(f"Measuring… read {done} of {total} lines")
             else:
-                self._say("Measuring… comparing lines")
+                self._say(f"Measuring… comparing {self._measure_noun()}")
         except Exception as exc:  # noqa: BLE001 -- a Qt slot must not raise
             self._failed(exc)
 
@@ -1378,15 +1436,21 @@ class EditLinesDialog(QDialog):
             if value is not None and isinstance(self._edits[key], (LineEdit, TrackEdit)):
                 edit = self._live(self._edits[key], frames)
                 self._edits[key] = dataclasses.replace(edit, travel_shift=round(value, 3))
-        summary = measure_summary(result, run.targets, job.unreadable, run.labels)
+        noun = self._measure_noun()
+        summary = measure_summary(result, run.targets, job.unreadable, run.labels, noun=noun)
         if run.gps_note:
             summary = f"{summary} {run.gps_note}"
         self._refresh(summary)
         # The visible line names at most six per group; the tooltip names them all.
-        full = measure_summary(result, run.targets, job.unreadable, run.labels, limit=None)
+        full = measure_summary(
+            result, run.targets, job.unreadable, run.labels, limit=None, noun=noun
+        )
         if run.gps_note:
             full = f"{full} {run.gps_note}"
         self.status.setToolTip(full if full != summary else "")
+
+    def _measure_noun(self) -> str:
+        return "traverses" if self._mag else "lines"
 
     def done(self, r: int) -> None:
         # Hiding the dialog makes a focused box finish its edit; a closing dialog takes no more

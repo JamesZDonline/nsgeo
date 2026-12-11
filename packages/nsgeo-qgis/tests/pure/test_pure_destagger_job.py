@@ -6,20 +6,30 @@ from dataclasses import replace
 import nsgeo.model.survey as survey_module
 import nsgeo_qgis.destagger_job as job_module
 import numpy as np
+import pytest
 from nsgeo.destagger import (
     AxisResult,
     DestaggerResult,
     LineResult,
     LineStatus,
+    MeasureStopped,
     envelope_bins,
 )
 from nsgeo.destagger.measure import NO_DISTANCE, ONE_WAY
 from nsgeo.geometry import GridPlacement
+from nsgeo.geometry.grid import Grid
 from nsgeo.io.dzt import read_header, read_samples
+from nsgeo.mag import MagFile, MagSetup
 from nsgeo.model import Line
 from nsgeo.model.survey import clear_profile_cache
-from nsgeo_qgis.destagger_job import JobLine, MeasureJob, measure_summary, tape_ruled
-from plugin_testing import synthetic_dzt
+from nsgeo_qgis.destagger_job import (
+    JobLine,
+    MagMeasureJob,
+    MeasureJob,
+    measure_summary,
+    tape_ruled,
+)
+from plugin_testing import synthetic_dzt, synthetic_grad601
 
 
 def _job_lines(tmp_path, n=4, **kw):
@@ -381,3 +391,63 @@ def test_no_limit_names_every_line():
     text = measure_summary(result, list(lines), {}, LABELS, limit=None)
     assert "more" not in text
     assert text.endswith("L8 +0.280.")
+
+
+# ---- magnetometer traverses (M19b Plan B) --------------------------------------------
+
+
+def _mag(tmp_path):
+    """8 traverses of 32 readings on a 4 x 4 m mag grid."""
+    path = synthetic_grad601(tmp_path / "mag", "m.dat")
+    grid = Grid("M", (0.0, 0.0), 0.0, 4.0, 4.0, "EPSG:32616", 0.5, instrument="mag")
+    return MagFile.open(path, "M", MagSetup()), grid
+
+
+def test_mag_job_measures_the_rows_it_was_given(tmp_path, monkeypatch):
+    mag, grid = _mag(tmp_path)
+    placed = mag.traverses(grid)
+    seen = []
+    empty = DestaggerResult({}, {})
+    monkeypatch.setattr(job_module, "measure_mag", lambda lines, stop: seen.append(lines) or empty)
+    rows = {"m#2": (1, placed[1].placement), "m#3": (2, placed[2].placement)}
+    job = MagMeasureJob(mag, grid, rows)
+    assert job.progress == (0, 0)
+    job.run(lambda: False)
+    assert [ln.key for ln in seen[0]] == ["m#2", "m#3"]
+    assert np.array_equal(seen[0][1].readings, placed[2].walked(mag.readings()[2]))
+    assert job.prepared == {} and job.unreadable == {} and not job.stopped
+    assert job.result is empty
+
+
+def test_mag_job_stopped_keeps_no_result(tmp_path, monkeypatch):
+    mag, grid = _mag(tmp_path)
+
+    def stopped(lines, stop):
+        raise MeasureStopped()
+
+    monkeypatch.setattr(job_module, "measure_mag", stopped)
+    job = MagMeasureJob(mag, grid, {"m#1": (0, mag.traverses(grid)[0].placement)})
+    job.run(lambda: True)
+    assert job.stopped and job.result is None
+
+
+def test_mag_job_lets_a_missing_file_raise_for_the_refiner_to_report(tmp_path):
+    mag, grid = _mag(tmp_path)
+    rows = {"m#1": (0, mag.traverses(grid)[0].placement)}
+    mag.path.unlink()
+    with pytest.raises(OSError):
+        MagMeasureJob(mag, grid, rows).run(lambda: False)
+
+
+def test_the_summary_can_name_traverses():
+    result = DestaggerResult(_axes(_axis("y", -0.25, used=24, spread=0.01)), {})
+    assert measure_summary(result, [], {}, LABELS, noun="traverses") == (
+        "Measured -0.250 m from 24 traverses (±0.010 m)."
+    )
+    two = DestaggerResult(
+        _axes(_axis("x", -0.1, used=8, spread=0.02), _axis("y", 0.2, used=9, spread=0.03)), {}
+    )
+    assert "from 8 traverses" in measure_summary(two, [], {}, LABELS, noun="traverses")
+    assert measure_summary(result, [], {}, LABELS) == (
+        "Measured -0.250 m from 24 lines (±0.010 m)."
+    )

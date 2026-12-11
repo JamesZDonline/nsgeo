@@ -138,6 +138,7 @@ release's notes list everything in it.
 | M19b Plan A | Magnetometer cleanup, M19b's first plan: Zero the grid, Destripe and Despike as steps in the Processing panel for a mag grid, added, repeated and reordered like a line's, saved per grid with presets kept apart from the GPR ones, and Apply to mag grids…; Difference on the Mag map shows what a step removed; the map and the export run each grid's steps, never changing the `.dat` file. A click on a mag grid in nsgeo Survey keeps Processing in front, and Whole site has no Source box ([#302]) | next release |
 | | New GPR grid…: tape files go into Add data's Grid page before their grid exists, with their lengths in the table, and New GPR grid… opens the grid window sized from them, the new grid becoming the import's target; from the toolbar the page opens on no grid; Import and add another keeps Add data open for the next grid; the page runs files, target grid, settings, as the GPS page does; a new grid with no corners is centred on the map view; the corners table runs clockwise from the origin, as Pick all and Rotate do ([#307]) | next release |
 | | Not a carry, M17c's last follow-up: on a GPS line, Trim traces lists each carry as a row, one per hatch on the profile, and outlines the selected one; **Not a carry** rejects a carry the GPS invented, so its traces are placed by the GPS and its gap closes in the profile, slices, cuts and fits; **Real carry** keeps the gap and stops asking; carries still to judge are counted in the strip and on the Survey panel's badge, and Undo puts a row back. Older sites open unchanged ([#263], [#304]) | next release |
+| M19b Plan B | Measure on a magnetometer grid, Plan B's first part: in Edit lines, Measure compares each traverse with its neighbours walked the other way, over the whole grid and from the file's own readings (not the cleanup steps), and fills the Destagger box with the grid's value and each selected traverse with it or its own; a traverse whose halves disagree keeps the grid's value and is named, and nothing changes until OK. Tuned on six Grad601 grids, the radar numbers unchanged ([#310]) | next release |
 
 ### In progress
 
@@ -171,8 +172,10 @@ than reworking M16–M17 afterwards.
    the Processing panel (zero, destripe, despike) and Edit lines (destagger),
    joined into one map with the grids levelled to each other, and a mag strip
    above the radargram on lines and cuts. Designed, in three parts. The first,
-   M19a, and M19b's first plan, the cleanup steps, are done (above); M19b's
-   Plan B, levelling across grids and Measure on a magnetometer grid, is next.
+   M19a, M19b's first plan, the cleanup steps, and its Plan B's first part,
+   Measure on a magnetometer grid, are done (above); levelling across grids,
+   Plan B's second part, waits for the panels work ([#244]), since both change
+   the Mag panel.
 
 Not yet placed in the order:
 
@@ -402,6 +405,7 @@ Grouped by area. The order within a group is not a priority.
 [#303]: https://github.com/JamesZDonline/nsgeo/pull/303
 [#304]: https://github.com/JamesZDonline/nsgeo/pull/304
 [#307]: https://github.com/JamesZDonline/nsgeo/pull/307
+[#310]: https://github.com/JamesZDonline/nsgeo/pull/310
 
 ## Why
 

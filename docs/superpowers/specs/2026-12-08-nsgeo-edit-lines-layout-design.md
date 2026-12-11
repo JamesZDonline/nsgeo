@@ -368,3 +368,4 @@ The owner walked the branch and asked for these. They replace what is written ab
 - Q1: a Label change marks only **Fix placement** with the dot, as built.
 - Q2: a line that this dialog moves off the grid and back keeps its tick in the grid's remembered slice lines. A line that wasn't ticked when the dialog opened stays unticked.
 - Q3: Enter in the Shift amount presses **Shift**, not OK.
+- Measure on a magnetometer grid (M19b Plan B, #310) merged in after the walk. It sits under Destagger in the magnetometer **Alignment** box, with its own chip ("fills N of N · compares all M traverses") and help line. As on a GPR grid, it fills the Destagger column and leaves the box alone.

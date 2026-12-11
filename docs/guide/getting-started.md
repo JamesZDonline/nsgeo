@@ -457,7 +457,7 @@ A line of help under each control says what it is for. The chip on **Measure** a
 says how many lines it will compare, leaving out lines it cannot read or that now
 sit on another grid. On a magnetometer grid
 there are no tabs: the table shows each traverse with its **Scale** and **Destagger (m)**,
-and one **Alignment** box changes them.
+and one **Alignment** box holds **Scale**, **Destagger** and **Measure**.
 
 The **Note** column flags a line that starts off its edge, or that lies outside
 the grid's width. Nothing changes until you click **Apply** or **OK**. **Apply**
@@ -1498,7 +1498,7 @@ is every grid, and **nsgeo Survey** shows each file, its missing readings and
 
 To destagger or stretch the traverses, right-click the grid (or its file) and
 choose **Edit lines…**. Each row is one traverse. Type a **Destagger** (m) or a
-**Scale**, or select rows, type in the boxes under the table and press Enter, then click **OK**. A
+**Scale**, or select rows, type in the boxes under the table and press Enter, then click **Apply** or **OK**. A
 destagger moves a traverse along the way it was walked, so the traverses walked
 one way and the other move opposite ways: if features on neighbouring traverses
 are offset, try a quarter of a metre, one sign or the other. Only Scale and
@@ -1543,7 +1543,16 @@ a saved one or deletes it; magnetometer and GPR presets are kept apart.
 holds a file with this grid's steps, after one confirmation. Nothing in the
 `.dat` file is changed.
 
-Measure on a magnetometer grid is not built yet.
+**Measure the destagger.** Measure works on a magnetometer grid as on a GPR
+grid: in **Edit lines…**, select the traverses to fill and press **Measure**. It
+compares each traverse with its neighbours walked the other way, using the
+file's own readings. The grid's steps and any destagger already typed are
+ignored, so pressing it twice gives the same value, and nothing is compared
+across missing readings. Each selected traverse gets the grid's value or, where
+it is clearly off on its own, its own; the **Destagger** box is left as it is. The
+summary under the table gives the grid's value and names the traverses that get
+their own value, change partway along or have no clear match. **Stop** stops it,
+and nothing changes until **Apply** or **OK**.
 
 ---
 

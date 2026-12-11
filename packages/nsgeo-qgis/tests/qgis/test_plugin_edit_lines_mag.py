@@ -91,12 +91,12 @@ def test_only_scale_and_destagger_can_be_edited_on_mag(dialog):
         dlg.up_button,
         dlg.down_button,
         dlg.fit_button,
-        dlg.measure_button,
         dlg.true_spacing_button,
         dlg.even_spacing_button,
     ):
         assert w.isHidden(), w
     assert not dlg.scale_box.isHidden() and not dlg.destagger_box.isHidden()
+    assert not dlg.measure_button.isHidden()  # Measure works on mag (M19b Plan B)
     before = [dlg.edit_for(k) for k in dlg._order]
     for col, text in ((COL_OFFSET, "9"), (COL_START, "1"), (COL_DIR, "-1"), (COL_LABEL, "x")):
         assert not _cell(dlg, 0, col).flags() & Qt.ItemFlag.ItemIsEditable
@@ -183,11 +183,13 @@ def test_gpr_edit_lines_is_unchanged(mag_site):
     dlg.deleteLater()
 
 
-def test_a_mag_grid_has_chips_and_help_for_scale_and_destagger_only(dialog):
+def test_a_mag_grid_has_chips_and_help_for_scale_destagger_and_measure_only(dialog):
     session, root, dlg = dialog
-    assert set(dlg.chips) == set(dlg.help_labels) == {"scale", "destagger"}
+    assert set(dlg.chips) == set(dlg.help_labels) == {"scale", "destagger", "measure"}
     assert dlg.help_labels["scale"].text() == HELP["mag_scale"]
     assert dlg.help_labels["destagger"].text() == HELP["mag_destagger"]
+    assert dlg.help_labels["measure"].text() == HELP["mag_measure"]
     dlg.select_keys(dlg.keys())
     n = len(dlg.keys())
     assert dlg.chips["scale"].text() == f"{n} of {n} traverses"
+    assert dlg.chips["measure"].text() == f"fills {n} of {n} · compares all {n} traverses"

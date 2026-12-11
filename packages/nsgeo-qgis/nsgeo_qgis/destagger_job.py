@@ -1,8 +1,9 @@
 """The background half of Measure in Edit lines (#159).
 
 `MeasureJob` is a `RefineJob` for `nsgeo_qgis.refine.Refiner`: it reads the
-lines the dialog has not prepared yet, then measures them. It imports no Qt and
-touches no session, site or widget: the dialog captures everything it needs
+lines the dialog has not prepared yet, then measures them. `MagMeasureJob` is its
+counterpart for a magnetometer grid's traverses (M19b Plan B). Neither imports Qt
+or touches a session, site or widget: the dialog captures everything they need
 (paths, headers, placements, each line's place on its grid's ruler) on the GUI
 thread when Measure is pressed.
 `measure_summary` is the plain function that turns the result into the status line.
@@ -26,10 +27,13 @@ from nsgeo.destagger import (
     MeasureStopped,
     envelope_bins,
     measure_destagger,
+    measure_mag,
     one_way_result,
+    traverse_lines,
 )
-from nsgeo.geometry import GridPlacement, RuledLine, TrackPlacement
+from nsgeo.geometry import Grid, GridPlacement, RuledLine, TrackPlacement
 from nsgeo.io import RadarFileError, RadarHeader
+from nsgeo.mag import MagFile
 from nsgeo.model import Line, line_record
 
 #: Names listed per group in the summary before "and {n} more" (P12).
@@ -128,6 +132,34 @@ class MeasureJob:
             self.stopped = True
 
 
+class MagMeasureJob:
+    """Measure on a magnetometer grid: every traverse of `mag`, placed as `rows` says.
+
+    `rows` maps each row key to its traverse's row in the file and its placement as the
+    table shows it; `traverse_lines` keeps the scale and ignores the destagger (C1). A
+    file read whole is quick, so there is nothing to prepare or report progress on. A
+    file that cannot be read raises, and the `Refiner` reports it."""
+
+    def __init__(
+        self, mag: MagFile, grid: Grid, rows: Mapping[str, tuple[int, GridPlacement]]
+    ) -> None:
+        self._mag = mag
+        self._grid = grid
+        self._rows = dict(rows)
+        self.prepared: dict[str, EnvelopeBins] = {}  # always empty: nothing is cached
+        self.unreadable: dict[str, str] = {}  # always empty: the file is read whole
+        self.result: DestaggerResult | None = None
+        self.stopped = False
+        self.progress: tuple[int, int] = (0, 0)
+
+    def run(self, should_stop: Callable[[], bool]) -> None:
+        lines = traverse_lines(self._mag, self._grid, self._rows)
+        try:
+            self.result = measure_mag(lines, should_stop)
+        except MeasureStopped:
+            self.stopped = True
+
+
 def _names(items: Sequence[str], sep: str, limit: int | None) -> str:
     if limit is None:
         return sep.join(items)
@@ -143,12 +175,14 @@ def measure_summary(
     unreadable: Mapping[str, str],
     labels: Mapping[str, str],
     limit: int | None = MAX_NAMES,
+    noun: str = "lines",
 ) -> str:
     """The status line after a measure. The groups describe only `filled`, the
     rows that were selected (P6). Each group names at most `limit` lines (P12);
     `None` names them all, for the tooltip (Ruling 15). With tape and GPS lines
     both in the result, each value names its kind, and the last sentence says which
-    kind's value went into the Destagger box (spec §4.4)."""
+    kind's value went into the Destagger box (spec §4.4). `noun` names what the
+    value was measured from: "traverses" on a magnetometer grid."""
     parts: list[str] = []
     axes = list(result.axes.values())
     one = len(axes) == 1
@@ -158,7 +192,7 @@ def measure_summary(
     for a in axes:
         along = f"Along {a.axis}, {_KIND_WORDS[a.kind]}:" if kinds else f"Along {a.axis}:"
         if a.destagger is not None:
-            numbers = f"{a.destagger:+.3f} m from {a.lines_used} lines (±{a.spread_m:.3f} m)."
+            numbers = f"{a.destagger:+.3f} m from {a.lines_used} {noun} (±{a.spread_m:.3f} m)."
             parts.append(f"Measured {numbers}" if one else f"{along} measured {numbers}")
         elif one:
             parts.append(f"Could not measure: {a.reason}. Nothing was changed.")
