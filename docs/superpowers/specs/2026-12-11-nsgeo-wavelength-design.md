@@ -1,7 +1,7 @@
 # Wavelength beside the velocity, from the line's own spectrum
 
 Status: designed with the owner, 2026-12-11 ("yes, go ahead with whole line"). A small change:
-one read-out on the Profile panel. Branch `nsgeo-wavelength`.
+one read-out on the Profile panel. Branch `nsgeo-wavelength`, issue #315.
 
 ## Why
 
@@ -46,7 +46,8 @@ known.
 6. **No λ** (the label reads as today) when:
    - the line has no velocity (the label is empty today, so it stays empty);
    - a cut is showing (the Spectrum view is for lines only);
-   - no trace has a finite spectrum, or the stack refuses to run (the profile reports that itself).
+   - no trace has a finite spectrum, or a step it measures (one before the first gain or
+     amplitude step) refuses to run. The profile reports the refusal itself.
 
 ## Cost
 
