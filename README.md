@@ -150,7 +150,7 @@ release's notes list everything in it.
 - **M22: panels** ([#244]): a Default layout entry in the Panels menu that puts
   nsgeo's panels back in their places, leaving QGIS's own alone, and one nsgeo
   Map panel in place of Slices and Mag: a GPR page and a Magnetometer page,
-  switched by buttons, with Map in the Panels menu and Map work in place of
+  switched by tabs, with Map in the Panels menu and Map work in place of
   Slices work. Being built, in stacked pull requests.
 
 ### Next, in order

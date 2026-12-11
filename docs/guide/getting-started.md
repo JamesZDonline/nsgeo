@@ -167,9 +167,9 @@ any other QGIS panel.
   **Add step**, **Remove**, **↑** and **↓**, **View** (**Difference** and
   **Spectrum**), **Apply to grid…** and **Presets**.
 - **nsgeo Map** (right) holds the slices and the magnetometer maps. When the site
-  has both GPR and magnetometer grids, two buttons at the top, **GPR** and
+  has both GPR and magnetometer grids, two tabs at the top, **GPR** and
   **Magnetometer**, switch its page; with only one kind of grid there are no
-  buttons. The **GPR** page builds time and depth slices across a grid. The first
+  tabs. The **GPR** page builds time and depth slices across a grid. The first
   time nsgeo starts, the panel sits as a tab behind **nsgeo Processing**. The
   **Magnetometer** page maps a magnetometer grid, or every magnetometer grid that
   holds a file: **This grid** and **Whole site** choose what is drawn. The map is
