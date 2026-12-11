@@ -16,8 +16,10 @@ from nsgeo.model.survey import Line, Site
 from nsgeo.model.trim import Trim
 from nsgeo.processing import StepStack, build_step
 from nsgeo.project import (
+    ANTENNA_SEP_SCHEMA_VERSION,
     CUTS_SCHEMA_VERSION,
     MAG_SCHEMA_VERSION,
+    MEAN_RECORD_SCHEMA_VERSION,
     READABLE_SCHEMA_VERSIONS,
     TRACK_ANCHOR_SCHEMA_VERSION,
     TRACK_SCHEMA_VERSION,
@@ -128,9 +130,9 @@ def test_rejects_future_schema_version(tmp_path, site):
     out = tmp_path / "survey.nsgeo.json"
     save_site(site, out)
     doc = json.loads(out.read_text())
-    doc["schema_version"] = 7
+    doc["schema_version"] = 9
     out.write_text(json.dumps(doc))
-    with pytest.raises(ProjectError, match="schema version 7"):
+    with pytest.raises(ProjectError, match="schema version 9"):
         load_site(out)
 
 
@@ -885,18 +887,18 @@ def test_cuts_round_trip_and_bump_the_schema_only_when_present(tmp_path):
     assert load_site(path).cuts == []
 
 
-def test_loads_schema_1_to_6_and_refuses_7(tmp_path):
-    assert READABLE_SCHEMA_VERSIONS == (1, 2, 3, 4, 5, 6)
+def test_loads_schema_1_to_8_and_refuses_9(tmp_path):
+    assert READABLE_SCHEMA_VERSIONS == (1, 2, 3, 4, 5, 6, 7, 8)
     path = tmp_path / "survey.nsgeo.json"
     save_site(_cut_site(), path)
     doc = json.loads(path.read_text())
-    for version, ok in [*((v, True) for v in range(1, 7)), (7, False)]:
+    for version, ok in [*((v, True) for v in range(1, 9)), (9, False)]:
         doc["schema_version"] = version
         path.write_text(json.dumps(doc))
         if ok:
             load_site(path)
         else:
-            with pytest.raises(ProjectError, match="schema version 7"):
+            with pytest.raises(ProjectError, match="schema version 9"):
                 load_site(path)
 
 
@@ -985,7 +987,9 @@ def test_a_line_record_lifts_the_file_to_version_3_and_round_trips(tmp_path, sit
 
 def test_a_grid_record_lifts_the_file_to_version_3_and_round_trips(tmp_path, site):
     a, b = _record(), _record("data/L1.DZT", "fit-2", "L1")
-    average = VelocitySource.from_fits([a.members[0], b.members[0]], None)
+    average = dataclasses.replace(
+        VelocitySource.from_fits([a.members[0], b.members[0]], None), method="weighted mean"
+    )
     site.grids[0] = dataclasses.replace(
         site.grids[0], velocity=VelocityModel.constant(average.v_m_ns), velocity_source=average
     )
@@ -993,6 +997,61 @@ def test_a_grid_record_lifts_the_file_to_version_3_and_round_trips(tmp_path, sit
     save_site(site, out)
     assert _version(out) == 3
     assert load_site(out).grids[0].velocity_source == average
+
+
+def _mean_record() -> VelocitySource:
+    a, b = _record(), _record("data/L1.DZT", "fit-2", "L1")
+    return VelocitySource.from_fits([a.members[0], b.members[0]], "2026-12-09T00:00:00Z")
+
+
+def test_a_mean_record_saves_as_version_7_and_loads_back(tmp_path, site):
+    average = _mean_record()
+    assert average.method == "mean"
+    site.grids[0] = dataclasses.replace(
+        site.grids[0], velocity=VelocityModel.constant(average.v_m_ns), velocity_source=average
+    )
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    assert _version(out) == MEAN_RECORD_SCHEMA_VERSION == 7
+    assert load_site(out).grids[0].velocity_source == average
+
+
+def test_a_mean_record_outranks_anchored_gps(tmp_path):
+    site, _ = _unanchored_site(tmp_path)
+    average = _mean_record()
+    site.lines[0] = dataclasses.replace(
+        site.lines[0], velocity=VelocityModel.constant(average.v_m_ns), velocity_source=average
+    )
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    assert _version(out) == 7
+
+
+def test_an_antenna_separation_outranks_a_mean_record(tmp_path):
+    """A site with a mean record and a separation saves as 8, the separation's
+    version, and loads back with both."""
+    site, _ = _unanchored_site(tmp_path)
+    average = _mean_record()
+    site.lines[0] = dataclasses.replace(
+        site.lines[0],
+        velocity=VelocityModel.constant(average.v_m_ns),
+        velocity_source=average,
+        antenna_sep_m=0.23,
+    )
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    assert _version(out) == ANTENNA_SEP_SCHEMA_VERSION == 8
+    back = load_site(out).lines[0]
+    assert (back.velocity_source, back.antenna_sep_m) == (average, 0.23)
+
+
+def test_an_old_weighted_record_alone_keeps_version_3(tmp_path, site):
+    old = dataclasses.replace(_mean_record(), method="weighted mean")
+    site.lines[0] = dataclasses.replace(site.lines[0], velocity_source=old)
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    assert _version(out) == VELOCITY_SOURCE_SCHEMA_VERSION == 3
+    assert load_site(out).lines[0].velocity_source == old
 
 
 def test_a_record_and_cuts_save_as_version_3(tmp_path, site):
@@ -1010,9 +1069,9 @@ def test_a_site_loads_and_a_newer_schema_version_is_refused(tmp_path, site):
     save_site(site, out)
     load_site(out)
     doc = json.loads(out.read_text())
-    doc["schema_version"] = 7
+    doc["schema_version"] = 9
     out.write_text(json.dumps(doc))
-    with pytest.raises(ProjectError, match="schema version 7"):
+    with pytest.raises(ProjectError, match="schema version 9"):
         load_site(out)
 
 
@@ -1582,16 +1641,16 @@ def test_travel_shift_and_grid_id_are_written_only_when_set(tmp_path):
     assert back.travel_shift == 0.24 and back.grid_id == "G1"
 
 
-def test_schema_4_is_readable_and_7_is_not(tmp_path):
-    assert 4 in READABLE_SCHEMA_VERSIONS and 7 not in READABLE_SCHEMA_VERSIONS
+def test_schema_4_is_readable_and_9_is_not(tmp_path):
+    assert 4 in READABLE_SCHEMA_VERSIONS and 9 not in READABLE_SCHEMA_VERSIONS
     site, _ = _gps_site(tmp_path)
     out = tmp_path / "survey.nsgeo.json"
     save_site(site, out)
     assert load_site(out).lines
     doc = json.loads(out.read_text())
-    doc["schema_version"] = 7
+    doc["schema_version"] = 9
     out.write_text(json.dumps(doc))
-    with pytest.raises(ProjectError, match="schema version 7"):
+    with pytest.raises(ProjectError, match="schema version 9"):
         load_site(out)
 
 
@@ -1711,6 +1770,22 @@ def test_a_track_without_rtk_round_trips_at_schema_6(tmp_path, smooth_m):
     assert (loaded.anchor_on, loaded.smooth_m) == ("all", smooth_m)
 
 
+def test_a_track_without_rtk_with_an_antenna_separation_saves_as_8(tmp_path):
+    """The highest feature names the version: the separation (#296) chains
+    after the mean record, which chains after the track anchor, so a site with
+    a separation and an anchored track saves as 8 and keeps both."""
+    site, _ = _unanchored_site(tmp_path)
+    site.lines = [dataclasses.replace(site.lines[0], antenna_sep_m=0.23)]
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    assert (
+        doc["schema_version"] == ANTENNA_SEP_SCHEMA_VERSION == MEAN_RECORD_SCHEMA_VERSION + 1 == 8
+    )
+    loaded = load_site(out).lines[0]
+    assert (loaded.antenna_sep_m, loaded.placement.anchor_on) == (0.23, "all")
+
+
 def test_an_rtk_only_site_still_saves_at_schema_4_with_no_new_key(tmp_path):
     site, _ = _gps_site(tmp_path)
     out = tmp_path / "survey.nsgeo.json"
@@ -1802,6 +1877,66 @@ def test_no_trims_writes_no_key(tmp_path, site):
     save_site(site, out)
     entry = json.loads(out.read_text())["lines"][0]
     assert "trims" not in entry and "kept" not in entry
+
+
+def test_not_carries_round_trip_and_are_saved_only_when_set(tmp_path):
+    site, _ = _gps_site(tmp_path)
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    assert "not_carries" not in doc["lines"][0]["placement"]
+    assert doc["schema_version"] == TRACK_SCHEMA_VERSION
+    assert load_site(out).lines[0].placement.not_carries == ()
+
+    placement = dataclasses.replace(site.lines[0].placement, not_carries=((20, 28),))
+    site.lines = [dataclasses.replace(site.lines[0], placement=placement)]
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    assert doc["lines"][0]["placement"]["not_carries"] == [[20, 28]]
+    assert doc["schema_version"] == TRACK_SCHEMA_VERSION
+    assert load_site(out).lines[0].placement.not_carries == ((20, 28),)
+
+
+@pytest.mark.parametrize("bad", [[[28, 20]], [["a", 28]]])
+def test_an_ill_formed_not_carries_entry_refuses_the_file(tmp_path, bad):
+    site, _ = _gps_site(tmp_path)
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    doc["lines"][0]["placement"]["not_carries"] = bad
+    out.write_text(json.dumps(doc))
+    with pytest.raises(ProjectError, match="invalid placement for line"):
+        load_site(out)
+
+
+def test_real_carries_round_trip_and_are_saved_only_when_set(tmp_path):
+    site, _ = _gps_site(tmp_path)
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    assert "real_carries" not in doc["lines"][0]
+    assert load_site(out).lines[0].real_carries == ()
+
+    site.lines = [dataclasses.replace(site.lines[0], real_carries=((20, 28), (28, 29)))]
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    assert doc["lines"][0]["real_carries"] == [[20, 28], [28, 29]]
+    assert doc["schema_version"] == TRACK_SCHEMA_VERSION
+    assert load_site(out).lines[0].real_carries == ((20, 28), (28, 29))
+
+
+@pytest.mark.parametrize(
+    "bad", [[[28, 20]], [["a", 28]], [[20]], [20, 28], {"a": 1}, "x", [[1.0, 2]]]
+)
+def test_an_ill_formed_real_carries_entry_refuses_the_file(tmp_path, bad):
+    site, _ = _gps_site(tmp_path)
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    doc["lines"][0]["real_carries"] = bad
+    out.write_text(json.dumps(doc))
+    with pytest.raises(ProjectError, match="real_carries"):
+        load_site(out)
 
 
 def _mag_steps_site(tmp_path):

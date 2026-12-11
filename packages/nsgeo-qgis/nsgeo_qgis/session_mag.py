@@ -48,7 +48,10 @@ class MagSessionMixin:
         self._current_mag_grid = grid_id
         self.processing_target_changed.emit()
 
-    def _leave_mag_grid(self) -> None:
+    def leave_mag_grid(self) -> None:
+        """Make the open line, or nothing, the Processing panel's target again:
+        a click on a GPR grid in Survey (M22 walk C1), a line opening, the mag
+        grid removed, the site closing."""
         if self._current_mag_grid is not None:
             self._current_mag_grid = None
             self.processing_target_changed.emit()

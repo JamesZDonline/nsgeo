@@ -285,6 +285,57 @@ def test_the_plugin_wires_survey_and_the_mag_panel_to_the_processing_panel(surfa
     assert session.current_mag_grid == "M1"
 
 
+def test_a_gpr_click_in_survey_takes_processing_back_to_the_open_line(surface_plugin):
+    """M22 walk C1: after a mag grid, a click on a GPR grid shows the steps of the line
+    open in the Profile panel again, not the mag grid's."""
+    plugin = surface_plugin
+    session = plugin.session
+    session.add_grid(Grid("M1", (100.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32616", 0.5, instrument="mag"))
+    key = session.keys()[0]
+    session.open_line(key)
+    plugin.survey_dock.mag_grid_selected.emit("M1")
+    assert plugin.processing_dock.stack.currentIndex() == 1
+    plugin.survey_dock.gpr_item_clicked.emit()
+    assert session.current_mag_grid is None
+    assert plugin.processing_dock.stack.currentIndex() == 0
+    assert session.current_key == key
+
+
+def test_a_gpr_click_with_no_line_open_leaves_processing_empty(surface_plugin):
+    plugin = surface_plugin
+    session = plugin.session
+    session.add_grid(Grid("M1", (100.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32616", 0.5, instrument="mag"))
+    assert session.current_key is None
+    plugin.survey_dock.mag_grid_selected.emit("M1")
+    assert plugin.processing_dock.stack.currentIndex() == 1
+    plugin.survey_dock.gpr_item_clicked.emit()
+    assert session.current_mag_grid is None
+    assert plugin.processing_dock.stack.currentIndex() == 0
+    assert plugin.processing_dock.list.count() == 0
+
+
+def test_a_gpr_click_still_turns_the_map_page_when_processing_cannot_follow(
+    surface_plugin, monkeypatch
+):
+    """The click's two effects fail apart: a failure to leave the mag grid says
+    so, and the Map panel still turns to the GPR page."""
+    plugin = surface_plugin
+    session = plugin.session
+    session.add_grid(Grid("M1", (100.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32616", 0.5, instrument="mag"))
+    plugin.survey_dock.mag_grid_selected.emit("M1")
+    assert plugin.map_dock.instrument() == "mag"
+    shown = []
+    monkeypatch.setattr(plugin, "message", lambda text, *a, **k: shown.append(text))
+
+    def fail():
+        raise RuntimeError("no steps")
+
+    monkeypatch.setattr(session, "leave_mag_grid", fail)
+    plugin.survey_dock.gpr_item_clicked.emit()
+    assert plugin.map_dock.instrument() == "gpr"
+    assert shown == ["could not show the line's steps: no steps"]
+
+
 def _finite(array):
     return array[np.isfinite(array)]
 
@@ -441,7 +492,7 @@ def test_removing_the_file_unticks_difference(surface_plugin):
 def test_export_is_off_while_difference_is_on(surface_plugin):
     plugin, session, page = _plugin_with_mag(surface_plugin)
     session.open_mag_grid("M1")
-    plugin.mag_dock.refresh(closed_ok=True)
+    plugin.mag_dock.refresh()
     button = plugin.mag_dock.export_button
     normal = button.toolTip()
     assert button.isEnabled()
@@ -470,9 +521,9 @@ def test_difference_is_grey_and_leaves_the_own_colours_alone(surface_plugin):
     plugin, session, page = _plugin_with_mag(surface_plugin)
     mag, layer = plugin.mag_dock, plugin.mag_layer
     mag.show_grid("M1")
-    mag.refresh(closed_ok=True)
+    mag.refresh()
     mag.colours_combo.setCurrentIndex(1)
-    mag.refresh(closed_ok=True)
+    mag.refresh()
     assert layer.shows_own_colours()
     saved = dict(session.slice_colours("mag"))
     session.open_mag_grid("M1")

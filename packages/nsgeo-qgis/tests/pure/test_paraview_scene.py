@@ -337,7 +337,7 @@ def test_the_too_shallow_message_says_what_to_change():
 def test_the_hints_name_the_panels_cell_and_the_files_step():
     from nsgeo_qgis.paraview_scene import cell_hint, dt_hint
 
-    assert cell_hint(0.25) == "Slices panel: 0.25 m"
+    assert cell_hint(0.25) == "Map panel: 0.25 m"
     assert "not set" in cell_hint(None)
     assert dt_hint(0.4) == "files: 0.4 ns"
 

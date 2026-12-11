@@ -153,13 +153,13 @@ __all__ = [
     "CutSource",
 ]
 
-NO_SOURCE_TEXT = "{name} is on {grid}. Show {grid} in the Slices panel to see it."
+NO_SOURCE_TEXT = "{name} is on {grid}. Show {grid} in the Map panel to see it."
 NO_CUBE_TEXT = "Select {name} to build {grid}'s cube for it."
 PREPARING_TEXT = "{grid} is being prepared again. The cut will redraw when it is ready."
 BUILD_FAILED_TEXT = "{grid}'s cube could not be built for this cut: {reason}"
 TOO_BIG_TEXT = (
     "{grid}'s cube is too large to hold in memory for a cut. "
-    "Use a coarser cell or a shorter depth range in the Slices panel."
+    "Use a coarser cell or a shorter depth range in the Map panel."
 )
 
 NO_LINES_TEXT = "Select {name} to read {grid}'s lines for it."

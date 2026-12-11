@@ -157,11 +157,13 @@ from nsgeo.velocity_fit import (
     fit_at_zero,
     fit_crosses_carry,
     fit_hyperbola,
+    fit_lead_ns,
     hyperbola_sample_x,
     hyperbola_time,
+    poorly_constrained,
     radar_clock_note,
 )
-from nsgeo.velocity_source import METHOD_WEIGHTED_MEAN, VelocitySource
+from nsgeo.velocity_source import VelocitySource
 from qgis.core import Qgis, QgsSettings
 from qgis.gui import QgsDockWidget
 from qgis.PyQt.QtCore import QEvent, QObject, QPoint, QSize, Qt, pyqtSignal
@@ -200,7 +202,8 @@ from nsgeo_qgis.ui.ruler import (
     trace_units_at,
 )
 from nsgeo_qgis.ui.trace_axis import TraceAxis, wheel_with_carries
-from nsgeo_qgis.ui.trim_strip import StripRow, TrimStrip, count_text
+from nsgeo_qgis.ui.trim_strip import CARRY_REASON, CARRY_STATES, StripRow, TrimStrip, count_text
+from nsgeo_qgis.ui.velocity_fits import line_fit_model
 from nsgeo_qgis.ui.view_transform import ViewTransform, carry_time_window
 from nsgeo_qgis.velocity_records import applied_now, fit_record, line_label
 
@@ -211,7 +214,7 @@ CUT_MODE_LABELS = {MODE_LINES: "Lines", MODE_SLICE: "Slice"}
 CUT_MODE_TIP = (
     "Section from. Lines: each line the cut crosses gives a column, signed, with the slice "
     "preset's steps but not AGC or an amplitude transform, and one gain shared by the "
-    "grid's lines. Slice: what the slice shows, read from the Slices panel's cube."
+    "grid's lines. Slice: what the slice shows, read from the Map panel's cube."
 )
 LINES_METHOD_TEXT = "lines, {n} crossed"
 LEFT_AXIS_KEY = "nsgeo/profile/leftAxis"
@@ -237,7 +240,7 @@ SLICE_BAND_TIP = (
     "Show or hide the slice's depth window on the profile. The window is kept while it's hidden."
 )
 SLICE_BAND_GREYED_TIP = (
-    "No slice depth window yet: the band appears once the Slices panel shows a slice."
+    "No slice depth window yet: the band appears once the Map panel shows a slice."
 )
 
 
@@ -311,7 +314,7 @@ STEPS_REFUSED_TEXT = "This line's steps can't run. See the Processing panel."
 PREVIEW_STEPS_REFUSED_TEXT = (
     "{name}'s steps can't run. Select it to see why in the Processing panel."
 )
-PALETTE_ON_CUT_TIP = "A cut uses the Slices panel's palette."
+PALETTE_ON_CUT_TIP = "A cut uses the Map panel's palette."
 KRIGING_PREVIEW_ON_PREVIEW = "Kriging preview (minimum curvature when opened)"
 KRIGING_PREVIEW_SOLVING = "Kriging preview · minimum curvature {done} of {total} depths"
 KRIGING_PREVIEW_STOPPED = (
@@ -378,16 +381,25 @@ def curve_param_name(step: Any) -> str | None:
 
 def _fit_t0_at_line_zero(session: SiteSession, key: str, line: Any, fit: StoredFit) -> float | None:
     """`fit`'s t0 measured from the line's current time zero with its measuring
-    axis; None when its points lie either side of a carry (found with or
-    without a zero); the stored t0 when that zero is unknown or the fit cannot
-    be measured for another reason."""
+    axis and its antenna separation (#296); None when its points lie either
+    side of a carry (found with or without a zero); the stored t0 when that
+    zero is unknown or the fit cannot be measured for another reason."""
     zero = session.line_zero(key)
     try:
         axis = line.measuring_axis()
         if zero is None:
             crosses = fit_crosses_carry(fit, axis.carries, line.trimmed_traces())
             return None if crosses else fit.t0_ns
-        return fit_at_zero(fit, axis.metres, zero, line.trimmed_traces(), axis.carries).t0_ns
+        antsep, lead = line_fit_model(session, key)
+        return fit_at_zero(
+            fit,
+            axis.metres,
+            zero,
+            line.trimmed_traces(),
+            axis.carries,
+            antsep_m=antsep,
+            lead_ns=lead,
+        ).t0_ns
     except ValueError as exc:
         return None if str(exc) == CROSSES_CARRY_FIT else fit.t0_ns
 
@@ -429,7 +441,7 @@ def velocity_source(session: SiteSession, key: str) -> str:
     if resolved == line.velocity:
         # A measured velocity stays distinguishable from a typed one (spec §6.1).
         record = line.velocity_source
-        if record is not None and record.method == METHOD_WEIGHTED_MEAN:
+        if record is not None and record.is_average:
             return f"line override, {record.summary()}"
         fit = line.velocity_fits.get(line.velocity_from_fit) if line.velocity_from_fit else None
         if fit is not None:
@@ -689,6 +701,8 @@ class ProfileDock(QgsDockWidget):
         self._trim_mode = False
         self._suggestions: SuggestionService | None = None
         self._trim_entries: list[_TrimEntry] = []
+        #: The strip row of each outline the view holds (a carry row has none).
+        self._trim_drawn: list[int] = []
         self._trim_selected: tuple[int, int] | None = None
         # (line key, first, last) of a suggestion -> the edges dragged onto it. Session only.
         self._suggestion_edges: dict[tuple[str, int, int], tuple[int, int]] = {}
@@ -945,6 +959,8 @@ class ProfileDock(QgsDockWidget):
         self.trim_strip.trim_requested.connect(self._on_trim_requested)
         self.trim_strip.keep_requested.connect(self._on_keep_requested)
         self.trim_strip.undo_requested.connect(self._on_undo_requested)
+        self.trim_strip.not_a_carry_requested.connect(self._on_not_a_carry_requested)
+        self.trim_strip.real_carry_requested.connect(self._on_real_carry_requested)
         self.view.trim_row_clicked.connect(self._on_trim_row_clicked)
         self.view.trim_dragged.connect(self._on_trim_dragged)
         self.view.trim_edge_moved.connect(self._on_trim_edge_moved)
@@ -962,6 +978,7 @@ class ProfileDock(QgsDockWidget):
         session.site_closed.connect(self._clear)
         session.preview_changed.connect(self._on_preview_changed)
         session.trims_changed.connect(self._on_trims_changed)
+        session.carries_changed.connect(self._on_carries_changed)
         self._sync_slice_band_button()
         self._sync_true_scale_button()
 
@@ -1105,8 +1122,9 @@ class ProfileDock(QgsDockWidget):
         self, line: Any, distance: Any, *, log: bool = True
     ) -> TraceAxis | None:
         """The trace axis of `line`'s true-distance drawing, whether or not Trim traces is
-        on: a GPS line's distance on its grid's ruler with the carries of its walked
-        distance (M17c Plan B), or off a ruler its walked distance. None for a tape line, a
+        on: a GPS line's distance on its grid's ruler with the line's gap flags
+        (`Line.gap_flags()`, which leave out rejected carries; M17c Plan B), or off a ruler
+        its walked distance. None for a tape line, a
         line set to Even spacing, a line with no distance and any distance that cannot make
         one (logged); those draw one column per trace, with no gaps."""
         if distance is None or not isinstance(line.placement, TrackPlacement):
@@ -1117,7 +1135,7 @@ class ProfileDock(QgsDockWidget):
         try:
             if ruled is not None:
                 return TraceAxis.from_distance(ruled.distance, gaps=ruled.carries)
-            return TraceAxis.from_distance(distance)
+            return TraceAxis.from_distance(distance, gaps=line.gap_flags())
         except ValueError as exc:
             if log:
                 _log(f"no trace axis for {line.path.name}: {exc}", Qgis.MessageLevel.Warning)
@@ -1133,15 +1151,15 @@ class ProfileDock(QgsDockWidget):
         usable traces per metre: those are drawn one column per trace. With the true
         distance's gap flags, which the wheel axis takes as they are. A line on its grid's
         ruler starts the wheel at its ruled start and runs it the ruled way
-        (`wheel_on_ruler`), so it is mirrored as at true distance; its carries are its
-        walked distance's."""
+        (`wheel_on_ruler`), so it is mirrored as at true distance; its gaps are the line's
+        gap flags (`Line.gap_flags()`), which leave out rejected carries."""
         if not self._trim_mode or line is None or true_axis is None:
             return None
         tpm = float(line.header.traces_per_metre)
         ruled = self._ruled(line)
         if ruled is not None:
-            return wheel_on_ruler(line.distance_along(), ruled.distance, tpm)
-        return wheel_with_carries(true_axis.distance, tpm)
+            return wheel_on_ruler(line.distance_along(), ruled.distance, tpm, gaps=line.gap_flags())
+        return wheel_with_carries(true_axis.distance, tpm, gaps=line.gap_flags())
 
     def _set_axes_holding(
         self,
@@ -2196,6 +2214,14 @@ class ProfileDock(QgsDockWidget):
                     StripRow(first, last, "suggested", "spin", s.reason), origin=(s.first, s.last)
                 )
             )
+        for c in line.carries():
+            reason = CARRY_REASON.format(gps=c.gps_m, wheel=c.wheel_m)
+            state = "not_carry" if c.rejected else "real_carry" if c.real else "carry"
+            entries.append(
+                _TrimEntry(
+                    StripRow(c.first, c.last, state, "gps", reason), origin=(c.first, c.last)
+                )
+            )
         entries.sort(key=lambda e: (e.row.first, e.row.last))
         return entries, count_text([e.row for e in entries], computed=found is not None)
 
@@ -2208,6 +2234,10 @@ class ProfileDock(QgsDockWidget):
         try:
             entries, count = self._trim_entries_for(self._working_key)
             self._trim_entries = entries
+            # The outlines hold only the rows that have one: a carry row is not drawn. The
+            # view's index i is `entries[drawn[i]]`.
+            drawn = [i for i, e in enumerate(entries) if e.row.state not in CARRY_STATES]
+            self._trim_drawn = drawn
             selected = next(
                 (
                     i
@@ -2219,9 +2249,23 @@ class ProfileDock(QgsDockWidget):
             if selected is None:
                 self._trim_selected = None
             own = self._preview_key is None
+            on_view = drawn.index(selected) if selected in drawn else None
             self.view.set_trim_rows(
-                [TrimRow(e.row.first, e.row.last, e.row.state) for e in entries] if own else [],
-                selected if own else None,
+                [
+                    TrimRow(entries[i].row.first, entries[i].row.last, entries[i].row.state)
+                    for i in drawn
+                ]
+                if own
+                else [],
+                on_view if own else None,
+            )
+            outlined = (
+                entries[selected].row
+                if own and selected is not None and entries[selected].row.state in CARRY_STATES
+                else None
+            )
+            self.view.set_carry_outline(
+                None if outlined is None else (outlined.first, outlined.last)
             )
             self.trim_strip.set_rows([e.row for e in entries], selected, count)
             self.view.place_overlay()  # its height follows its rows
@@ -2263,9 +2307,11 @@ class ProfileDock(QgsDockWidget):
         return entry
 
     def _on_trim_row_clicked(self, index: int) -> None:
-        """A click on an outline selects it; a click off every outline (-1) selects none."""
+        """A click on an outline selects it; a click off every outline (-1) selects none. The
+        view's index counts only the outlines, so it is mapped to the strip's row first."""
         try:
-            self._select_trim_row(index)
+            drawn = self._trim_drawn
+            self._select_trim_row(drawn[index] if 0 <= index < len(drawn) else -1)
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             _log(f"could not select the outline: {exc}", Qgis.MessageLevel.Critical)
 
@@ -2322,8 +2368,40 @@ class ProfileDock(QgsDockWidget):
                 self.session.undo_trim(key, entry.index)
             elif entry.row.state == "kept":
                 self.session.undo_keep(key, entry.index)
+            elif entry.row.state == "not_carry" and entry.origin is not None:
+                self.session.set_not_a_carry(key, *entry.origin, False)
+            elif entry.row.state == "real_carry" and entry.origin is not None:
+                self.session.set_real_carry(key, *entry.origin, False)
 
         self._trim_edit("undo it", edit, index)
+
+    def _on_not_a_carry_requested(self, index: int) -> None:
+        """Not a carry on a carry row: its traces are placed by the GPS, with no gap."""
+
+        def edit(key: str, entry: _TrimEntry) -> None:
+            if entry.row.state == "carry" and entry.origin is not None:
+                self.session.set_not_a_carry(key, *entry.origin, True)
+
+        self._trim_edit("reject the carry", edit, index)
+
+    def _on_real_carry_requested(self, index: int) -> None:
+        """Real carry on a carry row: the cart was carried here; the gap stays and the row is
+        no longer asked about."""
+
+        def edit(key: str, entry: _TrimEntry) -> None:
+            if entry.row.state == "carry" and entry.origin is not None:
+                self.session.set_real_carry(key, *entry.origin, True)
+
+        self._trim_edit("mark the carry", edit, index)
+
+    def _on_carries_changed(self, key: str) -> None:
+        """A carry row decided: the strip, its count and the outline follow."""
+        if key != self._working_key:
+            return
+        try:
+            self._refresh_trim_rows()
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            _log(f"could not follow the carry edit: {exc}", Qgis.MessageLevel.Critical)
 
     def _on_trim_dragged(self, first: int, last: int) -> None:
         """A drag across clean profile trims those traces at once, as the user's own (C10)."""
@@ -2338,7 +2416,10 @@ class ProfileDock(QgsDockWidget):
 
     def _on_trim_edge_moved(self, index: int, first: int, last: int) -> None:
         """An outline's edge dragged: a trim moves (clamped to its neighbours); a suggestion
-        takes the new edges for when it is trimmed."""
+        takes the new edges for when it is trimmed. The view's index is mapped to the strip's
+        row, as in `_on_trim_row_clicked`."""
+        drawn = self._trim_drawn
+        index = drawn[index] if 0 <= index < len(drawn) else -1
 
         def edit(key: str, entry: _TrimEntry) -> None:
             if entry.row.state == "trimmed":
@@ -2550,6 +2631,15 @@ class ProfileDock(QgsDockWidget):
         zero = self.session.line_zero(key)
         return 0.0 if zero is None else zero
 
+    def _fit_model(self, key: str | None = None) -> tuple[float, float]:
+        """The antenna separation and lead line `key`'s fits are measured
+        with (the working line by default; `line_fit_model`, #296): (0, 0)
+        for no line or a cut."""
+        key = self._working_key if key is None else key
+        if key is None or not self.session.is_open or is_cut_key(key):
+            return 0.0, 0.0
+        return line_fit_model(self.session, key)
+
     def _curve_traces(self, fit: HyperbolaFit, distance: Any) -> Any:
         """The trace positions `fit`'s curve is sampled at, ascending, across
         the whole line: placed in `distance`, the measuring axis's metres, by
@@ -2592,15 +2682,17 @@ class ProfileDock(QgsDockWidget):
         self, axis: MeasuringAxis, zero: float, key: str | None = None
     ) -> list[StoredFit | None]:
         """Line `key`'s stored fits (the working line's by default), in the
-        line's fit order, each measured with `axis` from `zero` (`fit_at_zero`),
-        or None for one that cannot be
-        (a carry between its points, among others). Measured again only when
-        the line, its fits, its trimmed traces, the zero or the axis changed."""
+        line's fit order, each measured with `axis` from `zero` and the line's
+        antenna separation and lead (`fit_at_zero`), or None for one that
+        cannot be (a carry between its points, among others). Measured again
+        only when the line, its fits, its trimmed traces, the zero, the axis or
+        the separation and lead changed."""
         key = self._working_key if key is None else key
         assert key is not None
         line = self.session.line_for_key(key)
         trimmed = line.trimmed_traces()  # a point on one is left out of the fit, and is drawn grey
         fits = tuple(line.velocity_fits.items())
+        antsep, lead = self._fit_model(key)
         inputs = (
             key,
             fits,
@@ -2608,6 +2700,8 @@ class ProfileDock(QgsDockWidget):
             zero,
             axis.metres.tobytes(),
             axis.carries.tobytes(),
+            antsep,
+            lead,
         )
         cached = self._remeasured
         if cached is not None and cached[0] == inputs:
@@ -2615,7 +2709,11 @@ class ProfileDock(QgsDockWidget):
         out: list[StoredFit | None] = []
         for _, f in fits:
             try:
-                out.append(fit_at_zero(f, axis.metres, zero, trimmed, axis.carries))
+                out.append(
+                    fit_at_zero(
+                        f, axis.metres, zero, trimmed, axis.carries, antsep_m=antsep, lead_ns=lead
+                    )
+                )
             except ValueError:
                 out.append(None)
         self._remeasured = (inputs, out)
@@ -2654,6 +2752,8 @@ class ProfileDock(QgsDockWidget):
                         v_stderr_m_ns=at_zero.v_stderr_m_ns,
                         rms_ns=at_zero.rms_ns,
                         n_points=len(at_zero.points),
+                        antsep_m=at_zero.antsep_m,
+                        lead_ns=at_zero.lead_ns,
                     ),
                     distance,
                     zero,
@@ -2809,8 +2909,15 @@ class ProfileDock(QgsDockWidget):
         apex = float(stored.apex_trace)
         try:
             axis = self._velocity_axis(key)
+            antsep, lead = self._fit_model(key)
             at = fit_at_zero(
-                stored, axis.metres, self._line_zero(key), line.trimmed_traces(), axis.carries
+                stored,
+                axis.metres,
+                self._line_zero(key),
+                line.trimmed_traces(),
+                axis.carries,
+                antsep_m=antsep,
+                lead_ns=lead,
             )
             v, apex = at.v_m_ns, float(at.apex_trace)
         except ValueError:
@@ -2827,7 +2934,9 @@ class ProfileDock(QgsDockWidget):
 
         The first break is read from the stack's SOURCE, not its result: a
         background-removal or gain step can erase the direct wave, and the
-        source is what a Time zero step placed first would actually pick."""
+        source is what a Time zero step placed first would actually pick. The
+        figure imagines that step, so it is fitted with the line's antenna
+        separation and the air wave's lead across it (#296)."""
         key = self._working_key
         if key is None or not self.session.is_open or is_cut_key(key):
             return ""  # a cut has no stack, and no velocity fit to explain
@@ -2843,7 +2952,14 @@ class ProfileDock(QgsDockWidget):
                 shifted = np.array(
                     [float(retime_ns(t, 0.0, first_break)) for _, t in self._velocity_points]
                 )
-                v_from_break = fit_hyperbola(x_m, shifted, float(x_m[0])).v_m_ns
+                antsep = self._fit_model()[0]
+                v_from_break = fit_hyperbola(
+                    x_m,
+                    shifted,
+                    float(x_m[0]),
+                    antsep_m=antsep,
+                    lead_ns=fit_lead_ns(antsep, True),
+                ).v_m_ns
             except ValueError:
                 v_from_break = None  # no corrected velocity
         return radar_clock_note(
@@ -2866,9 +2982,7 @@ class ProfileDock(QgsDockWidget):
             saved, saved_reason = (None, "") if self._velocity_points else self._saved_fit_state()
             if not self._velocity_points:
                 if saved is not None:
-                    numbers = velocity_fit_text(
-                        saved.v_m_ns, saved.v_stderr_m_ns, self._velocity_quantity
-                    )
+                    numbers = velocity_fit_text(saved.v_m_ns, self._velocity_quantity)
                     self.velocity_readout.setText(
                         f"Fit saved: {numbers}."
                         " Find it in the line's Set velocity override\u2026 dialog"
@@ -2895,14 +3009,17 @@ class ProfileDock(QgsDockWidget):
                     if axis is None:
                         axis = self._velocity_axis()  # raises, with the reason
                     x_m, t_ns = self.velocity_points_in_metres(zero, axis)
-                    fit = fit_hyperbola(x_m, t_ns, float(x_m[0]))
+                    antsep, lead = self._fit_model()
+                    fit = fit_hyperbola(x_m, t_ns, float(x_m[0]), antsep_m=antsep, lead_ns=lead)
                     curve = self.velocity_curve_points(fit, axis.metres, zero)
                     self._velocity_fit = fit
                     readout = (
-                        velocity_fit_text(fit.v_m_ns, fit.v_stderr_m_ns, self._velocity_quantity)
+                        velocity_fit_text(fit.v_m_ns, self._velocity_quantity)
                         + f" · rms {fit.rms_ns:5.2f} ns · {fit.n_points:2d} pts"
                     )
-                    if fit.v_stderr_m_ns / fit.v_m_ns > 0.2:
+                    if fit.antsep_m:
+                        readout += f" · separation {round(fit.antsep_m, 3):g} m"
+                    if poorly_constrained(fit.v_m_ns, fit.v_stderr_m_ns):
                         # Advice, not a gate (spec §5.4): sigma is what makes
                         # "the tool can tell you it fitted badly" true.
                         readout += (
@@ -2988,8 +3105,17 @@ class ProfileDock(QgsDockWidget):
                     return stored, ""
                 try:
                     axis = self._velocity_axis()
+                    antsep, lead = self._fit_model()
                     return (
-                        fit_at_zero(stored, axis.metres, zero, line.trimmed_traces(), axis.carries),
+                        fit_at_zero(
+                            stored,
+                            axis.metres,
+                            zero,
+                            line.trimmed_traces(),
+                            axis.carries,
+                            antsep_m=antsep,
+                            lead_ns=lead,
+                        ),
                         "",
                     )
                 except ValueError as exc:
@@ -3047,12 +3173,15 @@ class ProfileDock(QgsDockWidget):
         fit_id = stored[-1]
         try:
             axis = self._velocity_axis()
+            antsep, lead = self._fit_model()
             at_zero = fit_at_zero(
                 line.velocity_fits[fit_id],
                 axis.metres,
                 self._line_zero(),
                 line.trimmed_traces(),
                 axis.carries,
+                antsep_m=antsep,
+                lead_ns=lead,
             )
         except ValueError:
             return None  # not measurable at this zero: the dialog never applies it either
@@ -3114,6 +3243,8 @@ class ProfileDock(QgsDockWidget):
                 points=tuple(self._velocity_points),
                 fitted_at=_dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
                 zero_ns=self._line_zero(),
+                antsep_m=fit.antsep_m,
+                lead_ns=fit.lead_ns,
             )
             fit_id = self.session.add_velocity_fit(key, stored)
             # The points are spent: clear them, ready for the next hyperbola.

@@ -38,7 +38,7 @@ def fit_record(
 ) -> VelocitySource:
     """The record of `fits`, each `(line key, fit id, fit)` with the fit
     already measured at the zero it was used at: made by `fit` for one, by
-    `weighted mean` for several. Each member copies its line's label now."""
+    `mean` for several. Each member copies its line's label now."""
     members = [
         SourceFit.of(key, fit_id, line_label(session.line_for_key(key)), fit)
         for key, fit_id, fit in fits

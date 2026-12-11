@@ -29,7 +29,7 @@ Radar readers (GSSI DZT, Sensors & Software DT1, MALÅ and SEG-Y from RadExplore
 | `DzgFix` | One GPS fix: its DZT trace, time, position, quality, satellites, HDOP, altitude and geoid separation. |
 | `DzgLog` | The fixes of a DZG in file order, with counts of dropped and unpaired sentences. |
 | `DztError` | Raised when a DZT file is malformed or unsupported. |
-| `DztHeader` | The parsed DZT header: a `RadarHeader` with the DZT reader's own fields. |
+| `DztHeader` | The parsed DZT header: a `RadarHeader` with the DZT reader's own fields, among them the frequency, antenna separation and start and end positions a converted file's header text records. |
 | `DzxError` | Raised when a DZX sidecar exists but cannot be parsed. |
 | `DzxInfo` | What the DZX sidecar records: name, scan range, dielectric, system and marks. |
 | `DzxMark` | One marker from a DZX sidecar. |
@@ -42,7 +42,7 @@ Radar readers (GSSI DZT, Sensors & Software DT1, MALÅ and SEG-Y from RadExplore
 | `RTK_FIXED` | The GGA fix quality of an RTK fixed solution (4). |
 | `RadarFileError` | Raised when a radar file is malformed, unsupported, or missing a companion file. |
 | `RadarFormat` | One registered format: its name, extensions, three readers, which of its files to prefer when a line has two, and its GPS log reader. |
-| `RadarHeader` | The header every radar format shares: sample axis, time zero, spacing, dielectric, antenna, import notes. |
+| `RadarHeader` | The header every radar format shares: sample axis, time zero, spacing, dielectric, antenna and whether it names one, import notes. |
 | `SegyError` | Raised when a SEG-Y file is malformed, or of a kind not read yet (any not from RadExplorer). |
 | `SegyHeader` | A SEG-Y line's header: a `RadarHeader` with the trace count, stored sample count, delay, largest static, trace step and jumps. |
 | `UnsupportedFormat` | Raised for a file whose extension no registered format reads. |
@@ -98,7 +98,7 @@ The survey data model.
 |---|---|
 | `CUT_KEY_PREFIX` | The prefix (`cut:`) of a cut's key, which no line key can have. |
 | `Cut` | A path drawn on a grid, in grid metres, whose vertical section the cube gives. |
-| `Line` | One collected survey line; headers are eager, samples are lazy. |
+| `Line` | One collected survey line; headers are eager, samples are lazy. `carries()` gives a GPS line's carry rows, one per hatch of `gap_flags()`; `real_carries` holds the windows of rows marked Real carry. |
 | `Profile` | One channel of one radargram; its data is raw and never mutated. |
 | `Site` | The grids, lines, step stacks, presets, saved cubes, slice sources and site view of a survey. |
 | `TRIM_KINDS` | The kinds of a trimmed row: `spin` for a suggested spin filler, `yours` for the user's own. |
@@ -127,11 +127,13 @@ Coordinate frames and trace placement.
 | `Grid` | A survey grid: origin, azimuth, size, CRS, default line spacing and an optional velocity model. |
 | `GridFit` | The result of fitting a grid to corner points. |
 | `GridPlacement` | A line positioned parametrically within a grid frame. |
+| `INSTRUMENTS` | The instrument names a `Grid` accepts, in order: `gpr`, `mag`. |
 | `Placement` | How traces are positioned; the protocol placements satisfy. |
 | `fit_grid_from_corners` | Least-squares rigid fit of grid-local metres to world coordinates. |
-| `TrackPlacement` | A line placed along its GPS track. RTK-fixed fixes place traces, or every fix for a line without RTK (`anchor_on`), optionally smoothed (`smooth_m`); a dropout is bridged by a straight segment (`bridges`), the ends run on by wheel at the line's heading (`end_runs`), and `travel_shift` moves every trace forward along the walked path. |
+| `TrackPlacement` | A line placed along its GPS track. RTK-fixed fixes place traces, or every fix for a line without RTK (`anchor_on`), optionally smoothed (`smooth_m`); a dropout is bridged by a straight segment (`bridges`), the ends run on by wheel at the line's heading (`end_runs`), and `travel_shift` moves every trace forward along the walked path. `windows()` lists its anchor windows, and `not_carries` holds the windows of hatches the user called not a carry (`rejected_windows()` keeps those that are anchor windows; a pair that is not one, or any pair on a track without RTK or a line with no wheel, changes nothing). |
 | `TrackFix` | One fix of a track: trace, projected x and y (NaN with no position), latitude and longitude as read, altitude, geoid height and quality. |
 | `Bridge` | A dropout: the anchor trace before and after it and the straight distance between them. |
+| `Carry` | One row of a GPS line's carries, a hatch (`Line.carries()`): the anchor traces either side, the anchor windows it spans, the GPS and wheel distances between its ends, and whether every window was rejected (`not_carries`) or marked real (`Line.real_carries`). |
 | `anchor_rule` | Whether a `DzgLog` places on its RTK fixes (two or more) or on all its fixes. |
 | `gps_length_note` | A note when a line's thinned GPS track and its wheel disagree on its length by more than 20 %. |
 | `track_from_log` | Projects a `DzgLog` with an injected `to_xy(lon, lat)` into a `TrackPlacement`, anchored by `anchor_rule`. Raises `ValueError` when there is no position, or only one. |
@@ -143,13 +145,13 @@ Coordinate frames and trace placement.
 | `measure_spacing` | The median gap between neighbouring along lines, or `None` with fewer than two or no main direction. |
 | `metres_outside` | Metres of trace-to-trace steps whose midpoint lies outside a `Grid`, and whether any trace lies inside. |
 | `MIN_GAP_M` | 0.5 m: a gap is a stretch of steps each longer than 10 usual steps that adds up to at least this. |
-| `gap_steps` | Per step along a GPS line: is it part of a gap (a stretch of steps each longer than 10 usual steps, adding up to `MIN_GAP_M` or more). |
+| `gap_steps` | Per step along a GPS line: is it part of a gap (a stretch of steps each longer than 10 usual steps, adding up to `MIN_GAP_M` or more). `ordinary` marks steps never counted as long, which break a run. |
 | `CARRY_RATIO` | 2.0: a GPS carry needs the GPS distance between two anchors to be at least this many times the wheel's, and `MIN_GAP_M` more. |
 | `carry_windows` | The `(i, j)` anchor-trace pairs that are GPS carries: not an RTK bridge, and only on a line with a wheel. `TrackPlacement` places a carry's traces by the wheel from the first anchor. |
 | `SQUEEZE_FACTOR`, `SQUEEZE_MIN_TRACES` | 0.25 usual steps and 10 traces: the size of a squeezed stretch. |
 | `squeezed` | Stretches `(first, last)` of at least 10 traces whose steps are each under a quarter of the usual step: the GPS barely moved while the wheel turned. |
 | `usual_step` | The median step between neighbouring traces along a line. |
-| `wheel_with_carries` | A GPS line's distance laid out by the wheel, one trace every 1 / traces per metre, with each gap step kept at its GPS length; and the gap flags. `None` without a usable traces per metre. |
+| `wheel_with_carries` | A GPS line's distance laid out by the wheel, one trace every 1 / traces per metre, with each gap step kept at its GPS length; and the gap flags; `gaps` gives the flags to use in place of the gap rule. `None` without a usable traces per metre. |
 | `MeasuringAxis` | Metres along a line as fits, the tracer and migration measure them (`Line.measuring_axis()`): `metres` per trace, `carries` per step (a break no measurement reaches across, `crosses_carry(first, last)`), and `by_gps` for a GPS line measured by its GPS for want of traces per metre. |
 | `GridRun`, `grid_run` | Which grid axis a grid-local track runs along (within `ALONG_DEG`; `None` at an angle or under `MIN_VOTE_M` long), its `direction` (+1/-1) and mean cross `offset`. |
 | `RuledLine` | A line on its grid's ruler (`Line.ruled(grid)`): `axis`, `direction`, `offset`, `distance` per trace in metres on the ruler, and `carries` per step. A GPS line's is its projection on the axis it runs along, kept from turning back; its walked distance is untouched. |
@@ -387,16 +389,20 @@ How a velocity is written for the user: in m/ns, or as relative dielectric permi
 | Name | Purpose |
 |---|---|
 | `QUANTITY_VELOCITY`, `QUANTITY_RDP`, `QUANTITIES` | The two ways to show a velocity: `"velocity"` and `"rdp"`. |
-| `VELOCITY_DECIMALS` | Decimals of m/ns in every velocity readout of the Profile panel (3). |
+| `VELOCITY_DECIMALS` | Decimals of m/ns in every velocity readout in the plugin (3). |
 | `RDP_DECIMALS` | Decimals of RDP (1). |
 | `check_quantity` | Raises `ValueError` unless its argument is one of `QUANTITIES`. |
 | `rdp_from_velocity` | (c / v)²; raises `ValueError` for a velocity that is not positive and finite. |
 | `velocity_text` | `v = 0.100 m/ns` or `RDP = 9.0`. |
-| `velocity_fit_text` | A fit's value and standard error at a fixed width: `v = 0.101 ± 0.003 m/ns` or `RDP =  8.8 ±  0.6` (σ of RDP is 2 · RDP · σv / v). |
+| `velocity_number` | A velocity to `VELOCITY_DECIMALS`, no unit: `0.117`. |
+| `rdp_number` | An RDP to `RDP_DECIMALS`: `6.6`. |
+| `rdp_sigma` | The σ of the RDP a velocity implies: 2 · RDP · σv / v. |
+| `same_velocity` | Whether two velocities read the same at `VELOCITY_DECIMALS`. |
+| `velocity_fit_text` | A single fit's value at a fixed width, with no ±: `v = 0.101 m/ns` or `RDP =  8.8`. |
 
 ### `nsgeo.destagger`
 
-The destagger a grid's lines need, measured from the lines themselves: each line is compared with its neighbours walked the other way.
+The destagger a grid's lines need, measured from the lines themselves: each line is compared with its neighbours walked the other way. A magnetometer grid's traverses are measured the same way, with their own tuning.
 
 | Name | Purpose |
 |---|---|
@@ -404,16 +410,22 @@ The destagger a grid's lines need, measured from the lines themselves: each line
 | `AxisResult` | One axis's grid value, its 95% spread in metres, the lines used, and the reason when it could not be measured. |
 | `DestaggerResult` | The result per axis and per line. |
 | `EnvelopeBins` | An envelope averaged into time bins, with the time of bin 0 and the bin spacing. |
+| `GPR_TUNING` | Measure's numbers for GPR lines, tuned on the GPS survey's Grids 1 and 2. |
 | `GPS` | The kind of a GPS line: Measure reads it apart from tape lines. |
 | `LineResult` | One line's status, value for its Destagger cell (None when not measured) and reason. |
 | `LineStatus` | Grid value, own value, changes partway along, no clear match, or not measured. |
+| `MAG_TUNING` | Measure's numbers for magnetometer traverses, tuned on six Grad601 grids. |
+| `MagLine` | One magnetometer traverse to measure: its readings in walked order (NaN where missing) and its place on the grid's ruler at destagger 0. |
 | `MeasureLine` | One line to measure: its bins, its placement as shown now, and its DZT header. |
 | `MeasureStopped` | Raised when the caller's `should_stop` returns True. |
 | `NO_NEIGHBOUR` | The reason a line gets when no line walked the other way lies beside it. |
 | `TAPE` | The kind of a tape line, the default of a `MeasureLine`. |
+| `Tuning` | The numbers Measure was tuned with for one kind of instrument: end trim, filter lengths, how clear a match must be, and the per-line thresholds. |
 | `envelope_bins` | Dewow, background removal, analytic envelope, then 8-sample time bins, for one channel's samples. |
 | `measure_destagger` | The grid value per axis, and each line's result, for a set of placed lines: its own value when it is clearly off on its own, otherwise the grid value. |
+| `measure_mag` | `measure_destagger` for magnetometer traverses, with `MAG_TUNING`. |
 | `one_way_result` | What `measure_destagger` gives when no axis was walked both ways, from the placements alone, so no line need be read; None when some axis was. |
+| `traverse_lines` | A mag file's traverses as `MagLine`s: its readings, never its cleanup steps, placed as given at destagger 0. |
 
 ### `nsgeo.hyperbola_trace`
 
@@ -435,19 +447,24 @@ Radar velocity from a diffraction hyperbola, with its standard error.
 
 | Name | Purpose |
 |---|---|
-| `HyperbolaFit` | A fitted hyperbola: apex position, apex time, velocity, velocity standard error, RMS residual and point count. |
-| `fit_hyperbola` | Least-squares hyperbola through points in metres and nanoseconds; scans the apex near a guess. Raises `ValueError` when no physical fit exists. |
-| `hyperbola_time` | Two-way time in nanoseconds of a fitted hyperbola at given positions in metres; the one statement of the model outside the solver, for drawing a fit. |
+| `HyperbolaFit` | A fitted hyperbola: apex position, apex time, velocity, velocity standard error, RMS residual and point count, and the antenna separation and lead it was fitted with. |
+| `fit_hyperbola` | Least-squares hyperbola through points in metres and nanoseconds; scans the apex near a guess. With an antenna separation (keyword `antsep_m`) and a lead (`lead_ns`, the time from transmission to 0 ns) it fits the two-leg travel time; with both 0, the zero-offset hyperbola. Raises `ValueError` when no physical fit exists. |
+| `fit_lead_ns` | The lead of a line's clock: the air wave's time across the antenna separation under a Time zero step, else 0. |
+| `two_leg_time_ns` | Time from transmission to reception for a point reflector under a transmitter and receiver a separation apart. |
+| `MAX_ANTSEP_M` | The largest antenna separation a fit takes, in metres (5). |
+| `hyperbola_time` | Two-way time in nanoseconds of a fitted hyperbola at given positions in metres, in the fit's own model; the one statement of the model outside the solver, for drawing a fit. |
 | `hyperbola_sample_x` | Positions in metres to draw a fitted hyperbola through: even in its own sinh parameter, so they crowd at the bend however long the line, with the apex among them. |
 | `fit_number` | N of a stored fit's id `fit-N`, and 0 for any other id; a line's next fit id is one above the highest it has used. |
-| `StoredFit` | A fit as persisted on a `Line`: trace indices not metres, with the clicked points (radar-clock times), the zero its numbers were measured from, and a UTC timestamp, so several fits can later feed a Dix conversion. `to_dict` and `from_dict` give the survey-JSON form. |
+| `StoredFit` | A fit as persisted on a `Line`: trace indices not metres, with the clicked points (radar-clock times), the zero, antenna separation and lead its numbers were measured with, and a UTC timestamp, so several fits can later feed a Dix conversion. `to_dict` and `from_dict` give the survey-JSON form. |
 | `refit` | A stored fit's clicked points fitted again with times measured from a given radar-clock zero. Raises `ValueError` as `fit_hyperbola` does, and `CROSSES_CARRY_FIT` when the points lie either side of a carry. |
 | `CROSSES_CARRY_FIT` | Why a saved fit across a carry gives no velocity: "crosses a carry, so it cannot be measured". |
 | `fit_crosses_carry` | Whether a stored fit's points (less any left out) lie either side of a carry, given the line's carry flags; needs no time zero. The rule `refit` refuses by. |
-| `fit_at_zero` | A stored fit measured from a given zero with a given ruler: always its points refitted, so a fit made on one ruler reads true on another. Raises `ValueError` when the refit fails or the points cross a carry. |
+| `fit_at_zero` | A stored fit measured from a given zero with a given ruler, antenna separation and lead: always its points refitted, so a fit made on one ruler reads true on another. Raises `ValueError` when the refit fails or the points cross a carry. |
 | `radar_clock_note` | The note for a fit made on the radar's own clock when the first break is more than half a sample from zero; says what the velocity would be from the first break, in m/ns or as RDP (keyword `quantity`). |
 | `applied_fit_note` | Says so when a velocity applied from a fit is no longer what that fit measures. |
 | `unusable_fit_note` | The text for a stored fit that cannot be measured again, with the reason. |
+| `poorly_constrained` | Whether a fit's standard error is over a fifth of its velocity: strictly greater, so exactly 0.2 is not flagged. |
+| `POORLY_CONSTRAINED_RATIO` | The fraction `poorly_constrained` tests against (0.2). |
 
 ### `nsgeo.velocity_source`
 
@@ -455,10 +472,25 @@ Where a line's or a grid's velocity came from: the saved fits that made it.
 
 | Name | Purpose |
 |---|---|
-| `VelocitySource` | The record on a `Line` or `Grid`: how the velocity was made (`fit` or `weighted mean`), its member fits, the velocity and its standard error, and when it was applied. `from_fits` builds it, `summary` names it, `to_dict` and `from_dict` give the survey-JSON form. |
+| `VelocitySource` | The record on a `Line` or `Grid`: how the velocity was made (`fit` or `mean`; an older file's `weighted mean` still loads), its member fits, the velocity and its standard error, and when it was applied. `from_fits` builds it (the plain mean and its standard error for several fits), `is_average` is true for `mean` and old `weighted mean` records, `summary` names it, `to_dict` and `from_dict` give the survey-JSON form. |
 | `SourceFit` | One member of a record: the line key, fit id and `fitted_at` that identify the fit, and a copy of its numbers (t0, velocity, standard error, zero) as used, so the record holds after the fit is deleted or its line changes. `of` copies a `StoredFit`. |
-| `weighted_mean` | Inverse-variance mean of velocity and standard-error pairs, with its standard error. Raises `ValueError` for no fits, a standard error that is zero, negative or not finite, or one so small that its weight overflows the total; the last two name the fit (`fit N`, counted from 1). |
-| `METHOD_FIT`, `METHOD_WEIGHTED_MEAN` | The two ways a record's velocity is made: one picked fit, or the weighted mean of several. |
+| `METHOD_FIT`, `METHOD_MEAN`, `METHOD_WEIGHTED_MEAN` | The ways a record's velocity is made: one picked fit, the plain mean of several, or (read from older files, never written) their inverse-variance mean. |
+
+### `nsgeo.velocity_spread`
+
+How much a set of hyperbola fits scatter, in place of each fit's own optimistic standard error.
+
+| Name | Purpose |
+|---|---|
+| `Spread` | The mean, sample SD, standard error (SD over root n) and range of some velocities; SD and standard error are `None` for one value. |
+| `fit_spread` | The `Spread` of a list of values. Raises `ValueError` for none, or one that is not finite. |
+| `far_from_others` | The keys whose value lies more than `far_limit` sample SDs from the mean of all the other values (others taken by position, so equal values count separately). When the others have no spread, any differing value is far. Fewer than `FAR_MIN_FITS` values give an empty set. |
+| `far_limit` | How many sample SDs from the others' mean a fit must lie to be far, given the number of others: the 95% prediction interval for one more fit like the others (3.56 with 4 others, 2.17 with 18). Raises `ValueError` for fewer than 2 others. |
+| `FAR_MIN_FITS` | The far-from-others rule needs at least 5 fits. |
+| `ApexTrend` | A least-squares line of velocity against apex time: slope and its error (m/ns per ns), the shallowest and deepest apex, and the line's velocity at each. `clear` is true when the slope is over `trend_limit(n)` times its error; `n` is the number of points. |
+| `apex_trend` | Fits `(apex_ns, v)` pairs by ordinary least squares; `None` with fewer than `TREND_MIN_FITS` pairs or when every apex time is equal. |
+| `trend_limit` | How many standard errors a slope must exceed to be clear, given the number of points: the 95% two-sided Student's t for n - 2 degrees of freedom (4.30 with 4 points, 2.11 with 19). Raises `ValueError` for fewer than 3 points. |
+| `TREND_MIN_FITS` | The trend rule needs at least 4 fits. |
 
 ### `nsgeo.vtkxml`
 

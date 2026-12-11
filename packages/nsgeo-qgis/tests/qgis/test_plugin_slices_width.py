@@ -105,7 +105,6 @@ def _loaded_dock(session: SiteSession, scope: str):
 def _assert_fits_the_processing_minimum(session: SiteSession, scope: str) -> None:
     limit = ProcessingDock(session).minimumSizeHint().width()
     with _loaded_dock(session, scope) as dock:
-        dock.setFloating(True)
         dock.resize(limit, 500)
         dock.show()
         _events()
@@ -151,7 +150,6 @@ def test_a_real_site_fits_the_processing_panels_minimum(qgis_app, tmp_path, poin
 def test_the_panel_opens_at_least_as_wide_as_its_contents(qgis_app, site3, scope):
     """#50: opening at `sizeHint` (as a dock does) must not scroll sideways."""
     with _loaded_dock(site3.session, scope) as dock:
-        dock.setFloating(True)
         dock.resize(dock.sizeHint())
         dock.show()
         _events()

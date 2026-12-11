@@ -1,9 +1,9 @@
-"""Edit a grid's lines in one table, with a panel for changing many at once
-(line editing spec §4.1).
+"""Edit a grid's lines in one table, with a tab per job and a panel under it for changing many
+lines at once (line editing spec §4.1, edit lines layout spec §4.1).
 
 Label, Offset, Dir, Start, Scale, Destagger and Spacing (GPS lines) and Grid are editable;
-Traces, Length, Along, Picks and Note come from the line. Scale and Destagger (m) are the placement
-corrections (placement corrections plan, call 9): a bulk row sets either on
+Kind, Traces, Length, Picks and Note come from the line. Scale and Destagger (m) are the placement
+corrections (placement corrections plan, call 9): its box sets either on
 the selection, and "Fit to grid edges" puts each selected line's first and
 last traces on the grid's two edges (a line with no recorded length is named
 on the status line and left alone). Start is editable here although it is not in
@@ -17,10 +17,13 @@ Modeless, like ImportDialog (plugin.py's open_edit_lines_dialog is the
 pattern): show() plus the finished signal, never exec(). The toolbar and the
 Survey dock stay clickable while it is open, so the site can close or be
 replaced, the grid can be removed, and a line can be edited elsewhere. The
-table does not re-read the site while it is open: it reads the grid's lines
-once, and OK re-checks everything (spec call 14) -- the site's identity, the
-grid, and each line's placement against the one the table saw, which
-`SiteSession.edit_lines` does and reports as skipped lines. Every method that
+table reads the grid's lines when it opens and again after each Apply, and not
+otherwise. Apply and OK re-check everything (spec call 14) -- the site's identity,
+the grid, and each line's placement against the one the table saw, which
+`SiteSession.edit_lines` does and reports as skipped lines. Apply writes and keeps the
+table open; Cancel (and Escape, and the close button) after an Apply puts every
+applied line and the survey order back as they were when the dialog opened, and
+`put_back_error` says why when it could not. Every method that
 reads the grid or the frames catches KeyError (a grid gone) and ProjectError
 (no site open) and says so on the status line instead of raising, because most
 of them are reached from a signal, where an uncaught exception is swallowed.
@@ -47,10 +50,11 @@ from nsgeo.geometry import (
     TrackPlacement,
     grid_run,
 )
+from nsgeo.mag import MagSetup
 from nsgeo.model import Line
 from nsgeo.project import ProjectError
 from qgis.core import Qgis, QgsMessageLog
-from qgis.PyQt.QtCore import Qt, QTimer
+from qgis.PyQt.QtCore import QItemSelection, Qt, QTimer
 from qgis.PyQt.QtGui import QColor, QFocusEvent, QGuiApplication
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
@@ -58,10 +62,13 @@ from qgis.PyQt.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QPushButton,
+    QTabBar,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -70,59 +77,109 @@ from qgis.PyQt.QtWidgets import (
 
 from nsgeo_qgis.destagger_job import (
     JobLine,
+    MagMeasureJob,
     MeasureJob,
-    box_value,
     measure_summary,
     tape_ruled,
+)
+from nsgeo_qgis.edit_lines_panel import (
+    CANCEL_NOTE,
+    CONTROLS,
+    HELP,
+    MAG,
+    NONE,
+    ORDER_HINT,
+    Reach,
+    RowFacts,
+    parse_number,
+    parse_scale,
+    parse_smooth,
+    reach,
 )
 from nsgeo_qgis.line_edit import (
     SAME_M,
     EditOutcome,
     LineEdit,
     TrackEdit,
+    fit_scale,
     length_along,
     placement_note,
+    put_back,
     same_placement,
     span_m,
     traverse_key,
+    traverse_row,
     width_across,
 )
 from nsgeo_qgis.refine import Refiner
 from nsgeo_qgis.session import SiteSession
+from nsgeo_qgis.ui.value_box import ValueBox
 from nsgeo_qgis.ui.wheel_guard import guard_wheel
 
 (
     COL_LABEL,
+    COL_KIND,
     COL_OFFSET,
     COL_DIR,
     COL_START,
-    COL_SCALE,
-    COL_DESTAGGER,
+    COL_GRID,
     COL_SPACING,
     COL_SMOOTH,
-    COL_GRID,
-    COL_ALONG,
     COL_TRACES,
     COL_LENGTH,
+    COL_SCALE,
+    COL_DESTAGGER,
     COL_PICKS,
     COL_NOTE,
 ) = range(14)
 HEADERS = [
     "Label",
+    "Kind",
     "Offset (m)",
     "Dir",
-    "Start (m)",
-    "Scale",
-    "Destagger (m)",
+    "Line start (m)",
+    "Grid",
     "Spacing",
     "Smooth (m)",
-    "Grid",
-    "Along",
     "Traces",
     "Length (m)",
+    "Scale",
+    "Destagger (m)",
     "Picks",
     "Note",
 ]
+# One tab per job (#299). The table keeps every row and edit; a tab chooses the columns shown.
+TAB_LINE_UP, TAB_PLACEMENT, TAB_GPS = "lineup", "placement", "gps"
+TAB_TITLES = {
+    TAB_LINE_UP: "Alignment",
+    TAB_PLACEMENT: "Fix placement",
+    TAB_GPS: "GPS lines",
+}
+TAB_DOT = " ●"
+TAB_COLUMNS: dict[str, tuple[int, ...]] = {
+    TAB_LINE_UP: (COL_LABEL, COL_KIND, COL_DIR, COL_LENGTH, COL_SCALE, COL_DESTAGGER, COL_NOTE),
+    TAB_PLACEMENT: (
+        COL_LABEL,
+        COL_KIND,
+        COL_OFFSET,
+        COL_DIR,
+        COL_START,
+        COL_GRID,
+        COL_TRACES,
+        COL_LENGTH,
+        COL_PICKS,
+        COL_NOTE,
+    ),
+    TAB_GPS: (COL_LABEL, COL_KIND, COL_SPACING, COL_SMOOTH, COL_TRACES, COL_LENGTH, COL_NOTE),
+}
+MAG_COLUMNS = (COL_LABEL, COL_DIR, COL_LENGTH, COL_SCALE, COL_DESTAGGER, COL_NOTE)
+# The columns whose pending change puts the dot on a tab. Label is a placement matter.
+TAB_CHANGES: dict[str, tuple[int, ...]] = {
+    TAB_LINE_UP: (COL_SCALE, COL_DESTAGGER),
+    TAB_PLACEMENT: (COL_LABEL, COL_OFFSET, COL_DIR, COL_START, COL_GRID),
+    TAB_GPS: (COL_SPACING, COL_SMOOTH),
+}
+ON_ANOTHER_GRID = "on another grid"
 # Grid is a combo box in its cell, not an editable item.
 EDITABLE = {COL_LABEL, COL_OFFSET, COL_DIR, COL_START, COL_SCALE, COL_DESTAGGER, COL_SMOOTH}
 SCALE_TIP = (
@@ -132,15 +189,15 @@ SCALE_TIP = (
 )
 DESTAGGER_TIP = (
     "Moves every trace of the line this far forward along its direction of "
-    "travel, kept apart from Start. If features on lines walked one way sit "
+    "travel, kept apart from Line start. If features on lines walked one way sit "
     "behind the same features on lines walked the other way, increase it."
 )
 MEASURE_TIP = (
     "Works out the destagger from the grid's own data: every line on the grid is "
     "compared with its neighbours walked the other way, over the whole record, "
-    "whatever is selected. The selection only chooses which rows get filled: the "
-    "Destagger box gets the grid's value and each selected row its line's value. "
-    "Nothing changes until OK."
+    "whatever is selected. The selection only chooses which rows get filled: each "
+    "selected row gets the grid's value, or its own when it clearly differs, in the "
+    "Destagger column. The box is left as it is. Nothing is written until Apply or OK."
 )
 MAG_SCALE_TIP = (
     "Grid metres per metre walked. 1 leaves the traverse as recorded; type a stretch "
@@ -149,6 +206,20 @@ MAG_SCALE_TIP = (
 MAG_DESTAGGER_TIP = (
     DESTAGGER_TIP + " On a magnetometer grid each traverse moves along the way it was "
     "walked, so outbound and return traverses move opposite ways."
+)
+MAG_MEASURE_TIP = (
+    "Works out the destagger from the grid's own readings: every traverse is compared "
+    "with its neighbours walked the other way, over its whole length, whatever is "
+    "selected. The grid's steps (Zero the grid, Destripe, Despike) are not used, and "
+    "nothing is compared across missing readings. The selection only chooses which rows "
+    "get filled: each selected traverse gets the grid's value, or its own when it clearly "
+    "differs, in the Destagger column. The box is left as it is. Nothing is written until "
+    "Apply or OK."
+)
+MAG_MEASURE_NO_TARGETS = "Select the traverses to fill, then press Measure."
+MAG_FILE_REPLACED = (
+    "The grid's file or its setup changed since this table opened, so nothing was "
+    "measured. Close Edit lines and open it again."
 )
 # A magnetometer row can change only these two cells.
 MAG_EDITABLE = {COL_SCALE, COL_DESTAGGER}
@@ -159,12 +230,13 @@ SPACING_TIP = (
 )
 SPACING_CHOICES = ("True distance", "Even")
 SPACING_SKIP = "Left {n} tape line(s) alone: Spacing applies to GPS lines only."
-GPS_TIP = "A GPS line is placed by its track: Offset, Dir, Start and Scale do not apply."
+GPS_TIP = "A GPS line is placed by its track: Offset, Dir, Line start and Scale do not apply."
 SMOOTH_TIP = (
     "Lines placed without RTK only: averages each GPS fix with those within half this "
     "distance along the track. 0 places them as recorded."
 )
 SMOOTH_NA_TIP = "Smoothing is for GPS lines placed without RTK."
+SMOOTH_SKIP = "Left {n} line(s) alone: Smooth applies to GPS lines placed without RTK only."
 GPS_SKIP = "Left {n} GPS line(s) alone: {what} applies to tape lines only."
 AT_AN_ANGLE = "Left {n} GPS line(s) alone: they run at an angle to the grid's axes."
 TOO_SHORT_TO_RULE = "Left {n} GPS line(s) alone: too short to place on the grid's ruler."
@@ -177,6 +249,13 @@ MEASURE_DISCARDED = (
 )
 MEASURE_SITE_CHANGED = "The site changed while measuring, so the results were not used."
 MEASURE_NO_TARGETS = "Select the lines to fill, then press Measure."
+# The chip next to each control (#299): one stylesheet, three looks, chosen by its `tone`.
+CHIP_STYLE = (
+    'QLabel[tone="all"] { color: #1b6e2d; }'
+    'QLabel[tone="some"] { color: #9a5b00; }'
+    'QLabel[tone="none"] { color: #777777; }'
+)
+HELP_STYLE = "QLabel { color: #666666; }"
 # The background of every cell whose field differs from the placement the
 # table saw, so a change is visible before OK.
 CHANGED = QColor(255, 236, 179)
@@ -201,8 +280,8 @@ class _MeasureRun:
     snapshot: dict[str, GridPlacement | TrackPlacement]
     targets: list[str]
     labels: dict[str, str]
-    job: MeasureJob
-    paths: dict[str, str]  # row key -> resolved file path, the cache's key
+    job: MeasureJob | MagMeasureJob
+    paths: dict[str, str]  # row key -> resolved file path, the cache's key (GPR only)
     gps_note: str = ""  # the GPS rows Measure left alone: at an angle, or too short
 
 
@@ -238,6 +317,59 @@ class _PopupFocusCombo(QComboBox):
             )
 
 
+class _EnterSpin(QDoubleSpinBox):
+    """The Shift amount: Enter presses Shift instead of the dialog's OK (#299 walk). A spin box
+    passes Enter on to the dialog, whose default button would close it without shifting."""
+
+    def __init__(self, on_enter: Callable[[], None]) -> None:
+        super().__init__()
+        self._on_enter = on_enter
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 -- Qt override
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.interpretText()
+            event.accept()
+            try:
+                self._on_enter()
+            except Exception as exc:  # noqa: BLE001 -- a Qt override
+                QgsMessageLog.logMessage(
+                    f"shift amount: {exc!r}", "nsgeo", Qgis.MessageLevel.Warning
+                )
+            return
+        super().keyPressEvent(event)
+
+
+class _CurrentPage(QWidget):
+    """The panel's pages, one at a time, as tall as the page on show. (A QStackedWidget is as
+    tall as its tallest page, which left the table three or four rows on a laptop; spec §5.)
+    It has the stack's few methods: addWidget, widget, currentIndex and setCurrentIndex."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._column = QVBoxLayout(self)
+        self._column.setContentsMargins(0, 0, 0, 0)
+        self._pages: list[QWidget] = []
+        self._current = 0
+
+    def addWidget(self, page: QWidget) -> int:  # noqa: N802 -- the stack's name
+        self._column.addWidget(page)
+        self._pages.append(page)
+        page.setVisible(len(self._pages) == 1)
+        return len(self._pages) - 1
+
+    def widget(self, index: int) -> QWidget:
+        return self._pages[index]
+
+    def currentIndex(self) -> int:  # noqa: N802 -- the stack's name
+        return self._current
+
+    def setCurrentIndex(self, index: int) -> None:  # noqa: N802 -- the stack's name
+        self._current = index
+        for i, page in enumerate(self._pages):
+            page.setVisible(i == index)
+        self.updateGeometry()
+
+
 class EditLinesDialog(QDialog):
     def __init__(
         self,
@@ -254,15 +386,29 @@ class EditLinesDialog(QDialog):
         # Identifies the site accept() may write into (see the module docstring).
         self._opened_against = session.json_path
         self._updating = False
+        self._box_refused = False
+        self._pending = False  # some row differs from what it was read as, or the order does
+        self.put_back_outcome: EditOutcome | None = None
+        self.put_back_error = ""  # why Cancel could not put the lines back, for the opener
+        self._applied: list[str] = []  # every key written since opening, first write first
+        self._wrote = False  # an Apply or OK changed a line or the order
+        self._reordered = False
+        self._left_grid = False  # an applied line left this grid
         self._order: list[str] = []
         self._edits: dict[str, LineEdit | TrackEdit] = {}
         self._walked: dict[str, float] = {}  # a GPS row's walked length, m, without its destagger
         self._traces: dict[str, int] = {}
         self._per_metre: dict[str, float] = {}
         self._picks: dict[str, int] = {}
+        # Per row, the edit its facts were read for and the facts (see `_facts`).
+        self._facts_cache: dict[str, tuple[LineEdit | TrackEdit, RowFacts]] = {}
         self._grid_ids: list[str] = []
         # A magnetometer grid lists its file's traverses, not lines (mag plan B, Q2-Q4).
         self._mag = False
+        # The file the traverses were listed from (key, setup, rows, readings): Measure
+        # refuses another file, or this one under another setup, whose traverses would
+        # not be the rows the table shows.
+        self._mag_seen: tuple[str, MagSetup, int, int] | None = None
         # Measure (#159): created before the first _refresh, which reads `busy`.
         self._measurer = Refiner(self)
         self._bins: dict[str, EnvelopeBins] = {}
@@ -278,6 +424,7 @@ class EditLinesDialog(QDialog):
                 mag = session.mag_file_on(grid_id)
                 if mag is not None:
                     mag_key = session.mag_key(mag)
+                    self._mag_seen = (mag_key, mag.setup, mag.n_rows, mag.n_readings)
                     for t in mag.traverses(session.grid(grid_id)):
                         key = traverse_key(mag_key, t.row)
                         self._order.append(key)
@@ -288,24 +435,24 @@ class EditLinesDialog(QDialog):
             else:
                 self._grid_ids = [g.id for g in session.gpr_grids()] if session.site else []
                 for key in session.keys_on_grid(grid_id):
-                    line = session.line_for_key(key)
                     self._order.append(key)
-                    if isinstance(line.placement, TrackPlacement):
-                        self._edits[key] = TrackEdit(key, seen=line.placement)
-                        walked = line.distance_along()
-                        self._walked[key] = float(walked[-1] - walked[0]) if len(walked) else 0.0
-                    else:
-                        self._edits[key] = LineEdit(key, seen=line.placement)  # type: ignore[arg-type]
-                    self._traces[key] = line.n_traces
-                    self._per_metre[key] = line.header.traces_per_metre
-                    self._picks[key] = len(session.picks_for(key))
+                    self._read_line(key)
         except (KeyError, ProjectError):
             pass  # an empty table; _refresh says why
+        # What Cancel puts back: the placements, the survey order and the grid's remembered
+        # slice lines as they were when the dialog opened.
+        self._opened = {k: e.seen for k, e in self._edits.items()}
+        self._opened_order = list(self._order)
+        self._opened_slice_lines: list[str] | None = None
+        if session.site is not None:
+            remembered = session.site.slice_sources.get(grid_id, {}).get("lines")
+            if isinstance(remembered, list):
+                self._opened_slice_lines = list(remembered)
 
         self.setWindowTitle(
             f"Edit lines · {grid_id} · magnetometer" if self._mag else f"Edit lines · {grid_id}"
         )
-        # The bulk panel grew by two rows, so open taller and let the table take
+        # The panel grew by two rows, so open taller and let the table take
         # the extra height (placement corrections plan, Ruling C1), but never
         # taller than 90% of the screen, so OK and Cancel clear a taskbar.
         screen = self.screen() or QGuiApplication.primaryScreen()
@@ -317,15 +464,17 @@ class EditLinesDialog(QDialog):
         self.header_label = QLabel("")
         layout.addWidget(self.header_label)
 
-        row = QHBoxLayout()
-        self.up_button = QPushButton("↑")
-        self.up_button.clicked.connect(lambda: self.move_selected(-1))
-        self.down_button = QPushButton("↓")
-        self.down_button.clicked.connect(lambda: self.move_selected(1))
-        row.addWidget(self.up_button)
-        row.addWidget(self.down_button)
-        row.addStretch(1)
-        layout.addLayout(row)
+        self.tabs = QTabBar()
+        self.tabs.setExpanding(False)
+        # A mag grid has no tab bar: its one view is the Line up content (spec §4.2).
+        names = [TAB_LINE_UP] if self._mag else [TAB_LINE_UP, TAB_PLACEMENT]
+        if any(isinstance(e, TrackEdit) for e in self._edits.values()):
+            names.append(TAB_GPS)
+        for name in names:
+            self.tabs.setTabData(self.tabs.addTab(TAB_TITLES[name]), name)
+        if self._mag:
+            self.tabs.hide()
+        layout.addWidget(self.tabs)
 
         self.table = QTableWidget(len(self._order), len(HEADERS))
         self.table.setHorizontalHeaderLabels(HEADERS)
@@ -337,7 +486,57 @@ class EditLinesDialog(QDialog):
         self.table.horizontalHeaderItem(COL_SMOOTH).setToolTip(SMOOTH_TIP)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self._make_row_widgets()
+        self.table.itemChanged.connect(self._on_item_changed)
+        self.table.itemSelectionChanged.connect(self._selection_changed)
+        layout.addWidget(self.table, 1)
+
+        self._make_controls()
+        self.panel = _CurrentPage()
+        self._pages: dict[str, int] = {}
+        if self._mag:
+            self._pages[TAB_LINE_UP] = self.panel.addWidget(self._mag_page())
+            # Only Scale and Destagger apply to a traverse (Q4). Measure is M19b; Fit is left
+            # out because a return traverse's start sits at the far end.
+            for w in self._unused_on_mag():
+                w.hide()
+        else:
+            self._pages[TAB_LINE_UP] = self.panel.addWidget(self._line_up_page())
+            self._pages[TAB_PLACEMENT] = self.panel.addWidget(self._placement_page())
+            self._pages[TAB_GPS] = self.panel.addWidget(self._gps_page())
+        layout.addWidget(self.panel)
+        # The survey order as last read, for the placement tab's dot (reset by an Apply).
+        self._order_read = list(self._order)
+        self._tab_marks: set[str] = set()
+        self.tabs.currentChanged.connect(self._tab_changed)
+        self._show_tab(TAB_LINE_UP)
+
+        self.status = QLabel("")
+        self.status.setWordWrap(True)  # a long summary wraps, not widens the dialog
+        layout.addWidget(self.status)
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        self.apply_button = self.buttons.addButton(QDialogButtonBox.StandardButton.Apply)
+        self.apply_button.clicked.connect(self.apply)
+        self.apply_button.setEnabled(False)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        for box in self._boxes():
+            box.textEdited.connect(self._update_apply)
+            box.textChanged.connect(self._update_apply)
+        layout.addWidget(self.buttons)
+
+        self._refresh()
+        self.select_keys(select)
+
+    def _make_row_widgets(self) -> None:
+        """A Grid combo per row (a row's index is captured by its slots, so a table that lost
+        rows is made again). The Spacing combos are made by `_render`."""
         self._combos: list[QComboBox] = []
+        self._spacing_combos: dict[int, QComboBox] = {}  # by row; `_render` keeps them
+        self.table.setRowCount(0)  # drops the old rows' widgets
+        self.table.setRowCount(len(self._order))
         for r in range(0 if self._mag else len(self._order)):
             combo = _PopupFocusCombo(self._focus_table)
             combo.addItems(self._grid_ids)
@@ -346,148 +545,291 @@ class EditLinesDialog(QDialog):
             combo.activated.connect(self._focus_table)
             self.table.setCellWidget(r, COL_GRID, combo)
             self._combos.append(combo)
-        self._spacing_combos: dict[int, QComboBox] = {}  # by row; `_render` keeps them
-        self.table.itemChanged.connect(self._on_item_changed)
-        self.table.itemSelectionChanged.connect(self._selection_changed)
-        layout.addWidget(self.table, 1)
 
-        self.bulk = QGroupBox("")
-        bulk = QVBoxLayout(self.bulk)
-        start_row = QHBoxLayout()
-        self.start_spin = QDoubleSpinBox()
-        self.start_spin.setRange(-1e4, 1e4)
-        self.start_spin.setDecimals(3)
-        self.set_start_button = QPushButton("Set")
-        self.set_start_button.clicked.connect(lambda: self.set_start(self.start_spin.value()))
+    def _read_line(self, key: str) -> None:
+        """Read `key`'s line into a fresh edit against its current placement, with its traces,
+        walked length and picks."""
+        session = self.session
+        line = session.line_for_key(key)
+        if isinstance(line.placement, TrackPlacement):
+            self._edits[key] = TrackEdit(key, seen=line.placement)
+            walked = line.distance_along()
+            self._walked[key] = float(walked[-1] - walked[0]) if len(walked) else 0.0
+        else:
+            self._edits[key] = LineEdit(key, seen=line.placement)  # type: ignore[arg-type]
+        self._traces[key] = line.n_traces
+        self._per_metre[key] = line.header.traces_per_metre
+        self._picks[key] = len(session.picks_for(key))
+
+    # ---- layout: the controls, and a page of them per tab ----------------------------
+    def _make_controls(self) -> None:
+        """Every control the panel has. A page lays out the ones its tab needs; a mag grid
+        hides the rest."""
+        scale_tip = MAG_SCALE_TIP if self._mag else SCALE_TIP
+        destagger_tip = MAG_DESTAGGER_TIP if self._mag else DESTAGGER_TIP
+        self.order_hint = QLabel(ORDER_HINT)
+        self.order_hint.setWordWrap(True)
+        self.start_box = ValueBox(parse_number, 3, word=True)
+        self.start_box.committed.connect(self.set_start)
+        self.start_box.refused.connect(self._box_said)
         self.snap_button = QPushButton("Snap to grid edge")
         self.snap_button.clicked.connect(self.snap_to_edge)
-        start_label = QLabel("Start (m)")
-        start_row.addWidget(start_label)
-        start_row.addWidget(self.start_spin)
-        start_row.addWidget(self.set_start_button)
-        start_row.addWidget(self.snap_button)
-        start_row.addStretch(1)
-        bulk.addLayout(start_row)
-        scale_row = QHBoxLayout()
-        self.scale_spin = QDoubleSpinBox()
-        self.scale_spin.setRange(0.5, 2.0)
-        self.scale_spin.setDecimals(4)
-        self.scale_spin.setSingleStep(0.001)
-        self.scale_spin.setValue(1.0)
-        self.set_scale_button = QPushButton("Set")
-        self.set_scale_button.clicked.connect(lambda: self.set_scale(self.scale_spin.value()))
+        self.scale_box = ValueBox(parse_scale, 4)
+        self.scale_box.committed.connect(self.set_scale)
+        self.scale_box.refused.connect(self._box_said)
+        self.scale_box.setToolTip(scale_tip)
         self.fit_button = QPushButton("Fit to grid edges")
         self.fit_button.clicked.connect(self.fit_to_edges)
-        scale_label = QLabel("Scale")
-        for w in (scale_label, self.scale_spin):
-            w.setToolTip(scale_tip)
         self.fit_button.setToolTip(SCALE_TIP)
-        scale_row.addWidget(scale_label)
-        scale_row.addWidget(self.scale_spin)
-        scale_row.addWidget(self.set_scale_button)
-        scale_row.addWidget(self.fit_button)
-        scale_row.addStretch(1)
-        bulk.addLayout(scale_row)
-        destagger_row = QHBoxLayout()
-        self.destagger_spin = QDoubleSpinBox()
-        self.destagger_spin.setRange(-5.0, 5.0)
-        self.destagger_spin.setDecimals(3)
-        self.destagger_spin.setSingleStep(0.01)
-        self.destagger_spin.setValue(0.0)
-        self.set_destagger_button = QPushButton("Set")
-        self.set_destagger_button.clicked.connect(
-            lambda: self.set_destagger(self.destagger_spin.value())
-        )
-        destagger_label = QLabel("Destagger (m)")
-        for w in (destagger_label, self.destagger_spin):
-            w.setToolTip(destagger_tip)
-        destagger_row.addWidget(destagger_label)
-        destagger_row.addWidget(self.destagger_spin)
-        destagger_row.addWidget(self.set_destagger_button)
+        self.destagger_box = ValueBox(parse_number, 3)
+        self.destagger_box.committed.connect(self.set_destagger)
+        self.destagger_box.refused.connect(self._box_said)
+        self.destagger_box.setToolTip(destagger_tip)
         self.measure_button = QPushButton("Measure")
-        self.measure_button.setToolTip(MEASURE_TIP)
+        self.measure_button.setToolTip(MAG_MEASURE_TIP if self._mag else MEASURE_TIP)
         self.measure_button.clicked.connect(self.measure)
-        destagger_row.addWidget(self.measure_button)
-        destagger_row.addStretch(1)
-        bulk.addLayout(destagger_row)
-        spacing_row = QHBoxLayout()
         self.true_spacing_button = QPushButton("True distance")
         self.true_spacing_button.clicked.connect(lambda: self.set_spacing(False))
         self.even_spacing_button = QPushButton("Even")
         self.even_spacing_button.clicked.connect(lambda: self.set_spacing(True))
-        spacing_label = QLabel("Spacing")
-        for w in (spacing_label, self.true_spacing_button, self.even_spacing_button):
+        for w in (self.true_spacing_button, self.even_spacing_button):
             w.setToolTip(SPACING_TIP)
-        spacing_row.addWidget(spacing_label)
-        spacing_row.addWidget(self.true_spacing_button)
-        spacing_row.addWidget(self.even_spacing_button)
-        spacing_row.addStretch(1)
-        bulk.addLayout(spacing_row)
-        offset_row = QHBoxLayout()
-        self.offset_spin = QDoubleSpinBox()
+        self.smooth_box = ValueBox(parse_smooth, 1)
+        self.smooth_box.committed.connect(self.set_smooth)
+        self.smooth_box.refused.connect(self._box_said)
+        self.smooth_box.setToolTip(SMOOTH_TIP)
+        self.shift_button = QPushButton("Shift")
+        self.offset_spin = _EnterSpin(self.shift_button.click)  # nothing while Shift is greyed
         self.offset_spin.setRange(-1e4, 1e4)
         self.offset_spin.setDecimals(3)
         self.offset_spin.setValue(0.5)
-        self.shift_button = QPushButton("Shift")
         self.shift_button.clicked.connect(lambda: self.shift_offset(self.offset_spin.value()))
-        offset_label = QLabel("Shift offsets by (m)")
-        offset_row.addWidget(offset_label)
-        offset_row.addWidget(self.offset_spin)
-        offset_row.addWidget(self.shift_button)
-        offset_row.addStretch(1)
-        bulk.addLayout(offset_row)
-        other_row = QHBoxLayout()
         self.flip_button = QPushButton("Flip")
         self.flip_button.clicked.connect(self.flip)
         self.grid_combo = QComboBox()
         self.grid_combo.addItems(self._grid_ids)
         self.move_button = QPushButton("Move")
         self.move_button.clicked.connect(lambda: self.move_to(self.grid_combo.currentText()))
-        other_row.addWidget(self.flip_button)
-        move_label = QLabel("Move to grid")
-        other_row.addWidget(move_label)
-        other_row.addWidget(self.grid_combo)
-        other_row.addWidget(self.move_button)
-        other_row.addStretch(1)
-        bulk.addLayout(other_row)
-        layout.addWidget(self.bulk)
-        if self._mag:
-            # Only Scale and Destagger apply to a traverse (Q4). Measure is M19b; Fit is left
-            # out because a return traverse's start sits at the far end.
-            for w in (
-                self.up_button,
-                self.down_button,
-                start_label,
-                self.start_spin,
-                self.set_start_button,
-                self.snap_button,
-                offset_label,
-                self.offset_spin,
-                self.shift_button,
-                self.fit_button,
-                self.measure_button,
-                self.flip_button,
-                spacing_label,
-                self.true_spacing_button,
-                self.even_spacing_button,
-                move_label,
-                self.grid_combo,
-                self.move_button,
-            ):
-                w.hide()
+        self.up_button = QPushButton("↑")
+        self.up_button.clicked.connect(lambda: self.move_selected(-1))
+        self.down_button = QPushButton("↓")
+        self.down_button.clicked.connect(lambda: self.move_selected(1))
+        self._make_chips()
 
-        self.status = QLabel("")
-        self.status.setWordWrap(True)  # a long summary wraps, not widens the dialog
-        layout.addWidget(self.status)
-        self.buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+    def _make_chips(self) -> None:
+        """A chip (which selected lines the control changes) and a help line per control the
+        grid shows: every control on a GPR grid; Scale, Destagger and Measure on a mag grid."""
+        shown = ("scale", "destagger", "measure") if self._mag else CONTROLS
+        self.chips: dict[str, QLabel] = {}
+        self.help_labels: dict[str, QLabel] = {}
+        for control in shown:
+            chip = QLabel("")
+            chip.setStyleSheet(CHIP_STYLE)
+            chip.setProperty("tone", NONE)
+            self.chips[control] = chip
+            help_label = QLabel(HELP[f"mag_{control}" if self._mag else control])
+            help_label.setWordWrap(True)
+            help_label.setStyleSheet(HELP_STYLE)
+            self.help_labels[control] = help_label
+        # What each control is made of: the widgets a chip of "none" disables.
+        widgets: dict[str, tuple[QWidget, ...]] = {
+            "scale": (self.scale_box,),
+            "fit": (self.fit_button,),
+            "destagger": (self.destagger_box,),
+            "measure": (self.measure_button,),
+            "start": (self.start_box,),
+            "snap": (self.snap_button,),
+            "shift": (self.offset_spin, self.shift_button),
+            "flip": (self.flip_button,),
+            "move": (self.grid_combo, self.move_button),
+            "spacing": (self.true_spacing_button, self.even_spacing_button),
+            "smooth": (self.smooth_box,),
+        }
+        self._control_widgets = {c: w for c, w in widgets.items() if c in self.chips}
+
+    def _unused_on_mag(self) -> list[QWidget]:
+        return [
+            self.order_hint,
+            self.start_box,
+            self.snap_button,
+            self.fit_button,
+            self.true_spacing_button,
+            self.even_spacing_button,
+            self.smooth_box,
+            self.offset_spin,
+            self.shift_button,
+            self.flip_button,
+            self.grid_combo,
+            self.move_button,
+            self.up_button,
+            self.down_button,
+        ]
+
+    @staticmethod
+    def _control_row(*items: QWidget | str, tip: str = "") -> QHBoxLayout:
+        """A row of controls; a string is its label, with `tip` on it."""
+        row = QHBoxLayout()
+        for item in items:
+            if isinstance(item, str):
+                item = QLabel(item)
+                item.setToolTip(tip)
+            row.addWidget(item)
+        row.addStretch(1)
+        return row
+
+    def _control(self, control: str, *items: QWidget | str, tip: str = "") -> QVBoxLayout:
+        """A control's row, its chip at the end of it, and its help line underneath."""
+        row = self._control_row(*items, tip=tip)
+        row.insertWidget(row.count() - 1, self.chips[control])
+        column = QVBoxLayout()
+        column.setSpacing(2)
+        column.addLayout(row)
+        column.addWidget(self.help_labels[control])
+        return column
+
+    @staticmethod
+    def _group(title: str, *rows: QLayout | QWidget | None, columns: int = 1) -> QGroupBox:
+        """A titled box of controls, one under another or in `columns` columns. A control
+        followed by None, or last in its row, widens over the cells it leaves empty."""
+        box = QGroupBox(title)
+        if columns > 1:
+            grid = QGridLayout(box)
+            for i, row in enumerate(rows):
+                if row is None:
+                    continue
+                r, c = divmod(i, columns)
+                span = 1
+                while c + span < columns and (i + span >= len(rows) or rows[i + span] is None):
+                    span += 1
+                grid.addLayout(row, r, c, 1, span)  # type: ignore[arg-type]
+            return box
+        column = QVBoxLayout(box)
+        for row in rows:
+            if isinstance(row, QWidget):
+                column.addWidget(row)
+            else:
+                column.addLayout(row)
+        return box
+
+    def _line_up_page(self) -> QWidget:
+        page = QWidget()
+        column = QVBoxLayout(page)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.addWidget(self.order_hint)
+        side = QHBoxLayout()
+        side.addWidget(
+            self._group(
+                "Scale",
+                self._control("scale", "Scale", self.scale_box, tip=SCALE_TIP),
+                self._control("fit", self.fit_button),
+            )
         )
-        self.buttons.accepted.connect(self.accept)
-        self.buttons.rejected.connect(self.reject)
-        layout.addWidget(self.buttons)
+        side.addWidget(
+            self._group(
+                "Destagger",
+                self._control("destagger", "Destagger (m)", self.destagger_box, tip=DESTAGGER_TIP),
+                self._control("measure", self.measure_button),
+            )
+        )
+        column.addLayout(side)
+        return page
 
-        self._refresh()
-        self.select_keys(select)
+    def _placement_page(self) -> QWidget:
+        page = QWidget()
+        side = QHBoxLayout(page)  # side by side, so the table keeps its height on a laptop
+        side.setContentsMargins(0, 0, 0, 0)
+        side.addWidget(
+            self._group(
+                "Where the lines sit · tape lines",
+                self._control("start", "Line start (m)", self.start_box),
+                self._control("snap", self.snap_button),
+                self._control("shift", "Shift line(s) by (m)", self.offset_spin, self.shift_button),
+                None,  # Flip on a row of its own: it is not part of Shift (#299 walk)
+                self._control("flip", self.flip_button),
+                columns=2,
+            ),
+            3,
+            Qt.AlignmentFlag.AlignTop,
+        )
+        side.addWidget(
+            self._group(
+                "Grid and order · all lines",
+                self._control("move", "Move to grid", self.grid_combo, self.move_button),
+                self._control("order", "Order", self.up_button, self.down_button),
+            ),
+            2,
+            Qt.AlignmentFlag.AlignTop,
+        )
+        return page
+
+    def _gps_page(self) -> QWidget:
+        page = QWidget()
+        column = QVBoxLayout(page)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.addWidget(
+            self._group(
+                "GPS lines only",
+                self._control(
+                    "spacing",
+                    "Spacing",
+                    self.true_spacing_button,
+                    self.even_spacing_button,
+                    tip=SPACING_TIP,
+                ),
+                self._control("smooth", "Smooth (m)", self.smooth_box, tip=SMOOTH_TIP),
+            )
+        )
+        return page
+
+    def _mag_page(self) -> QWidget:
+        page = QWidget()
+        column = QVBoxLayout(page)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.addWidget(
+            self._group(
+                "Alignment",
+                self._control("scale", "Scale", self.scale_box, tip=MAG_SCALE_TIP),
+                self._control(
+                    "destagger", "Destagger (m)", self.destagger_box, tip=MAG_DESTAGGER_TIP
+                ),
+                self._control("measure", self.measure_button),  # M19b Plan B
+            )
+        )
+        return page
+
+    # ---- tabs --------------------------------------------------------------------
+    def tab_names(self) -> list[str]:
+        return [self.tabs.tabData(i) for i in range(self.tabs.count())]
+
+    def current_tab(self) -> str:
+        return self.tabs.tabData(self.tabs.currentIndex())
+
+    def show_tab(self, name: str) -> None:
+        """Switch to a tab by name; `KeyError` for one this grid does not show."""
+        names = self.tab_names()
+        if name not in names:
+            raise KeyError(name)
+        self.tabs.setCurrentIndex(names.index(name))
+        self._show_tab(name)
+
+    def _tab_changed(self, _index: int) -> None:
+        try:
+            self._show_tab(self.current_tab())
+        except Exception as exc:  # noqa: BLE001 -- a Qt slot must not raise
+            self._failed(exc)
+
+    def _show_tab(self, name: str) -> None:
+        """The columns and the panel of a tab; the rows and the selection are untouched."""
+        shown = MAG_COLUMNS if self._mag else TAB_COLUMNS[name]
+        for col in range(len(HEADERS)):
+            self.table.setColumnHidden(col, col not in shown)
+        self.panel.setCurrentIndex(self._pages[name])
+
+    def _mark_tabs(self, marked: set[str]) -> None:
+        """A dot after the title of every tab holding a change not yet applied."""
+        self._tab_marks = marked
+        for i, name in enumerate(self.tab_names()):
+            self.tabs.setTabText(i, TAB_TITLES[name] + (TAB_DOT if name in marked else ""))
 
     # ---- reading --------------------------------------------------------------
     @property
@@ -551,21 +893,32 @@ class EditLinesDialog(QDialog):
         return [self._order[r] for r in rows if r < len(self._order)]
 
     def select_keys(self, keys: Iterable[str]) -> None:
+        # One step, with no empty selection in between: that would grey the panel and Qt
+        # would take the keyboard from a box the user is typing in.
         wanted = set(keys)
         model = self.table.selectionModel()
-        self.table.clearSelection()
+        chosen = QItemSelection()
         for r, key in enumerate(self._order):
             if key in wanted:
-                model.select(
-                    self.table.model().index(r, 0),
-                    model.SelectionFlag.Select | model.SelectionFlag.Rows,
-                )
+                chosen.select(self.table.model().index(r, 0), self.table.model().index(r, 0))
+        model.select(
+            chosen,
+            model.SelectionFlag.ClearAndSelect | model.SelectionFlag.Rows,
+        )
         self._selection_changed()
 
     def _say(self, text: str, tooltip: str = "") -> None:
         """The status line; its tooltip is the full text when the line is capped."""
         self.status.setText(text)
         self.status.setToolTip(tooltip)
+
+    def _box_said(self, text: str) -> None:
+        """A value box refused what was typed in it."""
+        try:
+            self._box_refused = True
+            self._say(text)
+        except Exception as exc:  # noqa: BLE001 -- a Qt slot must not raise
+            self._failed(exc)
 
     def _failed(self, exc: Exception) -> None:
         """The last-resort report of a slot: the specific handlers give the
@@ -584,13 +937,110 @@ class EditLinesDialog(QDialog):
     def _update_panel(self) -> None:
         sel = self.selected_keys()
         rows = [self._order.index(k) for k in sel]
-        noun = "traverse" if self._mag else "line"
-        self.bulk.setTitle(f"Change the {len(sel)} selected {noun}{'s' if len(sel) != 1 else ''}")
         # P8: Stop stays reachable with nothing selected while a measure runs.
-        self.bulk.setEnabled(bool(sel) or self._measurer.busy)
+        self.panel.setEnabled(bool(sel) or self._measurer.busy)
         self.measure_button.setText("Stop" if self._measurer.busy else "Measure")
+        reaches = self._update_chips(sel)
+        for control, widgets in self._control_widgets.items():
+            if control in reaches:  # a control that reaches no selected line is greyed
+                on = reaches[control].applies > 0 or (control == "measure" and self._measurer.busy)
+                for w in widgets:
+                    w.setEnabled(on)
+        # The order buttons reach every line; the table's ends are what disable them.
         self.up_button.setEnabled(bool(rows) and min(rows) > 0)
         self.down_button.setEnabled(bool(rows) and max(rows) < len(self._order) - 1)
+        self._show_boxes(sel)
+
+    def _update_chips(self, sel: Sequence[str]) -> dict[str, Reach]:
+        """Say on each chip how many of the selected lines its control will change, and why
+        it leaves the rest (spec §4.5). Empty chips when the grid or site is gone."""
+        try:
+            frames = self._frames()
+            facts = [self._facts(k, frames) for k in sel]
+        except (KeyError, ProjectError):
+            facts = None  # `_refresh` says why
+        reaches = {}
+        compared = 0
+        if facts is not None:
+            # The rows Measure would actually compare: on this grid, and ruled.
+            compared = sum(1 for k in self._order if not self._facts(k, frames).measure_skip)
+        for control, chip in self.chips.items():
+            if facts is None:
+                chip.setText("")
+                tone = NONE
+            else:
+                r = reaches[control] = reach(control, facts, compared=compared)
+                chip.setText(r.text)
+                tone = r.tone
+            if chip.property("tone") != tone:
+                chip.setProperty("tone", tone)
+                chip.style().unpolish(chip)
+                chip.style().polish(chip)
+        return reaches
+
+    def _facts(self, key: str, frames: Mapping[str, Grid]) -> RowFacts:
+        """What the reach rules need to know of a row. Kept until the row's edit changes, so a
+        selection change does not rule every GPS line again."""
+        edit = self._edits[key]
+        cached = self._facts_cache.get(key)
+        if cached is not None and cached[0] == edit:
+            return cached[1]
+        label = self._label_of(key)
+        if isinstance(edit, TrackEdit):
+            facts = RowFacts(
+                key,
+                label,
+                GPS,
+                smoothable=self._smoothable(edit),
+                measure_skip=self._gps_measure_skip(key, frames),
+            )
+        elif self._mag:
+            facts = RowFacts(key, label, MAG)
+        else:
+            placed = self._live(edit, frames).placed(frames)
+            span = span_m(self._traces[key], self._per_metre[key])
+            length = length_along(frames[placed.grid_id], placed.axis)
+            fitted = fit_scale(span, length) if span > 0 and length > 0 else None
+            facts = RowFacts(
+                key,
+                label,
+                TAPE,
+                has_length=span > 0,
+                fitted_scale=fitted,
+                measure_skip=ON_ANOTHER_GRID if placed.grid_id != self.grid_id else "",
+            )
+        self._facts_cache[key] = (edit, facts)
+        return facts
+
+    def _show_boxes(self, sel: Sequence[str]) -> None:
+        """Each value box shows the selected lines its control reaches (spec §4.4):
+        Start and Scale the tape (and mag) rows, Destagger every row, Smooth the GPS rows
+        placed without RTK."""
+        try:
+            frames = self._frames()
+            placed = {k: self._live(self._edits[k], frames).placed(frames) for k in sel}
+        except (KeyError, ProjectError):
+            return  # a grid or the site is gone; `_refresh` says so
+        tape = [p for p in placed.values() if not isinstance(p, TrackPlacement)]
+        # A box with text typed and not yet finished is left alone: a Measure ending, or a
+        # click that takes no focus, must not lose it (spec goal 3).
+        shown = (
+            (self.start_box, [p.start_along for p in tape]),
+            (self.scale_box, [p.scale for p in tape]),
+            (self.destagger_box, [p.travel_shift for p in placed.values()]),
+            # Smooth shows the GPS rows placed without RTK, the only ones it reaches.
+            (
+                self.smooth_box,
+                [
+                    p.smooth_m
+                    for k, p in placed.items()
+                    if isinstance(p, TrackPlacement) and self._smoothable(self._edits[k])
+                ],
+            ),
+        )
+        for box, values in shown:
+            if not box.typed():
+                box.show_values(values)
 
     # ---- acting on the selection ------------------------------------------------
     def _apply(
@@ -599,11 +1049,13 @@ class EditLinesDialog(QDialog):
         *,
         tape_only: str | None = None,
         gps_only: bool = False,
+        applies: Callable[[LineEdit | TrackEdit], bool] | None = None,
         skip_note: str = SPACING_SKIP,
     ) -> None:
         """Apply `change` to every selected row. With `tape_only` (what the change
         is called on the status line), GPS rows are counted and left alone; with
-        `gps_only`, tape rows are, and the status line says `skip_note`."""
+        `gps_only`, tape rows are, and the status line says `skip_note`. With `applies`,
+        so is every row it refuses."""
         try:
             frames = self._frames()
             dropped: list[str] = []
@@ -615,6 +1067,9 @@ class EditLinesDialog(QDialog):
                     gps += 1
                     continue
                 if gps_only and not isinstance(edit, TrackEdit):
+                    tape += 1
+                    continue
+                if applies is not None and not applies(edit):
                     tape += 1
                     continue
                 if edit.grid_id is not None and self._target_gone(edit, frames):
@@ -638,7 +1093,7 @@ class EditLinesDialog(QDialog):
 
     def set_start(self, value: float) -> None:
         self._apply(
-            lambda e, f: dataclasses.replace(e, start_along=float(value)), tape_only="Start"
+            lambda e, f: dataclasses.replace(e, start_along=float(value)), tape_only="Line start"
         )
 
     def set_scale(self, value: float) -> None:
@@ -650,6 +1105,19 @@ class EditLinesDialog(QDialog):
     def set_spacing(self, even: bool) -> None:
         self._apply(
             lambda e, f: dataclasses.replace(e, even=even), gps_only=True, skip_note=SPACING_SKIP
+        )
+
+    @staticmethod
+    def _smoothable(edit: LineEdit | TrackEdit) -> bool:
+        """Smoothing is for a GPS line placed without RTK (the rule the Smooth cell keeps)."""
+        return isinstance(edit, TrackEdit) and edit.seen.anchor_on == ANCHOR_ALL
+
+    def set_smooth(self, value: float) -> None:
+        """Smooth the selected GPS lines placed without RTK; name the rest and leave them."""
+        self._apply(
+            lambda e, f: dataclasses.replace(e, smooth_m=float(value)),
+            applies=self._smoothable,
+            skip_note=SMOOTH_SKIP,
         )
 
     def _new_spacing_combo(self, row: int) -> QComboBox:
@@ -713,7 +1181,7 @@ class EditLinesDialog(QDialog):
         self._refresh("; ".join(notes) if notes else None)
 
     def snap_to_edge(self) -> None:
-        self._apply(lambda e, f: e.snapped(), tape_only="Start")
+        self._apply(lambda e, f: e.snapped(), tape_only="Line start")
 
     def shift_offset(self, delta: float) -> None:
         self._apply(lambda e, f: e.shifted(delta, f), tape_only="Offset")
@@ -764,7 +1232,10 @@ class EditLinesDialog(QDialog):
             return
         targets = self.selected_keys()
         if not targets:
-            self._say(MEASURE_NO_TARGETS)
+            self._say(MAG_MEASURE_NO_TARGETS if self._mag else MEASURE_NO_TARGETS)
+            return
+        if self._mag:
+            self._measure_mag(targets)
             return
         try:
             frames = self._frames()
@@ -777,18 +1248,11 @@ class EditLinesDialog(QDialog):
                 line = self.session.line_for_key(key)
                 label = self._label_of(key)
                 if isinstance(placement, TrackPlacement):
-                    # Always the projected positions, Even or not: an Even ruling would give
-                    # equal steps and drop the carries (spec §4.4). The snapshot is at
-                    # travel_shift 0, as Measure reads a line (C1).
-                    flat = dataclasses.replace(placement, travel_shift=0.0, even=False)
-                    flat_line = dataclasses.replace(line, placement=flat)
-                    gps_ruled = flat_line.ruled(frames[self.grid_id])
-                    if gps_ruled is None:
-                        if _too_short_to_rule(flat_line, frames, frames[self.grid_id]):
-                            short.add(key)
-                        else:
-                            angled.add(key)
+                    skip = self._gps_measure_skip(key, frames)
+                    if skip:
+                        (short if skip == "too short to rule" else angled).add(key)
                         continue
+                    gps_ruled = self._flat_ruling(key, placement, frames)[1]
                     lines.append(
                         JobLine(key, label, line.path, line.header, placement, gps_ruled, line, GPS)
                     )
@@ -828,15 +1292,71 @@ class EditLinesDialog(QDialog):
         }
         cached = {k: self._bins[p] for k, p in paths.items() if p in self._bins}
         job = MeasureJob(lines, cached)
-        self._run = run = _MeasureRun(site, snapshot, targets, labels, job, paths, gps_note)
+        self._start(_MeasureRun(site, snapshot, targets, labels, job, paths, gps_note))
+
+    def _measure_mag(self, targets: list[str]) -> None:
+        """Measure on a magnetometer grid: every traverse of the grid's file as the table
+        places it, at destagger 0 (C1). Never another file's readings than the rows were
+        listed from, nor this file's under another setup (M19b Plan B)."""
+        mag = self.session.mag_file_on(self.grid_id)
+        if mag is None or self._mag_seen != (
+            self.session.mag_key(mag),
+            mag.setup,
+            mag.n_rows,
+            mag.n_readings,
+        ):
+            self._say(MAG_FILE_REPLACED)
+            return
+        try:
+            frames = self._frames()
+            snapshot = self._measure_snapshot(frames)
+            grid = frames[self.grid_id]
+        except (KeyError, ProjectError) as exc:
+            self._say(self._unavailable(exc))
+            return
+        rows = {
+            key: (traverse_row(key), placement)
+            for key, placement in snapshot.items()
+            if isinstance(placement, GridPlacement)
+        }
+        labels = {k: self._label_of(k) for k in self._order}
+        job = MagMeasureJob(mag, grid, rows)
+        self._start(_MeasureRun(self.session.site, snapshot, targets, labels, job, {}, ""))
+
+    def _start(self, run: _MeasureRun) -> None:
+        """Run `run`'s job in the background; Stop cancels it."""
+        self._run = run
         self._measurer.start(
-            [job],
+            [run.job],
             lambda landed: self._measure_landed(run, landed),
             lambda message: self._measure_error(run, message),
         )
         self._update_panel()
         self._show_progress()
         self._progress.start(MEASURE_PROGRESS_MS)
+
+    def _flat_ruling(
+        self, key: str, placement: TrackPlacement, frames: Mapping[str, Grid]
+    ) -> tuple[Line, Any]:
+        """A GPS line's ruler as Measure reads it, and the line it was made from: always the
+        projected positions, Even or not (an Even ruling would give equal steps and drop the
+        carries, spec §4.4), and at travel_shift 0 (C1)."""
+        line = self.session.line_for_key(key)
+        flat = dataclasses.replace(placement, travel_shift=0.0, even=False)
+        flat_line = dataclasses.replace(line, placement=flat)
+        return flat_line, flat_line.ruled(frames[self.grid_id])
+
+    def _gps_measure_skip(self, key: str, frames: Mapping[str, Grid]) -> str:
+        """Why Measure cannot read this GPS line: "at an angle" to the grid's axes, "too short
+        to rule", "on another grid" or "" when it can."""
+        placed = self._live(self._edits[key], frames).placed(frames)
+        if placed.grid_id != self.grid_id:
+            return ON_ANOTHER_GRID
+        flat_line, ruled = self._flat_ruling(key, placed, frames)
+        if ruled is not None:
+            return ""
+        short = _too_short_to_rule(flat_line, frames, frames[self.grid_id])
+        return "too short to rule" if short else "at an angle"
 
     def _label_of(self, key: str) -> str:
         edit = self._edits[key]
@@ -869,7 +1389,7 @@ class EditLinesDialog(QDialog):
             if done < total:
                 self._say(f"Measuring… read {done} of {total} lines")
             else:
-                self._say("Measuring… comparing lines")
+                self._say(f"Measuring… comparing {self._measure_noun()}")
         except Exception as exc:  # noqa: BLE001 -- a Qt slot must not raise
             self._failed(exc)
 
@@ -916,20 +1436,27 @@ class EditLinesDialog(QDialog):
             if value is not None and isinstance(self._edits[key], (LineEdit, TrackEdit)):
                 edit = self._live(self._edits[key], frames)
                 self._edits[key] = dataclasses.replace(edit, travel_shift=round(value, 3))
-        box = box_value(result)
-        if box is not None:
-            self.destagger_spin.setValue(round(box, 3))
-        summary = measure_summary(result, run.targets, job.unreadable, run.labels)
+        noun = self._measure_noun()
+        summary = measure_summary(result, run.targets, job.unreadable, run.labels, noun=noun)
         if run.gps_note:
             summary = f"{summary} {run.gps_note}"
         self._refresh(summary)
         # The visible line names at most six per group; the tooltip names them all.
-        full = measure_summary(result, run.targets, job.unreadable, run.labels, limit=None)
+        full = measure_summary(
+            result, run.targets, job.unreadable, run.labels, limit=None, noun=noun
+        )
         if run.gps_note:
             full = f"{full} {run.gps_note}"
         self.status.setToolTip(full if full != summary else "")
 
+    def _measure_noun(self) -> str:
+        return "traverses" if self._mag else "lines"
+
     def done(self, r: int) -> None:
+        # Hiding the dialog makes a focused box finish its edit; a closing dialog takes no more
+        # values (Cancel has put everything back by now).
+        for box in self._boxes():
+            box.blockSignals(True)
         # Joins the worker, so nothing lands in a closed dialog and no thread outlives it.
         try:
             self._progress.stop()
@@ -944,6 +1471,7 @@ class EditLinesDialog(QDialog):
         given, replaces the status (a refused cell edit)."""
         try:
             self._redraw(note)
+            self._update_apply()
         except Exception as exc:  # noqa: BLE001 -- a Qt slot must not raise
             self._failed(exc)
 
@@ -966,20 +1494,25 @@ class EditLinesDialog(QDialog):
                     )
             self._render(frames, grid)
             n, m = self._counts(frames)
+            self._pending = n > 0 or self._order != self._order_read
         except (KeyError, ProjectError) as exc:
+            self._pending = False
             self._say(self._unavailable(exc))
             return
         if note is not None:
-            self._say(note)
+            text = note
         elif n == 0:
-            self._say("")
+            text = ""
         elif self._mag:
-            self._say(f"{n} traverse{'s' if n != 1 else ''} changed")
+            text = f"{n} traverse{'s' if n != 1 else ''} changed"
         else:
-            self._say(
+            text = (
                 f"{n} line{'s' if n != 1 else ''} changed · "
                 f"{m} pick{'s' if m != 1 else ''} will move with {'them' if n != 1 else 'it'}"
             )
+        if self._wrote and not text.endswith(CANCEL_NOTE):  # after an Apply, Cancel undoes it
+            text = f"{text} {CANCEL_NOTE}".strip()
+        self._say(text)
         if sel:
             self.select_keys(sel)
         else:
@@ -1016,6 +1549,7 @@ class EditLinesDialog(QDialog):
                 f"{n} line{'s' if n != 1 else ''}"
             )
         self._updating = True
+        marked: set[str] = {TAB_PLACEMENT} if self._order != self._order_read else set()
         try:
             for r, key in enumerate(self._order):
                 edit = self._edits[key]
@@ -1040,7 +1574,7 @@ class EditLinesDialog(QDialog):
                         COL_SMOOTH: f"{p.smooth_m:.1f}" if p.anchor_on == ANCHOR_ALL else "—",
                         COL_SPACING: SPACING_CHOICES[1 if p.even else 0],
                         COL_GRID: edit.grid_id if gone else p.grid_id,
-                        COL_ALONG: "GPS",
+                        COL_KIND: "GPS",
                         COL_TRACES: str(self._traces[key]),
                         COL_LENGTH: f"{length:.2f}" if length > 0 else "",
                         COL_PICKS: str(self._picks[key]),
@@ -1069,7 +1603,7 @@ class EditLinesDialog(QDialog):
                         COL_SMOOTH: "—",
                         COL_SPACING: "—",
                         COL_GRID: edit.grid_id if gone else p.grid_id,
-                        COL_ALONG: p.axis,
+                        COL_KIND: "traverse" if self._mag else f"tape · {p.axis}",
                         COL_TRACES: str(self._traces[key]),
                         COL_LENGTH: f"{length:.2f}" if length > 0 else "",
                         COL_PICKS: str(self._picks[key]),
@@ -1079,24 +1613,31 @@ class EditLinesDialog(QDialog):
                         values[COL_GRID] = p.grid_id
                 is_gps = isinstance(p, TrackPlacement)
                 smoothable = isinstance(p, TrackPlacement) and p.anchor_on == ANCHOR_ALL
+                marked.update(
+                    tab
+                    for tab, cols in TAB_CHANGES.items()
+                    if any(differs.get(col) for col in cols)
+                )
                 for col, text in values.items():
                     item = QTableWidgetItem(text)
-                    if (
-                        col not in self._editable
-                        or (is_gps and col in GPS_BLANK)
+                    # Only cells that do not apply to this row are grey; read-only cells keep
+                    # plain text, so a GPS row does not look switched off (#299 walk).
+                    # The Grid and (GPS) Spacing cells are covered by a combo box.
+                    blank = (
+                        (is_gps and col in GPS_BLANK)
                         or (col == COL_SMOOTH and not smoothable)
-                        or (not is_gps and col == COL_SPACING)
-                        or col == COL_SPACING
-                    ):
+                        or (col == COL_SPACING and not is_gps)
+                    )
+                    if blank or col not in self._editable or col == COL_SPACING:
                         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                    if blank:
+                        item.setForeground(Qt.GlobalColor.gray)
                     if col == COL_SMOOTH and not smoothable:
                         item.setToolTip(SMOOTH_NA_TIP)
                     if is_gps and col in GPS_BLANK:
                         item.setToolTip(GPS_TIP)
                     if col == COL_SPACING:
                         item.setToolTip(SPACING_TIP)
-                    if not is_gps and col == COL_SPACING:
-                        item.setForeground(Qt.GlobalColor.gray)
                     if differs.get(col):
                         item.setBackground(CHANGED)
                     self.table.setItem(r, col, item)
@@ -1124,6 +1665,7 @@ class EditLinesDialog(QDialog):
                     f"background-color: {CHANGED.name()};" if differs[COL_GRID] else ""
                 )
             self.table.resizeColumnsToContents()
+            self._mark_tabs(marked)
         finally:
             self._updating = False
 
@@ -1190,15 +1732,13 @@ class EditLinesDialog(QDialog):
                 self._refresh()  # back to "—": a TrackEdit takes no tape cell
                 return
             if c == COL_SMOOTH:
-                if not (isinstance(edit, TrackEdit) and edit.seen.anchor_on == ANCHOR_ALL):
+                if not self._smoothable(edit):
                     self._refresh()  # back to "—": smoothing is for lines without RTK
                     return
                 try:
-                    smooth = float(text.replace(",", "."))
-                    if not math.isfinite(smooth) or smooth < 0:
-                        raise ValueError(text)
-                except ValueError:
-                    self._refresh(f"{item.text()!r} is not a smoothing of 0 m or more; unchanged")
+                    smooth = parse_smooth(item.text())
+                except ValueError as exc:
+                    self._refresh(str(exc))
                     return
                 self._edits[key] = dataclasses.replace(edit, smooth_m=smooth)
                 self._refresh()
@@ -1207,20 +1747,16 @@ class EditLinesDialog(QDialog):
                 edit = dataclasses.replace(edit, label=text or Path(key).stem)
             elif c == COL_SCALE:
                 try:
-                    scale = float(text.replace(",", "."))
-                    if not math.isfinite(scale) or scale <= 0:
-                        raise ValueError(text)
-                except ValueError:
-                    self._refresh(f"{item.text()!r} is not a scale above 0; unchanged")
+                    scale = parse_scale(item.text())
+                except ValueError as exc:
+                    self._refresh(str(exc))
                     return
                 edit = dataclasses.replace(edit, scale=scale)
             elif c in (COL_OFFSET, COL_START, COL_DESTAGGER):
                 try:
-                    value = float(text.replace(",", "."))
-                    if not math.isfinite(value):  # nan, inf and 1e999 parse, but are not offsets
-                        raise ValueError(text)
-                except ValueError:
-                    self._refresh(f"{item.text()!r} is not a number; unchanged")
+                    value = parse_number(item.text())
+                except ValueError as exc:
+                    self._refresh(str(exc))
                     return
                 if c == COL_OFFSET:
                     edit = dataclasses.replace(edit, offset=value)
@@ -1258,16 +1794,24 @@ class EditLinesDialog(QDialog):
             return
         self._refresh(note)
 
-    # ---- accept -----------------------------------------------------------------
-    def accept(self) -> None:
-        # Reached from buttons.accepted as well as called directly: every
-        # failure reports through `status` and returns, never raises (see the
-        # module docstring). Re-checks the site, then the grid, then lets
-        # SiteSession.edit_lines re-check every line (spec call 14).
+    # ---- apply, accept, cancel ----------------------------------------------------
+    def _boxes(self) -> tuple[ValueBox, ...]:
+        return (self.start_box, self.scale_box, self.destagger_box, self.smooth_box)
+
+    def _update_apply(self) -> None:
+        """Apply is on while a row or the order has a change, or a box holds typed text."""
         try:
-            self._accept()
+            self.apply_button.setEnabled(self._pending or any(b.typed() for b in self._boxes()))
         except Exception as exc:  # noqa: BLE001 -- a Qt slot must not raise
             self._failed(exc)
+
+    def _commit_boxes(self) -> bool:
+        """A value typed in a box and not yet finished still counts (spec §4.4). False when a
+        box refused its text: it is on the status line and nothing is written."""
+        self._box_refused = False
+        for box in self._boxes():
+            box.commit()
+        return not self._box_refused
 
     def _site_problem(self) -> str | None:
         """Why this table can no longer act on the open site, or None."""
@@ -1277,26 +1821,163 @@ class EditLinesDialog(QDialog):
             return "a different site was opened while the table was open; nothing was changed"
         return None
 
-    def _accept(self) -> None:
+    def _write(self) -> EditOutcome | None:
+        """Re-check the site and grid, then write every pending edit and the order, as one step
+        (spec call 14; `SiteSession` re-checks each line). None when it could not, and why is
+        on the status line. Apply and OK both write through here."""
         problem = self._site_problem()
         if problem:
             self._say(problem)
-            return
+            return None
         try:
             self._grid()
         except KeyError:
             self._say(f"grid {self.grid_id!r} no longer exists; nothing was changed")
-            return
+            return None
         try:
             frames = self._frames()
             edits: list[Any] = [e for e in self._edits.values() if self._changes(e, frames)]
             if self._mag:
-                self.outcome = self.session.edit_traverses(self.grid_id, edits)
+                outcome = self.session.edit_traverses(self.grid_id, edits)
             else:
-                self.outcome = self.session.edit_lines(
-                    edits, grid_id=self.grid_id, order=self.keys()
-                )
+                outcome = self.session.edit_lines(edits, grid_id=self.grid_id, order=self.keys())
         except (KeyError, ValueError, ProjectError) as exc:
             self._say(str(exc))
+            return None
+        self._applied.extend(k for k in outcome.changed if k not in self._applied)
+        self._wrote = self._wrote or bool(outcome.changed) or outcome.reordered
+        self._reordered = self._reordered or outcome.reordered
+        if not self._mag:
+            for key in outcome.changed:
+                if self.session.line_for_key(key).placement.grid_id != self.grid_id:
+                    self._left_grid = True
+            self._retick_returned(outcome.changed)
+        return outcome
+
+    def _retick_returned(self, changed: Iterable[str]) -> None:
+        """A line this dialog moved off the grid and back keeps its tick in the grid's
+        remembered slice lines (#299 walk): moving it off dropped it, and moving it back
+        would not add it again. A line that was not ticked when the dialog opened stays so."""
+        opened = self._opened_slice_lines
+        site = self.session.site
+        if opened is None or site is None:
             return
-        super().accept()
+        remembered = site.slice_sources.get(self.grid_id, {}).get("lines")
+        if not isinstance(remembered, list):
+            return
+        back = {
+            k
+            for k in changed
+            if k in opened
+            and k not in remembered
+            and self.session.line_for_key(k).placement.grid_id == self.grid_id
+        }
+        if back:
+            lines = [k for k in opened if k in remembered or k in back]
+            lines += [k for k in remembered if k not in opened]
+            self.session.edit_lines([], grid_id=self.grid_id, slice_lines=lines)
+
+    def apply(self) -> None:
+        """Write what is pending and keep the table open: every row is read again, so the
+        table shows the site as it now is."""
+        try:
+            if self._commit_boxes() and (outcome := self._write()) is not None:
+                self._after_apply(outcome)
+        except (KeyError, ProjectError) as exc:
+            self._say(self._unavailable(exc))
+        except Exception as exc:  # noqa: BLE001 -- a Qt slot must not raise
+            self._failed(exc)
+
+    def _after_apply(self, outcome: EditOutcome) -> None:
+        selected = self.selected_keys()
+        gone: list[str] = []
+        if self._mag:
+            mag = self.session.mag_file_on(self.grid_id)
+            now = {}
+            if mag is not None:
+                mag_key = self.session.mag_key(mag)
+                now = {
+                    traverse_key(mag_key, t.row): t.placement for t in mag.traverses(self._grid())
+                }
+            for key in self._order:
+                if key in now:
+                    self._edits[key] = LineEdit(key, seen=now[key])
+                else:
+                    gone.append(key)
+        else:
+            for key in self._order:
+                try:
+                    self._read_line(key)
+                except KeyError:
+                    gone.append(key)
+        notes = [
+            f"{self._label_of(k)} was removed from the site, so it left the table." for k in gone
+        ]
+        for key in gone:
+            self._order.remove(key)
+            for held in (self._edits, self._walked, self._traces, self._per_metre, self._picks):
+                held.pop(key, None)
+        self._facts_cache.clear()  # facts depend on the frames and traces as well as the edit
+        self._order_read = list(self._order)
+        if gone:
+            self._make_row_widgets()
+        self._refresh(" ".join([f"Applied: {outcome.message()}.", *notes, CANCEL_NOTE]))
+        self.select_keys(selected)
+
+    def accept(self) -> None:
+        # Reached from buttons.accepted as well as called directly: every failure reports
+        # through `status` and returns, never raises (see the module docstring). A refused box
+        # value stays on the status line and the dialog stays open.
+        try:
+            if not self._commit_boxes() or (outcome := self._write()) is None:
+                return
+            # Everything since the dialog opened, not only this write.
+            self.outcome = EditOutcome(tuple(self._applied), self._reordered, outcome.skipped)
+            super().accept()
+        except Exception as exc:  # noqa: BLE001 -- a Qt slot must not raise
+            self._failed(exc)
+
+    def reject(self) -> None:
+        """Cancel, Escape and the window's close button: put back what Apply wrote."""
+        try:
+            self._put_back()
+        except Exception as exc:  # noqa: BLE001 -- closing must not raise
+            self._failed(exc)
+        super().reject()
+
+    def close_keeping(self) -> None:
+        """Close without putting back, for quitting QGIS: what was applied stays, and the
+        save prompt decides."""
+        self.put_back_outcome = None
+        super().reject()
+
+    def _put_back(self) -> None:
+        """Write every applied line, and the survey order, back as they were when the dialog
+        opened, as one step. Lines the dialog never held, and lines that left the table, are
+        not in it."""
+        self.put_back_outcome = None
+        self.put_back_error = ""
+        if not self._wrote or self._site_problem() is not None:
+            return
+        try:
+            self._grid()
+            keys = [k for k in self._applied if k in self._edits and k in self._opened]
+            edits = [put_back(k, self._edits[k].seen, self._opened[k]) for k in keys]
+            if self._mag:
+                self.put_back_outcome = self.session.edit_traverses(self.grid_id, edits)
+            else:
+                self.put_back_outcome = self.session.edit_lines(
+                    edits,
+                    grid_id=self.grid_id,
+                    order=self._opened_order,
+                    slice_lines=self._opened_slice_lines if self._left_grid else None,
+                )
+        except (KeyError, ProjectError, ValueError) as exc:
+            self.put_back_error = (
+                str(exc.args[0]) if isinstance(exc, KeyError) and exc.args else str(exc)
+            )
+            QgsMessageLog.logMessage(
+                f"Edit lines · {self.grid_id}: could not put the lines back: {exc}",
+                "nsgeo",
+                Qgis.MessageLevel.Warning,
+            )

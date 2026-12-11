@@ -6,14 +6,15 @@ import pytest
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
+from nsgeo_qgis.edit_lines_panel import CONTROLS, HELP
 from nsgeo_qgis.line_edit import CHANGED_ELSEWHERE
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.edit_lines_dialog import (
     CHANGED,
-    COL_ALONG,
     COL_DESTAGGER,
     COL_DIR,
     COL_GRID,
+    COL_KIND,
     COL_LABEL,
     COL_LENGTH,
     COL_NOTE,
@@ -21,6 +22,11 @@ from nsgeo_qgis.ui.edit_lines_dialog import (
     COL_SCALE,
     COL_START,
     COL_TRACES,
+    TAB_COLUMNS,
+    TAB_DOT,
+    TAB_LINE_UP,
+    TAB_PLACEMENT,
+    TAB_TITLES,
     EditLinesDialog,
 )
 from plugin_testing import synthetic_dzt, wheel_event
@@ -130,7 +136,7 @@ def test_the_table_lists_the_grids_lines_in_survey_order_with_their_placements(t
     ]
     assert [_cell(dialog, r, COL_DIR) for r in range(6)] == ["+1", "−1", "+1", "−1", "+1", "−1"]
     assert [dialog.table.cellWidget(r, COL_GRID).currentText() for r in range(6)] == ["Grid5"] * 6
-    assert {_cell(dialog, r, COL_ALONG) for r in range(6)} == {"y"}
+    assert {_cell(dialog, r, COL_KIND) for r in range(6)} == {"tape · y"}
     assert {_cell(dialog, r, COL_TRACES) for r in range(6)} == {"60"}
     assert {_cell(dialog, r, COL_LENGTH) for r in range(6)} == {"1.00"}
     assert [_cell(dialog, r, COL_NOTE) for r in range(6)] == [
@@ -259,16 +265,84 @@ def test_the_status_counts_the_picks_that_will_move(qgis_app, tmp_path):
     dialog.deleteLater()
 
 
-def test_the_bulk_panel_is_greyed_until_rows_are_selected_and_counts_them(table):
+def _visible_columns(dialog):
+    return [c for c in range(dialog.table.columnCount()) if not dialog.table.isColumnHidden(c)]
+
+
+def _titles(dialog):
+    return [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())]
+
+
+def test_it_opens_on_line_up_the_grid_with_its_columns(table):
     _, dialog = table
-    assert not dialog.bulk.isEnabled()
+    assert dialog.current_tab() == TAB_LINE_UP
+    assert _visible_columns(dialog) == list(TAB_COLUMNS[TAB_LINE_UP])
+    assert dialog.panel.currentIndex() == dialog._pages[TAB_LINE_UP]
+
+
+def test_each_tab_shows_its_columns_and_panel_and_keeps_the_selection(table):
+    _, dialog = table
+    keys = dialog.keys()[:3]
+    dialog.select_keys(keys)
+    for name in dialog.tab_names():
+        dialog.show_tab(name)
+        assert dialog.current_tab() == name
+        assert _visible_columns(dialog) == list(TAB_COLUMNS[name])
+        assert dialog.panel.currentIndex() == dialog._pages[name]
+        assert dialog.selected_keys() == keys
+    with pytest.raises(KeyError):
+        dialog.show_tab("nope")
+
+
+def test_a_grid_without_gps_lines_has_no_gps_tab(table):
+    _, dialog = table
+    assert dialog.tab_names() == [TAB_LINE_UP, TAB_PLACEMENT]
+    assert [dialog.tabs.tabText(i) for i in range(2)] == [
+        TAB_TITLES[TAB_LINE_UP],
+        TAB_TITLES[TAB_PLACEMENT],
+    ]
+    assert TAB_TITLES[TAB_LINE_UP] == "Alignment" and TAB_DOT == " ●"
+
+
+def test_a_pending_change_marks_its_tab(table):
+    _, dialog = table
+    dialog.select_keys(dialog.keys()[:2])
+    assert _titles(dialog) == ["Alignment", "Fix placement"]
+    dialog.set_scale(0.97)
+    assert _titles(dialog) == ["Alignment ●", "Fix placement"]
+    dialog.flip()
+    assert _titles(dialog) == ["Alignment ●", "Fix placement ●"]
+
+
+def test_a_label_edit_or_a_move_in_the_order_marks_placement_only(table):
+    _, dialog = table
+    dialog.table.item(2, COL_LABEL).setText("renamed")
+    assert _titles(dialog) == ["Alignment", "Fix placement ●"]
+    dialog.table.item(2, COL_LABEL).setText("line 3")
+    assert _titles(dialog) == ["Alignment", "Fix placement"]
+    dialog.select_keys(dialog.keys()[1:2])
+    dialog.move_selected(1)
+    assert _titles(dialog) == ["Alignment", "Fix placement ●"]
+    dialog.move_selected(-1)
+    assert _titles(dialog) == ["Alignment", "Fix placement"]
+
+
+def test_selecting_lines_again_keeps_the_tab(table):
+    _, dialog = table
+    dialog.show_tab(TAB_PLACEMENT)
+    dialog.select_keys(dialog.keys()[:2])
+    dialog.select_keys(dialog.keys()[3:4])
+    assert dialog.current_tab() == TAB_PLACEMENT
+    assert _visible_columns(dialog) == list(TAB_COLUMNS[TAB_PLACEMENT])
+
+
+def test_the_panel_follows_the_selection(table):
+    _, dialog = table
+    assert not dialog.panel.isEnabled()
     dialog.select_keys(dialog.keys()[:3])
-    assert dialog.bulk.isEnabled()
-    assert dialog.bulk.title() == "Change the 3 selected lines"
-    dialog.select_keys(dialog.keys()[:1])
-    assert dialog.bulk.title() == "Change the 1 selected line"
+    assert dialog.panel.isEnabled()
     dialog.select_keys([])
-    assert not dialog.bulk.isEnabled()
+    assert not dialog.panel.isEnabled()
 
 
 def test_ok_skips_a_line_changed_elsewhere_and_names_it(table):
@@ -372,12 +446,44 @@ def test_open_edit_lines_dialog_opens_one_table_per_grid_and_reports_on_ok(
     assert any("Edit lines · A: changed" in m for m in message_log)
     assert plugin._edit_lines_dialogs == {}
 
-    plugin.open_edit_lines_dialog("A", [])
+    plugin.open_edit_lines_dialog("A", [k[0]])
     left_open = plugin._edit_lines_dialogs["A"]
+    left_open.snap_to_edge()
+    left_open.apply()
+    session = plugin.session
+    applied = session.line_for_key(k[0]).placement.start_along
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
     plugin.unload()
     assert left_open.result() != left_open.DialogCode.Accepted
+    assert left_open.put_back_outcome is None
     assert plugin._edit_lines_dialogs == {}
+    assert applied == 0.0 and session.line_for_key(k[0]).placement.start_along == applied
+
+
+def test_cancel_after_apply_reports_what_was_put_back(
+    fake_iface, tmp_path, message_log, answer_modal
+):
+    import nsgeo_qgis
+
+    plugin = nsgeo_qgis.classFactory(fake_iface)
+    plugin.initGui()
+    plugin.session.new_site(tmp_path)
+    plugin.session.add_grid(Grid("A", (500.0, 700.0), 0.0, 15.0, 15.0, "EPSG:32616", 0.5))
+    plugin.session.add_lines(_lines(tmp_path, "A"))
+    k = plugin.session.keys_on_grid("A")
+    plugin.open_edit_lines_dialog("A", [k[1]])
+    dialog = plugin._edit_lines_dialogs["A"]
+    dialog.snap_to_edge()
+    dialog.apply()
+    assert plugin.session.line_for_key(k[1]).placement.start_along == 15.0
+    dialog.reject()
+    assert plugin.session.line_for_key(k[1]).placement.start_along == 16.0
+    assert any(
+        "Edit lines · A: put 1 line back as it was when Edit lines opened" in m for m in message_log
+    )
+    assert plugin._edit_lines_dialogs == {}
+    answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
+    plugin.unload()
 
 
 def test_a_header_with_one_line_is_singular(qgis_app, tmp_path):
@@ -623,18 +729,81 @@ def test_a_scale_that_is_not_above_zero_is_refused(table, text):
     assert dialog.edit_for(keys[1]).scale is None
 
 
-def test_set_scale_and_set_destagger_change_every_selected_row(table):
+def _type_into(box, text):
+    box.selectAll()
+    QTest.keyClicks(box, text)
+
+
+def test_typing_in_the_boxes_changes_every_selected_row(table):
     _, dialog = table
     dialog.select_keys(dialog.keys()[:2])
-    dialog.scale_spin.setValue(0.97)
-    dialog.set_scale_button.click()
-    dialog.destagger_spin.setValue(0.3)
-    dialog.set_destagger_button.click()
+    _type_into(dialog.scale_box, "0.97")
+    dialog.scale_box.commit()
+    _type_into(dialog.destagger_box, "0.3")
+    dialog.destagger_box.commit()
     for r in range(6):
         want = r < 2
         assert (_cell(dialog, r, COL_SCALE) == "0.9700") == want
         assert (_cell(dialog, r, COL_DESTAGGER) == "0.30") == want
     assert dialog.status.text().startswith("2 lines changed")
+
+
+def test_a_typed_destagger_then_ok_reaches_every_selected_line(table):
+    session, dialog = table
+    keys = dialog.keys()
+    dialog.select_keys(keys[:3])
+    _type_into(dialog.destagger_box, "0.3")  # no Enter: the trap the owner hit
+    dialog.accept()
+    for i, key in enumerate(keys):
+        shift = session.line_for_key(key).placement.travel_shift
+        assert shift == (0.3 if i < 3 else 0.0)
+
+
+def test_the_boxes_show_the_selected_lines_value_or_their_range(table):
+    _, dialog = table
+    dialog.select_keys(dialog.keys())
+    assert dialog.scale_box.text() == "1.0000"
+    assert dialog.destagger_box.text() == "0.000"
+    dialog.select_keys(dialog.keys()[:2])
+    dialog.set_scale(0.97)
+    assert dialog.scale_box.text() == "0.9700"
+    dialog.select_keys(dialog.keys()[:3])
+    assert dialog.scale_box.text() == ""
+    assert dialog.scale_box.placeholderText() == "0.9700 – 1.0000 (mixed)"
+    # forward and reversed lines start at opposite edges
+    dialog.select_keys(dialog.keys()[:2])
+    assert dialog.start_box.text() == ""
+    assert dialog.start_box.placeholderText() == "mixed"
+    dialog.select_keys([dialog.keys()[0], dialog.keys()[2]])
+    assert dialog.start_box.text() == "0.000"
+
+
+def test_a_bad_box_value_is_named_and_changes_nothing(table):
+    _, dialog = table
+    dialog.select_keys(dialog.keys())
+    _type_into(dialog.scale_box, "abc")
+    dialog.scale_box.commit()
+    assert dialog.status.text() == "'abc' is not a scale above 0; unchanged"
+    assert dialog.scale_box.text() == "1.0000"
+    assert all(dialog.edit_for(k).scale is None for k in list(dialog.keys()))
+
+
+def test_ok_with_a_refused_box_value_keeps_the_dialog_open(table):
+    session, dialog = table
+    keys = dialog.keys()
+    dialog.select_keys(keys)
+    _type_into(dialog.scale_box, "abc")  # no Enter: OK finishes the edit
+    dialog.accept()
+    assert dialog.outcome is None
+    assert dialog.result() != dialog.DialogCode.Accepted
+    assert dialog.status.text() == "'abc' is not a scale above 0; unchanged"
+    assert all(session.line_for_key(k).placement.scale == 1.0 for k in keys)
+
+
+def test_no_selection_leaves_the_boxes_empty(table):
+    _, dialog = table
+    dialog.select_keys([])
+    assert dialog.scale_box.text() == "" and dialog.scale_box.placeholderText() == ""
 
 
 def test_a_pending_fit_uses_the_grid_length_at_ok(table):
@@ -676,6 +845,7 @@ def test_the_dialog_opens_no_taller_than_the_screen_allows(table):
 
 
 def _shown(dialog):
+    dialog.show_tab(TAB_PLACEMENT)  # the Grid column lives on Fix placement
     dialog.show()
     dialog.activateWindow()
     assert QTest.qWaitForWindowActive(dialog)
@@ -754,3 +924,36 @@ def test_scrolling_the_table_sideways_lets_go_of_a_focused_grid_combo(table):
         QAbstractSlider.SliderAction.SliderSingleStepAdd
     )
     assert not combo.hasFocus()
+
+
+def test_every_control_has_its_help_on_screen(table):
+    session, d = table
+    assert set(d.help_labels) == set(CONTROLS) == set(d.chips)
+    for control in CONTROLS:
+        assert d.help_labels[control].text() == HELP[control]
+
+
+def test_fit_names_a_line_that_would_stretch(qgis_app, tmp_path):
+    session = _site(tmp_path)
+    short = synthetic_dzt(tmp_path / "raw", "SHORT.DZT", n_traces=20)
+    session.add_lines([Line.open(short, GridPlacement("Grid5", "y", 7.25, 0.0, 1, "short"))])
+    d = EditLinesDialog(session, "Grid5")
+    try:
+        d.select_keys(["raw/SHORT.DZT"])
+        text = d.chips["fit"].text()
+        assert "short" in text
+        assert "would stretch ×" in text
+    finally:
+        d.deleteLater()
+
+
+def test_the_chips_follow_the_selection(table):
+    session, d = table
+    d.select_keys([d.keys()[0]])
+    one = d.chips["destagger"].text()
+    assert one == "1 of 1"
+    d.select_keys(d.keys()[:3])
+    assert d.chips["destagger"].text() == "3 of 3"
+    assert d.chips["destagger"].property("tone") == "all"
+    d.table.clearSelection()
+    assert d.chips["destagger"].text() == ""

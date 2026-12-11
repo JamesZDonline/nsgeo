@@ -250,7 +250,7 @@ def summary_rows(summary: ExportSummary) -> list[tuple[str, str]]:
 
 
 def cell_hint(panel_cell: float | None) -> str:
-    return "Slices panel: not set" if panel_cell is None else f"Slices panel: {panel_cell:g} m"
+    return "Map panel: not set" if panel_cell is None else f"Map panel: {panel_cell:g} m"
 
 
 def dt_hint(native_dt_ns: float) -> str:

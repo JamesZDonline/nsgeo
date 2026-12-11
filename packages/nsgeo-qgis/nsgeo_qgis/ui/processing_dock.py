@@ -22,6 +22,7 @@ from nsgeo.processing import (
     param_visible,
     required_params,
 )
+from nsgeo.velocity_display import velocity_number
 from qgis.gui import QgsDockWidget
 from qgis.PyQt.QtCore import Qt, pyqtSignal
 from qgis.PyQt.QtWidgets import (
@@ -485,7 +486,7 @@ class ProcessingDock(QgsDockWidget):
         velocity = step.params.get("velocity_m_ns")
         if velocity is None:
             return str(step.title)
-        label = f"{step.title} \u2014 {velocity:.4f} m/ns"
+        label = f"{step.title} \u2014 {velocity_number(velocity)} m/ns"
         try:
             resolved = self.session.resolved_velocity(key).surface_velocity
         except ValueError as exc:
@@ -496,7 +497,7 @@ class ProcessingDock(QgsDockWidget):
             _log(f"row_label: cannot resolve a velocity for {key} ({exc}); no comparison shown")
             return str(step.title)
         if resolved > 0 and abs(velocity - resolved) / resolved > _VELOCITY_MISMATCH_FRACTION:
-            label += f" \u00b7 this line says {resolved:.4f}"
+            label += f" \u00b7 this line says {velocity_number(resolved)}"
         return label
 
     def _update_row_buttons(self) -> None:

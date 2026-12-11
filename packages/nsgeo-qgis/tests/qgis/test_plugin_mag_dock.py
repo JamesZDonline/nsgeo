@@ -18,7 +18,7 @@ from nsgeo_qgis.ui.mag_dock import MagDock, draw_mag_layer
 from plugin_testing import synthetic_grad601
 from qgis.core import QgsProject, QgsRectangle
 from qgis.PyQt.QtCore import QCoreApplication
-from qgis.PyQt.QtWidgets import QGroupBox
+from qgis.PyQt.QtWidgets import QDockWidget, QGroupBox
 
 REAL_MAG = Path(__file__).resolve().parents[3] / "nsgeo-core/tests/data/local/mag-data/example1.dat"
 
@@ -215,32 +215,70 @@ def test_a_grid_in_another_crs_is_left_out_and_named(world, mag_site):
     assert world.drawn()
 
 
+def test_a_left_out_grid_does_not_make_a_gpr_change_redraw(world, mag_site):
+    session, root = mag_site
+    session.add_grid(Grid("M3", (200.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32617", 0.5, instrument="mag"))
+    session.set_mag_file(
+        MagFile.open(synthetic_grad601(root / "raw" / "mag", "m3.dat"), "M3", MagSetup())
+    )
+    dock = world.dock
+    dock.set_scope("site")
+    assert dock.current_map().grids == ("M1",)
+    serial = world.layer._serial
+    old = session.grid("G1")
+    session.replace_grid(dataclasses.replace(old, origin=(old.origin[0] + 1.0, old.origin[1])))
+    assert world.layer._serial == serial
+
+
 def test_the_panel_never_lists_a_gpr_grid(world):
     dock = world.dock
     ids = [dock.grid_combo.itemText(i) for i in range(dock.grid_combo.count())]
     assert "G1" not in ids and ids == ["M1", "M2"]
-    assert dock.windowTitle() == "nsgeo Mag" and dock.objectName() == "nsgeoMagDock"
+    assert not isinstance(dock, QDockWidget)
     assert (dock.grid_scope_button.text(), dock.site_scope_button.text()) == (
         "This grid",
         "Whole site",
     )
 
 
-def test_it_draws_only_while_visible_and_clearing_on_close_site(world):
+def test_it_draws_while_hidden_and_clears_on_close_site(world):
     dock, session = world.dock, world.session
-    dock.show_grid("M1")
-    assert world.drawn()
     dock.hide()
     calls = []
     dock.map_changed.connect(lambda: calls.append(1))
-    dock.show_grid("M2")  # hidden: nothing is recomputed
-    assert calls == [] and world.drawn()
-    dock.show()  # showing redraws
-    assert calls and world.drawn() == []
     dock.show_grid("M1")
-    assert world.drawn()
+    assert world.drawn() and calls
+    dock.show_grid("M2")  # no file: nothing to draw
+    assert world.drawn() == []
     session.close_site()
     assert world.drawn() == []
+
+
+def test_opening_a_site_draws_the_mag_map_while_hidden(mag_site):
+    session, root = mag_site
+    session.save()
+    session.close_site()
+    QgsProject.instance().clear()
+    w = World(session)  # built on a closed session
+    try:
+        w.dock.hide()
+        session.open_site(root / SURVEY_FILE)
+        assert w.dock.grid_combo.currentData() == "M1"
+        assert w.drawn()
+        assert w.errors == []
+    finally:
+        w.close()
+
+
+def test_a_difference_is_drawn_while_hidden(world):
+    dock = world.dock
+    dock.show_grid("M1")
+    dock.hide()
+    dock.set_difference("M1", 0)
+    assert "difference" in world.layer.layer.customProperty("nsgeo/window")
+    dock.show()
+    dock.hide()
+    assert "difference" in world.layer.layer.customProperty("nsgeo/window")
 
 
 def test_a_mag_only_view_is_not_written_to_a_gpr_only_site(qgis_app, tmp_path):
@@ -353,7 +391,7 @@ def test_a_hidden_panel_redraws_when_the_drawn_file_is_replaced(world, mag_site)
     assert world.layer.layer.customProperty("nsgeo/window") == "M1 · m1b.dat"
 
 
-def test_a_hidden_panel_ignores_a_gpr_change_and_a_layer_never_drawn(world):
+def test_a_hidden_panel_ignores_a_gpr_change_and_draws_a_new_file(world):
     dock, session = world.dock, world.session
     dock.show_grid("M1")
     serial = world.layer._serial
@@ -361,24 +399,22 @@ def test_a_hidden_panel_ignores_a_gpr_change_and_a_layer_never_drawn(world):
     old = session.grid("G1")
     session.replace_grid(dataclasses.replace(old, origin=(old.origin[0] + 1.0, old.origin[1])))
     assert world.layer._serial == serial  # nothing redrawn for a GPR grid
-    # Never drawn: a hidden panel does not start drawing on a change.
     dock.show_grid("M2")
-    dock.show()
     assert world.drawn() == []
-    dock.hide()
     session.set_mag_file(
         MagFile.open(synthetic_grad601(session.root / "raw" / "mag", "m2.dat"), "M2", MagSetup())
     )
-    assert world.drawn() == []
+    assert world.drawn()
 
 
-def test_a_mag_change_alone_redraws_a_visible_panel(world, mag_site):
-    session, root = mag_site
-    dock = world.dock
+def test_a_mag_change_redraws_only_when_something_drawn_changed(world):
+    dock, session = world.dock, world.session
     dock.show_grid("M1")
     drawn = []
     dock.map_changed.connect(lambda: drawn.append(1))
-    session.mag_changed.emit()
+    session.mag_changed.emit()  # nothing drawn has changed: the map is left alone
+    assert drawn == []
+    session.change_mag_setup("M1", dataclasses.replace(session.mag_file_on("M1").setup, far_x=True))
     assert drawn == [1]
 
 

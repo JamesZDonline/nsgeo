@@ -7,6 +7,7 @@ object with no cycles.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -20,7 +21,8 @@ from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement, Placement
 from nsgeo.geometry.ruled import RuledLine, grid_run, monotonic_along
 from nsgeo.geometry.spacing import MeasuringAxis, gap_steps, walk_sign, wheel_with_carries
-from nsgeo.geometry.track import TrackPlacement
+from nsgeo.geometry.track import ANCHOR_ALL, Carry, TrackPlacement
+from nsgeo.io.dzt import DztHeader
 from nsgeo.io.formats import read_header, read_samples, trace_count
 from nsgeo.io.header import RadarHeader
 from nsgeo.mag import MagFile, MagSetup
@@ -100,6 +102,20 @@ class Line:
     #: overlap one another; kept rows may overlap anything.
     trims: tuple[Trim, ...] = ()
     kept: tuple[Trim, ...] = ()
+    #: Anchor windows of carry rows the user marked Real carry (#263): `(first, last)`
+    #: traces, sorted. Changes nothing about placement; `carries()` reads it.
+    real_carries: tuple[tuple[int, int], ...] = ()
+    #: The antenna separation in metres that this line's velocity fits use
+    #: (#296), or None when it was never set: fits then use 0 m, today's
+    #: zero-offset hyperbola. An imported line takes its header's (`Line.open`);
+    #: a saved line takes only what was saved, so an existing project opens
+    #: with every line as it was.
+    antenna_sep_m: float | None = None
+
+    @property
+    def fit_antsep_m(self) -> float:
+        """The separation this line's fits use: its own, 0 m when not set."""
+        return self.antenna_sep_m or 0.0
 
     @property
     def velocity_from_fit(self) -> str | None:
@@ -120,7 +136,10 @@ class Line:
     @classmethod
     def open(cls, path: Path, placement: Placement, velocity: VelocityModel | None = None) -> Line:
         """Read the header and derive the trace count. Reads 1024 bytes plus
-        a stat, regardless of file size."""
+        a stat, regardless of file size (more only for a converted file's header
+        text that runs past them: `read_header`). The antenna separation is the
+        header's own when a DZT's header text records one (a converted file),
+        else not set: no other format's header gives one yet."""
         path = Path(path)
         header = read_header(path)
         return cls(
@@ -129,6 +148,7 @@ class Line:
             placement=placement,
             n_traces=trace_count(path, header),
             velocity=velocity,
+            antenna_sep_m=header.antsep_m if isinstance(header, DztHeader) else None,
         )
 
     def load(self) -> list[Profile]:
@@ -139,11 +159,97 @@ class Line:
     def distance_along(self) -> np.ndarray:
         return self.placement.distance_along(self.n_traces, self.header)
 
+    def gap_flags(self) -> np.ndarray:
+        """The gaps of this line's walked distance, one per step: the one source every
+        drawing and measure takes its carries from (#263).
+
+        A GPS line: `gap_steps(distance_along())`, where every step of a rejected window
+        (`TrackPlacement.rejected_windows`, carry window or not) is an ordinary step:
+        none is a gap, so the whole hatch closes, and a long step beside one is judged
+        on its own. Any other line: all False. Raises `ValueError` where
+        `distance_along()` does.
+        """
+        distance = self.distance_along()
+        flags = np.zeros(max(distance.size - 1, 0), dtype=bool)
+        placement = self.placement
+        if not isinstance(placement, TrackPlacement):
+            return flags
+        ordinary = np.zeros(flags.size, dtype=bool)
+        if self._has_rows():
+            for first, last in placement.rejected_windows():
+                ordinary[max(first, 0) : max(last, 0)] = True
+        return gap_steps(distance, ordinary)
+
+    def _has_rows(self) -> bool:
+        """A GPS track with RTK and a wheel: the only line that has carry rows, and so
+        the only one a saved `not_carries` pair changes anything on."""
+        tpm = self.header.traces_per_metre
+        return (
+            isinstance(self.placement, TrackPlacement)
+            and self.placement.anchor_on != ANCHOR_ALL
+            and math.isfinite(tpm)
+            and tpm > 0
+        )
+
+    def carries(self) -> tuple[Carry, ...]:
+        """The rows of this line's carries, in trace order: one per hatch (#263).
+
+        A hatch is a run of gap steps (`gap_steps`) over the walked distance with no
+        window rejected; its row spans the anchor windows its steps fall in, and runs
+        that share a window are one row. Empty for a line that is not placed by a GPS
+        track, one with no wheel (traces per metre of 0 or less), and a track without
+        RTK (`anchor_on` "all"). A row is `rejected` when all its windows are in
+        `not_carries`, and `real` when all are in `real_carries` and it is not rejected.
+        """
+        placement = self.placement
+        tpm = self.header.traces_per_metre
+        if not isinstance(placement, TrackPlacement) or not self._has_rows():
+            return ()
+        rejected = set(placement.rejected_windows())
+        if placement.not_carries:
+            placement = dataclasses.replace(placement, not_carries=())
+        steps = gap_steps(placement.distance_along(self.n_traces, self.header))
+        windows = placement.windows()
+        anchors = {f.trace: f for f in placement.placed_anchors()}
+        real = set(self.real_carries)
+        spans: list[tuple[int, int]] = []  # (first, last) indices into `windows`
+        flagged = np.flatnonzero(steps)
+        runs = np.split(flagged, np.flatnonzero(np.diff(flagged) > 1) + 1) if flagged.size else []
+        for run in runs:
+            s, e = int(run[0]), int(run[-1])
+            hit = [k for k, (i, j) in enumerate(windows) if i <= e and j > s]
+            if not hit:
+                continue
+            if spans and hit[0] <= spans[-1][1]:
+                spans[-1] = (spans[-1][0], max(hit[-1], spans[-1][1]))
+            else:
+                spans.append((hit[0], hit[-1]))
+        out = []
+        for lo, hi in spans:
+            row = windows[lo : hi + 1]
+            gps = sum(
+                math.hypot(anchors[j].x - anchors[i].x, anchors[j].y - anchors[i].y) for i, j in row
+            )
+            first, last = row[0][0], row[-1][1]
+            is_rejected = all(w in rejected for w in row)
+            out.append(
+                Carry(
+                    first,
+                    last,
+                    gps,
+                    (last - first) / tpm,
+                    row,
+                    is_rejected,
+                    not is_rejected and all(w in real for w in row),
+                )
+            )
+        return tuple(out)
+
     def measuring_axis(self) -> MeasuringAxis:
         """Metres along the line as fits, the tracer and migration measure them (#262).
 
         A GPS line on True distance: the wheel, with each carry (a gap of
-        `distance_along()`) kept at its GPS length and flagged. A GPS line set to
+        `gap_flags()`) kept at its GPS length and flagged. A GPS line set to
         Even: the plain wheel from its first distance, the same way, no carries.
         A GPS line with no usable traces per metre: its GPS distance, gaps as
         carries, `by_gps`. Any other line: `distance_along()`, already the wheel.
@@ -155,13 +261,13 @@ class Line:
             return MeasuringAxis(distance, np.zeros(max(distance.size - 1, 0), dtype=bool))
         tpm = float(self.header.traces_per_metre)
         if not (math.isfinite(tpm) and tpm > 0):
-            return MeasuringAxis(distance, gap_steps(distance), by_gps=True)
+            return MeasuringAxis(distance, self.gap_flags(), by_gps=True)
         n = distance.size
         if placement.even:
             start = distance[0] if n else 0.0
             plain = start + walk_sign(distance) * np.arange(n) / tpm
             return MeasuringAxis(plain, np.zeros(max(n - 1, 0), dtype=bool))
-        wheel = wheel_with_carries(distance, tpm)
+        wheel = wheel_with_carries(distance, tpm, self.gap_flags())
         if wheel is None:  # under 2 traces, or a distance not finite: measured as placed
             return MeasuringAxis(distance, np.zeros(max(n - 1, 0), dtype=bool))
         metres, carries = wheel
@@ -173,7 +279,7 @@ class Line:
         A tape line: as placed (`grid` is not needed). A GPS line placed in `grid`: its
         traces' metres along the axis it runs along, kept from turning back
         (`monotonic_along`); None without that grid, with fewer than 2 traces, or at an
-        angle to both axes. Carries are those of the walked distance; a GPS line set to
+        angle to both axes. Carries are those of `gap_flags()`; a GPS line set to
         Even is spread evenly between its ends. Raises `ValueError` where
         `distance_along()` does.
         """
@@ -196,7 +302,7 @@ class Line:
             return None
         along = local[:, 1] if run.axis == "y" else local[:, 0]
         distance = monotonic_along(along, run.direction)
-        carries = gap_steps(self.distance_along())
+        carries = self.gap_flags()
         if placement.even:
             distance = np.linspace(distance[0], distance[-1], distance.size)
             carries = np.zeros(carries.size, dtype=bool)

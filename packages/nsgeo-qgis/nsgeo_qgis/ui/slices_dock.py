@@ -52,7 +52,8 @@ from nsgeo.slices import (
     window_times_ns,
 )
 from nsgeo.velocity import VelocityModel
-from qgis.gui import QgsCollapsibleGroupBox, QgsDockWidget
+from nsgeo.velocity_display import velocity_number
+from qgis.gui import QgsCollapsibleGroupBox
 from qgis.PyQt import sip
 from qgis.PyQt.QtCore import QEvent, QObject, QSize, Qt, QTimer, pyqtSignal
 from qgis.PyQt.QtWidgets import (
@@ -277,7 +278,9 @@ def _values_scale(key: tuple[Any, ...]) -> tuple[Any, ...]:
     return (n_levels, choice, finish_m)
 
 
-class SlicesDock(QgsDockWidget):
+class SlicesDock(QWidget):
+    """Since M22 a page of the Map panel (`ui/map_dock.py`); the name is kept (plan call P1)."""
+
     #: Ask the plugin to open `LineChoiceDialog` (spec 9.1's one dialog).
     #: A request, not the dialog itself -- the dock owns no dialogs, the
     #: same split `SurveyDock`/`ProfileDock` already use for grid/import.
@@ -302,11 +305,7 @@ class SlicesDock(QgsDockWidget):
     ramp_requested = pyqtSignal()
 
     def __init__(self, session: SiteSession, parent: QWidget | None = None) -> None:
-        super().__init__("nsgeo Slices", parent)
-        self.setObjectName("nsgeoSlicesDock")
-        self.setAllowedAreas(
-            Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
-        )
+        super().__init__(parent)
         self.session = session
         self.engine = SliceEngine(
             session,
@@ -912,7 +911,9 @@ class SlicesDock(QgsDockWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(body)
-        self.setWidget(scroll)
+        holder = QVBoxLayout(self)
+        holder.setContentsMargins(0, 0, 0, 0)
+        holder.addWidget(scroll)
         # The Resolution boxes keep Qt's wheel (walkthrough W1: the author
         # tried the click-first rule and chose folding the section instead).
 
@@ -3665,7 +3666,9 @@ class SlicesDock(QgsDockWidget):
         except (KeyError, RuntimeError):
             self.velocity_label.setText("")
             return
-        self.velocity_label.setText(f"v = {velocity.surface_velocity:.3f} m/ns ({source})")
+        self.velocity_label.setText(
+            f"v = {velocity_number(velocity.surface_velocity)} m/ns ({source})"
+        )
 
     def _update_legend_label(self) -> None:
         if self.own_colours_on() and not self.coverage_check.isChecked():

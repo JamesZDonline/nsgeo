@@ -31,6 +31,31 @@ def test_class_factory_builds_a_plugin_that_adds_and_removes_its_ui(fake_iface):
     assert plugin.loader is None
 
 
+def _smoke_probe_docks():
+    """The panel titles CI's smoke job looks for in each QGIS, read from the
+    probe's source: running the probe would schedule its own run and exit."""
+    import ast
+    from pathlib import Path
+
+    probe = Path(nsgeo_qgis.__file__).resolve().parents[1] / "scripts" / "smoke_probe.py"
+    for node in ast.parse(probe.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and [t.id for t in node.targets] == ["DOCKS"]:
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"no DOCKS in {probe}")
+
+
+def test_the_smoke_probe_looks_for_panels_the_plugin_makes(fake_iface):
+    """A renamed panel (Slices became Map, #244) fails here, not first in CI's
+    smoke job, which no local tier runs."""
+    plugin = nsgeo_qgis.classFactory(fake_iface)
+    plugin.initGui()
+    try:
+        titles = {dock.windowTitle() for dock in fake_iface.docks}
+        assert set(_smoke_probe_docks()) <= titles
+    finally:
+        plugin.unload()
+
+
 def test_the_plugin_builds_and_disposes_its_map_link(fake_iface):
     canvas = fake_iface.mapCanvas()
     before = len(canvas.scene().items())
@@ -195,7 +220,7 @@ def test_a_pick_that_cannot_be_written_is_reported_not_swallowed(
         plugin.unload()
 
 
-def test_the_slices_dock_is_tabified_with_processing(fake_iface, qgis_app):
+def test_the_map_dock_is_tabified_with_processing(fake_iface, qgis_app):
     """... and survives QGIS restoring its own window layout afterwards.
 
     M11 walkthrough: in a real QGIS 3.44 both docks came back from
@@ -218,26 +243,26 @@ def test_the_slices_dock_is_tabified_with_processing(fake_iface, qgis_app):
     plugin = NsgeoPlugin(fake_iface)
     plugin.initGui()
     try:
-        assert plugin.slices_dock is not None
-        assert plugin.slices_dock.objectName() == "nsgeoSlicesDock"
+        assert plugin.map_dock is not None
+        assert plugin.map_dock.objectName() == "nsgeoSlicesDock"
         main = fake_iface.mainWindow()
         # The layout QGIS has saved from a previous session: no tab.
         before_tab = main.saveState()
-        assert plugin.slices_dock not in main.tabifiedDockWidgets(plugin.processing_dock)
+        assert plugin.map_dock not in main.tabifiedDockWidgets(plugin.processing_dock)
 
         # The Plugin-Manager path: nothing will overwrite the layout, so
         # the timer's attempt is the one that sticks.
         QCoreApplication.processEvents()
-        assert plugin.slices_dock in main.tabifiedDockWidgets(plugin.processing_dock)
+        assert plugin.map_dock in main.tabifiedDockWidgets(plugin.processing_dock)
 
         # The startup path: QGIS restores its saved layout over the top.
         assert main.restoreState(before_tab)
-        assert plugin.slices_dock not in main.tabifiedDockWidgets(plugin.processing_dock)
+        assert plugin.map_dock not in main.tabifiedDockWidgets(plugin.processing_dock)
 
         # ... and this is the moment the tab has to be re-applied.
         fake_iface.initializationCompleted.emit()
         tabbed = main.tabifiedDockWidgets(plugin.processing_dock)
-        assert plugin.slices_dock in tabbed
+        assert plugin.map_dock in tabbed
         # Once only: the flag is now set, so a user who later drags the
         # two apart is not overruled on their next start.
         assert QgsSettings().value(_TABIFIED_KEY, False, type=bool)
@@ -270,7 +295,7 @@ def test_a_profile_that_has_already_been_tabbed_once_is_left_alone(fake_iface, q
         main = fake_iface.mainWindow()
         QCoreApplication.processEvents()
         fake_iface.initializationCompleted.emit()
-        assert plugin.slices_dock not in main.tabifiedDockWidgets(plugin.processing_dock)
+        assert plugin.map_dock not in main.tabifiedDockWidgets(plugin.processing_dock)
     finally:
         plugin.unload()
         QgsSettings().setValue(_TABIFIED_KEY, False)
