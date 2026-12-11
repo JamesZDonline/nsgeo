@@ -39,7 +39,13 @@ check for that pattern before it boils the fits down to one number.
 - **A per-row "far from the other fits" flag at 2 standard deviations**, replacing "disagrees with
   another fit". The owner chose 2 over the 3 proposed. They were shown the risk: unticking the
   flagged fits makes the next extremes look far. The call below, comparing each fit with every
-  listed fit, is what keeps 2 from cascading.
+  listed fit, is what keeps 2 from cascading. (The fixed 2 was later replaced; see the next item.)
+- **Student's t for few fits, in both tests** (2026-12-10, after the whole-branch review). A
+  simulation of fits that scatter with no outliers and no trend showed what a fixed 2 gives. It
+  flags 17% of fits at 5 fits and 7% at 19, and the depth check warns on 17% of 4-fit selections.
+  The cause is that the others' spread, or the slope's uncertainty, is estimated from few fits.
+  The owner chose the standard small-sample correction (two-sided 95%, Student's t) for both tests,
+  which tends to 2 as the fits grow. Its rules are in items 3 and 5 below.
 
 ### Proposed to the owner, who approved them by saying "build"
 
@@ -56,7 +62,10 @@ check for that pattern before it boils the fits down to one number.
    spread further along the limbs." One shared constant serves both. It is advice, not a gate: the
    fit stays tickable and counts in every statistic below.
 3. **"far from the other fits"** goes in a row's flag when:
-   - |v − mean of the others| > 2 × the others' sample standard deviation;
+   - |v − mean of the others| > k × the others' sample standard deviation, where, for m others,
+     k = t(0.975, m − 1) × √(1 + 1/m). That is the 95% prediction interval for one more fit drawn
+     like the others. k is 3.56 at 5 fits listed, 3.04 at 6, 2.62 at 8, 2.43 at 10 and 2.17 at 19,
+     and tends to 1.96;
    - "the others" are all the other fits the dialog lists, ticked or not, leaving out fits that
      cross a carry or cannot be measured (as the old flag did);
    - at least 5 such fits are listed, because a spread from 2–3 others is too rough.
@@ -64,9 +73,9 @@ check for that pattern before it boils the fits down to one number.
    Ticking or unticking never changes a flag. In the grid dialog the pool is the grid's fits; in a
    line's dialog, the line's fits.
 
-   On Poverty Point's 19 fits, exactly file52's 2.2 ns fit (2.7 SD) and file54's 5.2 ns fit (2.0)
-   are flagged, the two the owner had already unticked. file9's 2.1 ns fit (1.8) is not. file54's
-   own dialog (3 fits) flags nothing.
+   On Poverty Point's 19 fits (k = 2.17), only file52's 2.2 ns fit (2.66 SD) is flagged.
+   file54's 5.2 ns fit (2.02) and file9's 2.1 ns fit (1.77) are not. Under the first rule, a
+   fixed 2, file54's fit was flagged too. file54's own dialog (3 fits) flags nothing.
 4. **The average**, over the ticked fits, each counting once:
 
    | ticked | average line | line under it |
@@ -82,7 +91,8 @@ check for that pattern before it boils the fits down to one number.
      **"Each fit counts once."**
 5. **The depth check** replaces `_DISAGREE_WARNING` and works on the ticked fits:
    - **4 or more ticked:** fit v = a + b·t (apex time) by least squares. Say something only when
-     |b| > 2 × its standard error (residual SD over √Σ(t − t̄)²), the same "2" as the row flag. Then
+     |b| > t(0.975, n − 2) × its standard error (residual SD over √Σ(t − t̄)²), the same 95% level
+     as the row flag: 4.30 at 4 fits, 3.18 at 5, 2.78 at 6, 2.45 at 8, 2.11 at 19. Then
      the warning reads, for example, `Velocity rises with apex time, from about 0.104 at 5.0 ns to
      0.131 at 40.0 ns; one number may not suit every depth.` ("falls" for a negative slope; the
      ends are the fitted line at the shallowest and deepest ticked apex.)
@@ -188,7 +198,7 @@ check for that pattern before it boils the fits down to one number.
   - module docstrings in `velocity_dialog.py` and `velocity_source.py`;
   - the core README rows for `VelocitySource`, `weighted_mean`, `METHOD_*`, `velocity_fit_text`
     and the new module.
-- **Tests:** synthetic hand-computed cases in core (spread, far-from-others at the 2 SD edge and
+- **Tests:** synthetic hand-computed cases in core (spread, far-from-others at the edge of its 95% threshold and
   with fewer than 5 fits, trend present and absent, fewer than 4), plus the dialog's strings.
 
 ## Not in this piece
