@@ -1507,7 +1507,8 @@ layer. A map too large to export at the cell is refused: choose a coarser cell.
 **Clean up a grid.** A magnetometer grid has three cleanup steps, shown in the
 **nsgeo Processing** panel while a magnetometer grid is the one you chose last
 (in **nsgeo Survey**, or in **This grid** in **nsgeo Map**); choosing a line
-shows the line's steps again. **Zero the grid** is on: it subtracts the median,
+shows the line's steps again, and so does clicking a GPR grid in **nsgeo
+Survey**, which shows the steps of the line open in **nsgeo Profile**. **Zero the grid** is on: it subtracts the median,
 so the grid's readings centre on zero. **Destripe** is off: by default it evens out
 the stripes left by each sensor and walking direction. Its **Balance** choice
 sets either those sensor-and-direction groups (the default) or each traverse; each

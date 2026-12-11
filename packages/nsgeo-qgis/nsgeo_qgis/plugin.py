@@ -1653,10 +1653,12 @@ class NsgeoPlugin:
             self.message(f"could not show the Map panel: {exc}", Qgis.MessageLevel.Warning)
 
     def _gpr_item_clicked(self) -> None:
-        """`gpr_item_clicked`: the Map panel turns to the GPR page, open or closed,
-        and is never opened or raised, so it opens on what was clicked last (M22
-        walk C1). A slot: never raises."""
+        """`gpr_item_clicked`: Processing goes back to the line open in Profile (or
+        to nothing) rather than keep a mag grid's steps beside a GPR grid, and the
+        Map panel turns to the GPR page, open or closed, never opened or raised, so
+        it opens on what was clicked last (M22 walk C1). A slot: never raises."""
         try:
+            self.session.leave_mag_grid()
             panel = self.map_dock
             if panel is not None:
                 panel.set_instrument("gpr")
