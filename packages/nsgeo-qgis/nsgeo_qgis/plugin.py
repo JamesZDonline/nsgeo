@@ -1638,28 +1638,27 @@ class NsgeoPlugin:
             self.message(f"could not show the grid's steps: {exc}", Qgis.MessageLevel.Warning)
 
     def _mag_grid_clicked(self, grid_id: str) -> None:
-        """`mag_grid_selected`: a closed Map panel opens in front on the Magnetometer
-        page at the grid; an open one, even behind another tab, only turns to that
-        page and takes the grid. The click also shows the grid's steps in Processing
-        (M19b walkthrough S2). A slot: never raises."""
+        """`mag_grid_selected`: the Map panel turns to the Magnetometer page and
+        takes the grid, open or closed, and is never opened or raised: a panel
+        you closed stays closed until you bring it back (M22 walk C1). The click
+        also shows the grid's steps in Processing (M19b walkthrough S2). A slot:
+        never raises."""
         try:
             panel = self.map_dock
             if panel is None or self.mag_dock is None:
                 return
-            if panel.isHidden():
-                self.show_mag_panel(grid_id)
-            else:
-                panel.set_instrument("mag")
-                self.mag_dock.show_grid(grid_id)
+            panel.set_instrument("mag")
+            self.mag_dock.show_grid(grid_id)
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             self.message(f"could not show the Map panel: {exc}", Qgis.MessageLevel.Warning)
 
     def _gpr_item_clicked(self) -> None:
-        """`gpr_item_clicked`: an open Map panel turns to the GPR page; a closed one
-        stays closed, and nothing is raised. A slot: never raises."""
+        """`gpr_item_clicked`: the Map panel turns to the GPR page, open or closed,
+        and is never opened or raised, so it opens on what was clicked last (M22
+        walk C1). A slot: never raises."""
         try:
             panel = self.map_dock
-            if panel is not None and not panel.isHidden():
+            if panel is not None:
                 panel.set_instrument("gpr")
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             self.message(f"could not show the Map panel: {exc}", Qgis.MessageLevel.Warning)

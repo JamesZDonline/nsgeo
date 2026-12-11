@@ -163,16 +163,19 @@ def test_show_mag_panel_opens_the_map_panel_on_the_magnetometer_page(shown_plugi
     assert shown_plugin.mag_dock.grid_combo.currentData() == "M1"
 
 
-def test_a_survey_click_on_a_mag_grid_shows_the_panel_and_leaves_the_site_saved(
+def test_a_survey_click_on_a_mag_grid_leaves_a_closed_map_panel_closed_and_the_site_saved(
     shown_plugin, mag_site
 ):
+    """M22 walk C1: a Map panel you closed stays closed until you bring it back;
+    the click still turns it to the grid you chose."""
     _, root = mag_site
     _open_mag_site(shown_plugin, root)
     _choose(shown_plugin, "Map")
     assert shown_plugin.map_dock.isHidden()
     assert not shown_plugin.session.dirty
     shown_plugin.survey_dock.mag_grid_selected.emit("M2")
-    assert not shown_plugin.map_dock.isHidden()
+    QCoreApplication.processEvents()
+    assert shown_plugin.map_dock.isHidden()
     assert shown_plugin.map_dock.instrument() == "mag"
     assert shown_plugin.mag_dock.grid_combo.currentData() == "M2"
     assert not shown_plugin.session.dirty
@@ -222,7 +225,9 @@ def test_a_survey_click_turns_an_open_gpr_page_to_mag_without_raising_the_panel(
     assert shown_plugin.mag_dock.grid_combo.currentData() == "M1"
 
 
-def test_a_survey_click_opens_a_closed_map_panel_that_was_on_the_mag_page(shown_plugin, mag_site):
+def test_a_survey_click_gives_a_closed_map_panel_the_grid_without_opening_it(
+    shown_plugin, mag_site
+):
     _, root = mag_site
     _open_mag_site(shown_plugin, root)
     shown_plugin.show_mag_panel("M2")
@@ -230,7 +235,8 @@ def test_a_survey_click_opens_a_closed_map_panel_that_was_on_the_mag_page(shown_
     assert shown_plugin.map_dock.isHidden()
     assert shown_plugin.map_dock.instrument() == "mag"
     shown_plugin.survey_dock.mag_grid_selected.emit("M1")
-    assert not shown_plugin.map_dock.isHidden()
+    QCoreApplication.processEvents()
+    assert shown_plugin.map_dock.isHidden()
     assert shown_plugin.mag_dock.grid_combo.currentData() == "M1"
 
 
@@ -245,15 +251,33 @@ def test_a_gpr_click_switches_an_open_map_panel_and_keeps_its_grid(shown_plugin,
     assert _in_front(shown_plugin.processing_dock)
 
 
-def test_a_gpr_click_leaves_a_closed_map_panel_closed(shown_plugin, mag_site):
+def test_a_gpr_click_turns_a_closed_map_panel_to_gpr_and_leaves_it_closed(shown_plugin, mag_site):
+    """M22 walk C1: the page follows Survey clicks whether the panel is open or
+    not, so it opens on what was clicked last."""
     _, root = mag_site
     _open_mag_site(shown_plugin, root)
     shown_plugin.show_mag_panel("M2")
     _choose(shown_plugin, "Map")
     assert shown_plugin.map_dock.isHidden()
     shown_plugin.survey_dock.gpr_item_clicked.emit()
+    QCoreApplication.processEvents()
     assert shown_plugin.map_dock.isHidden()
+    assert shown_plugin.map_dock.instrument() == "gpr"
+
+
+def test_ticking_map_after_survey_clicks_opens_it_on_what_was_clicked_last(shown_plugin, mag_site):
+    _, root = mag_site
+    _open_mag_site(shown_plugin, root)
+    _choose(shown_plugin, "Map")
+    assert shown_plugin.map_dock.isHidden()
+    shown_plugin.survey_dock.gpr_item_clicked.emit()
+    shown_plugin.survey_dock.mag_grid_selected.emit("M1")
+    QCoreApplication.processEvents()
+    assert shown_plugin.map_dock.isHidden()
+    _choose(shown_plugin, "Map")
+    assert _in_front(shown_plugin.map_dock)
     assert shown_plugin.map_dock.instrument() == "mag"
+    assert shown_plugin.mag_dock.grid_combo.currentData() == "M1"
 
 
 def test_the_map_follows_a_survey_click_while_the_map_panel_is_behind_a_tab(shown_plugin, mag_site):

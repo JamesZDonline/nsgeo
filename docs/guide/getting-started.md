@@ -176,6 +176,8 @@ any other QGIS panel.
   drawn as the layer **Mag (live preview)**, and it stays drawn when the GPR page
   is showing. Click a magnetometer grid in **nsgeo Survey** to show it on the
   Magnetometer page; click a GPR grid or line to switch back to the GPR page.
+  A click never opens the panel once you have closed it: it turns the page, so
+  the panel opens on what you clicked last when you bring it back.
 - **nsgeo Surfaces** (right) lists the surfaces you have made from picks, and
   shows how well each one fits. It sits as a tab beside **nsgeo Map**.
 
@@ -1467,8 +1469,8 @@ The **nsgeo Map** panel opens on its **Magnetometer** page, on the grid you impo
 grid and **Whole site** maps every magnetometer grid that holds a file. Choose
 the **Cell** size, the **Interpolation**, and the **Colours** and **Palette**.
 Clicking a magnetometer grid in **nsgeo Survey** shows it in the panel too; if
-the panel is already open behind another tab, it changes grid and the tab you
-are on stays in front. In **Whole site** the panel has no **Source** box: the map
+the panel is open behind another tab, it changes grid and the tab you are on
+stays in front, and if you have closed the panel, it stays closed. In **Whole site** the panel has no **Source** box: the map
 is every grid, and **nsgeo Survey** shows each file, its missing readings and
 **Change setup…**.
 
