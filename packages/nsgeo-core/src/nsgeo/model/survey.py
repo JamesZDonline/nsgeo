@@ -22,6 +22,7 @@ from nsgeo.geometry.placement import GridPlacement, Placement
 from nsgeo.geometry.ruled import RuledLine, grid_run, monotonic_along
 from nsgeo.geometry.spacing import MeasuringAxis, gap_steps, walk_sign, wheel_with_carries
 from nsgeo.geometry.track import ANCHOR_ALL, Carry, TrackPlacement
+from nsgeo.io.dzt import DztHeader
 from nsgeo.io.formats import read_header, read_samples, trace_count
 from nsgeo.io.header import RadarHeader
 from nsgeo.mag import MagFile, MagSetup
@@ -104,6 +105,17 @@ class Line:
     #: Anchor windows of carry rows the user marked Real carry (#263): `(first, last)`
     #: traces, sorted. Changes nothing about placement; `carries()` reads it.
     real_carries: tuple[tuple[int, int], ...] = ()
+    #: The antenna separation in metres that this line's velocity fits use
+    #: (#296), or None when it was never set: fits then use 0 m, today's
+    #: zero-offset hyperbola. An imported line takes its header's (`Line.open`);
+    #: a saved line takes only what was saved, so an existing project opens
+    #: with every line as it was.
+    antenna_sep_m: float | None = None
+
+    @property
+    def fit_antsep_m(self) -> float:
+        """The separation this line's fits use: its own, 0 m when not set."""
+        return self.antenna_sep_m or 0.0
 
     @property
     def velocity_from_fit(self) -> str | None:
@@ -124,7 +136,10 @@ class Line:
     @classmethod
     def open(cls, path: Path, placement: Placement, velocity: VelocityModel | None = None) -> Line:
         """Read the header and derive the trace count. Reads 1024 bytes plus
-        a stat, regardless of file size."""
+        a stat, regardless of file size (more only for a converted file's header
+        text that runs past them: `read_header`). The antenna separation is the
+        header's own when a DZT's header text records one (a converted file),
+        else not set: no other format's header gives one yet."""
         path = Path(path)
         header = read_header(path)
         return cls(
@@ -133,6 +148,7 @@ class Line:
             placement=placement,
             n_traces=trace_count(path, header),
             velocity=velocity,
+            antenna_sep_m=header.antsep_m if isinstance(header, DztHeader) else None,
         )
 
     def load(self) -> list[Profile]:

@@ -16,6 +16,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
+#: Antenna names that say nothing about the antenna. A pulseEKKO export to DZT
+#: writes "not specified" (#296).
+_UNNAMED_ANTENNAS = ("", "not specified")
+
+
+def names_antenna(antenna: str) -> bool:
+    """Whether `antenna` names the antenna: neither blank nor "not specified"
+    (case and surrounding space ignored)."""
+    return antenna.strip().lower() not in _UNNAMED_ANTENNAS
+
 
 class RadarFileError(Exception):
     """Raised when a radar file is malformed, unsupported, or missing a companion file."""
@@ -56,6 +66,11 @@ class RadarHeader:
     def dt_ns(self) -> float:
         """Sample interval in nanoseconds."""
         return self.range_ns / self.n_samples
+
+    @property
+    def antenna_named(self) -> bool:
+        """Whether `antenna` names the antenna (`names_antenna`), whatever the format."""
+        return names_antenna(self.antenna)
 
 
 def companion(path: str | Path, suffix: str) -> Path | None:

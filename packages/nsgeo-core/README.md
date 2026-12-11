@@ -29,7 +29,7 @@ Radar readers (GSSI DZT, Sensors & Software DT1, MALÅ and SEG-Y from RadExplore
 | `DzgFix` | One GPS fix: its DZT trace, time, position, quality, satellites, HDOP, altitude and geoid separation. |
 | `DzgLog` | The fixes of a DZG in file order, with counts of dropped and unpaired sentences. |
 | `DztError` | Raised when a DZT file is malformed or unsupported. |
-| `DztHeader` | The parsed DZT header: a `RadarHeader` with the DZT reader's own fields. |
+| `DztHeader` | The parsed DZT header: a `RadarHeader` with the DZT reader's own fields, among them the frequency, antenna separation and start and end positions a converted file's header text records. |
 | `DzxError` | Raised when a DZX sidecar exists but cannot be parsed. |
 | `DzxInfo` | What the DZX sidecar records: name, scan range, dielectric, system and marks. |
 | `DzxMark` | One marker from a DZX sidecar. |
@@ -42,7 +42,7 @@ Radar readers (GSSI DZT, Sensors & Software DT1, MALÅ and SEG-Y from RadExplore
 | `RTK_FIXED` | The GGA fix quality of an RTK fixed solution (4). |
 | `RadarFileError` | Raised when a radar file is malformed, unsupported, or missing a companion file. |
 | `RadarFormat` | One registered format: its name, extensions, three readers, which of its files to prefer when a line has two, and its GPS log reader. |
-| `RadarHeader` | The header every radar format shares: sample axis, time zero, spacing, dielectric, antenna, import notes. |
+| `RadarHeader` | The header every radar format shares: sample axis, time zero, spacing, dielectric, antenna and whether it names one, import notes. |
 | `SegyError` | Raised when a SEG-Y file is malformed, or of a kind not read yet (any not from RadExplorer). |
 | `SegyHeader` | A SEG-Y line's header: a `RadarHeader` with the trace count, stored sample count, delay, largest static, trace step and jumps. |
 | `UnsupportedFormat` | Raised for a file whose extension no registered format reads. |
@@ -446,16 +446,19 @@ Radar velocity from a diffraction hyperbola, with its standard error.
 
 | Name | Purpose |
 |---|---|
-| `HyperbolaFit` | A fitted hyperbola: apex position, apex time, velocity, velocity standard error, RMS residual and point count. |
-| `fit_hyperbola` | Least-squares hyperbola through points in metres and nanoseconds; scans the apex near a guess. Raises `ValueError` when no physical fit exists. |
-| `hyperbola_time` | Two-way time in nanoseconds of a fitted hyperbola at given positions in metres; the one statement of the model outside the solver, for drawing a fit. |
+| `HyperbolaFit` | A fitted hyperbola: apex position, apex time, velocity, velocity standard error, RMS residual and point count, and the antenna separation and lead it was fitted with. |
+| `fit_hyperbola` | Least-squares hyperbola through points in metres and nanoseconds; scans the apex near a guess. With an antenna separation (keyword `antsep_m`) and a lead (`lead_ns`, the time from transmission to 0 ns) it fits the two-leg travel time; with both 0, the zero-offset hyperbola. Raises `ValueError` when no physical fit exists. |
+| `fit_lead_ns` | The lead of a line's clock: the air wave's time across the antenna separation under a Time zero step, else 0. |
+| `two_leg_time_ns` | Time from transmission to reception for a point reflector under a transmitter and receiver a separation apart. |
+| `MAX_ANTSEP_M` | The largest antenna separation a fit takes, in metres (5). |
+| `hyperbola_time` | Two-way time in nanoseconds of a fitted hyperbola at given positions in metres, in the fit's own model; the one statement of the model outside the solver, for drawing a fit. |
 | `hyperbola_sample_x` | Positions in metres to draw a fitted hyperbola through: even in its own sinh parameter, so they crowd at the bend however long the line, with the apex among them. |
 | `fit_number` | N of a stored fit's id `fit-N`, and 0 for any other id; a line's next fit id is one above the highest it has used. |
-| `StoredFit` | A fit as persisted on a `Line`: trace indices not metres, with the clicked points (radar-clock times), the zero its numbers were measured from, and a UTC timestamp, so several fits can later feed a Dix conversion. `to_dict` and `from_dict` give the survey-JSON form. |
+| `StoredFit` | A fit as persisted on a `Line`: trace indices not metres, with the clicked points (radar-clock times), the zero, antenna separation and lead its numbers were measured with, and a UTC timestamp, so several fits can later feed a Dix conversion. `to_dict` and `from_dict` give the survey-JSON form. |
 | `refit` | A stored fit's clicked points fitted again with times measured from a given radar-clock zero. Raises `ValueError` as `fit_hyperbola` does, and `CROSSES_CARRY_FIT` when the points lie either side of a carry. |
 | `CROSSES_CARRY_FIT` | Why a saved fit across a carry gives no velocity: "crosses a carry, so it cannot be measured". |
 | `fit_crosses_carry` | Whether a stored fit's points (less any left out) lie either side of a carry, given the line's carry flags; needs no time zero. The rule `refit` refuses by. |
-| `fit_at_zero` | A stored fit measured from a given zero with a given ruler: always its points refitted, so a fit made on one ruler reads true on another. Raises `ValueError` when the refit fails or the points cross a carry. |
+| `fit_at_zero` | A stored fit measured from a given zero with a given ruler, antenna separation and lead: always its points refitted, so a fit made on one ruler reads true on another. Raises `ValueError` when the refit fails or the points cross a carry. |
 | `radar_clock_note` | The note for a fit made on the radar's own clock when the first break is more than half a sample from zero; says what the velocity would be from the first break, in m/ns or as RDP (keyword `quantity`). |
 | `applied_fit_note` | Says so when a velocity applied from a fit is no longer what that fit measures. |
 | `unusable_fit_note` | The text for a stored fit that cannot be measured again, with the reason. |

@@ -51,7 +51,7 @@ from nsgeo.processing import (
 from nsgeo.project import ProjectError, line_key, load_site, save_site
 from nsgeo.slices import NORMALISATION_METHODS
 from nsgeo.velocity import VelocityModel, resolve_velocity
-from nsgeo.velocity_fit import StoredFit, fit_number
+from nsgeo.velocity_fit import MAX_ANTSEP_M, StoredFit, fit_number
 from nsgeo.velocity_source import SourceFit, VelocitySource
 from qgis.core import Qgis, QgsMessageLog
 from qgis.PyQt.QtCore import QObject, pyqtSignal
@@ -1550,6 +1550,28 @@ class SiteSession(QObject):
         self._set_dirty(True)
         self.lines_changed.emit()
         return fit_id
+
+    def set_antenna_sep(self, keys: Iterable[str], value: float | None) -> None:
+        """Set the antenna separation of the lines under `keys` to `value`
+        metres, or unset it with None (#296), as one change: one dirty mark and
+        one `lines_changed`, and none when no line changes. Their fits are then
+        measured with it wherever they are shown; no velocity changes. Raises
+        `ValueError` for a value outside 0 to `MAX_ANTSEP_M` and `KeyError` for a
+        key that names no line, before changing anything."""
+        if value is not None and not (math.isfinite(value) and 0.0 <= value <= MAX_ANTSEP_M):
+            raise ValueError(
+                f"The antenna separation must be from 0 to {MAX_ANTSEP_M:g} m; got {value}."
+            )
+        lines = {key: self.line_for_key(key) for key in keys}
+        changed = False
+        for key, line in lines.items():
+            if line.antenna_sep_m == value:
+                continue
+            self._replace_line(key, dataclasses.replace(line, antenna_sep_m=value))
+            changed = True
+        if changed:
+            self._set_dirty(True)
+            self.lines_changed.emit()
 
     def remove_velocity_fit(self, key: str, fit_id: str) -> None:
         """Delete a stored fit. A velocity it set stays, and so does the record
