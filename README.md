@@ -42,13 +42,20 @@ the known issues.
   map or read from a polygon. Tape lines can also come first: Add data ▸ GPR
   lists each file's length, and **New GPR grid…** opens the grid dialog sized
   from them. A new grid left without corners sits in the middle of the map view
-  until Edit grid… places it. Then import GSSI DZT files into a grid,
-  single- or multi-channel, with their DZX marks. Depths use a line's own
+  until Edit grid… places it. Then import radar files into a grid: GSSI DZT,
+  single- or multi-channel, with their DZX marks, Sensors & Software DT1,
+  MALÅ `.rd3`/`.rd7` and RadExplorer SEG-Y. Depths use a line's own
   velocity, else its grid's, else the dielectric in the file header. After import, a line's label, offset, direction,
   start and grid can be edited, one line at a time or several together, and
   lines can be moved to another grid. A line can be stretched or compressed so
   its ends sit on the grid's edges, and destaggered along its direction of
   travel, by an amount typed or measured from the data.
+- **GPS lines.** Lines walked with RTK GPS (a GSSI `.DZG` beside the DZT) are
+  placed along their track, on their own or in a grid fitted around them; the
+  GPS logs of the other formats place their lines too, without RTK. A GPS
+  line's profile draws each trace at its true distance, with a gap where the
+  cart was carried, and Trim traces removes the filler left where it was
+  spun.
 - **The map and the profile, linked both ways.** Hover a line on the map to
   preview its radargram. Moving along the profile moves a marker along the line
   on the map, and a range selected on the profile lights up on the map.
@@ -69,9 +76,17 @@ the known issues.
   are stored in the site's GeoPackage as a QGIS point layer, with the distance
   along the line and the depth. A pick stays on its line when the grid or the
   line is edited, and its depth follows the line's velocity.
+- **Velocity.** Click a diffraction hyperbola's points, or drag a box around
+  it for nsgeo to trace them, and fit a velocity, allowing for the antenna
+  separation when it is known. Fits are saved with their line, and a grid's
+  velocity can be the average of the fits you tick.
 - **Time and depth slices.** Bin a grid's processed lines into a volume, fill
   between the lines by kriging, inverse distance or minimum curvature, step
   through slices on the map as a live raster layer, and export them as GeoTIFFs.
+- **Cuts and 3-D.** Draw a line anywhere on a grid to see the vertical section
+  beneath it, read from the lines it crosses. Picks can be built into
+  surfaces, seen in QGIS's 3D view, and exported with the volume for
+  ParaView.
 - **Magnetometer grids.** Import Bartington Grad601 files into magnetometer
   grids, correct each traverse's destagger and scale, see the grids as a live
   map, one at a time or the whole site, and export the map as a GeoTIFF in nT.
@@ -147,11 +162,14 @@ release's notes list everything in it.
 ### In progress
 
 - **M18: issue cleanup**, in small batches, each its own pull request (the
-  batches so far are in Done above). Open now: the antenna separation in the
-  hyperbola model, read from pulseEKKO-converted DZT headers ([#301], [#296]).
-- **M17d: Place by GPS** ([#134]): a tape line with a DZG beside it switched
-  to GPS placement in place, keeping its processing, velocity fits and picks.
-  Being designed.
+  batches so far are in Done above). No batch is open right now.
+- **M17d: a line that lost its RTK fix** ([#134]): in a GPS survey with RTK,
+  a line whose GPS never fixed is handed on to Grid and placed by the tapes,
+  its offset and direction guessed from the lines either side of it in file
+  order, the grid's own lines standing in when the import has none, as for a
+  line added on its own. A **Place by** column on the GPS page changes it per
+  line, both ways; a survey without RTK keeps placing such lines on their
+  fixes. Built, pull request [#308] open; the walkthrough is next.
 - **Wavelength on the profile** ([#315]): λ beside the velocity, from the
   line's own dominant frequency after processing (before any gain step), as a
   yardstick for the smallest thing the radargram resolves. Designed; being
@@ -169,9 +187,11 @@ than reworking M16–M17 afterwards.
    with GPS lines drawn on their grid's ruler (reversed lines mirrored, as
    tape lines are) and their destagger measured, both moved up from M17d at
    the M17b walkthrough, merged above, with Not a carry ([#263]), its last
-   follow-up; and **M17d**, Place by GPS, in progress (above). M17d's other
-   half, grid outlines with holes, was set aside on 2026-12-08 and waits in
-   the wishlist.
+   follow-up; and **M17d**, a line that lost its RTK fix placed by the tapes
+   among its neighbours, in progress (above). The GPS lines spec's Place by
+   GPS (a tape line moved onto its track, C9) was dropped from M17d on
+   2026-12-09, and its grid outlines with holes were set aside on 2026-12-08
+   and wait in the wishlist.
 2. **M18: issue cleanup.** Work through the backlog of open bugs and review
    follow-ups in the [issues](https://github.com/JamesZDonline/nsgeo/issues).
    In progress (above).
@@ -199,10 +219,10 @@ Grouped by area. The order within a group is not a priority.
   ([#130]); a grid outline, with holes, that blanks its slices outside it and
   keeps the blanked cells out of the colour stretch, designed as M17d's first
   half (`docs/superpowers/specs/2026-11-06-nsgeo-gps-lines-design.md`, §5.4
-  and C13) and set aside on 2026-12-08; a site of GPS
-  lines alone hides its lines when you zoom out, as a tape site does
-  ([#222]); choose the coordinate system in GPS mode rather than only take
-  the suggested one ([#231]); balancing lines walked in different directions
+  and C13) and set aside on 2026-12-08; choose the coordinate system in GPS
+  mode rather than only take the suggested one ([#231]); click a row in Add
+  data ▸ GPR to see its line in the Profile panel before importing it
+  ([#305]); balancing lines walked in different directions
   (the second half of [#47]); profile-only surveys, lines not walked as a
   grid, such as the MALÅ and SEG-Y samples M21 was walked on: how nsgeo
   should handle them is to be discussed.
@@ -220,8 +240,8 @@ Grouped by area. The order within a group is not a priority.
   real reflection hides in a multiple ([#214]).
 - **Sites and the Survey panel:** more than one site in a QGIS project
   ([#132]); Whole site sharpening as you zoom, for sites too big to draw at the
-  cell size ([#138]). Whether several sites will ever be open at once is worth
-  deciding before M16, which adds more code that assumes one.
+  cell size ([#138]). Whether several sites will ever be open at once is still
+  undecided, and M16 added more code that assumes one.
 - **Slices:** minimum curvature accurate beyond float32 where a line stands
   alone or the max distance is large ([#147]); lines processed differently in
   one cube, such as migration at each line's own velocity ([#178]); whole site
@@ -241,9 +261,10 @@ Grouped by area. The order within a group is not a priority.
   ([#220]); on a multi-channel line, build the volume, surfaces and 3-D view
   from the channel you chose, with that choice saved per line ([#237]).
 - **Magnetometer:** more cleanup steps after M19b: clip, deslope, high-pass
-  and low-pass filters, a periodic filter and finer interpolation ([#272]).
-- **Panels:** organise the growing set of panels before more instruments
-  arrive, with panels shared across instruments, or workspaces ([#244]).
+  and low-pass filters, a periodic filter and finer interpolation ([#272]);
+  the follow-ups from M19a and M19b's first plan: where Difference sits, a
+  changed or missing `.dat`, one failing grid blanking the whole site, and
+  speed ([#306]).
 - **Output:** annotated, publication-quality profile figures ([#83]); one
   cloud-optimised GeoTIFF per depth band, for hosting slices online ([#146]); a help
   page for each processing step (the first page is built and waiting for a
@@ -412,7 +433,10 @@ Grouped by area. The order within a group is not a priority.
 [#302]: https://github.com/JamesZDonline/nsgeo/pull/302
 [#303]: https://github.com/JamesZDonline/nsgeo/pull/303
 [#304]: https://github.com/JamesZDonline/nsgeo/pull/304
+[#305]: https://github.com/JamesZDonline/nsgeo/issues/305
+[#306]: https://github.com/JamesZDonline/nsgeo/issues/306
 [#307]: https://github.com/JamesZDonline/nsgeo/pull/307
+[#308]: https://github.com/JamesZDonline/nsgeo/pull/308
 [#309]: https://github.com/JamesZDonline/nsgeo/pull/309
 [#310]: https://github.com/JamesZDonline/nsgeo/pull/310
 [#312]: https://github.com/JamesZDonline/nsgeo/pull/312
