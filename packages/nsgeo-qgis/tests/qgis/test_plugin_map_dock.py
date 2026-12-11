@@ -23,6 +23,10 @@ def _site(tmp_path, *grids):
     return session
 
 
+def _tab_texts(dock):
+    return [dock.tabs.tabText(i) for i in range(dock.tabs.count())]
+
+
 def _dock(session):
     gpr, mag = QWidget(), QWidget()
     dock = MapDock(session, [("gpr", "GPR", gpr), ("mag", "Magnetometer", mag)])
@@ -67,17 +71,22 @@ def test_no_switch_for_one_instrument_or_none(qgis_app, tmp_path, grids, page):
     assert dock.stack.currentWidget() is {"gpr": gpr, "mag": mag}[page]
 
 
-def test_two_instruments_show_two_buttons(mag_site):
+def test_two_instruments_show_two_tabs(mag_site):
+    """M22 walk A1: tabs, not push buttons, which lined up oddly with the
+    pages' own This grid / Whole site buttons."""
     dock, gpr, mag = _dock(mag_site[0])
     dock.set_instruments(["gpr", "mag"])
-    assert [dock.buttons[k].text() for k in ("gpr", "mag")] == ["GPR", "Magnetometer"]
+    assert _tab_texts(dock) == ["GPR", "Magnetometer"]
+    assert dock.tabs.isVisibleTo(dock.switch)
     assert dock.combo.isHidden()
     assert dock.instrument() == "gpr"
-    dock.buttons["mag"].click()
+    assert dock.tabs.currentIndex() == 0
+    dock.tabs.setCurrentIndex(1)
     assert dock.stack.currentWidget() is mag
     assert dock.instrument() == "mag"
-    assert dock.buttons["mag"].isChecked()
-    assert not dock.buttons["gpr"].isChecked()
+    dock.set_instrument("gpr")
+    assert dock.tabs.currentIndex() == 0
+    assert dock.stack.currentWidget() is gpr
 
 
 def test_three_instruments_show_a_dropdown(mag_site):
@@ -87,7 +96,7 @@ def test_three_instruments_show_a_dropdown(mag_site):
     ]
     dock = MapDock(mag_site[0], pages)
     dock.set_instruments(["gpr", "mag", "res"])
-    assert all(b.isHidden() for b in dock.buttons.values())
+    assert dock.tabs.isHidden()
     assert [dock.combo.itemText(i) for i in range(3)] == ["GPR", "Magnetometer", "Resistivity"]
     assert dock.instrument() == "gpr"
     dock.combo.setCurrentIndex(2)
@@ -121,14 +130,13 @@ def test_the_switch_follows_grids_added_and_removed(qgis_app, tmp_path):
     assert dock.switch.isHidden()
     session.add_grid(MAG)
     assert not dock.switch.isHidden()
-    assert dock.buttons["mag"].isVisibleTo(dock.switch)
+    assert _tab_texts(dock) == ["GPR", "Magnetometer"]
     assert dock.instrument() == "gpr"
     dock.set_instrument("mag")
-    assert dock.buttons["mag"].isChecked()
+    assert dock.tabs.currentIndex() == 1
     session.remove_grid("M1")
     assert dock.switch.isHidden()
     assert dock.instrument() == "gpr"
-    assert dock.buttons["gpr"].isChecked()
 
 
 def test_closing_on_the_mag_page_then_opening_a_gpr_site_shows_gpr(mag_site, tmp_path):
@@ -195,7 +203,7 @@ def test_a_failing_switch_is_reported_through_error(qgis_app, monkeypatch):
         raise RuntimeError("no stack")
 
     monkeypatch.setattr(dock.stack, "setCurrentWidget", refuse)
-    dock.buttons["mag"].click()
+    dock.tabs.setCurrentIndex(1)
     assert errors and "no stack" in errors[-1]
     dock.set_instrument("mag")
     assert len(errors) >= 2
