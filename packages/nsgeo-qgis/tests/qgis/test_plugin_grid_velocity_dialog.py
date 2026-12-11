@@ -133,7 +133,7 @@ def _save_spread(plugin):
     deep = s.add_velocity_fit(k1, _stored(30.0, 0.0910, apex=40))
     shallow = s.add_velocity_fit(k1, _stored(12.0, 0.0900, apex=20))
     two = s.add_velocity_fit(k2, _stored(9.8, 0.0920))
-    three = s.add_velocity_fit(k3, _stored(22.4, 0.0905, 0.003))
+    three = s.add_velocity_fit(k3, _stored(22.4, 0.0903, 0.003))
     s.add_velocity_fit(k4, _stored(15.0, 0.1000))
     assert deep == two == three == "fit-1"  # the hazard: every line has a fit-1
     return [(k1, shallow), (k1, deep), (k2, two), (k3, three)]
@@ -429,7 +429,7 @@ def test_grid_dialog_a_picked_row_records_that_lines_fit(plugin, drive_dialog, m
 def test_grid_dialog_a_real_click_in_a_tick_cell_off_the_box_does_not_pick(
     plugin, shown, message_log
 ):
-    # Line 3's fit (0.0905) differs from the average, so a pick would show in
+    # Line 3's fit (0.0903, "0.090") differs from the average ("0.091"), so a pick would show in
     # the box as well as in the record.
     refs = _save_spread(plugin)
     dialog = shown(_dialog(plugin))
@@ -518,7 +518,7 @@ def test_grid_dialog_a_line_imported_again_does_not_pass_its_new_fit_1_for_the_o
     s.add_lines([Line.open(path, GridPlacement("A", "y", 3.0, 0.0))])
     assert s.keys_on_grid("A")[-1] == k3
     new = s.add_velocity_fit(
-        k3, _stored(22.4, 0.0905, 0.003, fitted_at="2026-11-13T09:00:00+00:00")
+        k3, _stored(22.4, 0.0903, 0.003, fitted_at="2026-11-13T09:00:00+00:00")
     )
     assert new == refs[3][1]  # the same id as the record's member
 
