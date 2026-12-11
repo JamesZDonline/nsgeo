@@ -262,10 +262,7 @@ Grouped by area. The order within a group is not a priority.
   ([#220]); on a multi-channel line, build the volume, surfaces and 3-D view
   from the channel you chose, with that choice saved per line ([#237]).
 - **Magnetometer:** more cleanup steps after M19b: clip, deslope, high-pass
-  and low-pass filters, a periodic filter and finer interpolation ([#272]);
-  the follow-ups from M19a and M19b's first plan: where Difference sits, a
-  changed or missing `.dat`, one failing grid blanking the whole site, and
-  speed ([#306]).
+  and low-pass filters, a periodic filter and finer interpolation ([#272]).
 - **Output:** annotated, publication-quality profile figures ([#83]); one
   cloud-optimised GeoTIFF per depth band, for hosting slices online ([#146]); a help
   page for each processing step (the first page is built and waiting for a
