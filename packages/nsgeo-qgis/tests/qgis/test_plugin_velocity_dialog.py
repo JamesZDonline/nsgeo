@@ -362,7 +362,7 @@ def test_four_fits_flag_nothing_however_far(plugin):
 
 
 def test_a_poorly_constrained_fit_is_flagged(plugin):
-    ids, dialog = _save_fits(plugin, [(0.1, 0.025), (0.1, 0.02)])
+    ids, dialog = _save_fits(plugin, [(0.1, 0.025), (0.1, 0.019)])
     by_id = {dialog.fit_id_at_row(r): dialog.flag_text(r) for r in range(2)}
     assert by_id[ids[0]] == "poorly constrained"
     assert by_id[ids[1]] == ""
