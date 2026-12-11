@@ -203,15 +203,30 @@ the same choice, and it is kept for your next session.
 
 **Set velocity…** on a grid's right-click menu opens the grid's velocity dialog.
 It lists every velocity fit saved on the grid's lines, with the line each one is
-on. Tick the fits you want and click **Use average**: the box takes their
-average, weighted by each fit's ±, so tighter fits count for more. A warning
-says when ticked fits disagree, which can mean the ground is layered. You can
-also click one fit to use its velocity, or type a number. **Apply** sets the
-grid's velocity, and the grid remembers which fits it came from: the Survey
-panel shows, for example, `v 0.090 (average of 6 fits)`. Slices and cuts on the
-grid use the grid's velocity. Lines with their own override are starred, and
-**Apply** leaves their overrides alone. A line's **Set velocity override…** has
-the same ticks and **Use average** over that line's fits.
+on. Each fit is listed with its apex time, its velocity and its relative
+permittivity (RDP). A single fit has no ± of its own. A fit can carry a flag:
+**far from the other fits** when its velocity lies outside the range that 95 in
+100 fits like the others would fall in, or **poorly constrained** when its
+points leave its velocity uncertain. With few fits that range is wider: about
+3.6 standard deviations from the others' average at five fits listed, falling
+to about 2.2 at twenty. Five or more fits must be listed before any is flagged
+far. Tick the fits you want and click **Use average**: the box takes their plain
+mean, and each fit counts once. With three or more ticked, the average's ± and
+the range of velocities come from how far the fits scatter from one another.
+With four or more ticked, the dialog also checks for a change with depth. It
+warns when velocity clearly rises or falls with apex time, which can mean the
+ground is layered. It warns only when the rise or fall is larger than scatter
+alone would give 95 times in 100, which takes a steeper change when there are
+few fits. With two or three ticked it says there are too few fits to check.
+You can also click one fit to use its velocity,
+or type a number. **Apply** sets the grid's velocity, and the grid remembers
+which fits it came from: the Survey panel shows, for example,
+`v 0.090 (average of 6 fits)`. Slices and cuts on the grid use the grid's
+velocity. Lines with their own override are starred, and **Apply** leaves their
+overrides alone. A line's **Set velocity override…** has the same ticks and
+**Use average** over that line's fits.
+**Export CSV…** saves the table, one row per fit, for a spreadsheet: the line, the
+fit, its apex time, trace and distance, v, RDP, rms, points and the flag.
 
 In either dialog, selecting a fit shows it in the Profile panel, so you can
 check a suspicious one against the data. Its line is shown, as a preview
@@ -315,7 +330,7 @@ with it.
    (m)** too. The azimuth is measured clockwise from north to the grid's +Y axis.
 6. **Velocity (m/ns)** is optional. Left at **from line headers**, each line
    uses the dielectric in its own file header for depths. The note beside the
-   box shows what the headers give, for example `header ε 14 ≈ 0.0801 m/ns`.
+   box shows what the headers give, for example `header ε 14 ≈ 0.080 m/ns`.
    The header value is only the instrument's setting, not a measurement, so
    enter a velocity when you have a better one, for example from a fit. You can
    change it later with **Set velocity…** on the grid's right-click menu, or
@@ -480,7 +495,7 @@ A saved velocity fit follows its line's **Scale**: it is measured again from the
 traces you clicked at the line's new spacing, so its curve stays on its points
 and its velocity changes with the scale. A velocity you have already applied is
 never changed for you: the line's **Set velocity override…** dialog says so, for
-example `applied 0.0950; now measures 0.0998` beside the fit it came from, and
+example `applied 0.095; now measures 0.100` beside the fit it came from, and
 you can click the fit and **Apply** to take the new value. Migration still uses
 the trace spacing recorded in the file, not the fitted Scale. A site with
 corrections opened in nsgeo 0.3.0 draws the lines uncorrected, and drops the
@@ -633,7 +648,7 @@ traces you clicked, so its velocity can change. One whose points cross a carry i
 kept and listed with "crosses a carry, so it cannot be measured", and cannot be
 applied. A velocity you have already applied is never changed for you: where a fit
 it came from now gives another value, the velocity dialog says so, for example
-`L12's fit at 18.0 ns now gives 0.0912`, and you can apply it again. A GPS line
+`L12's fit at 18.0 ns now gives 0.091`, and you can apply it again. A GPS line
 whose file has no traces per metre has no wheel to measure by, so it is measured by
 its GPS, and while you fit, the Profile panel says "Measured by the GPS: this line
 has no traces per metre."

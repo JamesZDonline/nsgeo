@@ -80,6 +80,7 @@ from nsgeo.project import ProjectError, line_key
 from nsgeo.render import PercentileClip, UnipolarClip, colormap_names
 from nsgeo.slices import plan_windows
 from nsgeo.velocity import VelocityModel
+from nsgeo.velocity_display import VELOCITY_DECIMALS, velocity_number
 from qgis.core import (
     Qgis,
     QgsCoordinateReferenceSystem,
@@ -4269,7 +4270,7 @@ class NsgeoPlugin:
                 start_model.surface_velocity,
                 0.0,
                 0.3,
-                4,
+                VELOCITY_DECIMALS,
                 Qt.WindowType(0),  # no flags: the step comes after them in the overload
                 0.001,
             )
@@ -4280,9 +4281,8 @@ class NsgeoPlugin:
             what = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
             self.message(f"could not set the velocity: {what}", Qgis.MessageLevel.Critical)
             return
-        self.message(
-            f"velocity {value:.3f} m/ns set on {len(keys)} line{'s' if len(keys) != 1 else ''}"
-        )
+        plural = "s" if len(keys) != 1 else ""
+        self.message(f"velocity {velocity_number(value)} m/ns set on {len(keys)} line{plural}")
 
     def open_velocity_dialog(self, key: str) -> None:
         """Set or clear the line's velocity override, from a typed number or a

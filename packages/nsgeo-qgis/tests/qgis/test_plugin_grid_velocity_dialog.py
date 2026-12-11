@@ -3,6 +3,7 @@ and the grid's velocity set from them (grid velocity spec §4, §7)."""
 
 from __future__ import annotations
 
+import csv
 import dataclasses
 import json
 import re
@@ -15,14 +16,21 @@ from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo.processing import build_step
 from nsgeo.velocity import VelocityModel
+from nsgeo.velocity_display import (
+    rdp_from_velocity,
+    rdp_number,
+    rdp_sigma,
+    same_velocity,
+    velocity_number,
+)
 from nsgeo.velocity_fit import CROSSES_CARRY_FIT, StoredFit, fit_at_zero, fit_hyperbola
 from nsgeo.velocity_source import (
     METHOD_FIT,
-    METHOD_WEIGHTED_MEAN,
+    METHOD_MEAN,
     SourceFit,
     VelocitySource,
-    weighted_mean,
 )
+from nsgeo.velocity_spread import fit_spread
 from nsgeo_qgis.ui.velocity_dialog import VelocityDialog
 from plugin_testing import (
     CARRIED_WALK,
@@ -39,7 +47,7 @@ from plugin_testing import (
     walked_gps_line,
 )
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtWidgets import QMessageBox
+from qgis.PyQt.QtWidgets import QFileDialog, QMessageBox
 from tests.real_data import GRID2_LINES
 
 GRID_A = Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, "EPSG:32616", 0.5)
@@ -88,6 +96,17 @@ def _keys(plugin):
     return plugin.session.keys()
 
 
+def _average_text(v, sg):
+    """What the average line reads for a mean v and its standard error `sg`
+    (None for one or two fits, which show no ±)."""
+    if sg is None:
+        return f"{velocity_number(v)} m/ns · RDP {rdp_number(rdp_from_velocity(v))}"
+    return (
+        f"{velocity_number(v)} ± {velocity_number(sg)} m/ns · "
+        f"RDP {rdp_number(rdp_from_velocity(v))} ± {rdp_number(rdp_sigma(v, sg))}"
+    )
+
+
 def _stored(t0, v, sigma=0.002, apex=30, n=4, fitted_at="2026-11-12T00:00:00+00:00"):
     """A saved fit from real points on the synthetic lines' wheel: measured
     again, it gives these t0, v and σ."""
@@ -114,16 +133,18 @@ def _save_spread(plugin):
     deep = s.add_velocity_fit(k1, _stored(30.0, 0.0910, apex=40))
     shallow = s.add_velocity_fit(k1, _stored(12.0, 0.0900, apex=20))
     two = s.add_velocity_fit(k2, _stored(9.8, 0.0920))
-    three = s.add_velocity_fit(k3, _stored(22.4, 0.0905, 0.003))
+    three = s.add_velocity_fit(k3, _stored(22.4, 0.0903, 0.003))
     s.add_velocity_fit(k4, _stored(15.0, 0.1000))
     assert deep == two == three == "fit-1"  # the hazard: every line has a fit-1
     return [(k1, shallow), (k1, deep), (k2, two), (k3, three)]
 
 
 def _saved_mean(plugin, refs):
-    """The weighted mean of the fits `refs` as saved: their measured numbers."""
+    """The plain mean of the fits `refs` as saved, and the standard error the
+    average line shows (None for fewer than three)."""
     fits = [plugin.session.line_for_key(k).velocity_fits[i] for k, i in refs]
-    return weighted_mean([(f.v_m_ns, f.v_stderr_m_ns) for f in fits])
+    spread = fit_spread([f.v_m_ns for f in fits])
+    return spread.mean, (spread.se if len(fits) >= 3 else None)
 
 
 def _record(plugin, refs, applied_at="2026-11-01T00:00:00Z"):
@@ -138,6 +159,24 @@ def _record(plugin, refs, applied_at="2026-11-01T00:00:00Z"):
     return record
 
 
+def test_the_columns_say_apex_and_rdp(plugin):
+    _save_spread(plugin)
+    dialog = _dialog(plugin)
+    headers = [
+        dialog.table.horizontalHeaderItem(c).text() for c in range(dialog.table.columnCount())
+    ]
+    assert headers == [
+        "",
+        "Line",
+        "Apex (ns)",
+        "v (m/ns)",
+        "RDP",
+        "rms (ns)",
+        "points",
+        "",
+    ]
+
+
 def test_grid_dialog_lists_every_fit_on_the_grids_lines_only(plugin, message_log):
     refs = _save_spread(plugin)
 
@@ -148,15 +187,17 @@ def test_grid_dialog_lists_every_fit_on_the_grids_lines_only(plugin, message_log
     assert lines == ["FILE__001", "FILE__001", "FILE__002", "FILE__003"]
     assert dialog.table.horizontalHeaderItem(1).text() == "Line"
     assert dialog.table.item(0, 2).text() == "12.0"
-    assert dialog.table.item(0, 3).text().startswith("0.0900")
+    assert dialog.table.item(0, 3).text().startswith("0.090")
     assert dialog.windowTitle() == "Velocity · A"
     assert dialog.velocity_hint.text() == HINT
     assert dialog.intro_text() == INTRO
     assert dialog.clear_button.text() == "Clear grid velocity"
     assert dialog.ticked_refs() == refs  # no record: every fit ticked
     v, sg = _saved_mean(plugin, refs)
-    assert dialog.average_text() == f"{v:.4f} ± {sg:.4f} m/ns"
-    assert dialog.average_meta_text() == "4 fits on 3 lines · t0 from 9.8 to 30.0 ns"
+    assert dialog.average_text() == _average_text(v, sg)
+    assert dialog.average_meta_text() == (
+        "4 fits on 3 lines · apex from 9.8 to 30.0 ns · v from 0.090 to 0.092"
+    )
     assert message_log == []
 
 
@@ -232,7 +273,7 @@ def test_grid_dialog_stars_lines_with_their_own_velocity_and_names_them(plugin, 
         "FILE__003",
     ]
     assert dialog.starred_note_text() == (
-        "* FILE__002 has its own velocity (0.0889). Apply doesn't change it."
+        "* FILE__002 has its own velocity (0.089). Apply doesn't change it."
     )
     assert message_log == []
 
@@ -244,7 +285,7 @@ def test_grid_dialog_names_several_lines_with_their_own_velocities(plugin, messa
     s.apply_line_velocity(k3, VelocityModel.constant(0.0912), None)
     s.apply_line_velocity(k1, VelocityModel.constant(0.0889), None)
     assert _dialog(plugin).starred_note_text() == (
-        "* FILE__001 (0.0889) and FILE__003 (0.0912) have their own velocities. "
+        "* FILE__001 (0.089) and FILE__003 (0.091) have their own velocities. "
         "Apply doesn't change them."
     )
     assert message_log == []
@@ -309,25 +350,26 @@ def test_grid_dialog_delete_warns_of_a_member_of_the_grids_or_its_lines_velocity
     assert message_log == []
 
 
-def test_grid_dialog_flags_disagreement_across_lines(plugin, message_log):
+def test_grid_dialog_flags_far_fits_across_lines(plugin, message_log):
     s = plugin.session
     k1, k2, k3, _ = _keys(plugin)
-    # 0.090 and 0.100 are 0.010 apart, over 2 x 0.0028: they disagree. 0.095
-    # sits within 2σ of both. Each line's own fit-1, so a flag keyed by bare
-    # fit id could not tell line 2's from the others.
-    s.add_velocity_fit(k1, _stored(10.0, 0.0900))
-    s.add_velocity_fit(k1, _stored(20.0, 0.0950))
-    s.add_velocity_fit(k2, _stored(15.0, 0.0950))
-    s.add_velocity_fit(k3, _stored(25.0, 0.1000))
+    # Five fits on two lines, each line's own fit ids (a flag keyed by bare fit
+    # id could not tell line 2's fit-1 from line 1's). 0.17 is far from the
+    # other four (0.10 to 0.13) wherever it sits.
+    s.add_velocity_fit(k1, _stored(10.0, 0.10))
+    s.add_velocity_fit(k1, _stored(20.0, 0.11))
+    s.add_velocity_fit(k2, _stored(15.0, 0.12))
+    s.add_velocity_fit(k2, _stored(25.0, 0.13))
+    s.add_velocity_fit(k3, _stored(30.0, 0.17))
 
     dialog = _dialog(plugin)
 
-    assert dialog.flagged_refs() == {(k1, "fit-1"), (k3, "fit-1")}
-    flags = [dialog.flag_text(r) for r in range(4)]
-    assert ["disagrees" in f for f in flags] == [True, False, False, True]
-    assert dialog.average_warning_text().startswith("Some ticked fits disagree")
-    dialog.set_ticked([(k1, "fit-2"), (k2, "fit-1"), (k3, "fit-1")])
-    assert dialog.average_warning_text() == ""
+    assert dialog.flagged_refs() == {(k3, "fit-1")}
+    assert dialog.flagged_fit_ids() == {"fit-1"}
+    flags = [dialog.flag_text(r) for r in range(5)]
+    assert flags == ["", "", "", "", "far from the other fits"]
+    dialog.set_ticked([(k1, "fit-1")])
+    assert dialog.flagged_refs() == {(k3, "fit-1")}
     assert message_log == []
 
 
@@ -346,7 +388,7 @@ def test_grid_dialog_apply_of_an_average_sets_grid_velocity_and_record_not_line_
     grid = s.grid("A")
     assert grid.velocity.surface_velocity == pytest.approx(expected, rel=1e-12)  # unrounded
     record = grid.velocity_source
-    assert record.method == METHOD_WEIGHTED_MEAN
+    assert record.method == METHOD_MEAN
     assert [(m.line_key, m.fit_id) for m in record.members] == refs
     assert [m.line_label for m in record.members] == [
         "FILE__001",
@@ -387,13 +429,14 @@ def test_grid_dialog_a_picked_row_records_that_lines_fit(plugin, drive_dialog, m
 def test_grid_dialog_a_real_click_in_a_tick_cell_off_the_box_does_not_pick(
     plugin, shown, message_log
 ):
-    # Line 3's fit (0.0905) differs from the average, so a pick would show in
+    # Line 3's fit (0.0903, "0.090") differs from the average ("0.091"), so a pick would show in
     # the box as well as in the record.
     refs = _save_spread(plugin)
     dialog = shown(_dialog(plugin))
     dialog.use_average_button.click()
     held = dialog.spin.value()
-    assert round(held, 4) != 0.0905
+    # The cell shows the fit's own number, which is not what the box holds.
+    assert dialog.table.item(3, 3).text() != velocity_number(held)
 
     click_table_cell(dialog.table, 3, 0, right_edge=True)
 
@@ -401,7 +444,7 @@ def test_grid_dialog_a_real_click_in_a_tick_cell_off_the_box_does_not_pick(
     assert dialog.highlighted_ref() == refs[3]  # selected, for the curve
     assert dialog.spin.value() == held
     source = dialog.chosen_source()
-    assert source.method == METHOD_WEIGHTED_MEAN  # the average stays the record
+    assert source.method == METHOD_MEAN  # the average stays the record
     assert [(m.line_key, m.fit_id) for m in source.members] == refs
 
     click_table_cell(dialog.table, 2, 3)  # a data cell does pick: line 2's fit-1
@@ -421,7 +464,9 @@ def test_grid_dialog_the_all_box_ticks_every_usable_fit_across_lines(plugin, mes
     dialog.all_check.click()  # partly -> all
 
     assert dialog.ticked_refs() == refs
-    assert dialog.average_meta_text() == "4 fits on 3 lines · t0 from 9.8 to 30.0 ns"
+    assert dialog.average_meta_text() == (
+        "4 fits on 3 lines · apex from 9.8 to 30.0 ns · v from 0.090 to 0.092"
+    )
     dialog.all_check.click()  # all -> none
     assert dialog.ticked_refs() == []
     assert dialog.average_text() == "No fits ticked"
@@ -473,7 +518,7 @@ def test_grid_dialog_a_line_imported_again_does_not_pass_its_new_fit_1_for_the_o
     s.add_lines([Line.open(path, GridPlacement("A", "y", 3.0, 0.0))])
     assert s.keys_on_grid("A")[-1] == k3
     new = s.add_velocity_fit(
-        k3, _stored(22.4, 0.0905, 0.003, fitted_at="2026-11-13T09:00:00+00:00")
+        k3, _stored(22.4, 0.0903, 0.003, fitted_at="2026-11-13T09:00:00+00:00")
     )
     assert new == refs[3][1]  # the same id as the record's member
 
@@ -560,11 +605,11 @@ def test_grid_dialog_a_typed_number_drops_the_record(plugin, drive_dialog, messa
     s = plugin.session
     refs = _save_spread(plugin)
     _record(plugin, refs[1:3])
-    drive_dialog(VelocityDialog, "show", lambda d: (d.spin.setValue(0.0777), d.accept()))
+    drive_dialog(VelocityDialog, "show", lambda d: (d.spin.setValue(0.078), d.accept()))
 
     plugin.open_grid_velocity_dialog("A")
 
-    assert s.grid("A").velocity == VelocityModel.constant(0.0777)
+    assert s.grid("A").velocity == VelocityModel.constant(0.078)
     assert s.grid("A").velocity_source is None
     assert message_log == []
 
@@ -677,7 +722,7 @@ def test_grid_dialog_with_no_fits_says_so_and_still_applies_a_typed_velocity(
 
 def test_grid_dialog_opens_on_the_grids_velocity(plugin, message_log):
     plugin.session.apply_grid_velocity("A", VelocityModel.constant(0.0888), None)
-    assert _dialog(plugin).spin.value() == pytest.approx(0.0888)
+    assert _dialog(plugin).spin.value() == pytest.approx(0.0888, abs=5e-4)
     assert message_log == []
 
 
@@ -815,9 +860,9 @@ def test_a_gps_fit_is_listed_at_its_wheel_velocity(gps_grid, message_log):
     dialog = _gps_dialog(session)
 
     assert _rows(dialog) == [(squeezed, "fit-1")]
-    v = float(dialog.table.item(0, 3).text().split(" ± ")[0])
+    v = float(dialog.table.item(0, 3).text())
     assert v == pytest.approx(0.1, abs=5e-4)  # the wheel's, not the GPS's
-    assert dialog.average_text().startswith(dialog.table.item(0, 3).text().split(" ± ")[0])
+    assert dialog.average_text().startswith(dialog.table.item(0, 3).text())
     assert message_log == []
 
 
@@ -831,11 +876,14 @@ def test_an_applied_velocity_whose_fit_changed_is_flagged_not_changed(gps_grid, 
 
     dialog = _gps_dialog(session)
 
-    new = float(dialog.table.item(0, 3).text().split(" ± ")[0])
+    new = float(dialog.table.item(0, 3).text())
     note = dialog.source_note_text()
-    assert f"FILE__001's fit at {old.t0_ns:.1f} ns now gives {new:.4f}" in note
+    assert f"FILE__001's fit at {old.t0_ns:.1f} ns now gives {velocity_number(new)}" in note
     assert "time zero changed" not in note
-    assert f"applied {old.v_m_ns:.4f}; now measures {new:.4f}" in dialog.flag_text(0)
+    assert (
+        f"applied {velocity_number(old.v_m_ns)}; now measures {velocity_number(new)}"
+        in dialog.flag_text(0)
+    )
     assert "time zero" not in dialog.flag_text(0)
     session.apply_grid_velocity("G", dialog.velocity(), dialog.chosen_source())  # untouched
     grid = session.grid("G")
@@ -861,7 +909,7 @@ def test_a_fit_across_a_carry_is_listed_and_cannot_be_applied(gps_grid, message_
     assert _rows(dialog) == [(squeezed, "fit-1"), (carried, "fit-1")]
     assert CROSSES_CARRY_FIT in dialog.flag_text(1)
     assert "time zero" not in dialog.flag_text(1)
-    assert f"{old.v_m_ns:.4f}" not in dialog.table.item(1, 3).text()
+    assert f"{velocity_number(old.v_m_ns)}" not in dialog.table.item(1, 3).text()
     assert not dialog.table.item(1, 0).flags() & Qt.ItemFlag.ItemIsUserCheckable
     assert dialog.ticked_refs() == []  # the record's one member cannot be ticked
     assert f"FILE__002's fit at {old.t0_ns:.1f} ns: {CROSSES_CARRY_FIT}" in (
@@ -877,6 +925,56 @@ def test_a_fit_across_a_carry_is_listed_and_cannot_be_applied(gps_grid, message_
     source = dialog.chosen_source()
     assert [(m.line_key, m.fit_id) for m in source.members] == [(squeezed, "fit-1")]
     assert message_log == []
+
+
+def _read_csv(path):
+    with open(path, encoding="utf-8", newline="") as handle:
+        header, *rows = csv.reader(handle)
+    return [dict(zip(header, row, strict=True)) for row in rows]
+
+
+def test_export_offers_the_grids_name_and_writes_unstarred_lines(
+    plugin, answer_modal, tmp_path, message_log
+):
+    s = plugin.session
+    refs = _save_spread(plugin)
+    s.apply_line_velocity(refs[2][0], VelocityModel.constant(0.0889), None)
+    target = tmp_path / "grid.csv"
+    calls = answer_modal(QFileDialog, "getSaveFileName", (str(target), "CSV (*.csv)"))
+    dialog = _dialog(plugin)
+    assert dialog.table.item(2, 1).text() == "FILE__002*"
+
+    dialog.export_button.click()
+
+    assert calls[0][0][2] == str(s.root / "A-velocity-fits.csv")
+    rows = _read_csv(target)
+    assert [r["line"] for r in rows] == ["FILE__001", "FILE__001", "FILE__002", "FILE__003"]
+    assert [r["fit"] for r in rows] == [dialog.fit_id_at_row(r) for r in range(4)]
+    assert message_log == []
+
+
+def test_export_of_a_fit_across_a_carry_has_blank_numbers(gps_grid, answer_modal, tmp_path):
+    session, (squeezed, carried) = gps_grid
+    session.add_velocity_fit(
+        squeezed, fit_saved_on(session.line_for_key(squeezed).distance_along())
+    )
+    session.add_velocity_fit(carried, fit_saved_on(np.arange(WALK_N) / WALK_TPM))
+    target = tmp_path / "gps.csv"
+    answer_modal(QFileDialog, "getSaveFileName", (str(target), "CSV (*.csv)"))
+    dialog = _gps_dialog(session)
+
+    by_ref = {ref: row for ref, row in zip(dialog._refs, dialog.export_rows(), strict=True)}
+    assert by_ref[(carried, "fit-1")].v_m_ns is None
+    assert by_ref[(carried, "fit-1")].rms_ns is None
+    assert by_ref[(squeezed, "fit-1")].v_m_ns is not None
+
+    dialog.export_button.click()
+
+    rows = _read_csv(target)
+    assert [r["v_m_ns"] != "" for r in rows] == [True, False]
+    assert rows[1]["rdp"] == rows[1]["rms_ns"] == rows[1]["v_m_ns"] == ""
+    assert "v_sigma_m_ns" not in rows[1] and "rdp_sigma" not in rows[1]
+    assert CROSSES_CARRY_FIT in rows[1]["flag"]
 
 
 # ---- real data: four lines of Grid 2 ---------------------------------------------
@@ -937,10 +1035,10 @@ def test_real_grid2_lines_list_and_average_their_fits(qgis_app, tmp_path, messag
         zero = s.line_zero(key, load=True)
         assert zero is not None and abs(zero) > 0.1  # a real first break moves the numbers
         expected[key] = fit_at_zero(stored[key], s.line_for_key(key).distance_along(), zero)
-        assert expected[key].v_m_ns != pytest.approx(stored[key].v_m_ns, abs=1e-4)
+        assert not same_velocity(expected[key].v_m_ns, stored[key].v_m_ns)
     assert _rows(dialog) == [(key, "fit-1") for key in keys]
     for row, key in enumerate(keys):
-        assert dialog.table.item(row, 3).text().startswith(f"{expected[key].v_m_ns:.4f}")
+        assert dialog.table.item(row, 3).text().startswith(velocity_number(expected[key].v_m_ns))
     dialog.use_average_button.click()
     s.apply_grid_velocity("G2", dialog.velocity(), dialog.chosen_source())
 
@@ -949,12 +1047,12 @@ def test_real_grid2_lines_list_and_average_their_fits(qgis_app, tmp_path, messag
     for m in record.members:
         assert m.v_m_ns == expected[m.line_key].v_m_ns
         assert m.zero_ns == expected[m.line_key].zero_ns
-    mean, _ = weighted_mean([(f.v_m_ns, f.v_stderr_m_ns) for f in expected.values()])
+    mean = fit_spread([f.v_m_ns for f in expected.values()]).mean
     assert s.grid("G2").velocity.surface_velocity == pytest.approx(mean, rel=1e-12)
-    # The record and the velocity survive a save and a reload, in schema 3.
+    # The record and the velocity survive a save and a reload, in schema 7.
     s.save(allow_absolute=True)  # the real lines live outside the temporary site
     saved = json.loads((tmp_path / SURVEY_FILE).read_text())
-    assert saved["schema_version"] == 3
+    assert saved["schema_version"] == 7
     back = SiteSession()
     back.open_site(tmp_path / SURVEY_FILE)
     assert back.grid("G2").velocity_source == record
@@ -963,3 +1061,20 @@ def test_real_grid2_lines_list_and_average_their_fits(qgis_app, tmp_path, messag
     # since timing tests have flaked here before (#165).
     print(f"grid velocity dialog over 4 uncached Grid 2 lines opened in {opened:.2f} s")
     assert message_log == []
+
+
+def test_far_pool_leaves_out_fits_across_a_carry(gps_grid, message_log):
+    # Four measurable fits and a fifth across a carry whose stored velocity is
+    # far from them: the carried fit is out of the pool, so the count is 4.
+    session, (squeezed, carried) = gps_grid
+    ruler = session.line_for_key(squeezed).distance_along()
+    for _ in range(4):
+        session.add_velocity_fit(squeezed, fit_saved_on(ruler))
+    odd = fit_saved_on(np.arange(WALK_N) / WALK_TPM)
+    session.add_velocity_fit(carried, dataclasses.replace(odd, v_m_ns=0.3))
+
+    dialog = _gps_dialog(session)
+
+    assert dialog.table.rowCount() == 5
+    assert dialog.flagged_refs() == frozenset()
+    assert all("far from" not in dialog.flag_text(r) for r in range(5))

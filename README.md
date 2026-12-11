@@ -139,6 +139,7 @@ release's notes list everything in it.
 | | New GPR grid…: tape files go into Add data's Grid page before their grid exists, with their lengths in the table, and New GPR grid… opens the grid window sized from them, the new grid becoming the import's target; from the toolbar the page opens on no grid; Import and add another keeps Add data open for the next grid; the page runs files, target grid, settings, as the GPS page does; a new grid with no corners is centred on the map view; the corners table runs clockwise from the origin, as Pick all and Rotate do ([#307]) | next release |
 | | Not a carry, M17c's last follow-up: on a GPS line, Trim traces lists each carry as a row, one per hatch on the profile, and outlines the selected one; **Not a carry** rejects a carry the GPS invented, so its traces are placed by the GPS and its gap closes in the profile, slices, cuts and fits; **Real carry** keeps the gap and stops asking; carries still to judge are counted in the strip and on the Survey panel's badge, and Undo puts a row back. Older sites open unchanged ([#263], [#304]) | next release |
 | M19b Plan B | Measure on a magnetometer grid, Plan B's first part: in Edit lines, Measure compares each traverse with its neighbours walked the other way, over the whole grid and from the file's own readings (not the cleanup steps), and fills the Destagger box with the grid's value and each selected traverse with it or its own; a traverse whose halves disagree keeps the grid's value and is named, and nothing changes until OK. Tuned on six Grad601 grids, the radar numbers unchanged ([#310]) | next release |
+| | The velocity dialog, in two pieces: an RDP column beside each velocity, **Apex** in place of t0, velocities to 3 decimals everywhere, and **Export CSV…** for the fit table; a single fit shows no ±, and a fit is flagged **far from the other fits** when it lies outside the range 95 in 100 fits like the others would (wider when there are few fits) or **poorly constrained** when its points leave it loose; **Use average** takes the plain mean of the ticked fits, with a ± and range from how they scatter, and warns when velocity rises or falls with apex time. An average applied before keeps its value and says what its fits average now. A site with an average applied by this version saves as schema 7, which 0.4.0 cannot open ([#312]) | next release |
 
 ### In progress
 
@@ -406,6 +407,7 @@ Grouped by area. The order within a group is not a priority.
 [#304]: https://github.com/JamesZDonline/nsgeo/pull/304
 [#307]: https://github.com/JamesZDonline/nsgeo/pull/307
 [#310]: https://github.com/JamesZDonline/nsgeo/pull/310
+[#312]: https://github.com/JamesZDonline/nsgeo/pull/312
 
 ## Why
 
