@@ -13,6 +13,7 @@ import traceback
 from collections.abc import Sequence
 from typing import Any
 
+from nsgeo.velocity_display import velocity_number
 from qgis.core import Qgis, QgsMessageLog
 from qgis.PyQt.QtWidgets import QComboBox, QLabel, QVBoxLayout, QWidget
 
@@ -30,7 +31,7 @@ def migration_note(dicts: Sequence[dict[str, Any]], *, saved: bool) -> str | Non
         if entry.get("step") == MIGRATION_STEP and entry.get("enabled", True):
             v = float(entry["params"]["velocity_m_ns"])
             tail = ", the velocity it was saved with" if saved else ""
-            return f"Its {MIGRATION_TITLE} step uses {v:.3f} m/ns{tail}."
+            return f"Its {MIGRATION_TITLE} step uses {velocity_number(v)} m/ns{tail}."
     return None
 
 

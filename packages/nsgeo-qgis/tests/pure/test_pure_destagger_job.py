@@ -26,7 +26,6 @@ from nsgeo_qgis.destagger_job import (
     JobLine,
     MagMeasureJob,
     MeasureJob,
-    box_value,
     measure_summary,
     tape_ruled,
 )
@@ -174,19 +173,6 @@ def _line(key, axis, status, value=None, reason=""):
     return LineResult(key, axis, status, value, reason)
 
 
-def test_box_value_takes_the_axis_with_more_lines():
-    result = DestaggerResult(_axes(_axis("x", 0.1, used=5), _axis("y", 0.2, used=9)), {})
-    assert box_value(result) == 0.2
-    # Ruling 14: the larger axis failed, so the smaller one that measured sets the box.
-    failed = DestaggerResult(
-        _axes(_axis("x", 0.1, used=5), _axis("y", None, used=9, reason="r")), {}
-    )
-    assert box_value(failed) == 0.1
-    none = DestaggerResult(_axes(_axis("x", None, reason="a"), _axis("y", None, reason="b")), {})
-    assert box_value(none) is None
-    assert box_value(DestaggerResult({}, {})) is None
-
-
 LABELS = {f"k{i}": f"L{i}" for i in range(12)}
 
 
@@ -232,8 +218,7 @@ def test_summary_names_the_kind_when_both_were_measured():
     )
     assert measure_summary(both, [], {}, LABELS) == (
         "Along y, tape lines: measured +0.100 m from 8 lines (±0.010 m). "
-        "Along y, GPS lines: measured +0.240 m from 6 lines (±0.020 m). "
-        "The Destagger box holds the tape lines' value."
+        "Along y, GPS lines: measured +0.240 m from 6 lines (±0.020 m)."
     )
     half = DestaggerResult(
         _axes(_axis("y", 0.1, used=8, spread=0.01), _axis("y", None, reason="why", kind="gps")),
@@ -241,15 +226,12 @@ def test_summary_names_the_kind_when_both_were_measured():
     )
     assert measure_summary(half, [], {}, LABELS) == (
         "Along y, tape lines: measured +0.100 m from 8 lines (±0.010 m). "
-        "Along y, GPS lines: could not measure (why); nothing changed there. "
-        "The Destagger box holds the tape lines' value."
+        "Along y, GPS lines: could not measure (why); nothing changed there."
     )
-    # The box takes the measured group with the most lines, whatever its kind.
-    assert box_value(both) == 0.1
 
 
-def test_summary_says_which_kind_went_into_the_box():
-    """Spec §4.4: with both kinds in the result, the summary says whose value the box took."""
+def test_summary_never_says_which_kind_went_into_a_box():
+    """Measure no longer writes a box (spec §4.4), so the summary says nothing of one."""
     gps_more = DestaggerResult(
         _axes(
             _axis("y", 0.1, used=4, spread=0.01),
@@ -257,23 +239,9 @@ def test_summary_says_which_kind_went_into_the_box():
         ),
         {},
     )
-    assert box_value(gps_more) == 0.24
-    assert measure_summary(gps_more, [], {}, LABELS).endswith(
-        "Along y, GPS lines: measured +0.240 m from 9 lines (±0.020 m). "
-        "The Destagger box holds the GPS lines' value."
+    assert measure_summary(gps_more, ["k1"], {}, LABELS, limit=None).endswith(
+        "Along y, GPS lines: measured +0.240 m from 9 lines (±0.020 m)."
     )
-    # After the line groups too, and in the tooltip's full version.
-    named = measure_summary(gps_more, ["k1"], {}, LABELS, limit=None)
-    assert named.endswith("The Destagger box holds the GPS lines' value.")
-    # Nothing measured: nothing went into the box, so nothing is said about it.
-    neither = DestaggerResult(
-        _axes(_axis("y", None, reason="a"), _axis("y", None, reason="b", kind="gps")), {}
-    )
-    assert box_value(neither) is None
-    assert "Destagger box" not in measure_summary(neither, [], {}, LABELS)
-    # One kind: unchanged, never a word about the box.
-    tape = DestaggerResult(_axes(_axis("x", 0.1, used=5), _axis("y", 0.2, used=9)), {})
-    assert "Destagger box" not in measure_summary(tape, [], {}, LABELS)
 
 
 def test_summary_of_gps_lines_alone_reads_as_before():
@@ -359,10 +327,6 @@ def test_summary_names_at_most_six_per_group():
     text = measure_summary(result, list(lines), {}, LABELS)
     assert text.endswith("L5 +0.250, and 3 more.")
     assert "L6" not in text
-
-
-def test_box_value_of_a_single_axis():
-    assert box_value(DestaggerResult(_axes(_axis("x", 0.3, used=3)), {})) == 0.3
 
 
 def test_the_cap_applies_to_the_semicolon_groups_too():

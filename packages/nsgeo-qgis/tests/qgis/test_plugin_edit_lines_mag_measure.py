@@ -8,6 +8,7 @@ one field of blobs staggered -0.25 m along each traverse's travel, so Measure sh
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from dataclasses import replace
@@ -127,11 +128,20 @@ def test_measure_shows_on_a_mag_grid(make):
     assert dialog.measure_button.toolTip() == MAG_MEASURE_TIP
 
 
-def test_measure_fills_the_selected_traverses_and_the_box(make):
+def test_measure_fills_the_selected_traverses_and_leaves_the_box_to_them(make):
+    """The Destagger box shows the selected traverses' values; Measure no longer writes the
+    grid's value into it (#299). The status line gives the grid's value."""
     session, dialog = make()
     assert len(dialog.keys()) == N_ROWS
     _measure_rows(dialog, range(4))
-    assert dialog.destagger_spin.value() == pytest.approx(STAGGER, abs=0.03)
+    filled = {round(_shift(dialog, r), 3) for r in range(4)}
+    if len(filled) == 1:
+        assert dialog.destagger_box.text() == f"{filled.pop():.3f}"
+    else:
+        assert (
+            dialog.destagger_box.text() == ""
+            and "(mixed)" in dialog.destagger_box.placeholderText()
+        )
     assert all(_shift(dialog, r) == pytest.approx(STAGGER, abs=0.05) for r in range(4))
     assert all(_shift(dialog, r) is None for r in range(4, N_ROWS))
     text = dialog.status.text()
@@ -205,7 +215,7 @@ def test_stop_changes_nothing(make):
     spin_until(lambda: False, 300)  # let any wrongly queued result land
     assert [_shift(dialog, r) for r in range(N_ROWS)] == [None] * N_ROWS
     assert dialog.status.text() == MEASURE_STOPPED
-    assert dialog.destagger_spin.value() == 0.0
+    assert dialog.destagger_box.text() == "0.000"
 
 
 def test_an_edit_while_measuring_discards_the_results(make):  # Review Focus 5
@@ -276,8 +286,9 @@ def test_measure_on_a_real_mag_grid(qgis_app, tmp_path):
     try:
         started = time.monotonic()
         _measure_rows(dialog, range(len(dialog.keys())))
-        assert dialog.destagger_spin.value() == pytest.approx(-0.25, abs=0.03)
-        assert "from 60 traverses" in dialog.status.text()
+        found = re.search(r"Measured ([+-]\d+\.\d+) m from 60 traverses", dialog.status.text())
+        assert found, dialog.status.text()
+        assert float(found.group(1)) == pytest.approx(-0.25, abs=0.03)
         assert time.monotonic() - started < 20
     finally:
         dialog._measurer.shutdown()

@@ -166,9 +166,9 @@ def test_line_tooltip_lists_fits_shallowest_first(dock):
     path = str(session.line_for_key(key).path)
     assert dock.item_for_key(key).toolTip(0) == (
         f"{path}\n3 saved fits, as measured when saved:\n"
-        "  15.6 ns · 0.0898 ± 0.0033 m/ns\n"
-        "  16.1 ns · 0.0905 ± 0.0036 m/ns\n"
-        "  31.0 ns · 0.0825 ± 0.0022 m/ns"
+        "  apex 15.6 ns · 0.090 m/ns\n"
+        "  apex 16.1 ns · 0.090 m/ns\n"
+        "  apex 31.0 ns · 0.083 m/ns"
     )
 
 
@@ -177,7 +177,7 @@ def test_line_tooltip_singular(dock):
     key = "raw/FILE__002.DZT"
     session.add_velocity_fit(key, _fit(20.0, 0.09, 0.003))
     tip = dock.item_for_key(key).toolTip(0)
-    assert tip.endswith("\n1 saved fit, as measured when saved:\n  20.0 ns · 0.0900 ± 0.0030 m/ns")
+    assert tip.endswith("\n1 saved fit, as measured when saved:\n  apex 20.0 ns · 0.090 m/ns")
 
 
 def test_grid_row_totals_fits_and_lines_with_singulars(dock):
@@ -2443,7 +2443,7 @@ def test_bulk_velocity_dialog_sets_the_number_and_warns_about_fits(
             0.09,
             0.0,
             0.3,
-            4,
+            3,
         )  # the shared override is the line's own: only one has one
         assert not session.dirty  # Cancel changes nothing
         assert session.line_for_key(KEYS[0]).velocity_source is not None

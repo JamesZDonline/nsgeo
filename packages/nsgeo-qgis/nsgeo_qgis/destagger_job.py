@@ -6,8 +6,7 @@ counterpart for a magnetometer grid's traverses (M19b Plan B). Neither imports Q
 or touches a session, site or widget: the dialog captures everything they need
 (paths, headers, placements, each line's place on its grid's ruler) on the GUI
 thread when Measure is pressed.
-`box_value` and `measure_summary` are the plain functions that turn the result
-into the Destagger box and the status line.
+`measure_summary` is the plain function that turns the result into the status line.
 """
 
 from __future__ import annotations
@@ -21,7 +20,6 @@ import numpy as np
 from nsgeo.destagger import (
     AXIS_FAILED,
     NO_NEIGHBOUR,
-    AxisResult,
     DestaggerResult,
     EnvelopeBins,
     LineStatus,
@@ -42,9 +40,6 @@ from nsgeo.model import Line, line_record
 MAX_NAMES = 6
 #: How the summary names a kind of line, when the result holds both.
 _KIND_WORDS = {"tape": "tape lines", "gps": "GPS lines"}
-#: Said last when the result holds both kinds and the box took one's value (spec §4.4).
-BOX_KIND = "The Destagger box holds the {kind} lines' value."
-_KIND_NAMES = {"tape": "tape", "gps": "GPS"}
 
 
 @dataclass(frozen=True)
@@ -165,21 +160,6 @@ class MagMeasureJob:
             self.stopped = True
 
 
-def _box_axis(result: DestaggerResult) -> AxisResult | None:
-    """The group `box_value` takes its value from, or None when none measured."""
-    measured = [a for a in result.axes.values() if a.destagger is not None]
-    if not measured:
-        return None
-    return max(measured, key=lambda a: a.lines_used)
-
-
-def box_value(result: DestaggerResult) -> float | None:
-    """The grid value of the group (axis and kind) with the most lines behind it among
-    those that measured (C11, Ruling 14); None only when none measured."""
-    chosen = _box_axis(result)
-    return None if chosen is None else chosen.destagger
-
-
 def _names(items: Sequence[str], sep: str, limit: int | None) -> str:
     if limit is None:
         return sep.join(items)
@@ -246,7 +226,4 @@ def measure_summary(
         parts.append(f"Left at the grid value: {_names(left, '; ', limit)}.")
     if skipped:
         parts.append(f"Not measured, left as they were: {_names(skipped, '; ', limit)}.")
-    boxed = _box_axis(result)
-    if kinds and boxed is not None:
-        parts.append(BOX_KIND.format(kind=_KIND_NAMES[boxed.kind]))
     return " ".join(parts)
