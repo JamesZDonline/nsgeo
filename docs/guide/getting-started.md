@@ -250,6 +250,38 @@ panels and the toolbars wait too, as for any dialog that needs an answer.
 Closing the dialog puts back the line you had open, with its zoom and any
 velocity points you had not yet saved.
 
+**Antenna separation.** A radar's transmitter and receiver sit a short way
+apart, so the pulse reaches a shallow reflector along two slanted paths. A
+hyperbola fitted as if they were in one place then reads too fast. Both velocity
+dialogs have an **Antenna separation (m)** field: type your antenna's
+transmitter–receiver separation, from its manual, and click **Set** beside it.
+**Set** saves it at once, on the line or on every line on the grid, without
+waiting for **Apply**, and **Cancel** does not undo it. The fits listed are
+measured again with it: a shallow fit reads slower, and a deep one hardly
+changes. A velocity you have already applied is never changed for you; the
+dialog says, for example, `applied 0.100; now measures 0.095` beside the fit
+it came from. The note beside the field says where the value came from: the
+file's header, set by you, or `0 m, not set`, which fits exactly as before. When
+the grid's lines differ, its field shows `mixed` until you set one value on them
+all. A site with a separation set is saved in a form that earlier versions of
+nsgeo refuse to open, so they cannot drop it.
+
+A DZT converted from pulseEKKO data names no antenna, but its header text keeps
+the survey's frequency and antenna separation. The velocity dialogs and the Add
+step dialog show the frequency (`Antenna: not specified, 500 MHz from the header
+text`), and a line you import takes its separation from the header. Lines that
+were already in a site keep 0 m, so no saved velocity moves; their dialog offers
+the header's value instead (`0.230 m from the file's header — Set to use it`).
+Lines in the other formats (DT1, MALÅ, SEG-Y) start unset: set their separation
+in the dialog.
+
+With a **Time zero** step, 0 ns is the direct wave, which crosses the
+separation to the receiver a little after the pulse leaves. The fit adds that
+time back, so its times count from the pulse leaving the antenna. Without a Time
+zero step, 0 ns is the radar's own zero and nothing is added. Velocity mode in
+the Profile panel, and the saved fits it draws, use the line's separation too;
+the read-out then ends with, for example, `· separation 0.23 m`.
+
 ---
 
 ## 3. A first session

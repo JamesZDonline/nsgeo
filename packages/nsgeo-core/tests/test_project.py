@@ -16,6 +16,7 @@ from nsgeo.model.survey import Line, Site
 from nsgeo.model.trim import Trim
 from nsgeo.processing import StepStack, build_step
 from nsgeo.project import (
+    ANTENNA_SEP_SCHEMA_VERSION,
     CUTS_SCHEMA_VERSION,
     MAG_SCHEMA_VERSION,
     MEAN_RECORD_SCHEMA_VERSION,
@@ -129,9 +130,9 @@ def test_rejects_future_schema_version(tmp_path, site):
     out = tmp_path / "survey.nsgeo.json"
     save_site(site, out)
     doc = json.loads(out.read_text())
-    doc["schema_version"] = 8
+    doc["schema_version"] = 9
     out.write_text(json.dumps(doc))
-    with pytest.raises(ProjectError, match="schema version 8"):
+    with pytest.raises(ProjectError, match="schema version 9"):
         load_site(out)
 
 
@@ -886,18 +887,18 @@ def test_cuts_round_trip_and_bump_the_schema_only_when_present(tmp_path):
     assert load_site(path).cuts == []
 
 
-def test_loads_schema_1_to_7_and_refuses_8(tmp_path):
-    assert READABLE_SCHEMA_VERSIONS == (1, 2, 3, 4, 5, 6, 7)
+def test_loads_schema_1_to_8_and_refuses_9(tmp_path):
+    assert READABLE_SCHEMA_VERSIONS == (1, 2, 3, 4, 5, 6, 7, 8)
     path = tmp_path / "survey.nsgeo.json"
     save_site(_cut_site(), path)
     doc = json.loads(path.read_text())
-    for version, ok in [*((v, True) for v in range(1, 8)), (8, False)]:
+    for version, ok in [*((v, True) for v in range(1, 9)), (9, False)]:
         doc["schema_version"] = version
         path.write_text(json.dumps(doc))
         if ok:
             load_site(path)
         else:
-            with pytest.raises(ProjectError, match="schema version 8"):
+            with pytest.raises(ProjectError, match="schema version 9"):
                 load_site(path)
 
 
@@ -1026,6 +1027,24 @@ def test_a_mean_record_outranks_anchored_gps(tmp_path):
     assert _version(out) == 7
 
 
+def test_an_antenna_separation_outranks_a_mean_record(tmp_path):
+    """A site with a mean record and a separation saves as 8, the separation's
+    version, and loads back with both."""
+    site, _ = _unanchored_site(tmp_path)
+    average = _mean_record()
+    site.lines[0] = dataclasses.replace(
+        site.lines[0],
+        velocity=VelocityModel.constant(average.v_m_ns),
+        velocity_source=average,
+        antenna_sep_m=0.23,
+    )
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    assert _version(out) == ANTENNA_SEP_SCHEMA_VERSION == 8
+    back = load_site(out).lines[0]
+    assert (back.velocity_source, back.antenna_sep_m) == (average, 0.23)
+
+
 def test_an_old_weighted_record_alone_keeps_version_3(tmp_path, site):
     old = dataclasses.replace(_mean_record(), method="weighted mean")
     site.lines[0] = dataclasses.replace(site.lines[0], velocity_source=old)
@@ -1050,9 +1069,9 @@ def test_a_site_loads_and_a_newer_schema_version_is_refused(tmp_path, site):
     save_site(site, out)
     load_site(out)
     doc = json.loads(out.read_text())
-    doc["schema_version"] = 8
+    doc["schema_version"] = 9
     out.write_text(json.dumps(doc))
-    with pytest.raises(ProjectError, match="schema version 8"):
+    with pytest.raises(ProjectError, match="schema version 9"):
         load_site(out)
 
 
@@ -1622,16 +1641,16 @@ def test_travel_shift_and_grid_id_are_written_only_when_set(tmp_path):
     assert back.travel_shift == 0.24 and back.grid_id == "G1"
 
 
-def test_schema_4_is_readable_and_8_is_not(tmp_path):
-    assert 4 in READABLE_SCHEMA_VERSIONS and 8 not in READABLE_SCHEMA_VERSIONS
+def test_schema_4_is_readable_and_9_is_not(tmp_path):
+    assert 4 in READABLE_SCHEMA_VERSIONS and 9 not in READABLE_SCHEMA_VERSIONS
     site, _ = _gps_site(tmp_path)
     out = tmp_path / "survey.nsgeo.json"
     save_site(site, out)
     assert load_site(out).lines
     doc = json.loads(out.read_text())
-    doc["schema_version"] = 8
+    doc["schema_version"] = 9
     out.write_text(json.dumps(doc))
-    with pytest.raises(ProjectError, match="schema version 8"):
+    with pytest.raises(ProjectError, match="schema version 9"):
         load_site(out)
 
 
@@ -1749,6 +1768,22 @@ def test_a_track_without_rtk_round_trips_at_schema_6(tmp_path, smooth_m):
     loaded = load_site(out).lines[0].placement
     assert loaded == site.lines[0].placement
     assert (loaded.anchor_on, loaded.smooth_m) == ("all", smooth_m)
+
+
+def test_a_track_without_rtk_with_an_antenna_separation_saves_as_8(tmp_path):
+    """The highest feature names the version: the separation (#296) chains
+    after the mean record, which chains after the track anchor, so a site with
+    a separation and an anchored track saves as 8 and keeps both."""
+    site, _ = _unanchored_site(tmp_path)
+    site.lines = [dataclasses.replace(site.lines[0], antenna_sep_m=0.23)]
+    out = tmp_path / "survey.nsgeo.json"
+    save_site(site, out)
+    doc = json.loads(out.read_text())
+    assert (
+        doc["schema_version"] == ANTENNA_SEP_SCHEMA_VERSION == MEAN_RECORD_SCHEMA_VERSION + 1 == 8
+    )
+    loaded = load_site(out).lines[0]
+    assert (loaded.antenna_sep_m, loaded.placement.anchor_on) == (0.23, "all")
 
 
 def test_an_rtk_only_site_still_saves_at_schema_4_with_no_new_key(tmp_path):
