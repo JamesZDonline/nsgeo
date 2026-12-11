@@ -77,12 +77,12 @@ def test_only_scale_and_destagger_can_be_edited_on_mag(dialog):
         dlg.up_button,
         dlg.down_button,
         dlg.fit_button,
-        dlg.measure_button,
         dlg.true_spacing_button,
         dlg.even_spacing_button,
     ):
         assert w.isHidden(), w
     assert not dlg.scale_spin.isHidden() and not dlg.destagger_spin.isHidden()
+    assert not dlg.measure_button.isHidden()  # Measure works on mag (M19b Plan B)
     before = [dlg.edit_for(k) for k in dlg._order]
     for col, text in ((COL_OFFSET, "9"), (COL_START, "1"), (COL_DIR, "-1"), (COL_LABEL, "x")):
         assert not _cell(dlg, 0, col).flags() & Qt.ItemFlag.ItemIsEditable
