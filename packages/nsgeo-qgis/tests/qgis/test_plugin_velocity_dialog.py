@@ -110,7 +110,7 @@ def _save_fits(plugin, spec):
     return ids, _dialog(plugin)
 
 
-_FIVE = ((0.10, 0.002), (0.11, 0.002), (0.12, 0.002), (0.13, 0.002), (0.141, 0.002))
+_FIVE = ((0.10, 0.002), (0.11, 0.002), (0.12, 0.002), (0.13, 0.002), (0.17, 0.002))
 
 
 def _row_text(dialog, row):
@@ -342,7 +342,8 @@ def test_applying_a_fit_stores_its_exact_velocity_not_the_spin_boxs_rounding(plu
 
 
 def test_a_fit_far_from_four_others_is_flagged_and_ticking_does_not_move_it(plugin):
-    # others 0.10..0.13: mean 0.115, SD 0.0129, so 0.141 is 2.0x... over 2 SD
+    # others 0.10..0.13: mean 0.115, SD 0.0129; the 5-fit limit is 3.56 SD = 0.046,
+    # so 0.17 (0.055 out, 4.3 SD) is far
     ids, dialog = _save_fits(plugin, _FIVE)
     assert dialog.flagged_fit_ids() == {ids[4]}
     row = next(r for r in range(5) if dialog.fit_id_at_row(r) == ids[4])
@@ -368,7 +369,7 @@ def test_a_poorly_constrained_fit_is_flagged(plugin):
 
 
 def test_both_flags_read_far_then_poorly(plugin):
-    spec = list(_FIVE[:4]) + [(0.141, 0.03)]
+    spec = list(_FIVE[:4]) + [(0.17, 0.04)]
     ids, dialog = _save_fits(plugin, spec)
     row = next(r for r in range(5) if dialog.fit_id_at_row(r) == ids[4])
     assert dialog.flag_text(row) == "far from the other fits; poorly constrained"

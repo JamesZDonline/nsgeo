@@ -474,11 +474,13 @@ How much a set of hyperbola fits scatter, in place of each fit's own optimistic 
 |---|---|
 | `Spread` | The mean, sample SD, standard error (SD over root n) and range of some velocities; SD and standard error are `None` for one value. |
 | `fit_spread` | The `Spread` of a list of values. Raises `ValueError` for none, or one that is not finite. |
-| `far_from_others` | The keys whose value lies more than `FAR_SIGMAS` sample SDs from the mean of all the other values (others taken by position, so equal values count separately). When the others have no spread, any differing value is far. Fewer than `FAR_MIN_FITS` values give an empty set. |
-| `FAR_SIGMAS`, `FAR_MIN_FITS` | The far-from-others rule's limits: 2.0 SDs, and at least 5 fits. |
-| `ApexTrend` | A least-squares line of velocity against apex time: slope and its error (m/ns per ns), the shallowest and deepest apex, and the line's velocity at each. `clear` is true when the slope is over `TREND_SIGMAS` times its error. |
+| `far_from_others` | The keys whose value lies more than `far_limit` sample SDs from the mean of all the other values (others taken by position, so equal values count separately). When the others have no spread, any differing value is far. Fewer than `FAR_MIN_FITS` values give an empty set. |
+| `far_limit` | How many sample SDs from the others' mean a fit must lie to be far, given the number of others: the 95% prediction interval for one more fit like the others (3.56 with 4 others, 2.17 with 18). Raises `ValueError` for fewer than 2 others. |
+| `FAR_MIN_FITS` | The far-from-others rule needs at least 5 fits. |
+| `ApexTrend` | A least-squares line of velocity against apex time: slope and its error (m/ns per ns), the shallowest and deepest apex, and the line's velocity at each. `clear` is true when the slope is over `trend_limit(n)` times its error; `n` is the number of points. |
 | `apex_trend` | Fits `(apex_ns, v)` pairs by ordinary least squares; `None` with fewer than `TREND_MIN_FITS` pairs or when every apex time is equal. |
-| `TREND_SIGMAS`, `TREND_MIN_FITS` | The trend rule's limits: 2.0 errors, and at least 4 fits. |
+| `trend_limit` | How many standard errors a slope must exceed to be clear, given the number of points: the 95% two-sided Student's t for n - 2 degrees of freedom (4.30 with 4 points, 2.11 with 19). Raises `ValueError` for fewer than 3 points. |
+| `TREND_MIN_FITS` | The trend rule needs at least 4 fits. |
 
 ### `nsgeo.vtkxml`
 

@@ -207,15 +207,20 @@ the same choice, and it is kept for your next session.
 It lists every velocity fit saved on the grid's lines, with the line each one is
 on. Each fit is listed with its apex time, its velocity and its relative
 permittivity (RDP). A single fit has no ± of its own. A fit can carry a flag:
-**far from the other fits** when its velocity lies more than two standard
-deviations from the others listed (once five or more are listed), or **poorly constrained** when its
-points leave its velocity uncertain. Tick the fits you want and click **Use
-average**: the box takes their plain mean, and each fit counts once. With three
-or more ticked, the average's ± and the range of velocities come from how far the
-fits scatter from one another. With four or more ticked, the dialog also checks
-for a change with depth. It warns when velocity clearly rises or falls with apex
-time, which can mean the ground is layered, and with two or three ticked it says
-there are too few fits to check. You can also click one fit to use its velocity,
+**far from the other fits** when its velocity lies outside the range that 95 in
+100 fits like the others would fall in, or **poorly constrained** when its
+points leave its velocity uncertain. With few fits that range is wider: about
+3.6 standard deviations from the others' average at five fits listed, falling
+to about 2.2 at twenty. Five or more fits must be listed before any is flagged
+far. Tick the fits you want and click **Use average**: the box takes their plain
+mean, and each fit counts once. With three or more ticked, the average's ± and
+the range of velocities come from how far the fits scatter from one another.
+With four or more ticked, the dialog also checks for a change with depth. It
+warns when velocity clearly rises or falls with apex time, which can mean the
+ground is layered. It warns only when the rise or fall is larger than scatter
+alone would give 95 times in 100, which takes a steeper change when there are
+few fits. With two or three ticked it says there are too few fits to check.
+You can also click one fit to use its velocity,
 or type a number. **Apply** sets the grid's velocity, and the grid remembers
 which fits it came from: the Survey panel shows, for example,
 `v 0.090 (average of 6 fits)`. Slices and cuts on the grid use the grid's

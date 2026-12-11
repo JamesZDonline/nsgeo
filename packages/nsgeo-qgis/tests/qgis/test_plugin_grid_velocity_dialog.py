@@ -354,13 +354,13 @@ def test_grid_dialog_flags_far_fits_across_lines(plugin, message_log):
     s = plugin.session
     k1, k2, k3, _ = _keys(plugin)
     # Five fits on two lines, each line's own fit ids (a flag keyed by bare fit
-    # id could not tell line 2's fit-1 from line 1's). 0.141 is far from the
+    # id could not tell line 2's fit-1 from line 1's). 0.17 is far from the
     # other four (0.10 to 0.13) wherever it sits.
     s.add_velocity_fit(k1, _stored(10.0, 0.10))
     s.add_velocity_fit(k1, _stored(20.0, 0.11))
     s.add_velocity_fit(k2, _stored(15.0, 0.12))
     s.add_velocity_fit(k2, _stored(25.0, 0.13))
-    s.add_velocity_fit(k3, _stored(30.0, 0.141))
+    s.add_velocity_fit(k3, _stored(30.0, 0.17))
 
     dialog = _dialog(plugin)
 
