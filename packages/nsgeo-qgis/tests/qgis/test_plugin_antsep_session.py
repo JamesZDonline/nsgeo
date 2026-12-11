@@ -96,4 +96,4 @@ def test_the_separation_is_saved_with_the_site(session, tmp_path):
     doc = json.loads(session.json_path.read_text())
     (entry,) = [e for e in doc["lines"] if e.get("antenna_sep_m") is not None]
     assert entry["antenna_sep_m"] == 0.23
-    assert doc["schema_version"] == 7
+    assert doc["schema_version"] == 8

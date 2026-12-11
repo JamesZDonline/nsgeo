@@ -702,8 +702,11 @@ def proc(qgis_app, tmp_path):
 
 
 def _step_row(dock):
-    for i in range(dock.widget().layout().count()):
-        lay = dock.widget().layout().itemAt(i).layout()
+    # The line page is the first page of the dock's stack (M19b), so the step row
+    # sits in the page the buttons belong to, not in the dock's own widget.
+    page = dock.down_button.parentWidget().layout()
+    for i in range(page.count()):
+        lay = page.itemAt(i).layout()
         if lay is not None and lay.indexOf(dock.down_button) >= 0:
             return lay
     raise AssertionError("no step row")
@@ -735,7 +738,9 @@ def test_view_button_holds_difference_and_spectrum(proc) -> None:
         )
     )
     assert dock.view_menu.toolTipsVisible()
-    assert not [b for b in dock.findChildren(QAbstractButton) if b.text() == "Difference"]
+    # The line page has no stand-alone Difference button; the mag page keeps its own (M19b).
+    line_page = dock.down_button.parentWidget()
+    assert not [b for b in line_page.findChildren(QAbstractButton) if b.text() == "Difference"]
 
 
 def test_view_button_is_checked_while_either_is_on_and_names_it(proc) -> None:

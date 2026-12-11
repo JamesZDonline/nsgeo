@@ -14,6 +14,7 @@ from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo.velocity import VelocityModel
+from nsgeo.velocity_display import velocity_number
 from nsgeo.velocity_fit import applied_fit_note, fit_at_zero
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.velocity_dialog import VelocityDialog
@@ -197,7 +198,7 @@ def test_set_measures_the_listed_fits_again(session, tmp_path):
     fit_id = _fit(session, key)
     dialog = VelocityDialog(session, key)
     today = _measured(session, key, fit_id, 0.0)
-    assert _v_cell(dialog) == f"{today.v_m_ns:.4f} ± {today.v_stderr_m_ns:.4f}"
+    assert _v_cell(dialog) == velocity_number(today.v_m_ns)
     dialog.set_ticked([(key, fit_id)])
 
     dialog.antsep_spin.setValue(0.23)
@@ -205,9 +206,9 @@ def test_set_measures_the_listed_fits_again(session, tmp_path):
 
     after = _measured(session, key, fit_id, 0.23)
     assert after.v_m_ns < today.v_m_ns  # a shallow fit reads slower with the separation
-    assert _v_cell(dialog) == f"{after.v_m_ns:.4f} ± {after.v_stderr_m_ns:.4f}"
+    assert _v_cell(dialog) == velocity_number(after.v_m_ns) != velocity_number(today.v_m_ns)
     assert dialog.ticked_refs() == [(key, fit_id)]
-    assert dialog.average_text().startswith(f"{after.v_m_ns:.4f}")
+    assert dialog.average_text().startswith(velocity_number(after.v_m_ns))
 
 
 def test_an_applied_velocity_keeps_its_number_and_says_what_its_fit_now_measures(session, tmp_path):
@@ -225,7 +226,7 @@ def test_an_applied_velocity_keeps_its_number_and_says_what_its_fit_now_measures
     after = _measured(session, key, fit_id, 0.23)
     assert session.line_for_key(key).velocity == applied
     assert dialog.flag_text(0) == applied_fit_note(applied.surface_velocity, after.v_m_ns)
-    assert f"now gives {after.v_m_ns:.4f}" in dialog.source_note_text()
+    assert f"now gives {velocity_number(after.v_m_ns)}" in dialog.source_note_text()
     # The box still holds the velocity in force: an untouched Apply changes nothing.
     assert dialog.velocity() == applied
     assert dialog.chosen_source() == session.line_for_key(key).velocity_source
@@ -337,7 +338,7 @@ def test_set_on_a_grid_measures_every_line_s_fits_again(session, tmp_path):
     rows = {dialog.row_ref(r): r for r in range(dialog.table.rowCount())}
     for key, fit_id in ((a, fa), (b, fb)):
         after = _measured(session, key, fit_id, 0.23)
-        assert _v_cell(dialog, rows[(key, fit_id)]).startswith(f"{after.v_m_ns:.4f}")
+        assert _v_cell(dialog, rows[(key, fit_id)]) == velocity_number(after.v_m_ns)
 
 
 def test_a_grid_without_lines_cannot_set_a_separation(session, tmp_path):

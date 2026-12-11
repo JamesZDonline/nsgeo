@@ -110,6 +110,19 @@ class ImportRow:
         return self.traces_per_metre > 0 and self.n_traces is not None and not self.not_a_profile
 
 
+@dataclass(frozen=True)
+class SizeSuggestion:
+    """The grid size a set of tape files suggests, and where it came from.
+
+    `text` says which numbers it was worked out from, so the user can judge
+    whether to trust it. Either size is None only where a caller has none."""
+
+    size_x: float | None
+    size_y: float | None
+    spacing: float
+    text: str
+
+
 def _read_sidecar(path: Path) -> tuple[DzxInfo | None, str]:
     """Best-effort .DZX read: a malformed sidecar becomes a row-level note,
     never a crash. A missing sidecar (the common case, e.g. FILE__010 in the
@@ -344,6 +357,38 @@ def recompute_offsets(rows: list[ImportRow], options: ImportOptions) -> None:
         slot += 1
 
 
+def suggest_size(rows: Sequence[ImportRow], options: ImportOptions) -> SizeSuggestion | None:
+    """The grid size the ticked, placeable rows suggest, or None without any.
+
+    Along is the longest line (plus `start_along` unless lines are fitted to
+    the grid); across is the first line's offset plus the last's, which is the
+    spread of the lines plus a margin at each end. Each is rounded up to a
+    whole metre, so every line fits."""
+    counted = [r for r in rows if r.include and r.placeable]
+    if not counted:
+        return None
+    max_len = max(r.length_m or 0.0 for r in counted)
+    along = max_len + (0.0 if options.fit_to_grid else options.start_along)
+    lo = min(r.offset for r in counted)
+    hi = max(r.offset for r in counted)
+    across = hi + lo
+    n = len(counted)
+
+    def whole(v: float) -> float:
+        return float(max(1, math.ceil(v - 1e-6)))
+
+    if abs(across - n * options.spacing) < 1e-6:
+        text = f"{n} line(s) × {options.spacing:g} m = {across:.2f} m across"
+    else:
+        text = f"{n} line(s) from {lo:.2f} to {hi:.2f} m = {across:.2f} m across"
+    size_along, size_across = whole(along), whole(across)
+    size_x, size_y = (size_across, size_along) if options.axis == "y" else (size_along, size_across)
+    longest = f"longest line {max_len:.2f} m"
+    if options.start_along != 0 and not options.fit_to_grid:
+        longest += f" + start {options.start_along:.2f} m"
+    return SizeSuggestion(size_x, size_y, options.spacing, f"{longest}; {text}")
+
+
 def row_placement(row: ImportRow, options: ImportOptions) -> GridPlacement:
     """Where Import puts `row`'s line: `rows_to_lines` and the preview share it."""
     return GridPlacement(
@@ -412,6 +457,9 @@ def identity_curve(t0_ns: float, dt_ns: float, n_samples: int) -> list[list[floa
 # --- grid corners ---------------------------------------------------------
 
 CORNER_ROLES: tuple[str, str, str, str] = ("origin", "+X", "+X+Y", "+Y")
+# The table and Pick all run clockwise, the way the owner lays out a grid, while
+# CORNER_ROLES keeps the right-handed numbering the maths uses.
+CORNER_TABLE_ORDER: tuple[int, int, int, int] = (0, 3, 2, 1)
 
 _COINCIDENT = 1e-6  # metres: shorter than this, two corners are one point
 _DEGENERATE_AREA = 1e-9  # relative to the largest edge squared
@@ -549,10 +597,10 @@ def roles_from_ring(
 
 
 def rotate_roles(rows: Sequence[_T]) -> list[_T]:
-    """Move every row's content one role on: +X becomes the origin, and so on.
-    A cyclic shift keeps the frame right-handed, unlike a swap, and empty rows
-    move with the rest."""
-    return [rows[1], rows[2], rows[3], rows[0]]
+    """Move every row's content one role back: +Y becomes the origin, so the
+    origin moves one corner clockwise. A cyclic shift keeps the frame
+    right-handed, unlike a swap, and empty rows move with the rest."""
+    return [rows[3], rows[0], rows[1], rows[2]]
 
 
 def compass_label(point: tuple[float, float], centre: tuple[float, float]) -> str:

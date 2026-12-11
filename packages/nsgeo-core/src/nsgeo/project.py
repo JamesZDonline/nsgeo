@@ -26,12 +26,18 @@ from nsgeo.mag import MagFile, MagSetup
 from nsgeo.model.cut import Cut
 from nsgeo.model.survey import Line, Site
 from nsgeo.model.trim import Trim, clip_trims
-from nsgeo.processing.base import build_step, get_step, param_problem, step_title
+from nsgeo.processing.base import (
+    build_step,
+    get_step,
+    param_problem,
+    step_instrument,
+    step_title,
+)
 from nsgeo.processing.stack import StepStack
 from nsgeo.slices.interpolate import METHODS
 from nsgeo.velocity import VelocityModel
 from nsgeo.velocity_fit import MAX_ANTSEP_M, StoredFit, fit_number
-from nsgeo.velocity_source import SourceFit, VelocitySource
+from nsgeo.velocity_source import METHOD_MEAN, SourceFit, VelocitySource
 
 __all__ = [
     "ProjectError",
@@ -63,11 +69,16 @@ MAG_SCHEMA_VERSION = TRACK_SCHEMA_VERSION + 1
 #: 4, or 5 with mag (radar formats spec §16). M19's magnetometer version merged
 #: first, so this one chains from it.
 TRACK_ANCHOR_SCHEMA_VERSION = MAG_SCHEMA_VERSION + 1
+#: A site with any `"mean"` velocity record saves as 7, so a build that predates
+#: it refuses the file instead of failing on the unknown method. A site whose
+#: only record is an old `"weighted mean"` keeps its old version.
+MEAN_RECORD_SCHEMA_VERSION = TRACK_ANCHOR_SCHEMA_VERSION + 1
 #: A site where any line has an antenna separation above 0, or any saved fit or
-#: velocity record notes one, saves as 7 (#296): an older build would open it
+#: velocity record notes one, saves as 8 (#296): an older build would open it
 #: at 0 m and drop the separation on its next save. Any other site still saves
-#: as 1 to 6. The track-anchor version merged first, so this one chains from it.
-ANTENNA_SEP_SCHEMA_VERSION = TRACK_ANCHOR_SCHEMA_VERSION + 1
+#: as 1 to 7. The mean-record version (#312) merged first, so this one chains
+#: from it.
+ANTENNA_SEP_SCHEMA_VERSION = MEAN_RECORD_SCHEMA_VERSION + 1
 READABLE_SCHEMA_VERSIONS = (
     SCHEMA_VERSION,
     CUTS_SCHEMA_VERSION,
@@ -75,6 +86,7 @@ READABLE_SCHEMA_VERSIONS = (
     TRACK_SCHEMA_VERSION,
     MAG_SCHEMA_VERSION,
     TRACK_ANCHOR_SCHEMA_VERSION,
+    MEAN_RECORD_SCHEMA_VERSION,
     ANTENNA_SEP_SCHEMA_VERSION,
 )
 
@@ -203,6 +215,8 @@ def _placement_to_dict(placement: Any) -> dict[str, Any]:
             track["smooth_m"] = placement.smooth_m
         if placement.even:
             track["even"] = True
+        if placement.not_carries:
+            track["not_carries"] = [list(pair) for pair in placement.not_carries]
         track["fixes"] = [_fix_to_row(f) for f in placement.fixes]
         return track
     raise ProjectError(f"cannot serialise placement of type {type(placement).__name__}")
@@ -261,6 +275,7 @@ def _placement_from_dict(doc: dict[str, Any]) -> GridPlacement | TrackPlacement:
             anchor_on=str(doc.get("anchor_on", ANCHOR_RTK)),
             smooth_m=float(doc.get("smooth_m", 0.0)),
             even=bool(doc.get("even", False)),
+            not_carries=tuple((int(a), int(b)) for a, b in doc.get("not_carries", ())),
         )
     if kind != "grid":
         raise ProjectError(f"unknown placement type {kind!r}")
@@ -445,6 +460,8 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
             entry["trims"] = [t.to_dict() for t in line.trims]
         if line.kept:
             entry["kept"] = [t.to_dict() for t in line.kept]
+        if line.real_carries:
+            entry["real_carries"] = [list(pair) for pair in line.real_carries]
         if line.antenna_sep_m is not None:
             entry["antenna_sep_m"] = line.antenna_sep_m
         lines_data.append(entry)
@@ -470,17 +487,30 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
     has_record = any(g.velocity_source is not None for g in site.grids) or any(
         ln.velocity_source is not None for ln in site.lines
     )
+    has_mean = any(
+        g.velocity_source is not None and g.velocity_source.method == METHOD_MEAN
+        for g in site.grids
+    ) or any(
+        ln.velocity_source is not None and ln.velocity_source.method == METHOD_MEAN
+        for ln in site.lines
+    )
     anchored = any(
         isinstance(ln.placement, TrackPlacement)
         and (ln.placement.anchor_on != ANCHOR_RTK or ln.placement.smooth_m != 0.0)
         for ln in site.lines
     )
     has_trims = any(ln.trims or ln.kept for ln in site.lines)
-    has_mag = bool(site.mag_files) or any(g.instrument == "mag" for g in site.grids)
+    has_mag = (
+        bool(site.mag_files)
+        or bool(site.mag_presets)
+        or any(g.instrument == "mag" for g in site.grids)
+    )
     # The highest feature the site holds names the version, so a build that
     # cannot read that feature refuses the file instead of dropping it.
     if _has_antenna_sep(site):
         version = ANTENNA_SEP_SCHEMA_VERSION
+    elif has_mean:
+        version = MEAN_RECORD_SCHEMA_VERSION
     elif anchored:
         version = TRACK_ANCHOR_SCHEMA_VERSION
     elif has_mag:
@@ -511,6 +541,10 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
         doc["mag_view"] = site.mag_view
     if site.presets:
         doc["presets"] = site.presets
+    if site.mag_stacks:
+        doc["mag_steps"] = site.mag_stacks
+    if site.mag_presets:
+        doc["mag_presets"] = site.mag_presets
     if site.cubes:
         doc["cubes"] = site.cubes
     if site.slice_sources:
@@ -739,7 +773,7 @@ _STAYS_ON = ("time_zero",)
 
 
 def _repair_steps(
-    entries: list[dict[str, Any]], where: str, notes: list[str]
+    entries: list[dict[str, Any]], where: str, notes: list[str], instrument: str = "gpr"
 ) -> list[dict[str, Any]]:
     """Saved steps whose settings the rules now refuse, made loadable.
 
@@ -748,6 +782,8 @@ def _repair_steps(
     required one, or a step that cannot be built removes the step. Each
     change adds one plain-language note. Structural faults (an entry that is
     not an object, no step name, unknown step or setting) still raise.
+    A step of the other instrument is left out with a note, so a hand-edited
+    file never runs a GPR step on magnetometer readings or the reverse.
     Returns new dicts; `entries` is untouched.
     """
     if not isinstance(entries, list):
@@ -758,6 +794,10 @@ def _repair_steps(
             raise TypeError(f"a step must be an object, got {type(entry).__name__}")
         name = entry["step"]
         cls = get_step(name)
+        if step_instrument(name) != instrument:
+            kind = "a magnetometer step" if step_instrument(name) == "mag" else "a GPR step"
+            notes.append(f"{where}: {step_title(name)} is {kind} and was left out.")
+            continue
         params = entry.get("params", {})
         if not isinstance(params, dict):
             raise TypeError(f"step {name!r}: params must be an object")
@@ -886,6 +926,46 @@ def _load_trims(
     return rows
 
 
+def _load_real_carries(entry: dict[str, Any]) -> tuple[tuple[int, int], ...]:
+    """A line entry's `real_carries`: a list of `[first, last]` trace pairs."""
+    raw = entry.get("real_carries", [])
+    if not isinstance(raw, list):
+        raise ProjectError(f"'real_carries' of line {entry['path']!r} must be a list")
+    pairs: set[tuple[int, int]] = set()
+    for pair in raw:
+        if (
+            not isinstance(pair, list)
+            or len(pair) != 2
+            or not all(type(v) is int for v in pair)
+            or not pair[0] < pair[1]
+        ):
+            raise ProjectError(
+                f"invalid real_carries for line {entry['path']!r}: each needs two trace "
+                "numbers, the first below the second"
+            )
+        pairs.add((pair[0], pair[1]))
+    return tuple(sorted(pairs))
+
+
+def _load_mag_steps(
+    doc: dict[str, Any], key: str, label: str, notes: list[str], path: Path
+) -> dict[str, list[dict[str, Any]]]:
+    """`doc[key]`, an object of name -> steps, repaired for the mag instrument."""
+    raw = doc.get(key, {})
+    if not isinstance(raw, dict):
+        raise ProjectError(
+            f"{path}: {key!r} must be an object keyed by name, got {type(raw).__name__}"
+        )
+    out: dict[str, list[dict[str, Any]]] = {}
+    for name, dicts in raw.items():
+        try:
+            out[name] = _repair_steps(dicts, f"{label} {name!r}", notes, instrument="mag")
+            StepStack.from_dicts(out[name])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ProjectError(f"invalid {label.lower()} {name!r}: {exc}") from exc
+    return out
+
+
 def load_site(path: str | Path) -> Site:
     path = Path(path)
     try:
@@ -964,6 +1044,7 @@ def load_site(path: str | Path) -> Site:
         line = Line.open(dzt, placement, velocity=velocity)
         trims = _load_trims(entry, "trims", line, load_notes)
         kept = _load_trims(entry, "kept", line, load_notes)
+        real_carries = _load_real_carries(entry)
         lines.append(
             dataclasses.replace(
                 line,
@@ -972,6 +1053,7 @@ def load_site(path: str | Path) -> Site:
                 fit_serial=serial,
                 trims=trims,
                 kept=kept,
+                real_carries=real_carries,
                 antenna_sep_m=antenna_sep,
             )
         )
@@ -1027,6 +1109,9 @@ def load_site(path: str | Path) -> Site:
         except (KeyError, TypeError, ValueError) as exc:
             raise ProjectError(f"invalid preset {name!r}: {exc}") from exc
     site.presets = repaired_presets
+
+    site.mag_stacks = _load_mag_steps(doc, "mag_steps", "Mag grid", load_notes, path)
+    site.mag_presets = _load_mag_steps(doc, "mag_presets", "Mag preset", load_notes, path)
 
     cubes = doc.get("cubes", {})
     if not isinstance(cubes, dict):

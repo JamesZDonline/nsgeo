@@ -90,6 +90,11 @@ SHADOWED = {
     # open_line_choice_dialog) and SiteSourcePanel's own, carrying the grid
     # id (slices_dock.py connects it to re-emit the dock's). Both consumed.
     "choose_lines_requested": {"declared": 2, "connects": 2},
+    # New GPR grid…: GridImportPage's, AddDataDialog's relay of it, and
+    # MagImportDialog's own. plugin.py connects the dialog's to `_new_gpr_grid`
+    # and the mag one to `_new_mag_grid`; AddDataDialog connects the page's.
+    # All three are consumed.
+    "new_grid_requested": {"declared": 3, "connects": 3},
     # M15 Task 4: PickPointTool.failed and CutTool.failed (a Qt-invoked method
     # raised). plugin.py connects each tool's `failed` where it builds the tool
     # (`_arm_pick` and `_toggle_cut_tool`), so both declarations are consumed.
@@ -121,6 +126,13 @@ SHADOWED = {
     # emitted from the view's press) is relayed by ProfileDock's own. The dock
     # connects the view's; the plugin connects the dock's.
     "velocity_mode_requested": {"declared": 2, "connects": 2},
+    # M19b Task 3: MagStepsPage.difference_toggled joins ProcessingDock's own. The
+    # plugin connects the dock's, and (Task 4) the page's to the Mag panel.
+    "difference_toggled": {"declared": 2, "connects": 2},
+    # #299 Task 3: ValueBox.committed joins ParamForm.committed. ProcessingDock and
+    # MagStepsPage connect the form's; the Edit lines dialog its four boxes' (#299 Task 4
+    # adds Smooth).
+    "committed": {"declared": 2, "connects": 6},
 }
 
 

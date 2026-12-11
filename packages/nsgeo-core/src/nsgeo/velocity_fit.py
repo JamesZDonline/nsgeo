@@ -42,12 +42,15 @@ from nsgeo.velocity_display import (
     VELOCITY_DECIMALS,
     check_quantity,
     rdp_from_velocity,
+    same_velocity,
+    velocity_number,
 )
 
 __all__ = [
     "CROSSES_CARRY_FIT",
     "HyperbolaFit",
     "MAX_ANTSEP_M",
+    "POORLY_CONSTRAINED_RATIO",
     "StoredFit",
     "applied_fit_note",
     "fit_at_zero",
@@ -57,6 +60,7 @@ __all__ = [
     "fit_number",
     "hyperbola_sample_x",
     "hyperbola_time",
+    "poorly_constrained",
     "radar_clock_note",
     "refit",
     "two_leg_time_ns",
@@ -85,6 +89,16 @@ _GOLDEN = (math.sqrt(5.0) - 1.0) / 2.0
 # Why a saved fit whose points lie either side of a carry gives no velocity:
 # the distance across a lifted cart is not the distance the radar travelled.
 CROSSES_CARRY_FIT = "crosses a carry, so it cannot be measured"
+
+
+# A fit whose own standard error is over this fraction of its velocity says
+# little: its hyperbola is too flat or too short to pin the velocity down.
+POORLY_CONSTRAINED_RATIO = 0.2
+
+
+def poorly_constrained(v_m_ns: float, sigma_m_ns: float) -> bool:
+    """Whether a fit's standard error is over `POORLY_CONSTRAINED_RATIO` of its velocity."""
+    return sigma_m_ns / v_m_ns > POORLY_CONSTRAINED_RATIO
 
 
 def fit_number(fit_id: str) -> int:
@@ -555,10 +569,10 @@ def radar_clock_note(
 
 def applied_fit_note(applied_v: float, current_v: float) -> str:
     """Says so when the velocity applied from a fit is not what the fit now
-    measures; "" when the two agree at 4 dp."""
-    if round(applied_v, 4) == round(current_v, 4):
+    measures; "" when the two read the same at `VELOCITY_DECIMALS`."""
+    if same_velocity(applied_v, current_v):
         return ""
-    return f"applied {applied_v:.4f}; now measures {current_v:.4f}"
+    return f"applied {velocity_number(applied_v)}; now measures {velocity_number(current_v)}"
 
 
 def unusable_fit_note(reason: str) -> str:

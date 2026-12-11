@@ -10,6 +10,7 @@ from nsgeo.mag.grad601 import mark_missing, missing_summary, read_grad601
 from nsgeo.mag.map import DEFAULT_CELL_M, grid_map, mosaic
 from nsgeo.slices import FinishSettings, bilinear_taps, sample
 
+from tests.mag_data import neighbour_lag
 from tests.real_data import MAG_FILES
 
 pytestmark = pytest.mark.skipif(not MAG_FILES, reason="no real mag files under tests/data/local")
@@ -162,38 +163,10 @@ def test_real_missing_blocks_are_blank_on_the_map():
 
 def _median_neighbour_lag(shift):
     """The median |lag| (m), over neighbouring traverse pairs of example1, that best lines
-    the two up: both placed along positions are put on a 0.0625 m axis and correlated."""
-    import dataclasses
-
+    the two up (`neighbour_lag`, unsigned)."""
     (path,) = [p for p in MAG_FILES if p.name == "example1.dat"]
     grid = Grid("M", (0.0, 0.0), 0.0, 30.0, 30.0, CRS, 0.5, instrument="mag")
-    mag = MagFile.open(path, "M", MagSetup())
-    mag = dataclasses.replace(mag, shifts=(shift,) * mag.n_rows)
-    readings = mag.readings()
-    per_metre = mag.setup.readings_per_metre
-    along, series = [], []
-    for t in mag.traverses(grid):
-        pos = t.placement.along(mag.n_readings, per_metre)
-        row = t.walked(readings[t.row])
-        order = np.argsort(pos)
-        along.append(pos[order])
-        series.append(row[order])
-    step = 0.0625
-    axis = np.arange(0.0, 30.0, step)
-    lags = np.arange(-int(1.0 / step), int(1.0 / step) + 1)
-    found = []
-    for a, b in zip(range(len(series) - 1), range(1, len(series))):
-        x = np.interp(axis, along[a], np.nan_to_num(series[a]))
-        y = np.interp(axis, along[b], np.nan_to_num(series[b]))
-        x, y = x - x.mean(), y - y.mean()
-        best = max(
-            lags,
-            key=lambda k: np.corrcoef(
-                x[max(0, k) : len(x) + min(0, k)], y[max(0, -k) : len(y) - max(0, k)]
-            )[0, 1],
-        )
-        found.append(abs(best) * step)
-    return float(np.median(found))
+    return neighbour_lag(MagFile.open(path, "M", MagSetup()), grid, shift, signed=False)
 
 
 def test_a_quarter_metre_destagger_lines_up_real_neighbours():
@@ -203,3 +176,77 @@ def test_a_quarter_metre_destagger_lines_up_real_neighbours():
     print(f"example1 median |lag|: 0 -> {unshifted}, +0.25 -> {plus}, -0.25 -> {minus}")
     assert unshifted >= 0.375
     assert min(plus, minus) <= 0.125
+
+
+def _marked(name):
+    return mark_missing(raw_of(name))
+
+
+def test_real_zero_the_grid_centres_every_grid():
+    from nsgeo.mag import MagReadings, ZeroGrid
+
+    for name in MISSING:
+        out = ZeroGrid().apply(MagReadings(_marked(name), MagSetup())).data
+        assert abs(np.nanmedian(out)) < 1e-9, name
+        assert int(np.isnan(out).sum()) == MISSING[name], name
+
+
+def test_real_destripe_groups_are_row_mod_4():
+    from nsgeo.mag import Destripe, MagReadings, sensor_direction_groups
+
+    setup = MagSetup()
+    np.testing.assert_array_equal(sensor_direction_groups(setup, 60), np.arange(60) % 4)
+    data = _marked("example1.dat")
+    out = Destripe().apply(MagReadings(data, setup)).data
+
+    def spread(a):
+        means = [np.nanmean(a[g::4]) for g in range(4)]
+        return max(means) - min(means)
+
+    assert spread(data) > 1.0
+    assert spread(out) < 0.3
+    for g in range(4):
+        assert abs(np.nanmedian(out[g::4])) < 1e-9
+
+
+def _despike(name, **params):
+    from nsgeo.mag import Despike, MagReadings
+
+    data = _marked(name)
+    return data, Despike(**params).apply(MagReadings(data, MagSetup())).data
+
+
+def test_real_despike_defaults_spare_every_clipped_peak():
+    for name, row in (("example3.dat", 14), ("example6.dat", 32), ("example2.dat", 24)):
+        data, out = _despike(name)
+        pinned = int(np.nanargmax(np.abs(data[row])))
+        lo, hi = max(0, pinned - 5), pinned + 6
+        np.testing.assert_array_equal(out[row, lo:hi], data[row, lo:hi], err_msg=name)
+    data, out = _despike("example5.dat")
+    np.testing.assert_array_equal(out[48:52, 220:233], data[48:52, 220:233])
+    replaced = 0
+    for name in MISSING:
+        data, out = _despike(name)
+        np.testing.assert_array_equal(np.isnan(out), np.isnan(data), err_msg=name)
+        replaced += int(((out != data) & ~np.isnan(data)).sum())
+    assert 1 <= replaced <= 10
+
+
+def test_real_iron_needs_a_low_threshold_and_costs_about_a_tenth_of_the_grid():
+    """At the default threshold no window up to 6 m removes example5's dipole (its
+    flanks inflate the MAD). It goes only at a wide window with a low threshold, and
+    that replaces about a tenth of the grid's other readings too (pinned: 1554 of
+    14400 outside the dipole)."""
+    data, out = _despike("example5.dat", window_m=4.0, threshold=1.5)
+    assert (np.abs(data[48:52, 220:233]) >= 99).sum() == 25
+    assert not (np.abs(out[48:52, 220:233]) >= 99).any()
+    changed = (out != data) & ~np.isnan(data)
+    changed[48:52, 220:233] = False
+    assert int(changed.sum()) == 1554
+
+
+@pytest.mark.xfail(strict=True, reason="spec 10: the default threshold never removes the dipole")
+def test_real_default_threshold_does_not_remove_example5s_dipole_at_any_window():
+    for window_m in (2.0, 3.0, 4.0, 6.0):
+        _, out = _despike("example5.dat", window_m=window_m)
+        assert not (np.abs(out[48:52, 220:233]) >= 99).any(), window_m

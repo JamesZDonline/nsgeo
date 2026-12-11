@@ -15,7 +15,7 @@ from nsgeo.velocity import VelocityModel
 from nsgeo.velocity_fit import StoredFit
 from nsgeo.velocity_source import SourceFit, VelocitySource
 from nsgeo_qgis import session as session_module
-from nsgeo_qgis.line_edit import CHANGED_ELSEWHERE, REMOVED, LineEdit
+from nsgeo_qgis.line_edit import CHANGED_ELSEWHERE, REMOVED, LineEdit, put_back
 from nsgeo_qgis.session import GPKG_FILE, SURVEY_FILE, SiteSession
 from plugin_testing import REAL_DZT, connect_message_log, needs_real_data, synthetic_dzt
 from qgis.core import Qgis
@@ -2442,3 +2442,32 @@ def test_view_stretch_is_kept_within_the_boxs_range(session):
     assert session.view_stretch("A") == 50.0
     session.set_view_stretch("A", 0.01)
     assert session.view_stretch("A") == 0.1
+
+
+def test_edit_lines_puts_back_a_grids_remembered_slice_lines(session, tmp_path):
+    keys, _ = _zigzag(session, tmp_path)
+    opened = session.line_for_key(keys[0]).placement
+    session.remember_slice_source("A", preset="raw", lines=tuple(keys))
+    session.move_lines([keys[0]], "B")
+    assert keys[0] not in session.slice_source("A")["lines"]
+    seen = session.line_for_key(keys[0]).placement
+    spy = Spy(session.slice_sources_changed)
+    session.edit_lines([put_back(keys[0], seen, opened)], grid_id="A", order=keys, slice_lines=keys)
+    assert session.slice_source("A")["lines"] == keys
+    assert session.line_for_key(keys[0]).placement.grid_id == "A"
+    assert spy.calls == [("A",)]
+
+
+def test_slice_lines_need_a_grid(session, tmp_path):
+    keys, _ = _zigzag(session, tmp_path)
+    with pytest.raises(ValueError):
+        session.edit_lines([], slice_lines=keys)
+
+
+def test_slice_lines_leave_every_line_alone(session, tmp_path):
+    keys, _ = _zigzag(session, tmp_path)
+    session.remember_slice_source("A", preset="raw", lines=None)
+    session.edit_lines([], grid_id="A", slice_lines=keys)
+    assert session.slice_source("A")["lines"] is None
+    session.edit_lines([], grid_id="B", slice_lines=keys)
+    assert session.slice_source("B") is None

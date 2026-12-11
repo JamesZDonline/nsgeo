@@ -75,16 +75,22 @@ def missing_mask(frame: CubeFrame, boxes: np.ndarray, cell: float) -> np.ndarray
 
 
 def grid_map(
-    mag: MagFile, grid: Grid, cell: float, settings: FinishSettings
+    mag: MagFile,
+    grid: Grid,
+    cell: float,
+    settings: FinishSettings,
+    readings: np.ndarray | None = None,
 ) -> tuple[CubeFrame, np.ndarray]:
     """The frame over `grid` and its finished float32 `(ny, nx)` map.
 
     Readings are binned in grid-local metres, never through world coordinates:
     traverses sit exactly on cell boundaries, and the round trip through a
     rotated, far-from-zero world position adds noise that scatters them.
+    `readings` draws a processed copy of the file's readings (the cleaned
+    map); None draws the file's own. Where a reading is missing stays missing.
     """
     frame = CubeFrame.for_grid(grid, cell)
-    local, values = mag.local_points(grid)
+    local, values = mag.local_points(grid, readings)
     cols = np.floor(local[:, 0] / cell).astype(np.int64)
     rows = np.floor(local[:, 1] / cell).astype(np.int64)
     inside = (cols >= 0) & (cols < frame.nx) & (rows >= 0) & (rows < frame.ny)

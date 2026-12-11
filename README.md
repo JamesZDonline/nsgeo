@@ -39,7 +39,10 @@ the known issues.
 ## What it does
 
 - **Sites, grids and lines.** Grids are placed from corners typed, picked on the
-  map or read from a polygon. Then import GSSI DZT files into a grid,
+  map or read from a polygon. Tape lines can also come first: Add data ▸ GPR
+  lists each file's length, and **New GPR grid…** opens the grid dialog sized
+  from them. A new grid left without corners sits in the middle of the map view
+  until Edit grid… places it. Then import GSSI DZT files into a grid,
   single- or multi-channel, with their DZX marks. Depths use a line's own
   velocity, else its grid's, else the dielectric in the file header. After import, a line's label, offset, direction,
   start and grid can be edited, one line at a time or several together, and
@@ -80,7 +83,7 @@ issues and smaller gaps are tracked in the
 
 ## Roadmap
 
-*Last updated 2026-12-07.* Large pieces of work are numbered milestones (M0,
+*Last updated 2026-12-10.* Large pieces of work are numbered milestones (M0,
 M1, …), each designed in [`docs/superpowers/specs/`](docs/superpowers/specs/)
 before it is built. Smaller requests are issues. This list is updated whenever
 a milestone merges or the plan changes.
@@ -131,31 +134,22 @@ release's notes list everything in it.
 | | The profile and velocity: delete a pick with a right-click and undo with Ctrl+Z ([#36], [#292]); show velocity or relative permittivity (RDP), chosen by clicking the velocity ([#289], [#290]); a Spectrum view of each trace's frequency content, from the Processing panel's View menu ([#34], [#293]); a zero-crossing Time zero mode on the tracer's edge ([#210], [#282]); a fit's curve drawn smooth, its points crowded at the bend ([#278], [#279]); the tracer says when a box reaches into the direct wave instead of returning a wrong fit ([#297], [#298]); selecting a fit in a velocity dialog shows it on the profile, previewing its line ([#185], [#291]) | next release |
 | | Sites and the map: Open site… and New site move the map onto the site ([#205], [#287]); the hover cache keeps loaded lines under a 512 MB budget ([#32], [#285]); Add data's Grid mode draws each ready line where Import would put it ([#230], [#288]); Add magnetometer data keeps its message in view and greys out Import on an empty list ([#268], [#280]) | next release |
 | M17c | True-distance profiles, M17's third part, in four plans ([#134]): a GPS line's profile draws each trace at its true distance, with a gap where the cart was carried and a Spacing switch ([#260]); Trim traces finds the spin filler left where a cart was carried and spun, as suggestions you trim or mark Not filler, and trimmed traces leave the profile, slices, cuts, the 3D view, ParaView and surfaces, the DZT never changed ([#241], [#261]); velocity fits, the box tracer and migration measure a GPS line by the wheel, each carry a break a fit does not cross ([#262], [#264]); a GPS line in a grid is drawn on the grid's ruler, so lines walked back are mirrored and share a held zoom with their neighbours, destagger's Measure works on GPS lines, and new fitted grids point +Y the way the first line was walked ([#300]). A site with trims saves in a newer schema, which 0.4.0 cannot open | next release |
+| M21 | Radar formats beyond GSSI, in four plans: Sensors & Software DT1, MALÅ `.rd3`/`.rd7` and RadExplorer SEG-Y lines open the way a DZT does, imported onto a grid, drawn, processed, sliced and cut, through one shared header and a reader per format, so each new format is one module; of a MALÅ line chosen as both `.rd3` and `.rd7` only the `.rd7` is ticked, and SEG-Y reads as recorded with the export's static shift undone; their GPS logs place them in GPS mode, a track without RTK on its fixes with optional smoothing and no carries. A site with such a track saves as schema 6, which 0.4.0 cannot open ([#303]) | next release |
+| M19b Plan A | Magnetometer cleanup, M19b's first plan: Zero the grid, Destripe and Despike as steps in the Processing panel for a mag grid, added, repeated and reordered like a line's, saved per grid with presets kept apart from the GPR ones, and Apply to mag grids…; Difference on the Mag map shows what a step removed; the map and the export run each grid's steps, never changing the `.dat` file. A click on a mag grid in nsgeo Survey keeps Processing in front, and Whole site has no Source box ([#302]) | next release |
+| | New GPR grid…: tape files go into Add data's Grid page before their grid exists, with their lengths in the table, and New GPR grid… opens the grid window sized from them, the new grid becoming the import's target; from the toolbar the page opens on no grid; Import and add another keeps Add data open for the next grid; the page runs files, target grid, settings, as the GPS page does; a new grid with no corners is centred on the map view; the corners table runs clockwise from the origin, as Pick all and Rotate do ([#307]) | next release |
+| | Not a carry, M17c's last follow-up: on a GPS line, Trim traces lists each carry as a row, one per hatch on the profile, and outlines the selected one; **Not a carry** rejects a carry the GPS invented, so its traces are placed by the GPS and its gap closes in the profile, slices, cuts and fits; **Real carry** keeps the gap and stops asking; carries still to judge are counted in the strip and on the Survey panel's badge, and Undo puts a row back. Older sites open unchanged ([#263], [#304]) | next release |
+| M19b Plan B | Measure on a magnetometer grid, Plan B's first part: in Edit lines, Measure compares each traverse with its neighbours walked the other way, over the whole grid and from the file's own readings (not the cleanup steps), and fills each selected traverse with the grid's value or its own; a traverse whose halves disagree keeps the grid's value and is named, and nothing changes until Apply or OK. Tuned on six Grad601 grids, the radar numbers unchanged ([#310]) | next release |
+| | The velocity dialog, in two pieces: an RDP column beside each velocity, **Apex** in place of t0, velocities to 3 decimals everywhere, and **Export CSV…** for the fit table; a single fit shows no ±, and a fit is flagged **far from the other fits** when it lies outside the range 95 in 100 fits like the others would (wider when there are few fits) or **poorly constrained** when its points leave it loose; **Use average** takes the plain mean of the ticked fits, with a ± and range from how they scatter, and warns when velocity rises or falls with apex time. An average applied before keeps its value and says what its fits average now. A site with an average applied by this version saves as schema 7, which 0.4.0 cannot open ([#312]) | next release |
+| | Edit lines, reorganised: a tab per job over one table, **Alignment** (Scale and Destagger, with Fit and Measure), **Fix placement** (line start, shift, flip, grid and order) and **GPS lines** when the grid has any; value boxes in place of Set, showing the selected lines' value and taking what you type even when you click OK straight away; beside each control a chip saying how many of the selected lines it changes and why it skips the rest, and a line of help under it; **Apply** writes and keeps the dialog open, and **Cancel** after Apply puts back the lines, their order and the grid's slice lines ([#299], [#309]) | next release |
 
 ### In progress
 
 - **M18: issue cleanup**, in small batches, each its own pull request (the
   batches so far are in Done above). Open now: the antenna separation in the
   hyperbola model, read from pulseEKKO-converted DZT headers ([#301], [#296]).
-- **M17: Not a carry** ([#263]), M17c's last follow-up, from the Trim traces
-  walkthrough: a carry the GPS invented, rejected line by line, so its traces
-  are placed by the GPS instead of leaving a gap. Being designed.
-- **M21: radar formats beyond GSSI**, in four plans. Open Sensors & Software
-  `.DT1`, MALÅ `.rd3`/`.rd7` and RadExplorer SEG-Y lines the way a DZT opens:
-  imported onto a grid, drawn, processed and sliced, with one shared header
-  and a reader per format, so each new format is one module. **M21a:** the
-  shared header and DT1; **M21b:** MALÅ, where of a line chosen as both
-  `.rd3` and `.rd7` only the `.rd7` is ticked; **M21c:** SEG-Y, read as
-  recorded with the export's static shift undone; **M21d:** their GPS logs,
-  for GPS placement, with smoothing for a GPS line without RTK. All four
-  walked through on 2026-12-07 ([#303]). The MALÅ and SEG-Y samples turned
-  out to be profile-only surveys, not grids; how nsgeo should handle those
-  is to be discussed.
-- **M19b: magnetometer cleanup**, its first plan: Zero the grid, Destripe
-  and Despike as steps in the Processing panel for a mag grid, added,
-  repeated and reordered like a line's, saved per grid with presets, and
-  shown in the Difference view; the map and the export run them. Main merged
-  in and pull request [#302] open; the walkthrough is next.
+- **M17d: Place by GPS** ([#134]): a tape line with a DZG beside it switched
+  to GPS placement in place, keeping its processing, velocity fits and picks.
+  Being designed.
 
 ### Next, in order
 
@@ -168,9 +162,10 @@ than reworking M16–M17 afterwards.
    into grids (M17b), both merged above; **M17c**, profiles at true distance,
    with GPS lines drawn on their grid's ruler (reversed lines mirrored, as
    tape lines are) and their destagger measured, both moved up from M17d at
-   the M17b walkthrough, merged above; and **M17d**, outlines with holes and
-   Place by GPS. Not a carry ([#263]), M17c's last follow-up, is in progress
-   (above); M17d comes next.
+   the M17b walkthrough, merged above, with Not a carry ([#263]), its last
+   follow-up; and **M17d**, Place by GPS, in progress (above). M17d's other
+   half, grid outlines with holes, was set aside on 2026-12-08 and waits in
+   the wishlist.
 2. **M18: issue cleanup.** Work through the backlog of open bugs and review
    follow-ups in the [issues](https://github.com/JamesZDonline/nsgeo/issues).
    In progress (above).
@@ -179,8 +174,10 @@ than reworking M16–M17 afterwards.
    the Processing panel (zero, destripe, despike) and Edit lines (destagger),
    joined into one map with the grids levelled to each other, and a mag strip
    above the radargram on lines and cuts. Designed, in three parts. The first,
-   M19a, is done (above); M19b's first plan, the cleanup steps, is built
-   (above); levelling across grids and Measure on a magnetometer grid follow.
+   M19a, M19b's first plan, the cleanup steps, and its Plan B's first part,
+   Measure on a magnetometer grid, are done (above); levelling across grids,
+   Plan B's second part, waits for the panels work ([#244]), since both change
+   the Mag panel.
 
 Not yet placed in the order:
 
@@ -194,11 +191,20 @@ Not yet placed in the order:
 Grouped by area. The order within a group is not a priority.
 
 - **Line placement and survey geometry:** grids that are not rectangles
-  ([#130]; the outline and its slice mask come with M17d); a site of GPS
+  ([#130]); a grid outline, with holes, that blanks its slices outside it and
+  keeps the blanked cells out of the colour stretch, designed as M17d's first
+  half (`docs/superpowers/specs/2026-11-06-nsgeo-gps-lines-design.md`, §5.4
+  and C13) and set aside on 2026-12-08; a site of GPS
   lines alone hides its lines when you zoom out, as a tape site does
   ([#222]); choose the coordinate system in GPS mode rather than only take
   the suggested one ([#231]); balancing lines walked in different directions
-  (the second half of [#47]).
+  (the second half of [#47]); profile-only surveys, lines not walked as a
+  grid, such as the MALÅ and SEG-Y samples M21 was walked on: how nsgeo
+  should handle them is to be discussed.
+- **Radar formats:** after M21, a pulseEKKO `.GPS` reader when a file
+  arrives; marks per format; and more formats as files arrive: the `.gpr`
+  files once their instrument is known, ReflexW, IDS `.dt`, Impulse Radar,
+  Utsi and other SEG-Y flavours.
 - **Velocity:** a layered velocity from fits at several depths
   ([#187]); exports record where the grid's velocity came from ([#188]); show
   migration's velocity beside a traced one, as a second, independent number
@@ -395,10 +401,16 @@ Grouped by area. The order within a group is not a priority.
 [#296]: https://github.com/JamesZDonline/nsgeo/issues/296
 [#297]: https://github.com/JamesZDonline/nsgeo/issues/297
 [#298]: https://github.com/JamesZDonline/nsgeo/pull/298
+[#299]: https://github.com/JamesZDonline/nsgeo/issues/299
 [#300]: https://github.com/JamesZDonline/nsgeo/pull/300
 [#301]: https://github.com/JamesZDonline/nsgeo/pull/301
 [#302]: https://github.com/JamesZDonline/nsgeo/pull/302
 [#303]: https://github.com/JamesZDonline/nsgeo/pull/303
+[#304]: https://github.com/JamesZDonline/nsgeo/pull/304
+[#307]: https://github.com/JamesZDonline/nsgeo/pull/307
+[#309]: https://github.com/JamesZDonline/nsgeo/pull/309
+[#310]: https://github.com/JamesZDonline/nsgeo/pull/310
+[#312]: https://github.com/JamesZDonline/nsgeo/pull/312
 
 ## Why
 

@@ -14,8 +14,8 @@ from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line, Site
 from nsgeo.project import (
     ANTENNA_SEP_SCHEMA_VERSION,
+    MEAN_RECORD_SCHEMA_VERSION,
     READABLE_SCHEMA_VERSIONS,
-    TRACK_ANCHOR_SCHEMA_VERSION,
     ProjectError,
     load_site,
     save_site,
@@ -96,11 +96,11 @@ def test_a_saved_line_without_the_key_opens_unset_even_with_a_header_separation(
     assert back.fit_antsep_m == 0.0
 
 
-def test_the_separation_round_trips_and_saves_as_version_7(tmp_path):
+def test_the_separation_round_trips_and_saves_as_version_8(tmp_path):
     doc = _save(tmp_path, _line(tmp_path))
     assert doc["lines"][0]["antenna_sep_m"] == pytest.approx(0.23)
     assert (
-        doc["schema_version"] == ANTENNA_SEP_SCHEMA_VERSION == TRACK_ANCHOR_SCHEMA_VERSION + 1 == 7
+        doc["schema_version"] == ANTENNA_SEP_SCHEMA_VERSION == MEAN_RECORD_SCHEMA_VERSION + 1 == 8
     )
     back = load_site(tmp_path / "survey.nsgeo.json").lines[0]
     assert back.antenna_sep_m == pytest.approx(0.23)
@@ -122,14 +122,14 @@ def test_a_site_without_separation_saves_as_before(tmp_path):
     assert all("antenna_sep_m" not in entry for entry in doc["lines"])
 
 
-def test_a_fit_noting_a_separation_saves_as_version_7(tmp_path):
+def test_a_fit_noting_a_separation_saves_as_version_8(tmp_path):
     line = dataclasses.replace(
         _line(tmp_path), antenna_sep_m=None, velocity_fits={"fit-1": _fit(antsep_m=0.23)}
     )
     assert _save(tmp_path, line)["schema_version"] == ANTENNA_SEP_SCHEMA_VERSION
 
 
-def test_a_record_noting_a_separation_saves_as_version_7(tmp_path):
+def test_a_record_noting_a_separation_saves_as_version_8(tmp_path):
     member = SourceFit.of("data/L0.DZT", "fit-1", "L0", _fit(antsep_m=0.23, lead_ns=0.77))
     line = dataclasses.replace(
         _line(tmp_path),
@@ -140,7 +140,7 @@ def test_a_record_noting_a_separation_saves_as_version_7(tmp_path):
     assert _save(tmp_path, line)["schema_version"] == ANTENNA_SEP_SCHEMA_VERSION
 
 
-def test_a_grids_record_noting_a_separation_saves_as_version_7(tmp_path):
+def test_a_grids_record_noting_a_separation_saves_as_version_8(tmp_path):
     member = SourceFit.of("data/L0.DZT", "fit-1", "L0", _fit(antsep_m=0.23))
     grid = dataclasses.replace(
         GRID,
@@ -153,7 +153,7 @@ def test_a_grids_record_noting_a_separation_saves_as_version_7(tmp_path):
     assert json.loads(out.read_text())["schema_version"] == ANTENNA_SEP_SCHEMA_VERSION
 
 
-def test_version_7_is_readable():
+def test_version_8_is_readable():
     assert ANTENNA_SEP_SCHEMA_VERSION in READABLE_SCHEMA_VERSIONS
 
 

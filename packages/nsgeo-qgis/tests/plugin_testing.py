@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import math
 import shutil
@@ -272,6 +273,38 @@ def synthetic_grad601(
     values = value + 0.1 * np.arange(readings)[None, :] + np.zeros((rows, 1))
     for row, col0, n in missing:
         values[row, col0 : col0 + n] = 0.0
+    lines = ["\t".join(f"{v:.2f}" for v in r) for r in values]
+    path = folder / name
+    path.write_bytes(("\r\n".join(lines) + "\r\n").encode("ascii"))
+    return path
+
+
+def staggered_grad601(
+    folder: Path,
+    name: str,
+    grid: Grid,
+    setup: Any,
+    stagger: float,
+    field: Callable[[float, np.ndarray], np.ndarray],
+) -> Path:
+    """A Grad601 file of `grid` walked as `setup` says, whose traverses record `field`
+    (offset, along) a `stagger` away along their travel: each traverse placed at destagger
+    0 reads 20 + field(offset, along + d * stagger), d its direction, so Measure should
+    find `stagger`. Rows are stored as the file stores them (reversed where walked back
+    and flipped). The 20 nT background keeps runs of 0.00 from being read as missing."""
+    from nsgeo.mag import traverses
+
+    along_m = grid.size_y if setup.axis == "y" else grid.size_x
+    across_m = grid.size_x if setup.axis == "y" else grid.size_y
+    rows = int(math.floor((across_m - setup.first_offset_m) / setup.spacing_m + 1e-9)) + 1
+    readings = int(round(along_m * setup.readings_per_metre))
+    values = np.zeros((rows, readings))
+    for t in traverses(setup, grid, rows, readings):
+        p = t.placement
+        along = p.along(readings, setup.readings_per_metre)
+        walked = 20.0 + field(p.offset, along + p.direction * stagger)
+        values[t.row] = walked[::-1] if t.reversed else walked
+    folder.mkdir(parents=True, exist_ok=True)
     lines = ["\t".join(f"{v:.2f}" for v in r) for r in values]
     path = folder / name
     path.write_bytes(("\r\n".join(lines) + "\r\n").encode("ascii"))
@@ -1071,3 +1104,35 @@ def wheel_event(dy: int = -120) -> Any:
         Qt.ScrollPhase.NoScrollPhase,
         False,
     )
+
+
+def carried_line(
+    tmp_path,
+    *,
+    even=False,
+    name="FILE__003.DZT",
+    spin=True,
+    grid_id=None,
+    first=39,
+    n=60,
+    step=None,
+):
+    """A GPS line (60 traces, 10 a metre) carried from trace `first` to trace 40: 2.1 m of
+    GPS for the wheel's steps, whose GPS barely moves over traces 10-25 (a spin: 0.05 m for
+    15 wheel steps). Without `spin` the GPS moves 0.1 m a trace there too. With the default
+    `first` of 39 the carry holds no trace; with 34 it holds traces 35-39. With `step` (metres),
+    trace 41 is a fix that far past trace 40: a long step right after the carry, so the two are
+    one hatch, one carry row of two windows."""
+    carry, tpm = 2.1, 10.0
+    s = 2.45 if spin else 3.9
+    metres = {0: 0.0, 10: 1.0, 25: s - 1.4, first: s, 40: s + carry, n - 1: s + carry + 1.9}
+    if step is not None:
+        del metres[n - 1]
+        metres[41] = s + carry + step
+        metres[n - 1] = s + carry + step + 1.8
+    track = [(t, LAT0 + m / M_PER_DEG, LON0, 4) for t, m in metres.items()]
+    path = synthetic_gps_dzt(tmp_path / "raw", name, track, n_traces=n, traces_per_metre=tpm)
+    line = open_gps(path, grid_id=grid_id)
+    if even:
+        line = dataclasses.replace(line, placement=dataclasses.replace(line.placement, even=True))
+    return line

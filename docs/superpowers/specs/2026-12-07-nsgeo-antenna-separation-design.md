@@ -112,6 +112,8 @@ keeps its spacing rule (positions only; the times come from `hyperbola_time`).
   separation, or any stored fit or record member notes one, saves as 7. An older nsgeo then
   refuses the file instead of opening it at 0 m and dropping the separation on its next
   save. Any other site saves as 1 to 6, as today.
+  *Renumbered 2026-12-10:* #312's mean-record version took 7 on main first, so this is
+  now 8, chained after it, and any other site saves as 1 to 7.
 
 ## The header text
 

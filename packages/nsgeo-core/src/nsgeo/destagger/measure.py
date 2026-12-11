@@ -19,6 +19,11 @@ Nothing is read across a break: a carry, or a step that skips trimmed traces.
 Each stretch between breaks is profiled as a line of its own and loses its own
 ends (`profiles.line_profiles`).
 
+A magnetometer traverse (`MagLine`, M19b Plan B) is measured by the same steps: its
+readings are one row in place of time bins, with no time window and a weight of 1, and
+missing readings are breaks. `measure_mag` measures traverses with the magnetometer's
+`Tuning`; the two kinds of input are never mixed.
+
 A grid value that cannot be measured says why instead of guessing (C10), and a
 line that cannot be measured keeps the reason that stopped it. Lines clearly off
 on their own then get their own value, and lines that change partway along or
@@ -50,6 +55,7 @@ from nsgeo.destagger.profiles import (
     time_window,
     usable_m,
 )
+from nsgeo.destagger.tuning import GPR_TUNING, MAG_TUNING, Tuning
 from nsgeo.geometry import RuledLine
 from nsgeo.io.header import RadarHeader
 
@@ -58,9 +64,11 @@ __all__ = [
     "DestaggerResult",
     "LineResult",
     "LineStatus",
+    "MagLine",
     "MeasureLine",
     "MeasureStopped",
     "measure_destagger",
+    "measure_mag",
     "one_way_result",
 ]
 
@@ -138,6 +146,52 @@ class MeasureLine:
         return (np.diff(numbers) > 1) | (np.diff(carried[numbers]) > 0)
 
 
+@dataclass(frozen=True, eq=False)
+class MagLine:
+    """One magnetometer traverse to measure. Equality is identity: it holds arrays.
+
+    `readings` (n,) are in walked order, NaN where missing; `ruled` is the traverse on its
+    grid's ruler at travel_shift 0 (C1), one place per reading. Traverses are placed like
+    tape lines and measured as one group per axis, so `kind` is always TAPE.
+    """
+
+    key: str
+    readings: np.ndarray
+    ruled: RuledLine
+
+    def __post_init__(self) -> None:
+        readings = np.asarray(self.readings, dtype=float)
+        places = self.ruled.distance.size
+        if readings.ndim != 1 or readings.size != places:
+            raise ValueError(
+                f"{self.key}: {readings.size} readings for {places} places on the ruler"
+            )
+        object.__setattr__(self, "readings", readings)
+
+    @property
+    def kind(self) -> str:
+        return TAPE
+
+    def _kept(self) -> np.ndarray:
+        """Indices of the readings that are not missing."""
+        return np.flatnonzero(np.isfinite(self.readings))
+
+    def along(self) -> np.ndarray:
+        """The ruler metres of the readings that are not missing."""
+        return self.ruled.distance[self._kept()]
+
+    def breaks(self) -> np.ndarray:
+        """(k - 1,) over the k readings kept, True where missing readings were skipped (or a
+        carry lies between two kept readings)."""
+        kept = self._kept()
+        carried = np.concatenate(([0], np.cumsum(self.ruled.carries)))
+        return (np.diff(kept) > 1) | (np.diff(carried[kept]) > 0)
+
+    def columns(self) -> np.ndarray:
+        """(1, k): the readings kept, as one row of a line's data."""
+        return self.readings[self._kept()][None, :]
+
+
 @dataclass(frozen=True)
 class LineResult:
     key: str
@@ -174,14 +228,39 @@ class MeasureStopped(Exception):
 
 
 def measure_destagger(
-    lines: Sequence[MeasureLine], should_stop: Callable[[], bool] = lambda: False
+    lines: Sequence[MeasureLine],
+    should_stop: Callable[[], bool] = lambda: False,
+    tuning: Tuning = GPR_TUNING,
 ) -> DestaggerResult:
-    """The grid value for each axis and kind among `lines`, and a result for every line."""
+    """The grid value for each axis and kind among `lines`, and a result for every line,
+    measured with `tuning`'s numbers. Radar lines only: traverses go to `measure_mag`."""
+    if any(isinstance(ln, MagLine) for ln in lines):
+        raise TypeError("measure_destagger measures radar lines; use measure_mag for traverses")
+    return _measure_groups(lines, should_stop, tuning)
+
+
+def measure_mag(
+    lines: Sequence[MagLine],
+    should_stop: Callable[[], bool] = lambda: False,
+    tuning: Tuning = MAG_TUNING,
+) -> DestaggerResult:
+    """`measure_destagger` for magnetometer traverses, with the magnetometer's `tuning`."""
+    if not all(isinstance(ln, MagLine) for ln in lines):
+        raise TypeError("measure_mag measures MagLines only; use measure_destagger for radar")
+    return _measure_groups(lines, should_stop, tuning)
+
+
+def _measure_groups(
+    lines: Sequence[MeasureLine] | Sequence[MagLine],
+    should_stop: Callable[[], bool],
+    tuning: Tuning,
+) -> DestaggerResult:
+    """Each (axis, kind) group of `lines` measured on its own."""
     axes: dict[tuple[str, str], AxisResult] = {}
     results: dict[str, LineResult] = {}
     for axis, kind in _groups({(ln.ruled.axis, ln.kind) for ln in lines}):
         group = [ln for ln in lines if (ln.ruled.axis, ln.kind) == (axis, kind)]
-        axes[(axis, kind)], axis_lines = _measure_axis(axis, kind, group, should_stop)
+        axes[(axis, kind)], axis_lines = _measure_axis(axis, kind, group, should_stop, tuning)
         results.update(axis_lines)
     return DestaggerResult(axes, {ln.key: results[ln.key] for ln in lines})
 
@@ -227,36 +306,62 @@ def _common_time_settings(lines: Sequence[MeasureLine]) -> tuple[float, float]:
     return best.bins.dt_ns, best.bins.t0_ns
 
 
+def _times_match(line: MeasureLine, common: tuple[float, float]) -> bool:
+    dt, t0 = common
+    return (
+        abs(line.bins.dt_ns - dt) <= TIME_TOLERANCE and abs(line.bins.t0_ns - t0) <= TIME_TOLERANCE
+    )
+
+
+def _weighted(
+    lines: Sequence[MeasureLine | MagLine],
+) -> tuple[list[np.ndarray], np.ndarray, np.ndarray]:
+    """Each line's data, the per-bin gain and the bins to measure. Radar lines are cut to
+    the fewest bins, gained by each bin's median and windowed in time; a traverse is one
+    row of readings, with a gain of 1 and nothing to window. A group is all one kind."""
+    radar = [ln for ln in lines if isinstance(ln, MeasureLine)]
+    if not radar:
+        return [ln.columns() for ln in lines if isinstance(ln, MagLine)], np.ones(1), np.arange(1)
+    n_bins = min(ln.bins.data.shape[0] for ln in radar)
+    datas = [ln.bins.data[:n_bins] for ln in radar]
+    cut = [replace(ln.bins, data=d) for ln, d in zip(radar, datas)]
+    medians = bin_medians(cut)
+    return datas, medians, time_window(cut[0].t_ns, medians)
+
+
 def _measure_axis(
-    axis: str, kind: str, group: Sequence[MeasureLine], should_stop: Callable[[], bool]
+    axis: str,
+    kind: str,
+    group: Sequence[MeasureLine | MagLine],
+    should_stop: Callable[[], bool],
+    tuning: Tuning = GPR_TUNING,
 ) -> tuple[AxisResult, dict[str, LineResult]]:
-    """One axis's lines of one kind."""
+    """One axis's lines of one kind: all radar lines or all traverses."""
     out: dict[str, LineResult] = {}
     # The same lines in any order give the same numbers: the bootstrap resamples
     # curve rows, so the rows are always in offset order.
     group = sorted(group, key=lambda ln: (ln.ruled.offset, ln.key))
 
-    def exclude(line: MeasureLine, reason: str) -> None:
+    def exclude(line: MeasureLine | MagLine, reason: str) -> None:
         out[line.key] = LineResult(line.key, axis, LineStatus.NOT_MEASURED, None, reason)
 
     # Exclusions, in order: no distance axis, other time settings, too short, no neighbour.
-    # A GPS line has positions without a wheel, so only a tape line needs one.
-    remaining = []
+    # A GPS line has positions without a wheel, so only a tape line needs one; a traverse
+    # always has its distance, and has no time settings to compare.
+    remaining: list[MeasureLine | MagLine] = []
     for line in group:
         _check(should_stop)
-        if line.kind != TAPE or line.header.traces_per_metre > 0:
+        if isinstance(line, MagLine) or line.kind != TAPE or line.header.traces_per_metre > 0:
             remaining.append(line)
         else:
             exclude(line, NO_DISTANCE)
     if remaining:
-        dt, t0 = _common_time_settings(remaining)
-        kept = []
+        radar = [ln for ln in remaining if isinstance(ln, MeasureLine)]
+        common = _common_time_settings(radar) if radar else (0.0, 0.0)
+        kept: list[MeasureLine | MagLine] = []
         for line in remaining:
             _check(should_stop)
-            if (
-                abs(line.bins.dt_ns - dt) <= TIME_TOLERANCE
-                and abs(line.bins.t0_ns - t0) <= TIME_TOLERANCE
-            ):
+            if isinstance(line, MagLine) or _times_match(line, common):
                 kept.append(line)
             else:
                 exclude(line, TIME_SETTINGS)
@@ -269,7 +374,7 @@ def _measure_axis(
         # Each kept column at the metre its original trace stands at on the ruler.
         along = line.along()
         cuts = line.breaks()
-        if along.size == 0 or usable_m(along, cuts) < MIN_USABLE_M:
+        if along.size == 0 or usable_m(along, cuts, tuning) < MIN_USABLE_M:
             exclude(line, TOO_SHORT)
         else:
             alongs[line.key] = along
@@ -303,11 +408,7 @@ def _measure_axis(
     local_order = sorted(range(len(measured)), key=lambda j: measured[j].ruled.offset)
     local_nb = neighbour_indices(local_order, local_dirs)
 
-    n_bins = min(ln.bins.data.shape[0] for ln in measured)
-    datas = [ln.bins.data[:n_bins] for ln in measured]
-    cut = [replace(ln.bins, data=d) for ln, d in zip(measured, datas)]
-    medians = bin_medians(cut)
-    window = time_window(cut[0].t_ns, medians)
+    datas, medians, window = _weighted(measured)
     along_list = [alongs[ln.key] for ln in measured]
     axis_m = along_axis(along_list)
     longest = max(float(a.max() - a.min()) for a in along_list)
@@ -327,13 +428,16 @@ def _measure_axis(
         PAIR_LAG_FACTOR * max_lag,
         check,
         [breaks[ln.key] for ln in measured],
+        tuning,
     )
     raw, normalised = line_curves(pairs, local_nb, local_dirs, max_lag, check)
-    found = grid_peak(raw, normalised, BOOTSTRAP)
+    found = grid_peak(raw, normalised, BOOTSTRAP, tuning=tuning)
     if not found.clear:
         return failed(UNCLEAR)
     grid = float(found.destagger)
-    verdicts = per_line_values(pairs, local_order, local_dirs, local_nb, grid, max_lag, check)
+    verdicts = per_line_values(
+        pairs, local_order, local_dirs, local_nb, grid, max_lag, check, tuning
+    )
     for j, line in enumerate(measured):
         if j in verdicts.own:
             out[line.key] = LineResult(line.key, axis, LineStatus.OWN, grid + verdicts.own[j])
