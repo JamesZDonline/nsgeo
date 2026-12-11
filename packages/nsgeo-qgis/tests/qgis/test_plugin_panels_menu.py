@@ -228,16 +228,23 @@ def test_a_survey_click_turns_an_open_gpr_page_to_mag_without_raising_the_panel(
 def test_a_survey_click_gives_a_closed_map_panel_the_grid_without_opening_it(
     shown_plugin, mag_site
 ):
+    from nsgeo_qgis.slice_layer import MAG_LAYER_NAME
+    from qgis.core import QgsProject, QgsRectangle
+
     _, root = mag_site
     _open_mag_site(shown_plugin, root)
-    shown_plugin.show_mag_panel("M2")
+    shown_plugin.show_mag_panel("M2")  # M2 holds no file: nothing drawn
     _choose(shown_plugin, "Map")
     assert shown_plugin.map_dock.isHidden()
     assert shown_plugin.map_dock.instrument() == "mag"
+    assert QgsProject.instance().mapLayersByName(MAG_LAYER_NAME) == []
     shown_plugin.survey_dock.mag_grid_selected.emit("M1")
     QCoreApplication.processEvents()
     assert shown_plugin.map_dock.isHidden()
     assert shown_plugin.mag_dock.grid_combo.currentData() == "M1"
+    layers = QgsProject.instance().mapLayersByName(MAG_LAYER_NAME)
+    assert len(layers) == 1  # the map shows the clicked grid with the panel closed
+    assert layers[0].extent().contains(QgsRectangle(100.0, 100.0, 104.0, 104.0))
 
 
 def test_a_gpr_click_switches_an_open_map_panel_and_keeps_its_grid(shown_plugin, mag_site):

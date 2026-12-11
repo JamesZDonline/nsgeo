@@ -1657,9 +1657,14 @@ class NsgeoPlugin:
         """`gpr_item_clicked`: Processing goes back to the line open in Profile (or
         to nothing) rather than keep a mag grid's steps beside a GPR grid, and the
         Map panel turns to the GPR page, open or closed, never opened or raised, so
-        it opens on what was clicked last (M22 walk C1). A slot: never raises."""
+        it opens on what was clicked last (M22 walk C1). The two fail apart, each
+        with its own message. A slot: never raises."""
         try:
-            self.session.leave_mag_grid()
+            if self.session is not None:
+                self.session.leave_mag_grid()
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not show the line's steps: {exc}", Qgis.MessageLevel.Warning)
+        try:
             panel = self.map_dock
             if panel is not None:
                 panel.set_instrument("gpr")

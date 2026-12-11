@@ -314,6 +314,28 @@ def test_a_gpr_click_with_no_line_open_leaves_processing_empty(surface_plugin):
     assert plugin.processing_dock.list.count() == 0
 
 
+def test_a_gpr_click_still_turns_the_map_page_when_processing_cannot_follow(
+    surface_plugin, monkeypatch
+):
+    """The click's two effects fail apart: a failure to leave the mag grid says
+    so, and the Map panel still turns to the GPR page."""
+    plugin = surface_plugin
+    session = plugin.session
+    session.add_grid(Grid("M1", (100.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32616", 0.5, instrument="mag"))
+    plugin.survey_dock.mag_grid_selected.emit("M1")
+    assert plugin.map_dock.instrument() == "mag"
+    shown = []
+    monkeypatch.setattr(plugin, "message", lambda text, *a, **k: shown.append(text))
+
+    def fail():
+        raise RuntimeError("no steps")
+
+    monkeypatch.setattr(session, "leave_mag_grid", fail)
+    plugin.survey_dock.gpr_item_clicked.emit()
+    assert plugin.map_dock.instrument() == "gpr"
+    assert shown == ["could not show the line's steps: no steps"]
+
+
 def _finite(array):
     return array[np.isfinite(array)]
 

@@ -139,6 +139,21 @@ def test_the_switch_follows_grids_added_and_removed(qgis_app, tmp_path):
     assert dock.instrument() == "gpr"
 
 
+def test_the_magnetometer_tab_stays_chosen_when_a_grid_is_added(qgis_app, tmp_path):
+    """A grid change rebuilds the tabs; with both instruments still there, the
+    Magnetometer tab stays the chosen one and its page stays shown."""
+    session = _site(tmp_path, GPR, MAG)
+    dock, _, mag = _dock(session)
+    session.site_opened.emit()
+    dock.tabs.setCurrentIndex(1)
+    assert dock.instrument() == "mag"
+    session.add_grid(Grid("G2", (540.0, 700.0), 0.0, 20.0, 20.0, CRS, 1.0))
+    assert _tab_texts(dock) == ["GPR", "Magnetometer"]
+    assert dock.tabs.currentIndex() == 1
+    assert dock.instrument() == "mag"
+    assert dock.stack.currentWidget() is mag
+
+
 def test_closing_on_the_mag_page_then_opening_a_gpr_site_shows_gpr(mag_site, tmp_path):
     session, _ = mag_site
     dock, _, _ = _dock(session)
