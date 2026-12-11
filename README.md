@@ -142,6 +142,7 @@ release's notes list everything in it.
 | | The velocity dialog, in two pieces: an RDP column beside each velocity, **Apex** in place of t0, velocities to 3 decimals everywhere, and **Export CSV…** for the fit table; a single fit shows no ±, and a fit is flagged **far from the other fits** when it lies outside the range 95 in 100 fits like the others would (wider when there are few fits) or **poorly constrained** when its points leave it loose; **Use average** takes the plain mean of the ticked fits, with a ± and range from how they scatter, and warns when velocity rises or falls with apex time. An average applied before keeps its value and says what its fits average now. A site with an average applied by this version saves as schema 7, which 0.4.0 cannot open ([#312]) | next release |
 | | Edit lines, reorganised: a tab per job over one table, **Alignment** (Scale and Destagger, with Fit and Measure), **Fix placement** (line start, shift, flip, grid and order) and **GPS lines** when the grid has any; value boxes in place of Set, showing the selected lines' value and taking what you type even when you click OK straight away; beside each control a chip saying how many of the selected lines it changes and why it skips the rest, and a line of help under it; **Apply** writes and keeps the dialog open, and **Cancel** after Apply puts back the lines, their order and the grid's slice lines ([#299], [#309]) | next release |
 | | Antenna separation in velocity fits: both velocity dialogs have an **Antenna separation (m)** field whose **Set** saves it on the line or every line on the grid at once and measures their fits again with the two-leg travel time, so shallow fits no longer read too fast; an applied velocity keeps its number and says what its fit now measures; a DZT converted from pulseEKKO data gives its separation and frequency from its header text, and a line imported from one takes the separation; the Profile panel's velocity mode uses the line's separation too. A site with a separation saves as schema 8, which 0.4.0 cannot open ([#296], [#301]) | next release |
+| M22 | Panels, one per job, in three parts: **Panels ▾ ▸ Default layout** puts nsgeo's panels back in their places, Survey on the left, Profile at the bottom and the rest tabbed on the right with Processing in front, docking a floating one back and leaving QGIS's own panels alone; one **nsgeo Map** panel in place of Slices and Mag, with a GPR page and a Magnetometer page switched by tabs, both maps staying on the canvas whichever page shows, and **Map** and **Map work** in the Panels menu; a Survey click turns the Map panel's page without opening it, and a GPR grid click takes Processing back to the open line; on a site with magnetometer grids, Survey lists a **GPR** and a **Magnetometer** section, and a click on a section turns the Map panel to that page ([#244]) | next release |
 
 ### In progress
 
@@ -151,11 +152,6 @@ release's notes list everything in it.
 - **M17d: Place by GPS** ([#134]): a tape line with a DZG beside it switched
   to GPS placement in place, keeping its processing, velocity fits and picks.
   Being designed.
-- **M22: panels** ([#244]): a Default layout entry in the Panels menu that puts
-  nsgeo's panels back in their places, leaving QGIS's own alone, and one nsgeo
-  Map panel in place of Slices and Mag: a GPR page and a Magnetometer page,
-  switched by tabs, with Map in the Panels menu and Map work in place of
-  Slices work. Being built, in stacked pull requests.
 
 ### Next, in order
 
@@ -182,8 +178,7 @@ than reworking M16–M17 afterwards.
    above the radargram on lines and cuts. Designed, in three parts. The first,
    M19a, M19b's first plan, the cleanup steps, and its Plan B's first part,
    Measure on a magnetometer grid, are done (above); levelling across grids,
-   Plan B's second part, waits for the panels work ([#244]), since both change
-   the Map panel's Magnetometer page.
+   Plan B's second part, can start now that the panels work ([#244]) is done.
 
 Not yet placed in the order:
 

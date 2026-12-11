@@ -616,6 +616,7 @@ class NsgeoPlugin:
         self.docks.append(self.surfaces_dock)
         self.survey_dock.mag_grid_selected.connect(self._mag_grid_clicked)
         self.survey_dock.gpr_item_clicked.connect(self._gpr_item_clicked)
+        self.survey_dock.section_clicked.connect(self._section_clicked)
         # M19b: choosing a mag grid (in Survey, or This grid) points the Processing panel at it.
         self.survey_dock.mag_grid_selected.connect(self._open_mag_grid)
         self.mag_dock.grid_chosen.connect(self._open_mag_grid)
@@ -1668,6 +1669,17 @@ class NsgeoPlugin:
             panel = self.map_dock
             if panel is not None:
                 panel.set_instrument("gpr")
+        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+            self.message(f"could not show the Map panel: {exc}", Qgis.MessageLevel.Warning)
+
+    def _section_clicked(self, instrument: str) -> None:
+        """`section_clicked`: a Survey section row turns the Map panel to its
+        instrument's page, open or closed, never opened or raised, as a grid click
+        does (M22 PR 3 walk S2). Processing is left as it is. A slot: never raises."""
+        try:
+            panel = self.map_dock
+            if panel is not None:
+                panel.set_instrument(instrument)
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             self.message(f"could not show the Map panel: {exc}", Qgis.MessageLevel.Warning)
 
