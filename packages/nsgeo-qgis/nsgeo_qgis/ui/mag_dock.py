@@ -656,8 +656,10 @@ class MagDock(QWidget):
             self.error.emit(f"could not update the Map panel's Magnetometer page: {exc}")
 
     def _on_steps_changed(self, grid_id: str) -> None:
-        """`mag_steps_changed`: redraw when the change touches a grid on the map (or
-        nothing is drawn yet); another grid's steps cost the map nothing."""
+        """`mag_steps_changed`: redraw when the change touches a grid on the map, or,
+        with nothing drawn, a grid the view would draw; another grid's steps cost
+        the map nothing, so a map that failed is not tried (and its warning not
+        repeated) for them (#306)."""
         try:
             if self._difference is not None:
                 grid, _index = self._difference
@@ -668,7 +670,10 @@ class MagDock(QWidget):
                     # step. Back to the panel's view (the plugin unticks the page's button).
                     self._difference = None
                 self.refresh()  # an edit or a toggle: redraw and stay on
-            elif self._map is None or self._out_of_date():
+            elif self._map is None:
+                if grid_id in {grid.id for _mag, grid, _steps in self._items()[0]}:
+                    self.refresh()
+            elif self._out_of_date():
                 self.refresh()
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             self.error.emit(f"could not update the Map panel's Magnetometer page: {exc}")

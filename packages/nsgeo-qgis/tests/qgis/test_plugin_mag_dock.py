@@ -619,6 +619,31 @@ def test_a_step_change_on_a_grid_not_drawn_does_not_redraw(world, mag_site):
     assert len(redraws) == 1
 
 
+def test_a_failed_map_is_not_tried_again_for_a_grid_it_does_not_show(world, mag_site, monkeypatch):
+    """This grid on a grid whose steps refuse: the map is None and says why. A step
+    change on another grid (Apply to mag grids…) neither redraws nor warns again;
+    one on the shown grid does (#306 item 4)."""
+    from nsgeo.mag import Destripe
+
+    def refuse(self, rec):
+        raise ValueError("no good")
+
+    monkeypatch.setattr(Destripe, "apply", refuse)
+    session, root = mag_site
+    _third_grid(session, root)
+    dock = world.dock
+    dock.show_grid("M2")
+    session.set_mag_step_enabled("M2", 1, True)
+    assert dock.current_map() is None
+    redraws = _count(dock.map_changed)
+    errors = _count(dock.error)
+    session.apply_mag_steps_to("M2", ["M1", "M3"])
+    assert redraws == [] and errors == []
+    session.set_mag_step_enabled("M2", 1, False)
+    assert dock.current_map() is not None
+    assert len(redraws) == 1
+
+
 def test_a_step_change_on_a_refusing_grid_redraws(world, mag_site, monkeypatch):
     """A grid left out because it refused is redrawn when its steps change: the
     change may be the fix."""
