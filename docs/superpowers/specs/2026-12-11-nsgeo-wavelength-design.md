@@ -17,11 +17,11 @@ known.
 
 ## What it does
 
-1. **Where it shows.** The velocity label in the profile toolbar gains a wavelength:
-   `v = 0.100 m/ns (Grid G2) · λ 0.33 m`, or `RDP = 9.0 (Grid G2) · λ 0.33 m`. λ is always in
-   metres, to two decimals, whichever quantity the label is set to (#289). It uses the velocity
-   the label already shows: `VelocityModel.surface_velocity`, so the top layer's for a layered
-   model.
+1. **Where it shows.** The velocity label in the profile toolbar gains a wavelength, right after
+   the velocity and before its source: `v = 0.100 m/ns · λ 0.33 m (Grid G2)`, or
+   `RDP = 9.0 · λ 0.33 m (Grid G2)`. λ is always in metres, to two decimals, whichever quantity
+   the label is set to (#289). It uses the velocity the label already shows:
+   `VelocityModel.surface_velocity`, so the top layer's for a layered model.
 2. **The frequency.** The peak of the line's average amplitude spectrum over the whole record:
    `nsgeo.spectrum.trace_spectra` (the Spectrum view's own maths, #34), averaged over traces with
    finite spectra, and the frequency of its highest row.
@@ -74,6 +74,12 @@ be heavy; this is why it runs only on the changes in item 5.
   - **The whole line, before gain. Chosen**: one steady number per line and processing. Its known
     weakness: it is mostly the shallow part's frequency, so at depth λ is longer than shown
     (about 25% on the owner's lines).
+- **Where λ sits in the label** (chosen 2026-12-11 from renders of the real panel). The label is
+  the toolbar's last widget and is cut from the right with "…" when the panel is narrow.
+  - At the end, after the source: λ is the first thing cut. It needs about 1300 px of panel width.
+  - **Right after the velocity, before the source. Chosen**: the source name is cut first, and λ
+    stays whole down to about 1130 px. Below about 1020 px the velocity itself is already cut
+    today, whatever the order.
 - **Peak or centroid.** The power-weighted centroid was steadier between lines but sat 10–100 MHz
   above the peak, and above what a geophysicist reads off a spectrum as the dominant frequency.
   The peak was in the design the owner approved.
