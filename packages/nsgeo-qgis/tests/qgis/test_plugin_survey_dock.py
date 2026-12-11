@@ -2821,6 +2821,24 @@ def test_a_ctrl_or_shift_click_on_a_section_row_names_nothing(mag_dock):
     assert named == []
 
 
+def test_a_real_right_click_on_a_section_row_names_nothing(mag_dock, answer_modal):
+    """A right button press and release through the tree's own mouse handling:
+    only a left click turns the Map panel's page. (_right_click emits the menu
+    signal alone, so it cannot show this.)"""
+    _, dock = mag_dock
+    answer_modal(QMenu, "exec", None)
+    named = []
+    dock.section_clicked.connect(named.append)
+    dock.resize(400, 600)
+    dock.show()
+    for section in _sections(dock).values():
+        pos = dock.tree.visualItemRect(section).center()
+        QTest.mouseClick(
+            dock.tree.viewport(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, pos
+        )
+    assert named == []
+
+
 def test_selection_removal_and_follow_current_work_inside_sections(mag_dock, answer_modal):
     session, dock = mag_dock
     sections = _sections(dock)
