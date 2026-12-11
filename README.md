@@ -151,6 +151,9 @@ release's notes list everything in it.
 - **M17d: Place by GPS** ([#134]): a tape line with a DZG beside it switched
   to GPS placement in place, keeping its processing, velocity fits and picks.
   Being designed.
+- **M22: panels** ([#244]): a Default layout entry in the Panels menu that puts
+  nsgeo's panels back as tabs on the right; then one Map panel for Slices and
+  Mag. Being built, in three pull requests; the first is Default layout.
 
 ### Next, in order
 

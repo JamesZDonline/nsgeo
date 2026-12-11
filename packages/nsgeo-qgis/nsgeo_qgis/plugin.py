@@ -839,6 +839,7 @@ class NsgeoPlugin:
             lambda: self._apply_layout((self.survey_dock, self.slices_dock))
         )
         menu.addAction("Show all").triggered.connect(self._show_all_panels)
+        menu.addAction("Default layout").triggered.connect(self._default_layout)
 
         self.toolbar.addSeparator()
         self.act_panels = self._toolbar_menu_button(
@@ -896,6 +897,43 @@ class NsgeoPlugin:
                 dock.show()
         except Exception as exc:  # noqa: BLE001 -- a QAction.triggered slot
             self.message(f"could not show the panels: {exc}", Qgis.MessageLevel.Warning)
+
+    def _right_tab_docks(self) -> list[Any]:
+        """The panels that share the right-hand tab group, the first
+        being the one the rest are tabbed onto and the one left in front."""
+        return [self.processing_dock, self.slices_dock, self.surfaces_dock, self.mag_dock]
+
+    def _default_layout(self) -> None:
+        """Default layout (#244): every nsgeo panel back in its place --
+        Survey on the left, Profile at the bottom, the rest tabbed on the
+        right with Processing in front. A panel that was closed stays
+        closed; QGIS's own panels are left alone.
+
+        Uses the main window's `addDockWidget`, not `iface`'s, which would
+        register the panel a second time.
+        """
+        closed = [d for d in self.docks if d.isHidden()]
+        try:
+            main = self.iface.mainWindow()
+            for dock in self.docks:
+                if dock.isFloating():
+                    dock.setFloating(False)
+            main.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.survey_dock)
+            main.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.profile_dock)
+            tabs = self._right_tab_docks()
+            for dock in tabs:
+                main.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
+            for dock in tabs[1:]:
+                main.tabifyDockWidget(tabs[0], dock)
+            tabs[0].raise_()
+        except Exception as exc:  # noqa: BLE001 -- a QAction.triggered slot
+            self.message(f"could not put the panels back: {exc}", Qgis.MessageLevel.Warning)
+        finally:
+            # Qt may show a dock it re-adds; this keeps a closed panel closed,
+            # even after a half-applied layout.
+            for dock in closed:
+                with contextlib.suppress(Exception):
+                    dock.close()
 
     def unload(self) -> None:
         project = QgsProject.instance()

@@ -21,7 +21,7 @@ from qgis.PyQt.QtCore import QCoreApplication, QEvent, Qt
 from qgis.PyQt.QtWidgets import QTabBar, QToolButton
 
 PANELS = ("Survey", "Profile", "Processing", "Slices", "Surfaces", "Mag")
-LAYOUTS = ("Profile work", "Slices work", "Show all")
+LAYOUTS = ("Profile work", "Slices work", "Show all", "Default layout")
 
 
 def _entries(plugin):
@@ -392,6 +392,76 @@ def test_a_layout_that_fails_is_reported(fake_iface, shown_plugin, monkeypatch):
     _choose(shown_plugin, "Profile work")
     item = fake_iface.messageBar().currentItem()
     assert item is not None and "no room" in item.text()
+
+
+def test_default_layout_docks_each_panel_in_its_place(fake_iface, shown_plugin):
+    plugin = shown_plugin
+    main = fake_iface.mainWindow()
+    right = Qt.DockWidgetArea.RightDockWidgetArea
+    main.addDockWidget(right, plugin.survey_dock)
+    plugin.processing_dock.setFloating(True)
+    main.splitDockWidget(plugin.slices_dock, plugin.surfaces_dock, Qt.Orientation.Vertical)
+
+    _choose(plugin, "Default layout")
+
+    _wait_for(lambda: _bar_of(plugin.processing_dock) is not None, "the right tabs")
+    assert main.dockWidgetArea(plugin.survey_dock) == Qt.DockWidgetArea.LeftDockWidgetArea
+    assert main.dockWidgetArea(plugin.profile_dock) == Qt.DockWidgetArea.BottomDockWidgetArea
+    for dock in (plugin.processing_dock, plugin.slices_dock, plugin.surfaces_dock):
+        assert main.dockWidgetArea(dock) == right
+        assert not dock.isFloating()
+    tabbed = main.tabifiedDockWidgets(plugin.processing_dock)
+    assert plugin.slices_dock in tabbed
+    assert plugin.surfaces_dock in tabbed
+    assert _in_front(plugin.processing_dock)
+
+
+def test_default_layout_leaves_a_closed_panel_closed_and_it_opens_into_the_tabs(
+    fake_iface, shown_plugin
+):
+    plugin = shown_plugin
+    main = fake_iface.mainWindow()
+    assert plugin.mag_dock.isHidden()
+
+    _choose(plugin, "Default layout")
+    assert plugin.mag_dock.isHidden()
+
+    _choose(plugin, "Mag")
+    _wait_for(lambda: _bar_of(plugin.mag_dock) is not None, "Mag in the tabs")
+    assert plugin.mag_dock in main.tabifiedDockWidgets(plugin.processing_dock)
+    assert _in_front(plugin.mag_dock)
+
+
+def test_default_layout_leaves_a_qgis_panel_in_the_group_alone(fake_iface, shown_plugin):
+    plugin = shown_plugin
+    main = fake_iface.mainWindow()
+    right = Qt.DockWidgetArea.RightDockWidgetArea
+    layers = QgsDockWidget("Layers", main)
+    layers.setObjectName("Layers")
+    main.addDockWidget(right, layers)
+    main.tabifyDockWidget(plugin.processing_dock, layers)
+    _wait_for(lambda: _bar_of(layers) is not None, "Layers tabbed on")
+
+    _choose(plugin, "Default layout")
+
+    assert not layers.isHidden()
+    assert not layers.isFloating()
+    assert main.dockWidgetArea(layers) == right
+    assert plugin.slices_dock in main.tabifiedDockWidgets(plugin.processing_dock)
+
+
+def test_a_default_layout_that_fails_is_reported(fake_iface, shown_plugin, monkeypatch):
+    def refuse(*_args):
+        raise RuntimeError("no room")
+
+    monkeypatch.setattr(fake_iface.mainWindow(), "tabifyDockWidget", refuse)
+    assert shown_plugin.mag_dock.isHidden()
+    _choose(shown_plugin, "Default layout")
+    assert shown_plugin.mag_dock.isHidden()
+    item = fake_iface.messageBar().currentItem()
+    assert item is not None
+    assert "could not put the panels back" in item.text()
+    assert "no room" in item.text()
 
 
 def test_unloading_removes_the_panels_button_and_its_menu(fake_iface, qgis_app):
