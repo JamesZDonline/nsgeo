@@ -1322,6 +1322,7 @@ class SiteSession(QObject):
         *,
         grid_id: str | None = None,
         order: Sequence[str] | None = None,
+        slice_lines: Sequence[str] | None = None,
     ) -> EditOutcome:
         """Apply every edit, and an optional survey order for `grid_id`, as
         one change: one dirty mark and one `lines_changed` (line editing spec
@@ -1333,6 +1334,11 @@ class SiteSession(QObject):
         grid is in another CRS than the line's track. The rest still apply.
         A `TrackEdit` changes only a GPS line's grid, label, destagger and Spacing.
 
+        `slice_lines` puts `grid_id`'s remembered slice lines back to that list
+        once the edits are done, when the grid remembers a list (a remembered
+        "every line", or none, is left alone); a change marks the site dirty
+        and emits `slice_sources_changed` once.
+
         A key is the file path, so editing never changes one: the current
         and preview lines, stacks, profiles, velocity, fits and channels all
         stay attached. `ValueError` for `order` without `grid_id` or a key
@@ -1341,6 +1347,8 @@ class SiteSession(QObject):
         site = self._require_site()
         if order is not None and grid_id is None:
             raise ValueError("an order needs the grid it orders")
+        if slice_lines is not None and grid_id is None:
+            raise ValueError("slice lines need the grid they belong to")
         keys = [e.key for e in edits]
         if len(set(keys)) != len(keys):
             raise ValueError("a line may be edited only once per change")
@@ -1453,6 +1461,10 @@ class SiteSession(QObject):
             self.lines_changed.emit()
         for key in reattached:
             self.stack_changed.emit(key)
+        if slice_lines is not None and grid_id is not None:
+            remembered = site.slice_sources.get(grid_id, {}).get("lines")
+            if isinstance(remembered, list) and remembered != list(slice_lines):
+                self._update_source(grid_id, lines=list(slice_lines))
         return EditOutcome(
             changed=tuple(key for key, _, _ in applied),
             reordered=reordered,

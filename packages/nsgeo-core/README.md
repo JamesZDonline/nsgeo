@@ -389,16 +389,20 @@ How a velocity is written for the user: in m/ns, or as relative dielectric permi
 | Name | Purpose |
 |---|---|
 | `QUANTITY_VELOCITY`, `QUANTITY_RDP`, `QUANTITIES` | The two ways to show a velocity: `"velocity"` and `"rdp"`. |
-| `VELOCITY_DECIMALS` | Decimals of m/ns in every velocity readout of the Profile panel (3). |
+| `VELOCITY_DECIMALS` | Decimals of m/ns in every velocity readout in the plugin (3). |
 | `RDP_DECIMALS` | Decimals of RDP (1). |
 | `check_quantity` | Raises `ValueError` unless its argument is one of `QUANTITIES`. |
 | `rdp_from_velocity` | (c / v)²; raises `ValueError` for a velocity that is not positive and finite. |
 | `velocity_text` | `v = 0.100 m/ns` or `RDP = 9.0`. |
-| `velocity_fit_text` | A fit's value and standard error at a fixed width: `v = 0.101 ± 0.003 m/ns` or `RDP =  8.8 ±  0.6` (σ of RDP is 2 · RDP · σv / v). |
+| `velocity_number` | A velocity to `VELOCITY_DECIMALS`, no unit: `0.117`. |
+| `rdp_number` | An RDP to `RDP_DECIMALS`: `6.6`. |
+| `rdp_sigma` | The σ of the RDP a velocity implies: 2 · RDP · σv / v. |
+| `same_velocity` | Whether two velocities read the same at `VELOCITY_DECIMALS`. |
+| `velocity_fit_text` | A single fit's value at a fixed width, with no ±: `v = 0.101 m/ns` or `RDP =  8.8`. |
 
 ### `nsgeo.destagger`
 
-The destagger a grid's lines need, measured from the lines themselves: each line is compared with its neighbours walked the other way.
+The destagger a grid's lines need, measured from the lines themselves: each line is compared with its neighbours walked the other way. A magnetometer grid's traverses are measured the same way, with their own tuning.
 
 | Name | Purpose |
 |---|---|
@@ -406,16 +410,22 @@ The destagger a grid's lines need, measured from the lines themselves: each line
 | `AxisResult` | One axis's grid value, its 95% spread in metres, the lines used, and the reason when it could not be measured. |
 | `DestaggerResult` | The result per axis and per line. |
 | `EnvelopeBins` | An envelope averaged into time bins, with the time of bin 0 and the bin spacing. |
+| `GPR_TUNING` | Measure's numbers for GPR lines, tuned on the GPS survey's Grids 1 and 2. |
 | `GPS` | The kind of a GPS line: Measure reads it apart from tape lines. |
 | `LineResult` | One line's status, value for its Destagger cell (None when not measured) and reason. |
 | `LineStatus` | Grid value, own value, changes partway along, no clear match, or not measured. |
+| `MAG_TUNING` | Measure's numbers for magnetometer traverses, tuned on six Grad601 grids. |
+| `MagLine` | One magnetometer traverse to measure: its readings in walked order (NaN where missing) and its place on the grid's ruler at destagger 0. |
 | `MeasureLine` | One line to measure: its bins, its placement as shown now, and its DZT header. |
 | `MeasureStopped` | Raised when the caller's `should_stop` returns True. |
 | `NO_NEIGHBOUR` | The reason a line gets when no line walked the other way lies beside it. |
 | `TAPE` | The kind of a tape line, the default of a `MeasureLine`. |
+| `Tuning` | The numbers Measure was tuned with for one kind of instrument: end trim, filter lengths, how clear a match must be, and the per-line thresholds. |
 | `envelope_bins` | Dewow, background removal, analytic envelope, then 8-sample time bins, for one channel's samples. |
 | `measure_destagger` | The grid value per axis, and each line's result, for a set of placed lines: its own value when it is clearly off on its own, otherwise the grid value. |
+| `measure_mag` | `measure_destagger` for magnetometer traverses, with `MAG_TUNING`. |
 | `one_way_result` | What `measure_destagger` gives when no axis was walked both ways, from the placements alone, so no line need be read; None when some axis was. |
+| `traverse_lines` | A mag file's traverses as `MagLine`s: its readings, never its cleanup steps, placed as given at destagger 0. |
 
 ### `nsgeo.hyperbola_trace`
 
@@ -450,6 +460,8 @@ Radar velocity from a diffraction hyperbola, with its standard error.
 | `radar_clock_note` | The note for a fit made on the radar's own clock when the first break is more than half a sample from zero; says what the velocity would be from the first break, in m/ns or as RDP (keyword `quantity`). |
 | `applied_fit_note` | Says so when a velocity applied from a fit is no longer what that fit measures. |
 | `unusable_fit_note` | The text for a stored fit that cannot be measured again, with the reason. |
+| `poorly_constrained` | Whether a fit's standard error is over a fifth of its velocity: strictly greater, so exactly 0.2 is not flagged. |
+| `POORLY_CONSTRAINED_RATIO` | The fraction `poorly_constrained` tests against (0.2). |
 
 ### `nsgeo.velocity_source`
 
@@ -457,10 +469,25 @@ Where a line's or a grid's velocity came from: the saved fits that made it.
 
 | Name | Purpose |
 |---|---|
-| `VelocitySource` | The record on a `Line` or `Grid`: how the velocity was made (`fit` or `weighted mean`), its member fits, the velocity and its standard error, and when it was applied. `from_fits` builds it, `summary` names it, `to_dict` and `from_dict` give the survey-JSON form. |
+| `VelocitySource` | The record on a `Line` or `Grid`: how the velocity was made (`fit` or `mean`; an older file's `weighted mean` still loads), its member fits, the velocity and its standard error, and when it was applied. `from_fits` builds it (the plain mean and its standard error for several fits), `is_average` is true for `mean` and old `weighted mean` records, `summary` names it, `to_dict` and `from_dict` give the survey-JSON form. |
 | `SourceFit` | One member of a record: the line key, fit id and `fitted_at` that identify the fit, and a copy of its numbers (t0, velocity, standard error, zero) as used, so the record holds after the fit is deleted or its line changes. `of` copies a `StoredFit`. |
-| `weighted_mean` | Inverse-variance mean of velocity and standard-error pairs, with its standard error. Raises `ValueError` for no fits, a standard error that is zero, negative or not finite, or one so small that its weight overflows the total; the last two name the fit (`fit N`, counted from 1). |
-| `METHOD_FIT`, `METHOD_WEIGHTED_MEAN` | The two ways a record's velocity is made: one picked fit, or the weighted mean of several. |
+| `METHOD_FIT`, `METHOD_MEAN`, `METHOD_WEIGHTED_MEAN` | The ways a record's velocity is made: one picked fit, the plain mean of several, or (read from older files, never written) their inverse-variance mean. |
+
+### `nsgeo.velocity_spread`
+
+How much a set of hyperbola fits scatter, in place of each fit's own optimistic standard error.
+
+| Name | Purpose |
+|---|---|
+| `Spread` | The mean, sample SD, standard error (SD over root n) and range of some velocities; SD and standard error are `None` for one value. |
+| `fit_spread` | The `Spread` of a list of values. Raises `ValueError` for none, or one that is not finite. |
+| `far_from_others` | The keys whose value lies more than `far_limit` sample SDs from the mean of all the other values (others taken by position, so equal values count separately). When the others have no spread, any differing value is far. Fewer than `FAR_MIN_FITS` values give an empty set. |
+| `far_limit` | How many sample SDs from the others' mean a fit must lie to be far, given the number of others: the 95% prediction interval for one more fit like the others (3.56 with 4 others, 2.17 with 18). Raises `ValueError` for fewer than 2 others. |
+| `FAR_MIN_FITS` | The far-from-others rule needs at least 5 fits. |
+| `ApexTrend` | A least-squares line of velocity against apex time: slope and its error (m/ns per ns), the shallowest and deepest apex, and the line's velocity at each. `clear` is true when the slope is over `trend_limit(n)` times its error; `n` is the number of points. |
+| `apex_trend` | Fits `(apex_ns, v)` pairs by ordinary least squares; `None` with fewer than `TREND_MIN_FITS` pairs or when every apex time is equal. |
+| `trend_limit` | How many standard errors a slope must exceed to be clear, given the number of points: the 95% two-sided Student's t for n - 2 degrees of freedom (4.30 with 4 points, 2.11 with 19). Raises `ValueError` for fewer than 3 points. |
+| `TREND_MIN_FITS` | The trend rule needs at least 4 fits. |
 
 ### `nsgeo.vtkxml`
 

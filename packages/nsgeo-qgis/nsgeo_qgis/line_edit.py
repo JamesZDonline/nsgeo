@@ -148,6 +148,13 @@ def placement_note(placement: GridPlacement, grid: Grid) -> str:
     return "; ".join(parts)
 
 
+def _label(seen: str | None, edit: str | None) -> str | None:
+    """The label an edit leaves: `None` keeps the seen one, `""` clears it."""
+    if edit is None:
+        return seen
+    return edit or None
+
+
 @dataclass(frozen=True)
 class Inset:
     """A Start worked out when the edit is applied, against the length of the
@@ -205,7 +212,7 @@ class LineEdit:
             offset=p.offset if self.offset is None else self.offset,
             start_along=start,
             direction=dirn,
-            label=p.label if self.label is None else self.label,
+            label=_label(p.label, self.label),
             scale=scale,
             travel_shift=p.travel_shift if self.travel_shift is None else self.travel_shift,
         )
@@ -263,7 +270,7 @@ class TrackEdit:
         return dataclasses.replace(
             p,
             grid_id=p.grid_id if self.grid_id is None else self.grid_id,
-            label=p.label if self.label is None else self.label,
+            label=_label(p.label, self.label),
             travel_shift=p.travel_shift if self.travel_shift is None else self.travel_shift,
             smooth_m=p.smooth_m if self.smooth_m is None else self.smooth_m,
             even=p.even if self.even is None else self.even,
@@ -283,6 +290,38 @@ class TrackEdit:
             and abs(p.smooth_m - self.seen.smooth_m) <= SAME_M
             and p.even == self.seen.even
         )
+
+
+def put_back(
+    key: str,
+    seen: GridPlacement | TrackPlacement,
+    opened: GridPlacement | TrackPlacement,
+) -> LineEdit | TrackEdit:
+    """The edit, against `seen`, whose `placed` is exactly `opened`: what
+    Cancel sends to put a line back as it was when Edit lines opened. A label
+    the line never had goes back as `""`, which `placed` reads as no label."""
+    label = "" if opened.label is None else opened.label
+    if isinstance(opened, TrackPlacement):
+        return TrackEdit(
+            key,
+            seen=seen,  # type: ignore[arg-type]
+            label=label,
+            grid_id=opened.grid_id,
+            travel_shift=opened.travel_shift,
+            smooth_m=opened.smooth_m,
+            even=opened.even,
+        )
+    return LineEdit(
+        key,
+        seen=seen,  # type: ignore[arg-type]
+        label=label,
+        offset=opened.offset,
+        direction=opened.direction,
+        start_along=float(opened.start_along),
+        grid_id=opened.grid_id,
+        scale=opened.scale,
+        travel_shift=opened.travel_shift,
+    )
 
 
 @dataclass(frozen=True)
@@ -308,6 +347,22 @@ class EditOutcome:
             text = "reordered the lines"
         else:
             text = "nothing changed"
+        for s in self.skipped:
+            text += f"; {s.label} {s.reason}, so it was left as it is"
+        return text
+
+    def put_back_message(self) -> str:
+        n = len(self.changed)
+        s_ = "" if n == 1 else "s"
+        if n and self.reordered:
+            text = f"put {n} line{s_} and the order back as they were when Edit lines opened"
+        elif n:
+            was = "it was" if n == 1 else "they were"
+            text = f"put {n} line{s_} back as {was} when Edit lines opened"
+        elif self.reordered:
+            text = "put the order back as it was when Edit lines opened"
+        else:
+            text = "nothing needed putting back"
         for s in self.skipped:
             text += f"; {s.label} {s.reason}, so it was left as it is"
         return text
@@ -364,6 +419,7 @@ __all__ = [
     "is_fitted",
     "length_along",
     "placement_note",
+    "put_back",
     "same_placement",
     "span_m",
     "start_at_inset",

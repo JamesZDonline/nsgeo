@@ -37,7 +37,7 @@ from nsgeo.processing.stack import StepStack
 from nsgeo.slices.interpolate import METHODS
 from nsgeo.velocity import VelocityModel
 from nsgeo.velocity_fit import StoredFit, fit_number
-from nsgeo.velocity_source import SourceFit, VelocitySource
+from nsgeo.velocity_source import METHOD_MEAN, SourceFit, VelocitySource
 
 __all__ = [
     "ProjectError",
@@ -69,6 +69,10 @@ MAG_SCHEMA_VERSION = TRACK_SCHEMA_VERSION + 1
 #: 4, or 5 with mag (radar formats spec §16). M19's magnetometer version merged
 #: first, so this one chains from it.
 TRACK_ANCHOR_SCHEMA_VERSION = MAG_SCHEMA_VERSION + 1
+#: A site with any `"mean"` velocity record saves as 7, so a build that predates
+#: it refuses the file instead of failing on the unknown method. A site whose
+#: only record is an old `"weighted mean"` keeps its old version.
+MEAN_RECORD_SCHEMA_VERSION = TRACK_ANCHOR_SCHEMA_VERSION + 1
 READABLE_SCHEMA_VERSIONS = (
     SCHEMA_VERSION,
     CUTS_SCHEMA_VERSION,
@@ -76,6 +80,7 @@ READABLE_SCHEMA_VERSIONS = (
     TRACK_SCHEMA_VERSION,
     MAG_SCHEMA_VERSION,
     TRACK_ANCHOR_SCHEMA_VERSION,
+    MEAN_RECORD_SCHEMA_VERSION,
 )
 
 
@@ -473,6 +478,13 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
     has_record = any(g.velocity_source is not None for g in site.grids) or any(
         ln.velocity_source is not None for ln in site.lines
     )
+    has_mean = any(
+        g.velocity_source is not None and g.velocity_source.method == METHOD_MEAN
+        for g in site.grids
+    ) or any(
+        ln.velocity_source is not None and ln.velocity_source.method == METHOD_MEAN
+        for ln in site.lines
+    )
     anchored = any(
         isinstance(ln.placement, TrackPlacement)
         and (ln.placement.anchor_on != ANCHOR_RTK or ln.placement.smooth_m != 0.0)
@@ -486,7 +498,9 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
     )
     # The highest feature the site holds names the version, so a build that
     # cannot read that feature refuses the file instead of dropping it.
-    if anchored:
+    if has_mean:
+        version = MEAN_RECORD_SCHEMA_VERSION
+    elif anchored:
         version = TRACK_ANCHOR_SCHEMA_VERSION
     elif has_mag:
         version = MAG_SCHEMA_VERSION
