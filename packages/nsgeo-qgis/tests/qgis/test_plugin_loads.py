@@ -31,6 +31,31 @@ def test_class_factory_builds_a_plugin_that_adds_and_removes_its_ui(fake_iface):
     assert plugin.loader is None
 
 
+def _smoke_probe_docks():
+    """The panel titles CI's smoke job looks for in each QGIS, read from the
+    probe's source: running the probe would schedule its own run and exit."""
+    import ast
+    from pathlib import Path
+
+    probe = Path(nsgeo_qgis.__file__).resolve().parents[1] / "scripts" / "smoke_probe.py"
+    for node in ast.parse(probe.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and [t.id for t in node.targets] == ["DOCKS"]:
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"no DOCKS in {probe}")
+
+
+def test_the_smoke_probe_looks_for_panels_the_plugin_makes(fake_iface):
+    """A renamed panel (Slices became Map, #244) fails here, not first in CI's
+    smoke job, which no local tier runs."""
+    plugin = nsgeo_qgis.classFactory(fake_iface)
+    plugin.initGui()
+    try:
+        titles = {dock.windowTitle() for dock in fake_iface.docks}
+        assert set(_smoke_probe_docks()) <= titles
+    finally:
+        plugin.unload()
+
+
 def test_the_plugin_builds_and_disposes_its_map_link(fake_iface):
     canvas = fake_iface.mapCanvas()
     before = len(canvas.scene().items())
