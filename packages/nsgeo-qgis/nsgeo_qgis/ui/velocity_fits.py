@@ -1,16 +1,8 @@
 """The fits a velocity dialog lists: each line's fits measured at its current
-time zero, and which of them disagree with one another.
-
-A pair whose velocities differ by more than 2 * sqrt(s1^2 + s2^2) is
-flagged. That is a passive diagnostic, not a refusal: it says the ground looks
-layered, which a later Dix conversion acts on.
+time zero.
 """
 
 from __future__ import annotations
-
-import math
-from collections.abc import Mapping
-from typing import TypeVar
 
 from nsgeo.velocity_fit import (
     CROSSES_CARRY_FIT,
@@ -22,26 +14,6 @@ from nsgeo.velocity_fit import (
 from nsgeo_qgis.session import SiteSession
 
 Ref = tuple[str, str]  # (line key, fit id): every line has a fit-1
-_K = TypeVar("_K")
-
-# Two fits disagree when their velocities differ by more than this many
-# combined standard errors. 1 would cry wolf on about a third (31.7%) of pairs
-# that are genuinely identical; 2 flags about 4.6%, the conventional line.
-_DISAGREEMENT_SIGMAS = 2.0
-
-
-def disagreeing_fit_ids(fits: Mapping[_K, StoredFit]) -> frozenset[_K]:
-    """Keys of every fit that disagrees with at least one other: velocities
-    further apart than `_DISAGREEMENT_SIGMAS` times the two standard errors
-    combined in quadrature."""
-    items = list(fits.items())
-    flagged: set[_K] = set()
-    for i, (id_a, a) in enumerate(items):
-        for id_b, b in items[i + 1 :]:
-            combined = math.hypot(a.v_stderr_m_ns, b.v_stderr_m_ns)
-            if abs(a.v_m_ns - b.v_m_ns) > _DISAGREEMENT_SIGMAS * combined:
-                flagged.update((id_a, id_b))
-    return frozenset(flagged)
 
 
 def fits_at_line_zero(

@@ -131,6 +131,10 @@ SHADOWED = {
     # M19b Task 3: MagStepsPage.difference_toggled joins ProcessingDock's own. The
     # plugin connects the dock's, and (Task 4) the page's to the Mag panel.
     "difference_toggled": {"declared": 2, "connects": 2},
+    # #299 Task 3: ValueBox.committed joins ParamForm.committed. ProcessingDock and
+    # MagStepsPage connect the form's; the Edit lines dialog its four boxes' (#299 Task 4
+    # adds Smooth).
+    "committed": {"declared": 2, "connects": 6},
 }
 
 

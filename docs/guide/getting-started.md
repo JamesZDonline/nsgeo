@@ -213,15 +213,30 @@ the same choice, and it is kept for your next session.
 
 **Set velocity…** on a grid's right-click menu opens the grid's velocity dialog.
 It lists every velocity fit saved on the grid's lines, with the line each one is
-on. Tick the fits you want and click **Use average**: the box takes their
-average, weighted by each fit's ±, so tighter fits count for more. A warning
-says when ticked fits disagree, which can mean the ground is layered. You can
-also click one fit to use its velocity, or type a number. **Apply** sets the
-grid's velocity, and the grid remembers which fits it came from: the Survey
-panel shows, for example, `v 0.090 (average of 6 fits)`. Slices and cuts on the
-grid use the grid's velocity. Lines with their own override are starred, and
-**Apply** leaves their overrides alone. A line's **Set velocity override…** has
-the same ticks and **Use average** over that line's fits.
+on. Each fit is listed with its apex time, its velocity and its relative
+permittivity (RDP). A single fit has no ± of its own. A fit can carry a flag:
+**far from the other fits** when its velocity lies outside the range that 95 in
+100 fits like the others would fall in, or **poorly constrained** when its
+points leave its velocity uncertain. With few fits that range is wider: about
+3.6 standard deviations from the others' average at five fits listed, falling
+to about 2.2 at twenty. Five or more fits must be listed before any is flagged
+far. Tick the fits you want and click **Use average**: the box takes their plain
+mean, and each fit counts once. With three or more ticked, the average's ± and
+the range of velocities come from how far the fits scatter from one another.
+With four or more ticked, the dialog also checks for a change with depth. It
+warns when velocity clearly rises or falls with apex time, which can mean the
+ground is layered. It warns only when the rise or fall is larger than scatter
+alone would give 95 times in 100, which takes a steeper change when there are
+few fits. With two or three ticked it says there are too few fits to check.
+You can also click one fit to use its velocity,
+or type a number. **Apply** sets the grid's velocity, and the grid remembers
+which fits it came from: the Survey panel shows, for example,
+`v 0.090 (average of 6 fits)`. Slices and cuts on the grid use the grid's
+velocity. Lines with their own override are starred, and **Apply** leaves their
+overrides alone. A line's **Set velocity override…** has the same ticks and
+**Use average** over that line's fits.
+**Export CSV…** saves the table, one row per fit, for a spreadsheet: the line, the
+fit, its apex time, trace and distance, v, RDP, rms, points and the flag.
 
 In either dialog, selecting a fit shows it in the Profile panel, so you can
 check a suspicious one against the data. Its line is shown, as a preview
@@ -325,7 +340,7 @@ with it.
    (m)** too. The azimuth is measured clockwise from north to the grid's +Y axis.
 6. **Velocity (m/ns)** is optional. Left at **from line headers**, each line
    uses the dielectric in its own file header for depths. The note beside the
-   box shows what the headers give, for example `header ε 14 ≈ 0.0801 m/ns`.
+   box shows what the headers give, for example `header ε 14 ≈ 0.080 m/ns`.
    The header value is only the instrument's setting, not a measurement, so
    enter a velocity when you have a better one, for example from a fit. You can
    change it later with **Set velocity…** on the grid's right-click menu, or
@@ -436,33 +451,62 @@ another.
 
 If a line went in with the wrong start, offset, direction or grid, right-click
 the grid and choose **Edit lines…**. A table opens with every line on the grid,
-in survey order. You can change a line's **Label**, **Offset (m)**, **Dir**,
-**Start (m)** and **Grid**. Use **↑** and **↓** to set the order the Survey
-panel shows. Closing a **Grid** list hands the
-keyboard back to the table, so scrolling the table never changes a line's grid.
-A **Grid** box takes the mouse wheel only when you reach it with **Tab**.
+in survey order, and a tab bar above it with one tab for each job. The table keeps
+its rows and your selection when you change tab; the tab chooses which columns it
+shows and which controls sit under it. A tab with a change not yet applied has a
+dot after its name. The dialog opens on **Alignment**.
 
-The panel under the table changes every selected line at once. Type a start and
-press **Set**, press **Snap to grid edge**, type an amount and press **Shift**
-to move the offsets, press **Flip** to reverse the direction, or choose a grid
-and press **Move**.
+- **Alignment** is for **Scale** and **Destagger (m)**. Neither is needed every time.
+  Set **Scale** by typing a value and pressing Enter, or with **Fit to grid edges**.
+  Set **Destagger** by typing a value, or with **Measure**. If a line needs both, set
+  **Scale** first: a wheel that reads short looks like stagger, so measure after
+  fitting.
+- **Fix placement** is for a line that went in with the wrong place. You can change a
+  line's **Label**, **Offset (m)**, **Dir**, **Line start (m)** and **Grid**. Under the
+  table, **Where the lines sit · tape lines** has **Line start (m)** with **Snap to grid
+  edge**, **Shift line(s) by (m)** with **Shift**, and **Flip** on its own row. Enter in
+  the **Shift line(s) by** box presses **Shift**. **Grid and order · all lines**
+  has **Move to grid** with **Move**, and **↑** and **↓**, which set the order the Survey
+  panel shows. Closing a **Grid** list hands the keyboard back to the table, so scrolling
+  the table never changes a line's grid. A **Grid** box takes the mouse wheel only when
+  you reach it with **Tab**.
+- **GPS lines** appears only when the grid holds a GPS line (see below).
+
+The **Kind** column says whether a line is a tape line ("tape · y") or a GPS line.
+Cells that do not apply to a line, such as a GPS line's **Scale**, show "—" in grey.
+
+The panel under the table changes every selected line at once. Beside each control
+a small chip says how many of the selected lines it will change, and why it leaves
+the rest ("skips G1 and G2 (GPS)"); a control that reaches none of them is greyed.
+A line of help under each control says what it is for. The chip on **Measure** also
+says how many lines it will compare, leaving out lines it cannot read or that now
+sit on another grid. On a magnetometer grid
+there are no tabs: the table shows each traverse with its **Scale** and **Destagger (m)**,
+and one **Alignment** box holds **Scale**, **Destagger** and **Measure**.
 
 The **Note** column flags a line that starts off its edge, or that lies outside
-the grid's width. Nothing changes until you click **OK**, and then everything
-changes as one step. Picks move with their lines.
+the grid's width. Nothing changes until you click **Apply** or **OK**. **Apply**
+writes your changes as one step, redraws the map and keeps the table open, showing
+the lines as they now are. **OK** applies anything still pending and closes. A line
+moved to another grid and back again keeps its tick in the grid's **Choose lines…**.
+**Cancel** (or Escape, or the window's close button) after an Apply puts every line
+and the survey order back as they were when Edit lines opened. If QGIS quits with the
+table open, what you applied stays and the save prompt decides. Picks move with
+their lines.
 
 Changing a grid's length in **Edit grid…** moves its reversed lines with the far
 edge. The message bar tells you how many moved.
 
 A GPS line can be in the table too. It is placed by its track, so its **Offset**,
-**Dir**, **Start** and **Scale** read **—** and cannot change; only its **Label**,
+**Dir**, **Line start** and **Scale** read **—** and cannot change; only its **Label**,
 **Destagger**, **Spacing**, **Grid** and, for a line placed without RTK, **Smooth (m)**
 can. On a tape line the **Spacing** cell is
 greyed and cannot be typed in. A change to a whole selection leaves GPS rows alone and
 says so: "Left 3 GPS line(s) alone: Offset applies to tape lines only." **Measure** works
 on GPS rows too (see [Step 3a](#step-3a-import-gps-lines)). The
-**Spacing** row under **Destagger** has a **True distance** and an **Even** button that act
-on the selected GPS rows, leave tape rows alone and say so.
+**GPS lines** tab has **True distance** and **Even** buttons and a **Smooth (m)** box that
+act on the selected GPS rows, leave the rest alone and say so. **Smooth (m)** reaches only
+GPS lines placed without RTK.
 
 When the cart is carried over an obstacle, the radar records nothing, so only a few traces
 lie between the two GPS fixes either side of the carry. nsgeo places those traces by the
@@ -490,7 +534,7 @@ A saved velocity fit follows its line's **Scale**: it is measured again from the
 traces you clicked at the line's new spacing, so its curve stays on its points
 and its velocity changes with the scale. A velocity you have already applied is
 never changed for you: the line's **Set velocity override…** dialog says so, for
-example `applied 0.0950; now measures 0.0998` beside the fit it came from, and
+example `applied 0.095; now measures 0.100` beside the fit it came from, and
 you can click the fit and **Apply** to take the new value. Migration still uses
 the trace spacing recorded in the file, not the fitted Scale. A site with
 corrections opened in nsgeo 0.3.0 draws the lines uncorrected, and drops the
@@ -500,7 +544,7 @@ Stagger shows as a feature that jumps back and forth between lines walked out
 and back. **Destagger (m)** moves every trace of a line forward along that
 line's own direction of travel. If features on lines walked one way sit behind
 the same features on lines walked the other way, increase it. Set it on every
-line first (select all, type an amount, press **Set**), then adjust single
+line first (select all, type an amount, press Enter), then adjust single
 lines. Start is not changed: it stays where the line was recorded to begin.
 
 Fit a grid's lines before you destagger them. Fitting removes the squeeze a
@@ -515,12 +559,13 @@ neighbours walked the other way, over the whole record: a line is judged against
 the lines beside it, and the grid's value is steadier from all of them. The
 selection only chooses which rows get filled. The first press reads every line,
 about 10 seconds for 60 lines; the dialog keeps what it read, so pressing again is
-quick. The grid's value goes in the Destagger box, and each selected row
-gets its own line's value (a line that changes partway along, or matches nothing,
-gets the grid's value and is named on the status line). Nothing changes until you
-press OK, and the numbers are a starting point: look at the lines, then adjust.
-Lines Measure cannot use are left as they were and named in the status, with the
-reason. While it runs the button reads **Stop**, and pressing it changes nothing.
+quick. Each selected row gets the grid's value, or its own when it clearly differs
+(a line that changes partway along, or matches nothing, gets the grid's value and is
+named on the status line), and the status line gives the grid's value. Nothing is
+written until you press **Apply** or **OK**, and the numbers are a starting point:
+look at the lines, then adjust. Lines Measure cannot use are left as they were and
+named in the status, with the reason. While it runs the button reads **Stop**, and
+pressing it changes nothing.
 
 ### Step 3a: Import GPS lines
 
@@ -643,7 +688,7 @@ traces you clicked, so its velocity can change. One whose points cross a carry i
 kept and listed with "crosses a carry, so it cannot be measured", and cannot be
 applied. A velocity you have already applied is never changed for you: where a fit
 it came from now gives another value, the velocity dialog says so, for example
-`L12's fit at 18.0 ns now gives 0.0912`, and you can apply it again. A GPS line
+`L12's fit at 18.0 ns now gives 0.091`, and you can apply it again. A GPS line
 whose file has no traces per metre has no wheel to measure by, so it is measured by
 its GPS, and while you fit, the Profile panel says "Measured by the GPS: this line
 has no traces per metre."
@@ -656,8 +701,7 @@ press **Measure**, as for tape lines (see
 [Fixing lines after import](#fixing-lines-after-import)). GPS lines are compared
 with their GPS neighbours and tape lines with tape lines, so a grid that has both
 gets a value for each, for example "Along y, tape lines: measured +0.150 m …" and
-"Along y, GPS lines: measured +0.246 m …", and the status line says which kind's
-value went into the **Destagger** box: the kind with more lines. A carry is a
+"Along y, GPS lines: measured +0.246 m …". A carry is a
 break: the stretches either side of it are compared on their own, and 2 m at each
 side of it is left out, as at a line's ends. A line on **Even** is measured by
 where the GPS put its traces all the same. A line at an angle to the grid's axes,
@@ -1480,7 +1524,7 @@ missing readings and **Change setup…**.
 
 To destagger or stretch the traverses, right-click the grid (or its file) and
 choose **Edit lines…**. Each row is one traverse. Type a **Destagger** (m) or a
-**Scale**, or select rows and use the **Set** buttons, then click **OK**. A
+**Scale**, or select rows, type in the boxes under the table and press Enter, then click **Apply** or **OK**. A
 destagger moves a traverse along the way it was walked, so the traverses walked
 one way and the other move opposite ways: if features on neighbouring traverses
 are offset, try a quarter of a metre, one sign or the other. Only Scale and
@@ -1528,7 +1572,16 @@ and GPR presets are kept apart. **Apply to mag grids…** replaces the steps on
 every other magnetometer grid that holds a file with this grid's steps, after
 one confirmation. Nothing in the `.dat` file is changed.
 
-Measure on a magnetometer grid is not built yet.
+**Measure the destagger.** Measure works on a magnetometer grid as on a GPR
+grid: in **Edit lines…**, select the traverses to fill and press **Measure**. It
+compares each traverse with its neighbours walked the other way, using the
+file's own readings. The grid's steps and any destagger already typed are
+ignored, so pressing it twice gives the same value, and nothing is compared
+across missing readings. Each selected traverse gets the grid's value or, where
+it is clearly off on its own, its own; the **Destagger** box is left as it is. The
+summary under the table gives the grid's value and names the traverses that get
+their own value, change partway along or have no clear match. **Stop** stops it,
+and nothing changes until **Apply** or **OK**.
 
 ---
 

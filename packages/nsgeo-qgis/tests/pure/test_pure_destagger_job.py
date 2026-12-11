@@ -6,20 +6,30 @@ from dataclasses import replace
 import nsgeo.model.survey as survey_module
 import nsgeo_qgis.destagger_job as job_module
 import numpy as np
+import pytest
 from nsgeo.destagger import (
     AxisResult,
     DestaggerResult,
     LineResult,
     LineStatus,
+    MeasureStopped,
     envelope_bins,
 )
 from nsgeo.destagger.measure import NO_DISTANCE, ONE_WAY
 from nsgeo.geometry import GridPlacement
+from nsgeo.geometry.grid import Grid
 from nsgeo.io.dzt import read_header, read_samples
+from nsgeo.mag import MagFile, MagSetup
 from nsgeo.model import Line
 from nsgeo.model.survey import clear_profile_cache
-from nsgeo_qgis.destagger_job import JobLine, MeasureJob, box_value, measure_summary, tape_ruled
-from plugin_testing import synthetic_dzt
+from nsgeo_qgis.destagger_job import (
+    JobLine,
+    MagMeasureJob,
+    MeasureJob,
+    measure_summary,
+    tape_ruled,
+)
+from plugin_testing import synthetic_dzt, synthetic_grad601
 
 
 def _job_lines(tmp_path, n=4, **kw):
@@ -163,19 +173,6 @@ def _line(key, axis, status, value=None, reason=""):
     return LineResult(key, axis, status, value, reason)
 
 
-def test_box_value_takes_the_axis_with_more_lines():
-    result = DestaggerResult(_axes(_axis("x", 0.1, used=5), _axis("y", 0.2, used=9)), {})
-    assert box_value(result) == 0.2
-    # Ruling 14: the larger axis failed, so the smaller one that measured sets the box.
-    failed = DestaggerResult(
-        _axes(_axis("x", 0.1, used=5), _axis("y", None, used=9, reason="r")), {}
-    )
-    assert box_value(failed) == 0.1
-    none = DestaggerResult(_axes(_axis("x", None, reason="a"), _axis("y", None, reason="b")), {})
-    assert box_value(none) is None
-    assert box_value(DestaggerResult({}, {})) is None
-
-
 LABELS = {f"k{i}": f"L{i}" for i in range(12)}
 
 
@@ -221,8 +218,7 @@ def test_summary_names_the_kind_when_both_were_measured():
     )
     assert measure_summary(both, [], {}, LABELS) == (
         "Along y, tape lines: measured +0.100 m from 8 lines (±0.010 m). "
-        "Along y, GPS lines: measured +0.240 m from 6 lines (±0.020 m). "
-        "The Destagger box holds the tape lines' value."
+        "Along y, GPS lines: measured +0.240 m from 6 lines (±0.020 m)."
     )
     half = DestaggerResult(
         _axes(_axis("y", 0.1, used=8, spread=0.01), _axis("y", None, reason="why", kind="gps")),
@@ -230,15 +226,12 @@ def test_summary_names_the_kind_when_both_were_measured():
     )
     assert measure_summary(half, [], {}, LABELS) == (
         "Along y, tape lines: measured +0.100 m from 8 lines (±0.010 m). "
-        "Along y, GPS lines: could not measure (why); nothing changed there. "
-        "The Destagger box holds the tape lines' value."
+        "Along y, GPS lines: could not measure (why); nothing changed there."
     )
-    # The box takes the measured group with the most lines, whatever its kind.
-    assert box_value(both) == 0.1
 
 
-def test_summary_says_which_kind_went_into_the_box():
-    """Spec §4.4: with both kinds in the result, the summary says whose value the box took."""
+def test_summary_never_says_which_kind_went_into_a_box():
+    """Measure no longer writes a box (spec §4.4), so the summary says nothing of one."""
     gps_more = DestaggerResult(
         _axes(
             _axis("y", 0.1, used=4, spread=0.01),
@@ -246,23 +239,9 @@ def test_summary_says_which_kind_went_into_the_box():
         ),
         {},
     )
-    assert box_value(gps_more) == 0.24
-    assert measure_summary(gps_more, [], {}, LABELS).endswith(
-        "Along y, GPS lines: measured +0.240 m from 9 lines (±0.020 m). "
-        "The Destagger box holds the GPS lines' value."
+    assert measure_summary(gps_more, ["k1"], {}, LABELS, limit=None).endswith(
+        "Along y, GPS lines: measured +0.240 m from 9 lines (±0.020 m)."
     )
-    # After the line groups too, and in the tooltip's full version.
-    named = measure_summary(gps_more, ["k1"], {}, LABELS, limit=None)
-    assert named.endswith("The Destagger box holds the GPS lines' value.")
-    # Nothing measured: nothing went into the box, so nothing is said about it.
-    neither = DestaggerResult(
-        _axes(_axis("y", None, reason="a"), _axis("y", None, reason="b", kind="gps")), {}
-    )
-    assert box_value(neither) is None
-    assert "Destagger box" not in measure_summary(neither, [], {}, LABELS)
-    # One kind: unchanged, never a word about the box.
-    tape = DestaggerResult(_axes(_axis("x", 0.1, used=5), _axis("y", 0.2, used=9)), {})
-    assert "Destagger box" not in measure_summary(tape, [], {}, LABELS)
 
 
 def test_summary_of_gps_lines_alone_reads_as_before():
@@ -350,10 +329,6 @@ def test_summary_names_at_most_six_per_group():
     assert "L6" not in text
 
 
-def test_box_value_of_a_single_axis():
-    assert box_value(DestaggerResult(_axes(_axis("x", 0.3, used=3)), {})) == 0.3
-
-
 def test_the_cap_applies_to_the_semicolon_groups_too():
     lines = {
         f"k{i}": _line(f"k{i}", "y", LineStatus.CHANGES if i % 2 else LineStatus.NO_MATCH, 0.1)
@@ -416,3 +391,63 @@ def test_no_limit_names_every_line():
     text = measure_summary(result, list(lines), {}, LABELS, limit=None)
     assert "more" not in text
     assert text.endswith("L8 +0.280.")
+
+
+# ---- magnetometer traverses (M19b Plan B) --------------------------------------------
+
+
+def _mag(tmp_path):
+    """8 traverses of 32 readings on a 4 x 4 m mag grid."""
+    path = synthetic_grad601(tmp_path / "mag", "m.dat")
+    grid = Grid("M", (0.0, 0.0), 0.0, 4.0, 4.0, "EPSG:32616", 0.5, instrument="mag")
+    return MagFile.open(path, "M", MagSetup()), grid
+
+
+def test_mag_job_measures_the_rows_it_was_given(tmp_path, monkeypatch):
+    mag, grid = _mag(tmp_path)
+    placed = mag.traverses(grid)
+    seen = []
+    empty = DestaggerResult({}, {})
+    monkeypatch.setattr(job_module, "measure_mag", lambda lines, stop: seen.append(lines) or empty)
+    rows = {"m#2": (1, placed[1].placement), "m#3": (2, placed[2].placement)}
+    job = MagMeasureJob(mag, grid, rows)
+    assert job.progress == (0, 0)
+    job.run(lambda: False)
+    assert [ln.key for ln in seen[0]] == ["m#2", "m#3"]
+    assert np.array_equal(seen[0][1].readings, placed[2].walked(mag.readings()[2]))
+    assert job.prepared == {} and job.unreadable == {} and not job.stopped
+    assert job.result is empty
+
+
+def test_mag_job_stopped_keeps_no_result(tmp_path, monkeypatch):
+    mag, grid = _mag(tmp_path)
+
+    def stopped(lines, stop):
+        raise MeasureStopped()
+
+    monkeypatch.setattr(job_module, "measure_mag", stopped)
+    job = MagMeasureJob(mag, grid, {"m#1": (0, mag.traverses(grid)[0].placement)})
+    job.run(lambda: True)
+    assert job.stopped and job.result is None
+
+
+def test_mag_job_lets_a_missing_file_raise_for_the_refiner_to_report(tmp_path):
+    mag, grid = _mag(tmp_path)
+    rows = {"m#1": (0, mag.traverses(grid)[0].placement)}
+    mag.path.unlink()
+    with pytest.raises(OSError):
+        MagMeasureJob(mag, grid, rows).run(lambda: False)
+
+
+def test_the_summary_can_name_traverses():
+    result = DestaggerResult(_axes(_axis("y", -0.25, used=24, spread=0.01)), {})
+    assert measure_summary(result, [], {}, LABELS, noun="traverses") == (
+        "Measured -0.250 m from 24 traverses (±0.010 m)."
+    )
+    two = DestaggerResult(
+        _axes(_axis("x", -0.1, used=8, spread=0.02), _axis("y", 0.2, used=9, spread=0.03)), {}
+    )
+    assert "from 8 traverses" in measure_summary(two, [], {}, LABELS, noun="traverses")
+    assert measure_summary(result, [], {}, LABELS) == (
+        "Measured -0.250 m from 24 lines (±0.010 m)."
+    )

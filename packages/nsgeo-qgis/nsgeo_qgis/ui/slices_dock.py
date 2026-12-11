@@ -52,6 +52,7 @@ from nsgeo.slices import (
     window_times_ns,
 )
 from nsgeo.velocity import VelocityModel
+from nsgeo.velocity_display import velocity_number
 from qgis.gui import QgsCollapsibleGroupBox
 from qgis.PyQt import sip
 from qgis.PyQt.QtCore import QEvent, QObject, QSize, Qt, QTimer, pyqtSignal
@@ -3665,7 +3666,9 @@ class SlicesDock(QWidget):
         except (KeyError, RuntimeError):
             self.velocity_label.setText("")
             return
-        self.velocity_label.setText(f"v = {velocity.surface_velocity:.3f} m/ns ({source})")
+        self.velocity_label.setText(
+            f"v = {velocity_number(velocity.surface_velocity)} m/ns ({source})"
+        )
 
     def _update_legend_label(self) -> None:
         if self.own_colours_on() and not self.coverage_check.isChecked():

@@ -36,34 +36,36 @@ from dataclasses import dataclass
 import numpy as np
 
 from nsgeo.destagger.profiles import STEP_M, PairCurves, is_clear, peak
+from nsgeo.destagger.tuning import GPR_TUNING, Tuning
 
 # Thresholds, tuned on GPS survey Grids 1 and 2, unfitted and fitted, with injected
 # moves of +0.30 and -0.50 m, two adjacent +0.30 m moves and a 0.02 m/line skew
 # (2026-11-11). Each was varied alone with the rest held; the range given is where every
-# real-data test still passes.
+# real-data test still passes. These are the radar values (`tuning.GPR_TUNING`), kept
+# here under their old names; each instrument's `Tuning` carries its own.
 
 #: A line's own value is at least this far from the grid value. Per-line readings scatter
 #: by about 0.05 m (halves disagree by a median 0.05 to 0.09 m). Works from 0.12 to 0.18;
 #: at 0.20 the skew moves a Grid 1 line across it.
-MIN_OWN_M = 0.15
+MIN_OWN_M = GPR_TUNING.min_own_m
 #: Two readings agree within max(AGREE_M, AGREE_FRACTION x the line's residual): halves
 #: carry their own noise plus the depth trend (deep reflectors want 0.03 to 0.08 m more).
 #: AGREE_M works from 0.10 to 0.18 as the limit for a decisive half that counts against
 #: a line (0.20 lets the skew flip Grid 1 fitted FILE__009) and from 0.12 to 0.25 for
 #: confirming; AGREE_FRACTION from 0.3 to 0.4 (0.2 loses Grid 2 unfitted FILE__045).
-AGREE_M = 0.15
-AGREE_FRACTION = 0.3
+AGREE_M = GPR_TUNING.agree_m
+AGREE_FRACTION = GPR_TUNING.agree_fraction
 #: Changes partway along: both halves along the line are decisive and differ by more than
 #: this. Works from 0.25 to 0.40; Grid 1 unfitted FILE__011, the 4 m wheel slip, reads
 #: +0.30 and -0.79.
-CHANGE_M = 0.30
+CHANGE_M = GPR_TUNING.change_m
 #: A half counts against a line, or names it as changing, only when its peak is decisive:
 #: no other maximum above this fraction of it (`is_clear` asks 0.8 to confirm). A half
 #: that is only just clear otherwise flips lines on a skew. Works from 0.5 to 0.7.
-DECISIVE_RATIO = 0.6
+DECISIVE_RATIO = GPR_TUNING.decisive_ratio
 #: An own value must raise its run's summed correlation by at least this; it breaks ties
 #: towards fewer own values. Works from 0 to 0.05.
-OWN_GAIN = 0.02
+OWN_GAIN = GPR_TUNING.own_gain
 #: Passes of solving and re-reading at most; the GPS survey grids settle in 1 to 3.
 MAX_PASSES = 8
 
@@ -87,14 +89,16 @@ def per_line_values(
     grid: float,
     max_lag: int,
     check: Callable[[], None] = lambda: None,
+    tuning: Tuning = GPR_TUNING,
 ) -> LineVerdicts:
     """Own values, and the lines that change partway along or match nothing.
 
     `pairs` holds the pair curves of the lines in `order` (by offset), `neighbours` each
     line's opposite-direction neighbours, `grid` the grid destagger (m) and `max_lag` the
-    search range in steps. `check` is called at least once per line in every loop.
+    search range in steps. `check` is called at least once per line in every loop. The
+    thresholds are the `tuning`'s.
     """
-    return _Solver(pairs, order, directions, neighbours, float(grid), max_lag, check).run()
+    return _Solver(pairs, order, directions, neighbours, float(grid), max_lag, check, tuning).run()
 
 
 def _metres(curve: np.ndarray) -> float:
@@ -112,8 +116,10 @@ class _Solver:
         grid: float,
         max_lag: int,
         check: Callable[[], None],
+        tuning: Tuning = GPR_TUNING,
     ) -> None:
         self.pairs = pairs
+        self.tuning = tuning
         self.order = list(order)
         self.dirs = np.asarray(directions, dtype=float)
         self.nb = neighbours
@@ -123,7 +129,7 @@ class _Solver:
         self.grid_lags = np.arange(-pairs.lags, pairs.lags + 1, dtype=float)
         self.own_lags = np.arange(-max_lag, max_lag + 1, dtype=float)
         self.curves = self._cache_curves(self._depth_split())
-        smallest = int(np.ceil(MIN_OWN_M / STEP_M - 1e-9))
+        smallest = int(np.ceil(tuning.min_own_m / STEP_M - 1e-9))
         steps = np.arange(-max_lag, max_lag + 1)
         self.states = np.concatenate([[0], steps[np.abs(steps) >= smallest]])
 
@@ -196,17 +202,22 @@ class _Solver:
         names = ("full", "shallow", "deep", "first", "second")
         curves = {name: self.curve(k, name, own) for name in names}
         reading = {name: _metres(c) for name, c in curves.items()}
-        if not is_clear(curves["full"]):
+        t = self.tuning
+        if not is_clear(curves["full"], t.min_correlation, t.clear_ratio):
             return "no_match"
-        decisive = {name: is_clear(curves[name], ratio=DECISIVE_RATIO) for name in names[1:]}
+        decisive = {
+            name: is_clear(curves[name], t.min_correlation, t.decisive_ratio) for name in names[1:]
+        }
         along = abs(reading["first"] - reading["second"])
-        if decisive["first"] and decisive["second"] and along > CHANGE_M:
+        if decisive["first"] and decisive["second"] and along > t.change_m:
             return "changes"
         u = reading["full"]
-        if abs(u) < MIN_OWN_M:
+        if abs(u) < t.min_own_m:
             return "grid"
-        tol = max(AGREE_M, AGREE_FRACTION * abs(u))
-        clear = {name: is_clear(curves[name]) for name in names[1:]}
+        tol = max(t.agree_m, t.agree_fraction * abs(u))
+        clear = {
+            name: is_clear(curves[name], t.min_correlation, t.clear_ratio) for name in names[1:]
+        }
         confirmed = any(
             clear[a] and clear[b] and abs(reading[a] - reading[b]) <= tol for a, b in _HALVES
         )
@@ -232,10 +243,10 @@ class _Solver:
         return np.interp(at, self.grid_lags, self._pair(a, b, "full"))
 
     def solve_run(self, run: list[int], own: np.ndarray) -> np.ndarray:
-        """The best corrections for a run of adjacent lines, each 0 or at least MIN_OWN_M,
+        """The best corrections for a run of adjacent lines, each 0 or at least min_own_m,
         with the lines either side held: an exact search (Viterbi) along the run."""
         st = self.states.astype(float)
-        penalty = np.where(st == 0, 0.0, OWN_GAIN)
+        penalty = np.where(st == 0, 0.0, self.tuning.own_gain)
         first, last = self.pos[run[0]], self.pos[run[-1]]
         score = -penalty
         back = []
@@ -300,7 +311,7 @@ class _Solver:
         return {
             int(k)
             for k in np.flatnonzero(own)
-            if kinds[int(k)] != "candidate" or abs(own[k]) < MIN_OWN_M
+            if kinds[int(k)] != "candidate" or abs(own[k]) < self.tuning.min_own_m
         }
 
     def run(self) -> LineVerdicts:

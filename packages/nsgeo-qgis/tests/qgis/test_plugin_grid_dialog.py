@@ -11,6 +11,7 @@ from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo.velocity import VelocityModel
+from nsgeo.velocity_display import velocity_number
 from nsgeo_qgis.lookup import CORNER_TABLE_ORDER, SizeSuggestion
 from nsgeo_qgis.maptools.pick_tool import PickPointTool
 from nsgeo_qgis.session import SiteSession
@@ -194,13 +195,20 @@ def test_a_typed_velocity_replaces_the_grid_model(session):
     ids=["full-precision", "layered"],
 )
 def test_an_untouched_velocity_keeps_the_grid_model_exactly(session, model):
-    # The box shows four decimals of the top layer. Editing anything else on
+    # The box shows three decimals of the top layer. Editing anything else on
     # a grid must not round a fit's full-precision velocity to that, nor
     # flatten a layered model to its top layer.
     session.add_grid(dataclasses.replace(SITE, velocity=model))
     d = GridDialog(session, grid=session.grid("S"))
     d.azimuth.setValue(11.0)
     assert d.result_grid().velocity == model
+
+
+def test_ok_untouched_keeps_a_grid_velocity_with_more_decimals_than_the_box(session):
+    model = VelocityModel.constant(0.08012345678)
+    session.add_grid(dataclasses.replace(SITE, velocity=model))
+    d = GridDialog(session, grid=session.grid("S"))
+    assert d._result_velocity() == model
 
 
 def _add_line(session: SiteSession, folder: Any, name: str, grid_id: str, epsr: float) -> None:
@@ -217,7 +225,7 @@ def test_the_hint_names_the_header_velocity_without_entering_it(session, tmp_pat
     d = GridDialog(session)
     v = VelocityModel.from_dielectric(14.0).surface_velocity
     assert d.velocity.value() == 0.0
-    assert d.velocity_hint.text() == f"header ε 14 ≈ {v:.4f} m/ns"
+    assert d.velocity_hint.text() == f"header ε 14 ≈ {velocity_number(v)} m/ns"
 
 
 def test_the_hint_gives_the_range_when_headers_differ(session, tmp_path):
@@ -232,7 +240,7 @@ def test_the_hint_reads_only_the_grids_own_lines_when_editing(session, tmp_path)
     _add_line(session, tmp_path / "raw", "FILE__002.DZT", "other", 14.0)
     v = VelocityModel.from_dielectric(9.0).surface_velocity
     hint = GridDialog(session, grid=session.grid("S")).velocity_hint.text()
-    assert hint == f"header ε 9 ≈ {v:.4f} m/ns"
+    assert hint == f"header ε 9 ≈ {velocity_number(v)} m/ns"
 
 
 def test_the_hint_says_so_when_the_header_gives_no_velocity(session, tmp_path):
@@ -700,13 +708,14 @@ def test_edit_grid_ok_with_a_changed_velocity_writes_it_and_drops_the_record(
     assert message_log == []
 
 
-def test_velocity_unchanged_compares_the_box_to_its_opening_value_to_four_places(session):
+def test_velocity_unchanged_compares_the_box_to_its_opening_value_to_three_places(session):
     session.add_grid(dataclasses.replace(SITE, velocity=VelocityModel.constant(0.08012345678)))
     d = GridDialog(session, grid=session.grid("S"))
+    assert d.velocity.decimals() == 3
     assert d.velocity_unchanged()
-    d.velocity.setValue(0.0802)
+    d.velocity.setValue(0.081)
     assert not d.velocity_unchanged()
-    d.velocity.setValue(0.0801)
+    d.velocity.setValue(0.080)
     assert d.velocity_unchanged()
     assert GridDialog(session).velocity_unchanged()  # a new grid's box opens unset
 

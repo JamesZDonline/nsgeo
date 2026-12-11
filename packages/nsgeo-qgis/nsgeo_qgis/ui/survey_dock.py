@@ -29,6 +29,7 @@ from typing import Any
 import numpy as np
 from nsgeo.geometry import TrackPlacement
 from nsgeo.model import is_cut_key
+from nsgeo.velocity_display import velocity_number
 from qgis.core import Qgis
 from qgis.gui import QgsDockWidget
 from qgis.PyQt.QtCore import QEvent, QItemSelection, QItemSelectionModel, QObject, Qt, pyqtSignal
@@ -275,7 +276,7 @@ class SurveyDock(QgsDockWidget):
                 continue
             v = ""
             if grid.velocity is not None:
-                v = f" · v {grid.velocity.surface_velocity:.3f}"
+                v = f" · v {velocity_number(grid.velocity.surface_velocity)}"
                 if grid.velocity_source is not None:
                     # Where the number came from (grid velocity spec §7.5).
                     v += f" ({grid.velocity_source.summary()})"
@@ -382,7 +383,7 @@ class SurveyDock(QgsDockWidget):
         if abs(shift) > SAME_M:
             text += f" · destagger {shift:+.2f} m"
         if line.velocity is not None:
-            text += f" · v {line.velocity.surface_velocity:.3f}*"
+            text += f" · v {velocity_number(line.velocity.surface_velocity)}*"
         tip = str(line.path)
         fits = sorted(line.velocity_fits.values(), key=lambda f: f.t0_ns)
         if fits:
@@ -396,7 +397,8 @@ class SurveyDock(QgsDockWidget):
                 f"\n{len(fits)} saved fit{'' if len(fits) == 1 else 's'}, as measured when saved:"
             )
             for f in fits:
-                tip += f"\n  {f.t0_ns:.1f} ns · {f.v_m_ns:.4f} ± {f.v_stderr_m_ns:.4f} m/ns"
+                v = velocity_number(f.v_m_ns)
+                tip += f"\n  apex {f.t0_ns:.1f} ns · {v} m/ns"
         item = QTreeWidgetItem([text])
         item.setData(0, ROLE_KIND, "line")
         item.setData(0, ROLE_ID, key)
