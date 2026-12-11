@@ -245,6 +245,7 @@ class VelocityDialog(QDialog):
         self._average_label = QLabel()
         self._meta_label = QLabel()
         self._depth_note_label = QLabel()
+        self._depth_note_label.setStyleSheet("color: gray;")
         self._warning_label = QLabel()
         self._warning_label.setWordWrap(True)
         self.use_average_button = QPushButton("Use average")
@@ -358,12 +359,18 @@ class VelocityDialog(QDialog):
         record = self._scope_velocity()[1]
         if record is None:
             return usable
-        members = {
-            (m.line_key, m.fit_id)
+        return set(self._usable_members(record))
+
+    def _usable_members(self, record: VelocitySource) -> list[Ref]:
+        """The record's members that are still present and can be measured:
+        listed here, and not across a carry or otherwise unusable."""
+        return [
+            ref
             for m in record.members
             if self.session.member_state(m, self.grid_id) == "present"
-        }
-        return usable & members
+            and (ref := (m.line_key, m.fit_id)) in self._by_ref
+            and ref not in self._unusable
+        ]
 
     def _canonical(self, ref: Ref) -> tuple[int, float, int]:
         """By line in survey order, then apex time: the order the dialog opens in."""
@@ -639,14 +646,7 @@ class VelocityDialog(QDialog):
     def _plain_mean_of_members(self, record: VelocitySource) -> float | None:
         """The plain mean of the record's members that can still be measured,
         each at its line's current zero; None when none can."""
-        vs = []
-        for m in record.members:
-            ref = (m.line_key, m.fit_id)
-            if self.session.member_state(m, self.grid_id) != "present":
-                continue
-            if ref not in self._by_ref or self._crosses_carry(ref) or ref in self._unusable:
-                continue
-            vs.append(self._by_ref[ref].v_m_ns)
+        vs = [self._by_ref[ref].v_m_ns for ref in self._usable_members(record)]
         return fit_spread(vs).mean if vs else None
 
     def _refresh_starred(self) -> None:

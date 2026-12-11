@@ -75,15 +75,13 @@ reading that way. If the site has picks, it also puts any pick that had drifted
 off its line back onto it, with its depth at the line's current velocity, and
 the message bar says how many picks it updated.
 
-Three things stop an older version reading a site that 0.4.0 has saved:
+Two things stop an older version reading a site that 0.4.0 has saved:
 
 - **After you open a site in 0.4.0, do not reopen it in 0.3.0.** 0.3.0 drops
   the picks table's `zero_ns` column. A pick made or moved on a profile that
   Time zero relabelled would then read 0.5 to 1.5 ns off.
 - **A site with cuts saves as schema version 2, and 0.3.0 refuses to open it.**
   A site without cuts still saves as version 1.
-- **A site with an average applied by this version saves as schema version 7,
-  which older versions refuse.**
 
 A cube saved before 0.4.0, whose preset has a Time zero step, comes back
 shifted by the median line zero when you restore it, so its slices sit at the

@@ -1462,7 +1462,7 @@ def test_a_header_click_sorts_by_rdp(plugin):
         s.add_velocity_fit(key, _stored(15.0 + 12 * i, v))
     dialog = _dialog(plugin)
     dialog.table.horizontalHeader().sectionClicked.emit(3)
-    shown = [dialog.table.item(r, 2).text().split(" ")[0] for r in range(3)]
+    shown = [dialog.table.item(r, 2).text() for r in range(3)]
     assert shown == ["0.100", "0.090", "0.080"]  # RDP ascending is v descending
 
 
@@ -1647,7 +1647,7 @@ def test_a_record_with_every_member_unchanged_has_no_change_lines(plugin, messag
 
 
 def _old_weighted_record(plugin, ids, v):
-    """A record as 0.4.0-era files wrote it: method "weighted mean"."""
+    """A record as a build before this change applied an average: method "weighted mean"."""
     from nsgeo.velocity_source import METHOD_WEIGHTED_MEAN, SourceFit, VelocitySource
 
     s, key = plugin.session, plugin.session.keys()[0]
@@ -1668,6 +1668,27 @@ def test_old_weighted_record_note_names_the_plain_mean(plugin, message_log):
         f"these fits now average {velocity_number(mean.mean)}."
     )
     assert "0.120" in note
+    assert message_log == []
+
+
+def test_an_untouched_apply_on_an_old_record_keeps_it_and_the_site_version(plugin, message_log):
+    import json
+
+    from nsgeo_qgis.session import SURVEY_FILE
+
+    s, key = plugin.session, plugin.session.keys()[0]
+    ids = _save_three(plugin)
+    record = _old_weighted_record(plugin, ids, 0.0911)
+    dialog = _dialog(plugin)
+    dialog.accept()  # Apply, touching nothing
+    s.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
+
+    s.save(allow_absolute=True)
+
+    line = s.line_for_key(key)
+    assert line.velocity_source == record and line.velocity == VelocityModel.constant(0.0911)
+    saved = json.loads((s.root / SURVEY_FILE).read_text())
+    assert saved["schema_version"] == 3
     assert message_log == []
 
 
@@ -1878,6 +1899,63 @@ def test_a_fit_across_a_carry_is_listed_and_cannot_be_applied(gps_site, message_
     session.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
     assert session.line_for_key(key).velocity is None
     assert list(session.line_for_key(key).velocity_fits) == [fit_id]  # kept
+    assert message_log == []
+
+
+def test_an_old_average_note_counts_only_the_usable_members(gps_site, message_log):
+    # Three members of an old weighted record: one now crosses the carry, so the
+    # clause "these fits now average" is the mean of the other two alone.
+    import dataclasses
+
+    from nsgeo.velocity_source import METHOD_WEIGHTED_MEAN, SourceFit, VelocitySource
+
+    session, add = gps_site
+    key = add(CARRIED_WALK)
+    wheel = np.arange(WALK_N) / WALK_TPM
+    odd = dataclasses.replace(fit_saved_on(wheel), v_m_ns=0.2)  # far from the others' 0.100
+    across = session.add_velocity_fit(key, odd)
+    left_a = session.add_velocity_fit(key, fit_saved_on(wheel, traces=(50, 40, 30, 20, 10)))
+    left_b = session.add_velocity_fit(key, fit_saved_on(wheel, traces=(55, 45, 35, 25, 15)))
+    line = session.line_for_key(key)
+    members = tuple(
+        SourceFit.of(key, i, line.path.stem, line.velocity_fits[i])
+        for i in (across, left_a, left_b)
+    )
+    record = VelocitySource(METHOD_WEIGHTED_MEAN, members, 0.07, 0.001, "2026-11-01T00:00:00Z")
+    session.apply_line_velocity(key, VelocityModel.constant(0.07), record)
+
+    dialog = _gps_dialog(session, key)
+
+    rows = {dialog.fit_id_at_row(r): r for r in range(dialog.table.rowCount())}
+    assert CROSSES_CARRY_FIT in dialog.flag_text(rows[across])
+    usable = [dialog._by_ref[(key, i)].v_m_ns for i in (left_a, left_b)]
+    assert all(v == pytest.approx(0.1, abs=5e-4) for v in usable)
+    assert dialog.source_note_text().splitlines()[0] == (
+        "This velocity is the average of 3 fits (applied 2026-11-01), weighted the old way; "
+        f"these fits now average {velocity_number(sum(usable) / 2)}."
+    )
+    assert message_log == []
+
+
+def test_poorly_constrained_is_not_shown_on_a_fit_that_cannot_be_measured(
+    gps_site, monkeypatch, message_log
+):
+    # Noise-free test points always fit tightly, so make the rule say yes for every fit:
+    # a fit across a carry still gets only its carry note.
+    import nsgeo_qgis.ui.velocity_dialog as vd
+
+    monkeypatch.setattr(vd, "poorly_constrained", lambda *a, **k: True)
+    session, add = gps_site
+    key = add(CARRIED_WALK)
+    wheel = np.arange(WALK_N) / WALK_TPM
+    across = session.add_velocity_fit(key, fit_saved_on(wheel))
+    beside = session.add_velocity_fit(key, fit_saved_on(wheel, traces=(50, 40, 30, 20, 10)))
+
+    dialog = _gps_dialog(session, key)
+
+    rows = {dialog.fit_id_at_row(r): r for r in range(dialog.table.rowCount())}
+    assert dialog.flag_text(rows[across]) == CROSSES_CARRY_FIT
+    assert "poorly constrained" in dialog.flag_text(rows[beside])  # the rule still bites
     assert message_log == []
 
 

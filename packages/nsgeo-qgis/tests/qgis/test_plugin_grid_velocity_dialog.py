@@ -1066,8 +1066,6 @@ def test_real_grid2_lines_list_and_average_their_fits(qgis_app, tmp_path, messag
 def test_far_pool_leaves_out_fits_across_a_carry(gps_grid, message_log):
     # Four measurable fits and a fifth across a carry whose stored velocity is
     # far from them: the carried fit is out of the pool, so the count is 4.
-    import dataclasses
-
     session, (squeezed, carried) = gps_grid
     ruler = session.line_for_key(squeezed).distance_along()
     for _ in range(4):
