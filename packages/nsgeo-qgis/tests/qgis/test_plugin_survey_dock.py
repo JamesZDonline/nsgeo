@@ -2783,9 +2783,15 @@ def test_section_folding_survives_a_rebuild(mag_dock):
     assert not _mag_items(dock)["M2"].isExpanded()
 
 
-def test_a_section_row_ignores_click_delete_and_right_click(mag_dock, answer_modal, message_log):
+def test_a_section_click_names_its_instrument_and_does_nothing_else(
+    mag_dock, answer_modal, message_log
+):
+    """M22 PR 3 walk S2: a click on a section row names its instrument, so the Map
+    panel can turn to that page. No grid is chosen, no line opens, and Delete and
+    the context menu do nothing."""
     session, dock = mag_dock
-    picked, heard, opened = [], [], []
+    named, picked, heard, opened = [], [], [], []
+    dock.section_clicked.connect(named.append)
     dock.mag_grid_selected.connect(picked.append)
     dock.gpr_item_clicked.connect(lambda: heard.append(1))
     session.line_opened.connect(opened.append)
@@ -2797,10 +2803,22 @@ def test_a_section_row_ignores_click_delete_and_right_click(mag_dock, answer_mod
         _press(dock, Qt.Key.Key_Delete)
         menu = _right_click(dock, section)
         assert menu.actions() == []
+    assert named == ["gpr", "mag"]
     assert picked == [] and heard == [] and opened == []
     assert questions == [] and exec_calls == []
     assert len(session.mag_grids()) == 2 and session.mag_files() != []
     assert message_log == []
+
+
+def test_a_ctrl_or_shift_click_on_a_section_row_names_nothing(mag_dock):
+    """A Ctrl- or Shift-click is building a selection, as on any other row."""
+    _, dock = mag_dock
+    named = []
+    dock.section_clicked.connect(named.append)
+    for modifier in (Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.ShiftModifier):
+        for section in _sections(dock).values():
+            _click(dock, section, modifier)
+    assert named == []
 
 
 def test_selection_removal_and_follow_current_work_inside_sections(mag_dock, answer_modal):

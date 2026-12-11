@@ -280,6 +280,45 @@ def test_ticking_map_after_survey_clicks_opens_it_on_what_was_clicked_last(shown
     assert shown_plugin.mag_dock.grid_combo.currentData() == "M1"
 
 
+def test_a_section_click_turns_a_closed_map_panel_and_leaves_it_closed(shown_plugin, mag_site):
+    """M22 PR 3 walk S2: a click on a Survey section row turns the Map panel to that
+    instrument's page, on the grid the page showed last, and never opens it."""
+    _, root = mag_site
+    _open_mag_site(shown_plugin, root)
+    shown_plugin.show_mag_panel("M2")
+    _choose(shown_plugin, "Map")
+    assert shown_plugin.map_dock.isHidden()
+    shown_plugin.survey_dock.section_clicked.emit("gpr")
+    QCoreApplication.processEvents()
+    assert shown_plugin.map_dock.isHidden()
+    assert shown_plugin.map_dock.instrument() == "gpr"
+    shown_plugin.survey_dock.section_clicked.emit("mag")
+    QCoreApplication.processEvents()
+    assert shown_plugin.map_dock.isHidden()
+    assert shown_plugin.map_dock.instrument() == "mag"
+    assert shown_plugin.mag_dock.grid_combo.currentData() == "M2"
+
+
+def test_a_section_click_turns_an_open_map_panel_and_leaves_processing_alone(
+    shown_plugin, mag_site
+):
+    """Unlike a GPR grid click, the GPR heading leaves a mag grid's steps in
+    Processing, and Processing stays in front."""
+    _, root = mag_site
+    _mag_behind_processing(shown_plugin, root, "M2")
+    shown_plugin.survey_dock.mag_grid_selected.emit("M1")
+    QCoreApplication.processEvents()
+    steps = shown_plugin.session.current_mag_grid
+    assert steps is not None
+    assert shown_plugin.processing_dock.stack.currentIndex() == 1
+    shown_plugin.survey_dock.section_clicked.emit("gpr")
+    QCoreApplication.processEvents()
+    assert shown_plugin.map_dock.instrument() == "gpr"
+    assert _in_front(shown_plugin.processing_dock)
+    assert shown_plugin.session.current_mag_grid == steps
+    assert shown_plugin.processing_dock.stack.currentIndex() == 1
+
+
 def test_the_map_follows_a_survey_click_while_the_map_panel_is_behind_a_tab(shown_plugin, mag_site):
     from nsgeo_qgis.slice_layer import MAG_LAYER_NAME
     from qgis.core import QgsProject, QgsRectangle

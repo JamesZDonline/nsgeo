@@ -126,6 +126,8 @@ class SurveyDock(QgsDockWidget):
     mag_grid_selected = pyqtSignal(str)  # a click on a mag grid row or its file row
     # A plain click on a GPR grid, line or cut row, before the line opens (#244)
     gpr_item_clicked = pyqtSignal()
+    # A plain click on a section row: its instrument, "gpr" or "mag" (M22 PR 3 walk S2)
+    section_clicked = pyqtSignal(str)
     fit_tracks_requested = pyqtSignal(list)  # keys of the GPS lines (M17b)
     grid_velocity_requested = pyqtSignal(str)
     line_velocity_requested = pyqtSignal(str)
@@ -708,6 +710,10 @@ class SurveyDock(QgsDockWidget):
         # else selected also leaves the line the only thing selected.
         held = QApplication.keyboardModifiers()
         if held & Qt.KeyboardModifier.ControlModifier or held & Qt.KeyboardModifier.ShiftModifier:
+            return
+        if self.kind_of(item) == "section":
+            # A heading opens nothing; the Map panel turns to its page.
+            self.section_clicked.emit(str(item.data(0, ROLE_ID)))
             return
         try:
             mag_grid = self._mag_grid_of_item(item)

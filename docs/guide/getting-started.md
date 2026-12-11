@@ -124,8 +124,8 @@ any other QGIS panel.
 
 - **nsgeo Survey** (left) lists the site, its grids and the lines in each grid. A site
   with magnetometer grids lists a **GPR** section and a **Magnetometer** section
-  under the site, each holding its own grids. The section rows only fold and unfold.
-  Click a line to open it. Right-click a grid for **Edit grid…**, **Edit
+  under the site, each holding its own grids. Click a section row to turn **nsgeo
+  Map** to that page; it does nothing else. Click a line to open it. Right-click a grid for **Edit grid…**, **Edit
   lines…**, **Add GPR data…**, **Set velocity…** and **Remove grid**, which
   removes the grid along with its lines. **Edit lines…** is greyed out while the
   grid has no lines. Right-click a line for **Open**, **Edit line…**, **Set
@@ -178,8 +178,9 @@ any other QGIS panel.
   drawn as the layer **Mag (live preview)**, and it stays drawn when the GPR page
   is showing. Click a magnetometer grid in **nsgeo Survey** to show it on the
   Magnetometer page; click a GPR grid or line to switch back to the GPR page.
-  A click never opens the panel once you have closed it: it turns the page, so
-  the panel opens on what you clicked last when you bring it back.
+  Clicking the **GPR** or **Magnetometer** section row turns to that page as you
+  left it. A click never opens the panel once you have closed it: it turns the
+  page, so the panel opens on what you clicked last when you bring it back.
 - **nsgeo Surfaces** (right) lists the surfaces you have made from picks, and
   shows how well each one fits. It sits as a tab beside **nsgeo Map**.
 
