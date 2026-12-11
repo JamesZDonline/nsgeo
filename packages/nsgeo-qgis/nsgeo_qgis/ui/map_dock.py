@@ -1,6 +1,6 @@
 """The nsgeo Map panel: one panel for the Slices and Mag pages, behind an
 instrument switch (#244). The switch shows only for a site with two or more
-instruments: buttons for two, a dropdown for three or more."""
+instruments: tabs for two, a dropdown for three or more."""
 
 from __future__ import annotations
 
@@ -9,12 +9,11 @@ from collections.abc import Callable, Sequence
 from qgis.gui import QgsDockWidget
 from qgis.PyQt.QtCore import Qt, pyqtSignal
 from qgis.PyQt.QtWidgets import (
-    QButtonGroup,
     QComboBox,
     QHBoxLayout,
-    QPushButton,
     QSizePolicy,
     QStackedWidget,
+    QTabBar,
     QVBoxLayout,
     QWidget,
 )
@@ -48,23 +47,22 @@ class MapDock(QgsDockWidget):
         self._current = self._first
 
         self.stack = QStackedWidget()
-        self.buttons: dict[str, QPushButton] = {}
-        self._group = QButtonGroup(self)
-        self._group.setExclusive(True)
+        # Tabs, not push buttons: a row of buttons lined up oddly with each
+        # page's own This grid / Whole site buttons (M22 walk A1).
+        self.tabs = QTabBar()
+        self.tabs.setDocumentMode(True)
+        self.tabs.setExpanding(False)
+        self.tabs.setDrawBase(False)
         self.combo = QComboBox()
         self.switch = QWidget()
         row = QHBoxLayout(self.switch)
-        # Inset like each page's own This grid / Whole site row.
-        row.setContentsMargins(4, 4, 4, 0)
-        for key, label, page in pages:
+        row.setContentsMargins(0, 0, 0, 0)
+        for _key, _label, page in pages:
             self.stack.addWidget(page)
-            button = QPushButton(label)
-            button.setCheckable(True)
-            self._group.addButton(button)
-            self.buttons[key] = button
-            row.addWidget(button)
-            button.clicked.connect(self._guarded(lambda _=False, k=key: self._show(k)))
+        row.addWidget(self.tabs)
         row.addWidget(self.combo)
+        row.addStretch(1)
+        self.tabs.currentChanged.connect(self._guarded(self._on_tab))
         self.combo.currentIndexChanged.connect(self._guarded(self._on_combo))
         self._pages = {key: page for key, _label, page in pages}
 
@@ -103,11 +101,17 @@ class MapDock(QgsDockWidget):
             self.error.emit(f"Map panel: {exc}")
 
     def set_instruments(self, keys: Sequence[str]) -> None:
-        """Offer `keys`: no switch for 0 or 1, buttons for 2, a dropdown for 3+."""
+        """Offer `keys`: no switch for 0 or 1, tabs for 2, a dropdown for 3+."""
         self._offered = [k for k in keys if k in self._pages]
         n = len(self._offered)
-        for key, button in self.buttons.items():
-            button.setVisible(n == 2 and key in self._offered)
+        self.tabs.blockSignals(True)
+        while self.tabs.count():
+            self.tabs.removeTab(0)
+        if n == 2:
+            for key in self._offered:
+                self.tabs.setTabData(self.tabs.addTab(self._labels[key]), key)
+        self.tabs.blockSignals(False)
+        self.tabs.setVisible(n == 2)
         self.combo.blockSignals(True)
         self.combo.clear()
         for key in self._offered:
@@ -132,13 +136,15 @@ class MapDock(QgsDockWidget):
         self._sync()
 
     def _sync(self) -> None:
-        """Put the buttons and the combo on the shown page, without a signal."""
-        self._group.setExclusive(False)
-        for key, button in self.buttons.items():
-            button.blockSignals(True)
-            button.setChecked(key == self._current)
-            button.blockSignals(False)
-        self._group.setExclusive(True)
+        """Put the tabs and the combo on the shown page, without a signal."""
+        self.tabs.blockSignals(True)
+        self.tabs.setCurrentIndex(
+            next(
+                (i for i in range(self.tabs.count()) if self.tabs.tabData(i) == self._current),
+                -1,
+            )
+        )
+        self.tabs.blockSignals(False)
         self.stack.setCurrentWidget(self._pages[self._current])
         # A stack is as big as its biggest page; only the shown page counts,
         # so a GPR-only site's panel is no wider for the hidden Mag page.
@@ -153,6 +159,11 @@ class MapDock(QgsDockWidget):
             self._offered.index(self._current) if self._current in self._offered else -1
         )
         self.combo.blockSignals(False)
+
+    def _on_tab(self, index: int) -> None:
+        key = self.tabs.tabData(index)
+        if key:
+            self._show(key)
 
     def _on_combo(self, index: int) -> None:
         key = self.combo.itemData(index)

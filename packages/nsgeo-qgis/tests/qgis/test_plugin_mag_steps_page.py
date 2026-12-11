@@ -285,6 +285,35 @@ def test_the_plugin_wires_survey_and_the_mag_panel_to_the_processing_panel(surfa
     assert session.current_mag_grid == "M1"
 
 
+def test_a_gpr_click_in_survey_takes_processing_back_to_the_open_line(surface_plugin):
+    """M22 walk C1: after a mag grid, a click on a GPR grid shows the steps of the line
+    open in the Profile panel again, not the mag grid's."""
+    plugin = surface_plugin
+    session = plugin.session
+    session.add_grid(Grid("M1", (100.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32616", 0.5, instrument="mag"))
+    key = session.keys()[0]
+    session.open_line(key)
+    plugin.survey_dock.mag_grid_selected.emit("M1")
+    assert plugin.processing_dock.stack.currentIndex() == 1
+    plugin.survey_dock.gpr_item_clicked.emit()
+    assert session.current_mag_grid is None
+    assert plugin.processing_dock.stack.currentIndex() == 0
+    assert session.current_key == key
+
+
+def test_a_gpr_click_with_no_line_open_leaves_processing_empty(surface_plugin):
+    plugin = surface_plugin
+    session = plugin.session
+    session.add_grid(Grid("M1", (100.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32616", 0.5, instrument="mag"))
+    assert session.current_key is None
+    plugin.survey_dock.mag_grid_selected.emit("M1")
+    assert plugin.processing_dock.stack.currentIndex() == 1
+    plugin.survey_dock.gpr_item_clicked.emit()
+    assert session.current_mag_grid is None
+    assert plugin.processing_dock.stack.currentIndex() == 0
+    assert plugin.processing_dock.list.count() == 0
+
+
 def _finite(array):
     return array[np.isfinite(array)]
 

@@ -61,14 +61,17 @@ from nsgeo_qgis.gps_import import TapeGuess
 from nsgeo_qgis.lookup import (
     ImportOptions,
     ImportRow,
+    SizeSuggestion,
     plan_import,
     preview_lines,
     radar_file_filter,
     recompute_offsets,
     rows_to_lines,
+    suggest_size,
 )
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.gps_import_dialog import FLAG_BG, FLAG_FG
+from nsgeo_qgis.ui.grid_dialog import DEFAULT_SPACING
 from nsgeo_qgis.ui.preset_box import PRESET_GONE, PresetBox
 
 (
@@ -125,12 +128,19 @@ HAND_ON = (
 )
 HAND_ON_GUESSED = " Offsets and directions are guessed from the GPS lines either side of each one."
 
-NO_GRID = "This site has no grid yet. Add one with Add grid…, or place the lines by GPS."
+#: The combo's first item, always: "no grid". The page starts on it and only
+#: ever leaves it because somebody chose a grid.
+NO_GRID_ITEM = "—"
+CHOOSE_GRID = "Choose a grid, or make one with New GPR grid…"
+ADDED_ANOTHER = "Imported {n} line(s) into {gid}. " + CHOOSE_GRID
+LOST_GRID = "Grid {gid} no longer exists. " + CHOOSE_GRID
 
 
 class GridImportPage(QWidget):
     #: The title, the Import button's text or its enabled state may have moved.
     changed = pyqtSignal()
+    #: The New GPR grid... button: the plugin opens the grid dialog.
+    new_grid_requested = pyqtSignal()
 
     def __init__(
         self, session: SiteSession, grid_id: str | None = None, parent: QWidget | None = None
@@ -154,10 +164,6 @@ class GridImportPage(QWidget):
         #: (and nobody has chosen another since): Import refuses rather than
         #: quietly going into whichever grid the combo fell back to.
         self._lost: str | None = None
-        #: Whether the combo's grid is one somebody chose (the user, a retarget,
-        #: or the grid the dialog opened on) and not one it filled in by itself
-        #: from an empty site; only a chosen grid can be "lost".
-        self._chosen = False
         layout = QVBoxLayout(self)
         #: The hand-on banner (amber), hidden until `hand_on`.
         self.banner = QLabel("")
@@ -172,7 +178,6 @@ class GridImportPage(QWidget):
         self._fill_grid_combo()
         if grid_id:
             self.grid_combo.setCurrentIndex(max(0, self.grid_combo.findData(grid_id)))
-        self._chosen = bool(self.grid_combo.currentData())
         self.axis_combo = QComboBox()
         self.axis_combo.addItem("y (lines run along Y, offsets across X)", "y")
         self.axis_combo.addItem("x (lines run along X, offsets across Y)", "x")
@@ -185,7 +190,13 @@ class GridImportPage(QWidget):
         self.start_along = QDoubleSpinBox()
         self.start_along.setRange(-1e4, 1e4)
         self.start_along.setDecimals(3)
-        form.addRow("Target grid", self.grid_combo)
+        self.new_grid_button = QPushButton("New GPR grid…")
+        self.new_grid_button.setToolTip("Opens the grid dialog sized from the files in the table")
+        self.new_grid_button.clicked.connect(self._new_grid_clicked)
+        target_row = QHBoxLayout()
+        target_row.addWidget(self.grid_combo, 1)
+        target_row.addWidget(self.new_grid_button)
+        form.addRow("Target grid", target_row)
         form.addRow("Lines run along", self.axis_combo)
         form.addRow("Spacing across", self.spacing)
         form.addRow("First line at", self.first_offset)
@@ -224,8 +235,6 @@ class GridImportPage(QWidget):
         # once they are in.
         self.preset_box = PresetBox(session)
         form.addRow("Processing preset", self.preset_box)
-        layout.addLayout(form)
-
         buttons_row = QHBoxLayout()
         self.add_button = QPushButton("Add files…")
         self.add_button.clicked.connect(self._choose_files)
@@ -235,7 +244,12 @@ class GridImportPage(QWidget):
         self.up_button.clicked.connect(lambda: self.move_selected(-1))
         self.down_button = QPushButton("↓")
         self.down_button.clicked.connect(lambda: self.move_selected(1))
-        for b in (self.add_button, self.remove_button, self.up_button, self.down_button):
+        for b in (
+            self.add_button,
+            self.remove_button,
+            self.up_button,
+            self.down_button,
+        ):
             buttons_row.addWidget(b)
         buttons_row.addStretch(1)
         layout.addLayout(buttons_row)
@@ -253,7 +267,8 @@ class GridImportPage(QWidget):
         )
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.itemChanged.connect(self._on_item_changed)
-        layout.addWidget(self.table)
+        layout.addWidget(self.table, 1)
+        layout.addLayout(form)
 
         self.status = QLabel("")
         layout.addWidget(self.status)
@@ -278,6 +293,8 @@ class GridImportPage(QWidget):
         ):
             b.toggled.connect(self._replan)
         self.fit_to_grid.toggled.connect(self._fit_toggled)
+        # No grid yet to take a default spacing from (see _grid_changed).
+        self.spacing.setValue(DEFAULT_SPACING)
         self._follow_spacing()
         self._grid_changed()
 
@@ -310,9 +327,9 @@ class GridImportPage(QWidget):
         # on the Import button (see _refresh_table).
         gid = self.grid_combo.currentData()
         self.preset_box.set_grid(gid or None)
-        if not gid and not self.status.text():
-            self.status.setText(NO_GRID)
-        elif gid and self.status.text() == NO_GRID:
+        if not gid and self._lost is None:
+            self.status.setText(CHOOSE_GRID)
+        elif gid and self.status.text().endswith(CHOOSE_GRID):
             self.status.setText("")
         self._replan()
 
@@ -452,9 +469,9 @@ class GridImportPage(QWidget):
         if self.rows and self.grid_combo.currentData():
             return
         if self.grid_combo.findData(grid_id) < 0:
-            # A grid added since the dialog opened. The refill moves the
-            # combo to its first grid, so an id still missing after it
-            # goes back to the dialog's own grid, never the first one.
+            # A grid added since the dialog opened. The refill leaves the
+            # combo on "—", so an id still missing after it goes back
+            # to the dialog's own choice, never a grid it did not make.
             current = self.grid_combo.currentData()
             self._fill_grid_combo()
             if self.grid_combo.findData(grid_id) < 0:
@@ -462,12 +479,55 @@ class GridImportPage(QWidget):
         index = self.grid_combo.findData(grid_id)
         if index >= 0:
             self._lost = None
-            self._chosen = True
             self.grid_combo.setCurrentIndex(index)
+
+    def _new_grid_clicked(self, *_: Any) -> None:
+        # A slot: guarded, see the module docstring.
+        try:
+            self.new_grid_requested.emit()
+        except Exception as exc:  # noqa: BLE001 -- a slot: see the module docstring
+            self.status.setText(f"could not open the grid dialog: {exc}")
+
+    def size_suggestion(self) -> SizeSuggestion | None:
+        """The grid size the ticked rows suggest, or None (see `suggest_size`)."""
+        return suggest_size(self.rows, self.options())
+
+    def adopt_grid(self, grid_id: str) -> None:
+        """Select `grid_id` whatever the rows hold: the grid the user just made
+        from this page's button. Unlike `retarget` it ignores the files already
+        here; the rows and their hand edits stay. A hand-on ends first: its
+        offsets were guessed from the GPS grid, not this one."""
+        self.end_hand_on()
+        self.grid_combo.blockSignals(True)
+        try:
+            if self.grid_combo.findData(grid_id) < 0:
+                self._fill_grid_combo()
+            index = self.grid_combo.findData(grid_id)
+            if index >= 0:
+                self.grid_combo.setCurrentIndex(index)
+        finally:
+            self.grid_combo.blockSignals(False)
+        self._lost = None
+        self._grid_changed()
+
+    def start_next(self) -> None:
+        """Empty the page for the next grid's files, after an import: no rows,
+        the target back to "—", a hand-on ended, every setting kept."""
+        gid = self.grid_combo.currentData()
+        n = len(self.imported_keys)
+        self.end_hand_on()
+        self.rows = []
+        self._lost = None
+        # "—" is the first item. Signals are not blocked: _grid_changed
+        # refreshes the preset box and table (run by hand if "—" is current).
+        if self.grid_combo.currentIndex() == 0:
+            self._grid_changed()
+        else:
+            self.grid_combo.setCurrentIndex(0)
+        self.status.setText(ADDED_ANOTHER.format(n=n, gid=gid))
 
     def _picked(self, *_: Any) -> None:
         self._lost = None
-        self._chosen = True
         self.changed.emit()  # a lost grid's preview comes back with the pick
 
     def _on_grids_changed(self) -> None:
@@ -483,15 +543,10 @@ class GridImportPage(QWidget):
             finally:
                 self.grid_combo.blockSignals(False)
             now = self.grid_combo.currentData()
-            if before and now != before and self._chosen:
-                self._lost = before
             if before and now != before:
-                self._chosen = False
-            if not before and now:
-                # The combo filled itself from an empty site: not a choice,
-                # and whatever was lost before is no longer what it shows.
-                self._lost = None
-                self._chosen = False
+                # The grid that was showing is gone: back to "—", and say so.
+                self._lost = before
+                self.status.setText(LOST_GRID.format(gid=before))
             if now != before:
                 self._grid_changed()
             else:
@@ -501,6 +556,7 @@ class GridImportPage(QWidget):
 
     def _fill_grid_combo(self) -> None:
         self.grid_combo.clear()
+        self.grid_combo.addItem(NO_GRID_ITEM, None)
         site = self.session.site
         for g in self.session.gpr_grids() if site else []:
             self.grid_combo.addItem(g.id, g.id)
@@ -616,7 +672,16 @@ class GridImportPage(QWidget):
         self._replan()
 
     # ---- table ------------------------------------------------------------
+    @staticmethod
+    def _shown_note(row: ImportRow, no_grid: bool) -> str:
+        """`row.note` as the table shows it: without a grid there is no length
+        to reverse along, so the "reversed direction" part is left out."""
+        if not no_grid:
+            return row.note
+        return "; ".join(t for t in row.note.split("; ") if not t.startswith("reversed direction"))
+
     def _refresh_table(self) -> None:
+        no_grid = self._grid() is None
         self._updating += 1
         try:
             self.table.setRowCount(len(self.rows))
@@ -644,11 +709,17 @@ class GridImportPage(QWidget):
                     COL_LABEL: row.label,
                     COL_OFFSET: f"{row.offset:.2f}",
                     COL_DIR: "+1" if row.direction == 1 else "−1",
-                    COL_START: f"{row.start_along:.2f}",
+                    COL_START: (
+                        "—"
+                        if no_grid and row.include and row.direction == -1
+                        else f"{row.start_along:.2f}"
+                    ),
                     COL_TRACES: "" if row.n_traces is None else str(row.n_traces),
                     COL_LENGTH: "" if row.length_m is None else f"{row.length_m:.2f}",
                     COL_SIDECAR: sidecar,
-                    COL_NOTE: "; ".join(t for t in (row.guess, row.note) if t),
+                    COL_NOTE: "; ".join(
+                        t for t in (row.guess, self._shown_note(row, no_grid)) if t
+                    ),
                 }
                 for col, text in values.items():
                     item = QTableWidgetItem(text)

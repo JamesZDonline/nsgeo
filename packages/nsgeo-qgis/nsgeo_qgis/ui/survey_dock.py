@@ -23,6 +23,7 @@ rather than risk a half-built tree that looks complete but silently isn't.
 
 from __future__ import annotations
 
+import weakref
 from typing import Any
 
 import numpy as np
@@ -155,6 +156,10 @@ class SurveyDock(QgsDockWidget):
         self._captured_line_keys: list[str] = []
         # Trim traces (#241): the profile dock that owns the mode and the suggestions.
         self._trim_dock: Any = None
+        #: A line's carry rows, per `Line` object: an edit makes a new Line, so never stale.
+        self._carry_cache: weakref.WeakKeyDictionary[Any, tuple[Any, ...]] = (
+            weakref.WeakKeyDictionary()
+        )
 
         body = QWidget(self)
         layout = QVBoxLayout(body)
@@ -587,12 +592,14 @@ class SurveyDock(QgsDockWidget):
 
     # ---- Trim traces badges (#241, spec §4.2) -----------------------------
     def follow_trim(self, profile_dock: Any) -> None:
-        """Show badges while `profile_dock`'s Trim traces is on: `{n}` for a line's
-        undecided suggestions, `{n} trimmed` in grey for a line with trims and none undecided."""
+        """Show badges while `profile_dock`'s Trim traces is on: `{n}` for a line's undecided
+        suggestions plus its undecided carry rows, `{n} trimmed` in grey for a line with trims and
+        none undecided."""
         self._trim_dock = profile_dock
         profile_dock.trim_mode_changed.connect(self._on_trim_mode)
         profile_dock.suggestions_ready.connect(self._show_badge)
         self.session.trims_changed.connect(self._show_badge)
+        self.session.carries_changed.connect(self._show_badge)
         self.session.line_opened.connect(self._on_line_opened_for_badges)
 
     def _trim_on(self) -> bool:
@@ -646,6 +653,14 @@ class SurveyDock(QgsDockWidget):
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             _log(f"could not show a trim badge: {exc}", Qgis.MessageLevel.Critical)
 
+    def _carries_of(self, line: Any) -> tuple[Any, ...]:
+        """`line.carries()`, worked out once per `Line` object."""
+        rows = self._carry_cache.get(line)
+        if rows is None:
+            rows = tuple(line.carries())
+            self._carry_cache[line] = rows
+        return rows
+
     def _badge_for(self, key: str) -> tuple[str, bool]:
         """(text, grey) for a line's badge; "" while Trim traces is off or nothing is to say."""
         if not self._trim_on():
@@ -655,8 +670,11 @@ class SurveyDock(QgsDockWidget):
         except KeyError:
             return "", False
         found = self._trim_dock.suggestion_service.suggestions(key)
-        if found:
-            return str(len(found)), False
+        undecided = len(found or ()) + sum(
+            1 for c in self._carries_of(line) if not c.rejected and not c.real
+        )
+        if undecided:
+            return str(undecided), False
         # Nothing undecided, or nothing measured yet: the line's trims still count.
         if line.trims:
             return f"{len(line.trims)} trimmed", True
@@ -664,7 +682,11 @@ class SurveyDock(QgsDockWidget):
 
     def _set_badge(self, item: QTreeWidgetItem) -> None:
         key = self.key_of(item)
-        text, grey = self._badge_for(key) if key is not None else ("", False)
+        try:
+            text, grey = self._badge_for(key) if key is not None else ("", False)
+        except Exception as exc:  # noqa: BLE001 -- one bad line must not take the others down
+            _log(f"could not work out a line's trim badge: {exc}", Qgis.MessageLevel.Critical)
+            text, grey = "", False
         item.setText(1, text)
         item.setForeground(1, QBrush(QColor("#808080")) if grey else QBrush())
 
