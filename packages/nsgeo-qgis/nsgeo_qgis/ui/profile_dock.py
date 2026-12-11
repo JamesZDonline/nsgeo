@@ -214,7 +214,7 @@ CUT_MODE_LABELS = {MODE_LINES: "Lines", MODE_SLICE: "Slice"}
 CUT_MODE_TIP = (
     "Section from. Lines: each line the cut crosses gives a column, signed, with the slice "
     "preset's steps but not AGC or an amplitude transform, and one gain shared by the "
-    "grid's lines. Slice: what the slice shows, read from the Slices panel's cube."
+    "grid's lines. Slice: what the slice shows, read from the Map panel's cube."
 )
 LINES_METHOD_TEXT = "lines, {n} crossed"
 LEFT_AXIS_KEY = "nsgeo/profile/leftAxis"
@@ -240,7 +240,7 @@ SLICE_BAND_TIP = (
     "Show or hide the slice's depth window on the profile. The window is kept while it's hidden."
 )
 SLICE_BAND_GREYED_TIP = (
-    "No slice depth window yet: the band appears once the Slices panel shows a slice."
+    "No slice depth window yet: the band appears once the Map panel shows a slice."
 )
 
 
@@ -314,7 +314,7 @@ STEPS_REFUSED_TEXT = "This line's steps can't run. See the Processing panel."
 PREVIEW_STEPS_REFUSED_TEXT = (
     "{name}'s steps can't run. Select it to see why in the Processing panel."
 )
-PALETTE_ON_CUT_TIP = "A cut uses the Slices panel's palette."
+PALETTE_ON_CUT_TIP = "A cut uses the Map panel's palette."
 KRIGING_PREVIEW_ON_PREVIEW = "Kriging preview (minimum curvature when opened)"
 KRIGING_PREVIEW_SOLVING = "Kriging preview · minimum curvature {done} of {total} depths"
 KRIGING_PREVIEW_STOPPED = (

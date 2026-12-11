@@ -707,7 +707,6 @@ def test_the_cancel_link_keeps_the_readout_row_one_line_high(quick, width):
     """W1: the working line and its link share the readout's row; showing the
     link moves neither the content's height nor the depth slider."""
     dock, _ = quick
-    dock.setFloating(True)
     dock.resize(layout_width(dock, width), 700)
     dock.show()
     probe = LayoutProbe(dock)

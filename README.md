@@ -152,8 +152,10 @@ release's notes list everything in it.
   to GPS placement in place, keeping its processing, velocity fits and picks.
   Being designed.
 - **M22: panels** ([#244]): a Default layout entry in the Panels menu that puts
-  nsgeo's panels back as tabs on the right; then one Map panel for Slices and
-  Mag. Being built, in three pull requests; the first is Default layout.
+  nsgeo's panels back in their places, leaving QGIS's own alone, and one nsgeo
+  Map panel in place of Slices and Mag: a GPR page and a Magnetometer page,
+  switched by tabs, with Map in the Panels menu and Map work in place of
+  Slices work. Being built, in stacked pull requests.
 
 ### Next, in order
 
@@ -181,7 +183,7 @@ than reworking M16–M17 afterwards.
    M19a, M19b's first plan, the cleanup steps, and its Plan B's first part,
    Measure on a magnetometer grid, are done (above); levelling across grids,
    Plan B's second part, waits for the panels work ([#244]), since both change
-   the Mag panel.
+   the Map panel's Magnetometer page.
 
 Not yet placed in the order:
 

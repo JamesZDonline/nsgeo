@@ -8,7 +8,7 @@ This folder is an export from nsgeo. Nothing here changes your survey.
 
 ## What's in the scene
 
-- **The cube** is your grid as the Slices panel builds it, prepared for 3-D: the energy is averaged over one full radar wave and square-rooted, lightly blurred sideways, and balanced against the depth trend. The settings are in `export.json`.
+- **The cube** is your grid as the Map panel builds it, prepared for 3-D: the energy is averaged over one full radar wave and square-rooted, lightly blurred sideways, and balanced against the depth trend. The settings are in `export.json`.
 - **The axes:** x runs along the grid's X axis and y along its Y axis, in metres from the grid's corner. `export.json` gives the grid's real-world origin and azimuth.
 - **Depth is stretched** by the factor in the title on screen, so layers are easier to see. The depth legend always shows true depth.
 - **"Strength"** is each spot's amplitude divided by the typical amplitude at that depth. 1 means ordinary for its depth and 10 means ten times stronger than usual. Without this, the strong near-surface would drown everything else.
@@ -48,7 +48,7 @@ This folder is an export from nsgeo. Nothing here changes your survey.
    - **Depth slice** is what you're used to. Drag the plane, or its arrow, to move it up and down.
    - **Slice along a line** stands in the direction of the survey lines, so it shows a radargram taken from the cube.
    - **Slice across the lines** is a section across all the lines, which no single line gives you.
-   - Black is strong, as in the Slices panel.
+   - Black is strong, as in the Map panel.
 6. **Picks against the data.** With the isosurface or a slice on, do your picks sit on the strong reflections?
 7. **Saving a picture:** **File > Save Screenshot.**
 

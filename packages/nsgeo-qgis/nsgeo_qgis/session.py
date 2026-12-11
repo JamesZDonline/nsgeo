@@ -351,7 +351,10 @@ class SiteSession(QObject):
         self._current_mag_grid = grid_id
         self.processing_target_changed.emit()
 
-    def _leave_mag_grid(self) -> None:
+    def leave_mag_grid(self) -> None:
+        """Make the open line, or nothing, the Processing panel's target again:
+        a click on a GPR grid in Survey (M22 walk C1), a line opening, the mag
+        grid removed, the site closing."""
         if self._current_mag_grid is not None:
             self._current_mag_grid = None
             self.processing_target_changed.emit()
@@ -607,7 +610,7 @@ class SiteSession(QObject):
             return
         had_current_line = self._current_key is not None
         self._current_key = None
-        self._leave_mag_grid()
+        self.leave_mag_grid()
         self._previous_key = None
         self._current_trace = -1
         self._selection = (-1, -1)
@@ -958,7 +961,7 @@ class SiteSession(QObject):
         site.mag_stacks.pop(grid_id, None)
         self._mag_live.pop(grid_id, None)
         if self._current_mag_grid == grid_id:
-            self._leave_mag_grid()
+            self.leave_mag_grid()
         if site.mag_view.get("grid") == grid_id:
             site.mag_view = {k: v for k, v in site.mag_view.items() if k != "grid"}
         # M12: the grid's remembered slice source and its place in the
@@ -2317,7 +2320,7 @@ class SiteSession(QObject):
     # ---- current line, samples, cursor ------------------------------------
     def open_line(self, key: str) -> None:
         self._require_key(key)
-        self._leave_mag_grid()
+        self.leave_mag_grid()
         if key == self._current_key:
             # Re-selecting the line already open -- reachable in normal
             # use, not just a defensive corner case: Task 5 promotes a

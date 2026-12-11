@@ -85,9 +85,9 @@ Two things stop an older version reading a site that 0.4.0 has saved:
 
 A cube saved before 0.4.0, whose preset has a Time zero step, comes back
 shifted by the median line zero when you restore it, so its slices sit at the
-depths they showed before, and the Slices panel says so. A cube whose preset
+depths they showed before, and the Map panel says so. A cube whose preset
 has gained or lost Time zero since it was saved comes back the same way, and
-the Slices panel's Warnings says by how much.
+the Map panel's Warnings says by how much.
 
 ### Uninstalling
 
@@ -111,7 +111,7 @@ stay exactly where they are.
 | **Pick** | Turns pick mode on and off. Click the profile to make a pick. |
 | **Velocity** | Turns velocity mode on and off. Click a diffraction hyperbola on the profile, or drag a box around it to trace it, to measure the radar velocity from it. Ctrl+click (Cmd+click on a Mac) does the same with velocity mode off. |
 | **Cut** | Turns cut mode on and off. Click points on a grid to draw a line, and the profile shows the vertical section beneath it (see [Step 8](#step-8-draw-a-cut)). |
-| **3D Analysis ▾** | The 3-D tools. **Surface from picks…** makes a surface from the picks you have selected on the map (see [Making a surface from picks](#making-a-surface-from-picks)). **3D view** opens QGIS's 3-D view of the grid the Slices panel shows: its picks at their depths and its surfaces, with depth stretched (see [The 3D view](#the-3d-view)). **Export for ParaView…** writes one grid's volume for ParaView (see [Step 9](#step-9-export-for-paraview)). |
+| **3D Analysis ▾** | The 3-D tools. **Surface from picks…** makes a surface from the picks you have selected on the map (see [Making a surface from picks](#making-a-surface-from-picks)). **3D view** opens QGIS's 3-D view of the grid the Map panel shows: its picks at their depths and its surfaces, with depth stretched (see [The 3D view](#the-3d-view)). **Export for ParaView…** writes one grid's volume for ParaView (see [Step 9](#step-9-export-for-paraview)). |
 | **Panels ▾** | Shows or hides each nsgeo panel, and switches layouts (see [The panels](#the-panels)). |
 
 **Save site**, **Add grid…**, **Add data**, **Cut** and **3D Analysis** stay greyed
@@ -134,9 +134,9 @@ any other QGIS panel.
   and **Remove N lines from site**. Removing never deletes the DZT files, and
   the site file isn't changed until you choose **Save site**. A magnetometer grid
   has its own row, with one file row under it once a file is imported. Click
-  either to show the grid in **nsgeo Mag**. Right-click the grid for **Edit
-  grid…**, **Edit lines…** (enabled once a file is imported), **Add magnetometer
-  data…** and **Remove grid**, or the file row for
+  either to show the grid on the **nsgeo Map** panel's Magnetometer page.
+  Right-click the grid for **Edit grid…**, **Edit lines…** (enabled once a file
+  is imported), **Add magnetometer data…** and **Remove grid**, or the file row for
   **Edit lines…**, **Change setup…** and **Remove file from site**, which never
   deletes the `.dat` file.
 - **nsgeo Profile** (bottom) shows the open line's radargram. Its title names the
@@ -166,34 +166,37 @@ any other QGIS panel.
 - **nsgeo Processing** (right) holds the processing steps for the open line:
   **Add step**, **Remove**, **↑** and **↓**, **View** (**Difference** and
   **Spectrum**), **Apply to grid…** and **Presets**.
-- **nsgeo Slices** (right) builds time and depth slices across a grid. The first
-  time nsgeo starts, it sits as a tab behind **nsgeo Processing**.
+- **nsgeo Map** (right) holds the slices and the magnetometer maps. When the site
+  has both GPR and magnetometer grids, two tabs at the top, **GPR** and
+  **Magnetometer**, switch its page; with only one kind of grid there are no
+  tabs. The **GPR** page builds time and depth slices across a grid. The first
+  time nsgeo starts, the panel sits as a tab behind **nsgeo Processing**. The
+  **Magnetometer** page maps a magnetometer grid, or every magnetometer grid that
+  holds a file: **This grid** and **Whole site** choose what is drawn. The map is
+  drawn as the layer **Mag (live preview)**, and it stays drawn when the GPR page
+  is showing. Click a magnetometer grid in **nsgeo Survey** to show it on the
+  Magnetometer page; click a GPR grid or line to switch back to the GPR page.
+  A click never opens the panel once you have closed it: it turns the page, so
+  the panel opens on what you clicked last when you bring it back.
 - **nsgeo Surfaces** (right) lists the surfaces you have made from picks, and
-  shows how well each one fits. It sits as a tab beside **nsgeo Slices**.
-- **nsgeo Mag** (right) maps a magnetometer grid, or every magnetometer grid that
-  holds a file. It starts closed: open it from **Panels ▾**, or click a
-  magnetometer grid in **nsgeo Survey**. **This grid** and **Whole site** choose
-  what is drawn. The map is drawn as the layer **Mag (live preview)**, and only
-  while the panel is open. Closing the panel leaves the layer as it was last
-  drawn.
+  shows how well each one fits. It sits as a tab beside **nsgeo Map**.
 
 **Panels ▾** on the nsgeo toolbar ticks each panel that is open, including one
 sitting behind another tab. Tick a panel to bring it back in front, or untick it
 to close it. Below the ticks are four layouts:
 
 - **Profile work** keeps **nsgeo Survey** and **nsgeo Profile**, and closes
-  Processing, Slices, Surfaces and Mag.
-- **Slices work** keeps **nsgeo Survey** and **nsgeo Slices**, and closes Profile,
-  Processing, Surfaces and Mag.
-- **Show all** opens all six again.
+  Processing, Map and Surfaces.
+- **Map work** keeps **nsgeo Survey** and **nsgeo Map**, and closes Profile,
+  Processing and Surfaces.
+- **Show all** opens all five again.
 - **Default layout** puts nsgeo's panels back in their places: Survey on the left,
   Profile at the bottom, the rest as tabs on the right. A panel that is closed
   stays closed.
 
 Apart from Default layout, a layout only opens and closes panels: each one
-comes back at the size and in the place you left it, and QGIS's own panels are
-left alone. **View → Panels**
-works too. The toolbar is under **View → Toolbars → nsgeo**.
+comes back at the size and in the place you left it. Every layout, Default layout
+included, leaves QGIS's own panels alone. **View → Panels** works too. The toolbar is under **View → Toolbars → nsgeo**.
 
 **Set velocity override…** on a line's right-click menu sets or clears that line's
 own velocity. It also lists the velocity fits you have measured on the line, and
@@ -1028,7 +1031,7 @@ band at one frequency, often brighter along the stretch of line nearest to it.
 
 ### Step 7: Build slices
 
-Open the **nsgeo Slices** tab, next to **nsgeo Processing**.
+Open the **nsgeo Map** tab, next to **nsgeo Processing**, on its **GPR** page.
 
 1. Under **Source**, choose the **Grid** and a **Preset**. The preset's steps are
    applied to every line before slicing. **Transform** starts on **Square of the
@@ -1290,7 +1293,7 @@ applies to every cut, and nsgeo remembers it:
   panel's **Interpolation** settings and **Palette**, so it looks like the
   slice, cut another way.
 
-1. Show the grid in the **nsgeo Slices** panel first (Step 7). Both choices read
+1. Show the grid in the **nsgeo Map** panel first (Step 7). Both choices read
    the panel's source for the grid: its preset, its lines and its depth range.
    Until the grid is shown the profile tells you which grid to show. The first
    time a **Lines** cut is opened on a grid, its lines are read, about a second
@@ -1303,7 +1306,7 @@ applies to every cut, and nsgeo remembers it:
 3. The profile opens it. Its title reads **nsgeo Profile · cut:**, followed by
    the name, the grid and the length. The distance along the cut runs left to
    right from where you started. The depth axis is the grid's. The pale blue
-   band shows the slice you are looking at in **nsgeo Slices**, so you can see
+   band shows the slice you are looking at in **nsgeo Map**, so you can see
    which reflection a slice is made from. Blank stretches are places the cut
    passes outside the grid, or, with **Slice**, farther than the **Max distance
    to data** from any line. With **Lines**, nothing is drawn farther than half a
@@ -1312,7 +1315,7 @@ applies to every cut, and nsgeo remembers it:
 If the grid is being prepared again, the profile says so and redraws the cut
 when it is ready. With **Slice**, a grid whose volume is too large to hold in
 memory cannot be cut: use a coarser cell or a shorter depth range in **nsgeo
-Slices**.
+Map**.
 
 With **Slice** and **Minimum curvature** chosen, a cut shows the **Kriging** fill at first,
 and the title says so: *Kriging preview · minimum curvature n of N depths*,
@@ -1354,8 +1357,8 @@ table, and they come back when you turn the setting back.
 ParaView is a free program for looking at 3-D data. **Export for ParaView…**, in
 the **3D Analysis ▾** drop-down on the nsgeo toolbar, writes one grid's volume for
 it: a block you can slice, and an isosurface that draws each strong reflection as
-a surface. It is on whenever a site is open, in either scope of the Slices panel,
-and it needs no prepared slice source. Exporting never changes what the Slices
+a surface. It is on whenever a site is open, in either scope of the Map panel,
+and it needs no prepared slice source. Exporting never changes what the Map
 panel shows.
 
 On a line recorded with more than one channel, the 3-D work reads the first channel,
@@ -1363,13 +1366,13 @@ whichever channel the Profile panel shows: the slices, surfaces, the 3D view and
 export.
 
 1. Click **3D Analysis ▾**, then **Export for ParaView…**. The dialog opens on
-   the Slices panel's grid.
+   the Map panel's grid.
    - **3-D resolution** is this grid's own **Cell** and **Depth step**, kept
-     apart from the Slices panel's, which the hint beside each box shows. Cells
+     apart from the Map panel's, which the hint beside each box shows. Cells
      finer than the panel's make a bigger, sharper block. A cell so fine the
      grid would pass four million cells is refused, with the finest that works.
      **Down to** sets how deep the export goes, in ns; the first time it starts
-     from the Slices panel's z1, and after that browsing slices never changes it.
+     from the Map panel's z1, and after that browsing slices never changes it.
    - **The volume** sets how the block is made. **Transform** is the amplitude
      transform, as in Step 7. **Depth stretch** makes the block taller than it
      is deep; a legend in ParaView still shows true depth in metres. **Wave
@@ -1393,7 +1396,7 @@ export.
      nsgeo remembers it for next time.
 2. Click **Export** to write the folder, or **Export and open** to write it and
    start ParaView on it. With no ParaView set, only **Export** is offered.
-   If the lines are not already prepared in the Slices panel, nsgeo prepares them
+   If the lines are not already prepared in the Map panel, nsgeo prepares them
    first and shows **Preparing lines…**; that step cannot be cancelled. After it,
    the progress can be. A cancelled export leaves the grid's previous export as it
    was.
@@ -1481,7 +1484,7 @@ Click **3D Analysis ▾**, then **3D view**, to open QGIS's own 3-D view of one
 grid: its saved picks as spheres at their depths, and its surfaces. Nothing in it
 is saved, and opening or closing it never marks the site changed.
 
-- **Which grid.** The grid the Slices panel shows. In **This grid** the view follows
+- **Which grid.** The grid the Map panel shows. In **This grid** the view follows
   the panel's grid combo. In **Whole site** it keeps the last grid it showed.
 - **The stretch.** Depth is stretched so thin soil is easier to read. Set it in the
   Surfaces panel (**3D view depth stretch**, one per grid, ×3 by default): choose a
@@ -1538,14 +1541,15 @@ magnetometer grid.
    Readings the instrument did not log are left blank: interpolation never
    fills them.
 
-The **nsgeo Mag** panel opens on the grid you imported. **This grid** maps that
-grid and **Whole site** maps every magnetometer grid that holds a file. Choose
-the **Cell** size, the **Interpolation**, and the **Colours** and **Palette**.
-Clicking a magnetometer grid in **nsgeo Survey** shows it in the panel too; if
-the panel is already open behind another tab, it changes grid and the tab you
-are on stays in front. In **Whole site** the panel has no **Source** box: the map
-is every grid, and **nsgeo Survey** shows each file, its missing readings and
-**Change setup…**.
+The **nsgeo Map** panel opens on its **Magnetometer** page, on the grid you
+imported. **This grid** maps that grid and **Whole site** maps every
+magnetometer grid that holds a file. Choose the **Cell** size, the
+**Interpolation**, and the **Colours** and **Palette**. Clicking a magnetometer
+grid in **nsgeo Survey** shows it in the panel too; if the panel is open behind
+another tab, it changes grid and the tab you are on stays in front, and if you
+have closed the panel, it stays closed. In **Whole site** the panel has no
+**Source** box: the map is every grid, and **nsgeo Survey** shows each file, its
+missing readings and **Change setup…**.
 
 To destagger or stretch the traverses, right-click the grid (or its file) and
 choose **Edit lines…**. Each row is one traverse. Type a **Destagger** (m) or a
@@ -1556,8 +1560,9 @@ are offset, try a quarter of a metre, one sign or the other. Only Scale and
 Destagger can be changed here. The map redraws with the new values.
 
 If the setup was wrong, for example the wrong start corner, change it after the
-import: click **Change setup…** beside the file in **nsgeo Mag** (in **This
-grid**), or right-click the file row in **nsgeo Survey**. The form is the one
+import: click **Change setup…** beside the file in the **nsgeo Map** panel's
+Magnetometer page (in **This grid**), or right-click the file row in **nsgeo
+Survey**. The form is the one
 the import used, with the file's own setup in it. The status under it shows how
 many readings would be missing and whether the file still fits its grid. Each
 traverse keeps the destagger and scale you typed. Tick **Use this setup for
@@ -1565,8 +1570,8 @@ every magnetometer file on the site** to change every file at once, each keeping
 its own corrections. The setup also becomes the one the next import starts from.
 Click **Apply**. Nothing in the `.dat` file is changed.
 
-To keep the map, click **Export GeoTIFF…** under Display in **nsgeo Mag**. It
-writes what the panel shows, **This grid** or **Whole site**, at the panel's
+To keep the map, click **Export GeoTIFF…** under Display on the **nsgeo Map**
+panel's Magnetometer page. It writes what the panel shows, **This grid** or **Whole site**, at the panel's
 cell, as one band in nT with nothing where there is no data. The suggested file
 is `mag-<grid>.tif`, or `mag-site.tif`, in the site folder. A `.qml` style file
 beside it gives the same colours as the panel, or your own colours if they are
@@ -1578,21 +1583,23 @@ layer. A map too large to export at the cell is refused: choose a coarser cell.
 
 **Clean up a grid.** A magnetometer grid has three cleanup steps, shown in the
 **nsgeo Processing** panel while a magnetometer grid is the one you chose last
-(in **nsgeo Survey**, or in **This grid** in **nsgeo Mag**); choosing a line
-shows the line's steps again. **Zero the grid** is on: it subtracts the median,
-so the grid's readings centre on zero. **Destripe** is off: by default it evens out
-the stripes left by each sensor and walking direction. Its **Balance** choice
-sets either those sensor-and-direction groups (the default) or each traverse; each
-traverse also erases features that run along the traverses. **Despike** is off: it replaces single-reading
-spikes. Tick a step to turn it on, select it to change its values, and
-**Add step**, **Remove**, **↑** and **↓** work as they do for a line (you can
-repeat a step). **Difference** shows on the **nsgeo Mag** map what the selected
-step removed. Each step that ran says what it did beside its name, and the map
-in **nsgeo Mag** redraws. **Presets** saves the grid's steps under a name, applies
-a saved one or deletes it; magnetometer and GPR presets are kept apart.
-**Apply to mag grids…** replaces the steps on every other magnetometer grid that
-holds a file with this grid's steps, after one confirmation. Nothing in the
-`.dat` file is changed.
+(in **nsgeo Survey**, or in **This grid** in **nsgeo Map**); choosing a line
+shows the line's steps again, and so does clicking a GPR grid in **nsgeo
+Survey**, which shows the steps of the line open in **nsgeo Profile**. **Zero
+the grid** is on: it subtracts the median, so the grid's readings centre on
+zero. **Destripe** is off: by default it evens out the stripes left by each
+sensor and walking direction. Its **Balance** choice sets either those
+sensor-and-direction groups (the default) or each traverse; each traverse also
+erases features that run along the traverses. **Despike** is off: it replaces
+single-reading spikes. Tick a step to turn it on, select it to change its
+values, and **Add step**, **Remove**, **↑** and **↓** work as they do for a line
+(you can repeat a step). **Difference** shows on the **nsgeo Map** panel's
+Magnetometer page what the selected step removed. Each step that ran says what
+it did beside its name, and the map in **nsgeo Map** redraws. **Presets** saves
+the grid's steps under a name, applies a saved one or deletes it; magnetometer
+and GPR presets are kept apart. **Apply to mag grids…** replaces the steps on
+every other magnetometer grid that holds a file with this grid's steps, after
+one confirmation. Nothing in the `.dat` file is changed.
 
 **Measure the destagger.** Measure works on a magnetometer grid as on a GPR
 grid: in **Edit lines…**, select the traverses to fill and press **Measure**. It

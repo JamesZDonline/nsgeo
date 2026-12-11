@@ -124,6 +124,8 @@ class SurveyDock(QgsDockWidget):
     mag_import_requested = pyqtSignal(str)  # a mag grid id
     mag_setup_requested = pyqtSignal(str)  # a mag grid id: Change setup… on its file
     mag_grid_selected = pyqtSignal(str)  # a click on a mag grid row or its file row
+    # A plain click on a GPR grid, line or cut row, before the line opens (#244)
+    gpr_item_clicked = pyqtSignal()
     fit_tracks_requested = pyqtSignal(list)  # keys of the GPS lines (M17b)
     grid_velocity_requested = pyqtSignal(str)
     line_velocity_requested = pyqtSignal(str)
@@ -689,6 +691,8 @@ class SurveyDock(QgsDockWidget):
         except Exception as exc:  # noqa: BLE001 -- see the module docstring: an itemClicked slot
             _log(f"could not select the mag grid: {exc}", Qgis.MessageLevel.Critical)
             return
+        if self.kind_of(item) in ("grid", "line", "cut"):
+            self.gpr_item_clicked.emit()
         key = self.key_of(item) or self.cut_key_of(item)
         if key is not None and item.isSelected() and len(self.tree.selectedItems()) == 1:
             self._open_line(key)
