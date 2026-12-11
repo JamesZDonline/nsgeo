@@ -182,7 +182,7 @@ than reworking M16–M17 afterwards.
    M19a, M19b's first plan, the cleanup steps, and its Plan B's first part,
    Measure on a magnetometer grid, are done (above); levelling across grids,
    Plan B's second part, waits for the panels work ([#244]), since both change
-   the Mag panel.
+   the Map panel's Magnetometer page.
 
 Not yet placed in the order:
 
