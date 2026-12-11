@@ -120,6 +120,18 @@ def test_the_output_before_the_first_gain_is_measured() -> None:
     assert measured_radargram(stack) is stack.intermediate(0)
 
 
+def test_two_gains_stop_it_at_the_first() -> None:
+    """AGC then a gain curve (or a gain then an envelope) is a real stack: measuring
+    before the second would put the AGC-lifted interference back on the peak."""
+    stack = _stack(
+        _dewow(),
+        _agc(),
+        build_step("bandpass", low_mhz=100.0, high_mhz=700.0),
+        build_step("gain_curve", **STOP_PARAMS["gain_curve"]),
+    )
+    assert measured_radargram(stack) is stack.intermediate(0)
+
+
 def test_a_gain_first_measures_the_source() -> None:
     stack = _stack(_agc(), _dewow())
     assert measured_radargram(stack) is stack.source
