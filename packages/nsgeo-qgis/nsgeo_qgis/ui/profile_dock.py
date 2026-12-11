@@ -117,6 +117,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import math
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -164,6 +165,13 @@ from nsgeo.velocity_fit import (
     radar_clock_note,
 )
 from nsgeo.velocity_source import VelocitySource
+from nsgeo.wavelength import (
+    dominant_frequency_mhz,
+    measured_radargram,
+    wavelength_m,
+    wavelength_text,
+    wavelength_tip,
+)
 from qgis.core import Qgis, QgsSettings
 from qgis.gui import QgsDockWidget
 from qgis.PyQt.QtCore import QEvent, QObject, QPoint, QSize, Qt, pyqtSignal
@@ -864,6 +872,14 @@ class ProfileDock(QgsDockWidget):
         self.velocity_label.installEventFilter(self._velocity_click)
         self.velocity_menu: QMenu | None = None
         self._velocity_quantity = self._remembered_velocity_quantity()
+        # The two halves of the velocity read-out, "v = 0.080 m/ns" and its
+        # source "Grid A", with the wavelength (#315) put between them.
+        self._velocity_value = ""
+        self._velocity_source = ""
+        self._velocity_m_ns: float | None = None
+        # The record the line's frequency was last measured on, and that
+        # frequency (see `_line_frequency_mhz`).
+        self._frequency_memo: tuple[weakref.ReferenceType[Radargram], float | None] | None = None
         bar.addWidget(self.velocity_label, 1)
         layout.addLayout(bar)
         # Parented to `body`, which this dock owns via setWidget() below --
@@ -1774,6 +1790,7 @@ class ProfileDock(QgsDockWidget):
             self._render()
             if self.image is None and not is_cut_key(key):
                 self._show_steps_refused(key, is_preview=key == self._preview_key)
+            self._refresh_wavelength()  # the samples it is measured on are here now
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             _log(f"could not render line {key!r} once it loaded: {exc}", Qgis.MessageLevel.Critical)
 
@@ -1782,6 +1799,7 @@ class ProfileDock(QgsDockWidget):
             return
         try:
             self._render()
+            self._refresh_wavelength()  # a bandpass changes the frequency the line carries
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             _log(f"could not re-render after a stack change: {exc}", Qgis.MessageLevel.Critical)
 
@@ -1938,6 +1956,10 @@ class ProfileDock(QgsDockWidget):
         self.view.clear()
         self.setWindowTitle("nsgeo Profile")
         self.setToolTip("")
+        self._velocity_value = ""
+        self._velocity_source = ""
+        self._velocity_m_ns = None
+        self._frequency_memo = None
         self._show_velocity_text("")
         self._velocity_points = []
         self._just_saved = None
@@ -3406,11 +3428,70 @@ class ProfileDock(QgsDockWidget):
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             _log(f"could not change the axis unit: {exc}", Qgis.MessageLevel.Critical)
 
-    def _show_velocity_text(self, text: str) -> None:
+    def _show_velocity_text(self, text: str, detail: str = "") -> None:
         """The toolbar's velocity, and a tooltip that names it whole (it may be
-        elided) and says it can be clicked; no tooltip when there is none."""
+        elided), adds `detail` (the wavelength's frequency, #315) and says it can
+        be clicked; no tooltip when there is none."""
         self.velocity_label.setText(text)
-        self.velocity_label.set_hint(f"{text}\n{VELOCITY_CHOICE_TIP}" if text else "", whole=True)
+        hint = "\n".join(part for part in (text, detail, VELOCITY_CHOICE_TIP) if part)
+        self.velocity_label.set_hint(hint if text else "", whole=True)
+
+    def _refresh_wavelength(self) -> None:
+        """Show the velocity with the wavelength at the line's own dominant
+        frequency between it and its source (#315): `v = 0.080 m/ns · λ 0.27 m
+        (Grid A)`. Before the source, because the label is cut from the right on
+        a narrow panel and the source is the part least needed while
+        interpreting. Without a frequency (no samples yet, a cut, a refusing
+        step) the read-out is the velocity and its source alone."""
+        if not self._velocity_value:
+            self._show_velocity_text("")
+            return
+        plain = f"{self._velocity_value} ({self._velocity_source})"
+        try:
+            f_mhz = self._line_frequency_mhz() if self._velocity_m_ns is not None else None
+            if f_mhz is None or self._velocity_m_ns is None:
+                self._show_velocity_text(plain)
+                return
+            lam = wavelength_m(self._velocity_m_ns, f_mhz)
+            self._show_velocity_text(
+                f"{self._velocity_value} · {wavelength_text(lam)} ({self._velocity_source})",
+                wavelength_tip(f_mhz, lam),
+            )
+        except Exception as exc:  # noqa: BLE001 -- see the module docstring
+            self._show_velocity_text(plain)
+            _log(f"could not show the wavelength: {exc}", Qgis.MessageLevel.Critical)
+
+    def _line_frequency_mhz(self) -> float | None:
+        """The shown line's dominant frequency, measured over the whole record on
+        its stack's output before the first gain or amplitude step
+        (`nsgeo.wavelength`): a gain only rescales the trace over time, yet on
+        real lines AGC lifts deep broadcast interference into the peak. None
+        for a cut, before the samples arrive, or when a step it measures
+        refuses; the render reports that refusal, so it is not logged here.
+
+        It only reads: a line with no processing yet gets no stack planted
+        for it (`insert=False`), previewed or not. The result is kept against
+        the record it was measured on: a gain-curve drag sends `stack_changed`
+        many times a second, and the record before the gain is the same cached
+        object each time, so the spectrum is not taken again. A weak
+        reference, so a record the stack has dropped is not kept alive by
+        this."""
+        key = self._key
+        if key is None or is_cut_key(key) or not self.session.is_open:
+            return None
+        stack = self.session.stack_for(key, insert=False)
+        try:
+            rg = measured_radargram(stack)
+        except ValueError:
+            return None
+        if rg is None:
+            return None
+        memo = self._frequency_memo
+        if memo is not None and memo[0]() is rg:
+            return memo[1]
+        f_mhz = dominant_frequency_mhz(rg)
+        self._frequency_memo = (weakref.ref(rg), f_mhz)
+        return f_mhz
 
     @property
     def velocity_quantity(self) -> str:
@@ -4018,22 +4099,34 @@ class ProfileDock(QgsDockWidget):
                     else velocity_source(self.session, self._key)
                 )
                 self.view.set_velocity(model)
-                self._show_velocity_text(
-                    f"{velocity_text(model.surface_velocity, self._velocity_quantity)} ({label})"
+                self._velocity_value = velocity_text(
+                    model.surface_velocity, self._velocity_quantity
                 )
+                self._velocity_source = label
+                # A cut has no spectrum of its own to measure: no wavelength.
+                self._velocity_m_ns = None if is_cut_key(self._key) else model.surface_velocity
+                self._refresh_wavelength()
             except KeyError:
                 # No velocity on the grid and no line to take one from: the
                 # old depth axis must not stay on screen (#14).
                 self.view.set_velocity(None)
-                self._show_velocity_text("")
+                self._forget_velocity()
             except Exception as exc:  # noqa: BLE001 -- see the module docstring
                 self.view.set_velocity(None)
-                self._show_velocity_text("")
+                self._forget_velocity()
                 _log(f"could not resolve the line's velocity: {exc}", Qgis.MessageLevel.Critical)
         # Every path, the early ones included, resets the strip: a line that
         # just went away must not leave the old read-out and buttons behind.
         self._update_velocity_fit()
         self._sync_true_scale_button()
+
+    def _forget_velocity(self) -> None:
+        """No velocity to show, so no wavelength either, now or on a later
+        stack change."""
+        self._velocity_value = ""
+        self._velocity_source = ""
+        self._velocity_m_ns = None
+        self._show_velocity_text("")
 
     def _configure_channels(self, n: int) -> None:
         self.channel_combo.blockSignals(True)

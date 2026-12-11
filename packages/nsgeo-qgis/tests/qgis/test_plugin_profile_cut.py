@@ -215,6 +215,15 @@ def test_a_cut_shows_its_velocity_as_rdp_too(profile):
     assert text.startswith("RDP = ") and text.endswith(" (cut velocity)")
 
 
+def test_a_cut_has_no_wavelength(profile):
+    """#315: a cut is not a line, so it has no spectrum to measure."""
+    pd, dock, session, sections = profile
+    key = session.add_cut("A", H)
+    session.open_line(key)
+    assert "λ" not in pd.velocity_label.text()
+    assert pd.velocity_label.text().endswith(" (cut velocity)")
+
+
 def test_a_section_change_redraws_the_shown_cut(profile, monkeypatch):
     pd, dock, session, sections = profile
     key = session.add_cut("A", H)

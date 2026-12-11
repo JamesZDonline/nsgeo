@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import re
 
 import numpy as np
 import pytest
@@ -629,6 +630,11 @@ def test_true_scale_is_greyed_on_a_line_with_no_metres(opened):
     assert dock.view.metres_at_trace_units(10.0) is None
 
 
+def _without_lambda(text: str) -> str:
+    """The velocity read-out without its wavelength (#315), which is each line's own."""
+    return re.sub(r" · λ [0-9.]+ m", "", text)
+
+
 def test_a_preview_starting_does_not_shift_the_toolbar_buttons(qgis_app, tmp_path):
     """The author's walkthrough: 'The preview label text should be on the
     right of the fit and 1:1 buttons so it doesn't shift them around when
@@ -697,7 +703,10 @@ def test_a_preview_starting_does_not_shift_the_toolbar_buttons(qgis_app, tmp_pat
 
     assert dock.fit_button.x() == before_fit
     assert dock.one_to_one_button.x() == before_one_to_one
-    assert dock.velocity_label.text() == velocity_text  # the full text is kept
+    # The full text is kept. Each line's own wavelength (#315) is not part of
+    # that: these two lines are different noise, so their λ differ.
+    assert _without_lambda(dock.velocity_label.text()) == _without_lambda(velocity_text)
+    assert "λ" in dock.velocity_label.text()  # the previewed line shows its own
     # The cue spec §3.3 requires is visible -- not merely "a method was
     # called" -- and it is the actual, un-elided line name: the whole
     # point of moving it out of the toolbar row.
