@@ -400,6 +400,19 @@ How a velocity is written for the user: in m/ns, or as relative dielectric permi
 | `same_velocity` | Whether two velocities read the same at `VELOCITY_DECIMALS`. |
 | `velocity_fit_text` | A single fit's value at a fixed width, with no ±: `v = 0.101 m/ns` or `RDP =  8.8`. |
 
+### `nsgeo.wavelength`
+
+The wavelength at a line's own dominant frequency, for the Profile panel's velocity read-out. The frequency is measured over the whole record, before any gain or amplitude step.
+
+| Name | Purpose |
+|---|---|
+| `MEASURE_BEFORE_STEPS` | The steps the measurement stops before: `gain_agc`, `gain_parametric`, `gain_curve`, `amp_abs`, `amp_square`, `amp_envelope`. |
+| `measured_radargram` | The record a stack's frequency is measured on: its output just before the first enabled step in `MEASURE_BEFORE_STEPS` (the source when that is the first step), or its result when there is none. None without a source; raises the stack's `ValueError` when a step it runs refuses. |
+| `dominant_frequency_mhz` | The peak of a radargram's average amplitude spectrum in MHz, over the traces that have one. None when none has one, when it is flat zero, or when the peak is at 0 MHz. |
+| `wavelength_m` | λ = v / f in metres, for m/ns and MHz. Raises `ValueError` unless both are positive and finite. |
+| `wavelength_text` | `λ 0.27 m`. |
+| `wavelength_tip` | `Dominant frequency 298 MHz (whole line, before gain). Smallest you can resolve ≈ λ/2 = 0.13 m`. |
+
 ### `nsgeo.destagger`
 
 The destagger a grid's lines need, measured from the lines themselves: each line is compared with its neighbours walked the other way. A magnetometer grid's traverses are measured the same way, with their own tuning.
