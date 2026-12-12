@@ -127,3 +127,184 @@ def test_a_relocated_open_writes_nothing_to_the_site_file(moved_site):
     before = json_path.read_bytes()
     plugin.session.open_site(json_path, relocated=_found(json_path, survey))
     assert json_path.read_bytes() == before
+
+
+# ---- the dialog ------------------------------------------------------------------
+
+
+def _dialog(json_path: Path):
+    from nsgeo.relocate import Relocator
+    from nsgeo_qgis.ui.relocate_dialog import RelocateDialog
+
+    return RelocateDialog(Relocator(json_path))
+
+
+def _rows(dialog) -> list[tuple[str, str, str]]:
+    group = dialog.tree.topLevelItem(0)
+    return [tuple(group.child(i).text(c) for c in range(3)) for i in range(group.childCount())]
+
+
+def test_the_dialog_lists_the_missing_files_by_their_old_folder(moved_site, tmp_path):
+    _, json_path, _ = moved_site
+    dialog = _dialog(json_path)
+    assert dialog.windowTitle() == "Find moved data files"
+    assert dialog.tree.topLevelItemCount() == 1
+    group = dialog.tree.topLevelItem(0)
+    assert group.text(0) == str(tmp_path / "drive" / "Survey")
+    assert group.text(2) == "2 of 2 missing"
+    assert _rows(dialog) == [(n, "GPR line", "missing") for n in NAMES]
+    assert not dialog.open_button.isEnabled()
+    assert dialog.status.text() == "2 files are still missing."
+
+
+def test_locating_one_file_finds_the_rest_and_turns_open_on(moved_site):
+    _, json_path, survey = moved_site
+    dialog = _dialog(json_path)
+    dialog.locate(dialog.relocator.missing[1].stored, survey / NAMES[1])
+    assert _rows(dialog) == [(n, "GPR line", str(survey / n)) for n in NAMES]
+    assert dialog.tree.topLevelItem(0).text(2) == "all found"
+    assert dialog.open_button.isEnabled()
+    assert dialog.found() == {m.stored: survey / m.expected.name for m in dialog.relocator.missing}
+
+
+def test_the_locate_button_asks_where_the_selected_file_is(moved_site, answer_modal):
+    from qgis.PyQt.QtWidgets import QFileDialog
+
+    _, json_path, survey = moved_site
+    dialog = _dialog(json_path)
+    calls = answer_modal(QFileDialog, "getOpenFileName", (str(survey / NAMES[1]), ""))
+    dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0).child(1))
+    dialog.locate_button.click()
+    assert NAMES[1] in calls[0][0][1]
+    assert dialog.open_button.isEnabled()
+
+
+def test_locate_is_off_until_a_file_is_chosen(moved_site):
+    _, json_path, _ = moved_site
+    dialog = _dialog(json_path)
+    assert not dialog.locate_button.isEnabled()
+    dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0).child(0))
+    assert dialog.locate_button.isEnabled()
+
+
+def test_search_asks_which_file_when_a_name_is_found_twice(moved_site, tmp_path, answer_modal):
+    from qgis.PyQt.QtWidgets import QFileDialog, QInputDialog
+
+    _, json_path, survey = moved_site
+    backup = tmp_path / "local" / "Backup"
+    backup.mkdir()
+    shutil.copy(survey / NAMES[0], backup / NAMES[0])
+    dialog = _dialog(json_path)
+    answer_modal(QFileDialog, "getExistingDirectory", str(tmp_path / "local"))
+    asked = answer_modal(QInputDialog, "getItem", (str(backup / NAMES[0]), True))
+    dialog.search_button.click()
+    assert len(asked) == 1
+    assert asked[0][0][2] == f"{NAMES[0]} is in more than one place. Which is the site's?"
+    assert sorted(asked[0][0][3]) == sorted([str(backup / NAMES[0]), str(survey / NAMES[0])])
+    found = dialog.found()
+    assert found[dialog.relocator.missing[0].stored] == backup / NAMES[0]
+    assert dialog.open_button.isEnabled()
+
+
+def test_a_refused_file_says_why(moved_site, tmp_path):
+    _, json_path, _ = moved_site
+    fake = tmp_path / "fake" / NAMES[0]
+    fake.parent.mkdir()
+    fake.write_bytes(b"not radar data")
+    dialog = _dialog(json_path)
+    dialog.locate(dialog.relocator.missing[0].stored, fake)
+    now = _rows(dialog)[0][2]
+    assert now.startswith("not used: cannot be read")
+    assert dialog.status.text().startswith(f"{NAMES[0]} was not used: cannot be read")
+    assert not dialog.open_button.isEnabled()
+
+
+# ---- the plugin's Open site... --------------------------------------------------
+
+
+def _open_through_the_dialog(plugin, json_path, answer_modal, drive_dialog, driver):
+    from nsgeo_qgis.ui.relocate_dialog import RelocateDialog
+    from qgis.PyQt.QtWidgets import QFileDialog
+
+    answer_modal(QFileDialog, "getOpenFileName", (str(json_path), ""))
+    shown = drive_dialog(RelocateDialog, "show", driver)
+    plugin.open_site()
+    return shown
+
+
+def test_open_site_finds_moved_files_and_opens_dirty(
+    moved_site, fake_iface, answer_modal, drive_dialog
+):
+    plugin, json_path, survey = moved_site
+
+    def driver(dialog):
+        dialog.locate(dialog.relocator.missing[0].stored, survey / NAMES[0])
+        dialog.accept()
+
+    shown = _open_through_the_dialog(plugin, json_path, answer_modal, drive_dialog, driver)
+    assert len(shown) == 1
+    assert plugin.session.is_open and plugin.session.dirty
+    assert sorted(plugin.session.keys()) == sorted((survey / n).resolve().as_posix() for n in NAMES)
+    text = fake_iface.messageBar().currentItem().text()
+    assert text == "2 files were found in new places. Save the site to record them."
+    assert plugin._relocate_dialog is None
+
+
+def test_cancel_leaves_the_site_file_untouched(moved_site, answer_modal, drive_dialog):
+    plugin, json_path, survey = moved_site
+    before = json_path.read_bytes()
+
+    def driver(dialog):
+        dialog.locate(dialog.relocator.missing[0].stored, survey / NAMES[0])
+        dialog.reject()
+
+    _open_through_the_dialog(plugin, json_path, answer_modal, drive_dialog, driver)
+    assert not plugin.session.is_open
+    assert json_path.read_bytes() == before
+    assert plugin._relocate_dialog is None
+
+
+def test_cancel_keeps_the_current_site_open(moved_site, tmp_path, answer_modal, drive_dialog):
+    plugin, json_path, _ = moved_site
+    other = tmp_path / "other site"
+    other.mkdir()
+    plugin.session.new_site(other)
+    _open_through_the_dialog(plugin, json_path, answer_modal, drive_dialog, lambda d: d.reject())
+    assert plugin.session.json_path == other / "survey.nsgeo.json"
+
+
+def test_saving_records_files_moved_into_the_site_folder_as_relative(
+    moved_site, tmp_path, answer_modal, drive_dialog
+):
+    plugin, json_path, survey = moved_site
+    inside = json_path.parent / "Survey"
+    shutil.move(str(survey), str(inside))
+
+    def driver(dialog):
+        dialog.locate(dialog.relocator.missing[0].stored, inside / NAMES[0])
+        dialog.accept()
+
+    _open_through_the_dialog(plugin, json_path, answer_modal, drive_dialog, driver)
+    # The fixture answers any question with Discard, so a save that asked
+    # about absolute paths would return False here.
+    assert plugin.save_with_prompt()
+    assert not plugin.session.dirty
+    import json
+
+    doc = json.loads(json_path.read_text())
+    assert [e["path"] for e in doc["lines"]] == [f"Survey/{n}" for n in NAMES]
+
+
+def test_a_second_open_while_the_dialog_is_open_shows_that_one(
+    moved_site, fake_iface, answer_modal, drive_dialog
+):
+    plugin, json_path, _ = moved_site
+    shown = _open_through_the_dialog(plugin, json_path, answer_modal, drive_dialog, lambda d: None)
+    first = plugin._relocate_dialog
+    assert first is not None
+    plugin.open_site()
+    assert plugin._relocate_dialog is first
+    assert len(shown) == 2 and shown[1] is first
+    text = fake_iface.messageBar().currentItem().text()
+    assert text == "Close the open Find moved data files dialog first."
+    # Teardown's unload() rejects it, which opens nothing.
