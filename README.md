@@ -180,7 +180,7 @@ release's notes list everything in it.
   locate one file and the rest of its folder follows, or search a folder by
   name; a same-named file that is not the same data is refused with a
   reason, and the next save records the new places, relative inside the site
-  folder. Built; the walkthrough is next.
+  folder. Built, pull request [#318] open; the walkthrough is next.
 
 ### Next, in order
 
@@ -449,6 +449,7 @@ Grouped by area. The order within a group is not a priority.
 [#312]: https://github.com/JamesZDonline/nsgeo/pull/312
 [#315]: https://github.com/JamesZDonline/nsgeo/issues/315
 [#317]: https://github.com/JamesZDonline/nsgeo/issues/317
+[#318]: https://github.com/JamesZDonline/nsgeo/pull/318
 
 ## Why
 
