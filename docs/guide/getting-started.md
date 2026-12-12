@@ -1696,10 +1696,16 @@ instead of refusing to open the site:
 - **Search a folder…** looks in a folder, and the folders inside it, for every
   file still missing, by its name. When a name is in more than one place, it
   asks which one is the site's.
-- nsgeo only takes a file that is the same data: the same kind of radar file,
-  readable, with every trace the site uses (its trims and fits), or a Grad601
-  file with every traverse the site's corrections name. A different file with
-  the same name is not used, and the dialog says why.
+- When several of the site's files share a name (GSSI writes
+  `FILE____001.DZT` in every project folder), nsgeo tells them apart by the
+  folders they were in, and asks when it can't. One file is never used for
+  two.
+- nsgeo checks that a file could be the same data before it takes it: the
+  same kind of radar file, readable, with every trace the site uses (its
+  trims and fits), or a Grad601 file with every traverse the site's
+  corrections name. A file that fails is not used, and the dialog says why.
+  The check can't tell two files of the same kind and size apart, so point
+  at the right folder.
 - **Open** turns on once every file is found. **Cancel** changes nothing: the
   site file is not touched, and the site you had open stays open.
 
@@ -1707,9 +1713,10 @@ The site then opens with the new places, marked as having unsaved changes.
 Opening never writes `survey.nsgeo.json`; **Save site** records the new
 places. Picks on the moved lines stay with them.
 
-**To make a site portable, move its data into the site folder.** Copy the data
-folder into the site folder (for example to `my site/Survey`), open the site,
-locate one file there, and save. Every file inside the site folder is then
+**To make a site portable, move its data into the site folder.** Move (not
+copy) the data folder into the site folder, for example to `my site/Survey`,
+so it is no longer at its old place. Open the site, locate one file in its
+new place, and save. Every file inside the site folder is then
 saved by its place in the folder, so from then on you can move the whole site
 folder anywhere. A file still outside the site folder makes **Save site** ask
 again whether to record it by its full path.

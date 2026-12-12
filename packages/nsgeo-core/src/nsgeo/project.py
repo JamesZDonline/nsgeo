@@ -1090,7 +1090,10 @@ def _relocate_doc(
 
     The new path is stored the way a save would key it (`line_key`): relative
     when it is inside the site folder, absolute otherwise. Returns the copy and
-    {old key: new key}. `doc` itself is not changed."""
+    {old key: new key} for every key that changed, the stored spelling too
+    when it is not the canonical one. `doc` itself is not changed. Raises
+    `ProjectError` when two files would end up as one, so a line can never
+    take another's file (and its processing) by accident."""
     doc = copy.deepcopy(doc)
     renamed: dict[str, str] = {}
     for _kind, entry in _file_entries(doc):
@@ -1104,12 +1107,16 @@ def _relocate_doc(
         if stored != old_key:
             renamed[stored] = new_key
     _rename_keys(doc, renamed)
-    keys = {
-        old: new
-        for old, new in renamed.items()
-        if old == line_key(_expected(old, root), root, allow_absolute=True)
-    }
-    return doc, keys
+    seen: dict[str, str] = {}
+    for _kind, entry in _file_entries(doc):
+        key = line_key(_expected(entry["path"], root), root, allow_absolute=True)
+        if key in seen:
+            raise ProjectError(
+                f"{key} would be used for more than one file the site refers to "
+                f"({seen[key]!r} and {entry['path']!r})"
+            )
+        seen[key] = entry["path"]
+    return doc, {old: new for old, new in renamed.items() if old != new}
 
 
 def load_site(path: str | Path, *, relocated: Mapping[str, str | Path] | None = None) -> Site:

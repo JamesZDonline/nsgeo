@@ -464,6 +464,11 @@ class SiteLayers(QObject):
         # True only while `_on_site_opened`'s refresh runs: the one refresh
         # that may report what following changed (line editing spec §4.4).
         self._report_follow = False
+        # #317: `picks` rows this site's open moved to a relocated line's new
+        # key, fid -> the key it had. Until a save records the new paths in
+        # the survey file they are put back when the site closes, so the file
+        # and the picks never disagree.
+        self._rekeyed: dict[int, str] = {}
         self.layers: dict[str, QgsVectorLayer] = {}
         # Depth counter: >0 while the `lines` table is being refilled, so MapLink
         # can tell a refill's selection change from the user's gesture (#57).
@@ -491,6 +496,7 @@ class SiteLayers(QObject):
         self._overlays: dict[str, QgsVectorLayer] = {}
         self._trim_dock: Any = None
         session.site_opened.connect(self._on_site_opened)
+        session.saved.connect(self._on_saved)
         session.site_closed.connect(self.detach)
         session.grids_changed.connect(self.refresh)
         session.lines_changed.connect(self.refresh)
@@ -604,6 +610,7 @@ class SiteLayers(QObject):
         self._drop_overlays()
         if self.layers:
             self._commit_pending_edits()
+            self._unrekey_picks()
             ids = [lyr.id() for lyr in self.layers.values() if not sip.isdeleted(lyr)]
             if ids:
                 self.project.removeMapLayers(ids)
@@ -830,16 +837,44 @@ class SiteLayers(QObject):
             return 0
         provider = layer.dataProvider()
         index = provider.fields().indexOf("line_key")
-        changes = {
-            f.id(): {index: renamed[key]}
+        was = {
+            f.id(): key
             for f in provider.getFeatures()
             if (key := _as_str(_attr(f, "line_key"))) in renamed
         }
-        if changes and not provider.changeAttributeValues(changes):
+        if was and not provider.changeAttributeValues(
+            {fid: {index: renamed[key]} for fid, key in was.items()}
+        ):
             raise RuntimeError(provider.error().message())
-        if changes:
+        if was:
+            self._rekeyed = was
             layer.triggerRepaint()
-        return len(changes)
+        return len(was)
+
+    def _on_saved(self) -> None:
+        """The survey file now records the relocated paths: the picks' new
+        keys are the right ones, and stay."""
+        self._rekeyed = {}
+
+    def _unrekey_picks(self) -> None:
+        """Put back the keys `_rekey_picks` changed, when the site closes
+        without a save since: the survey file still names the old paths."""
+        rekeyed, self._rekeyed = self._rekeyed, {}
+        layer = self._picks_layer()
+        if not rekeyed or layer is None:
+            return
+        try:
+            provider = layer.dataProvider()
+            index = provider.fields().indexOf("line_key")
+            if not provider.changeAttributeValues(
+                {fid: {index: key} for fid, key in rekeyed.items()}
+            ):
+                raise RuntimeError(provider.error().message())
+        except Exception as exc:  # noqa: BLE001 -- reached from detach, which must finish
+            _log(
+                f"could not put {len(rekeyed)} pick(s) back on their lines' saved paths: {exc}",
+                Qgis.MessageLevel.Critical,
+            )
 
     def follow_lines(self) -> int:
         """Put every authored pick back on its line: map position, distance,

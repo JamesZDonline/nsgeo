@@ -106,7 +106,7 @@ def _move(tmp_path: Path, new: str = "local/Survey") -> Path:
 
 def _stored(json_path: Path) -> list[str]:
     doc = json.loads(json_path.read_text())
-    return [e["path"] for e in doc["lines"]] + [e["path"] for e in doc["mag_files"]]
+    return [e["path"] for e in doc["lines"]] + [e["path"] for e in doc.get("mag_files", [])]
 
 
 # ---- load_site --------------------------------------------------------------
@@ -381,6 +381,8 @@ def test_pointing_at_the_original_place_once_the_drive_is_back(tmp_path):
     shutil.move(str(moved), str(tmp_path / "drive" / "Survey"))
     r.point(r.missing[0].stored, r.missing[0].expected)
     assert r.still_missing == []
+    # Nothing really moved, so no key changes and nothing is left to save.
+    assert load_site(json_path, relocated=r.found).relocated_keys == {}
 
 
 def test_a_relative_path_inside_the_site_folder_relocates_too(tmp_path):
@@ -429,3 +431,86 @@ def test_the_next_save_records_files_moved_into_the_site_folder_as_relative(tmp_
     again = load_site(tmp_path / "moved-site" / "survey.nsgeo.json")
     assert list(again.stacks) == ["Survey/GRID1/L0.DZT"]
     assert again.lines[1].trims == (Trim(50, 55),)
+
+
+# ---- repeated file names (GSSI writes FILE____001.DZT in every project folder) ----
+
+GSSI = "FILE____001.DZT"
+
+
+def _gssi_site(tmp_path: Path) -> Path:
+    """Two lines with the same file name in `drive/Survey/GRID1` and `GRID2`,
+    of different lengths, each with its own processing stack."""
+    survey = tmp_path / "drive" / "Survey"
+    site_dir = tmp_path / "site"
+    site_dir.mkdir()
+    grid = Grid("G1", (500.0, 700.0), 0.0, 20.0, 20.0, "EPSG:32616", 0.5)
+    lines = [
+        Line.open(
+            _write_line(survey / folder / GSSI, n_traces=n),
+            GridPlacement("G1", "y", i * 0.5, 0.0, 1, label=folder),
+        )
+        for i, (folder, n) in enumerate([("GRID1", 60), ("GRID2", 70)])
+    ]
+    site = Site(grids=[grid], lines=lines)
+    root = site_dir.resolve()
+    for i, line in enumerate(lines):
+        stack = StepStack()
+        stack.append(build_step("dewow", window_ns=4.0 + i))
+        site.stacks[line_key(line.path, root, allow_absolute=True)] = stack
+    json_path = site_dir / "survey.nsgeo.json"
+    save_site(site, json_path, allow_absolute=True)
+    return json_path
+
+
+def test_search_tells_same_named_files_apart_by_their_folders(tmp_path):
+    json_path = _gssi_site(tmp_path)
+    moved = _move(tmp_path)
+    r = Relocator(json_path)
+    outcome = r.search(tmp_path / "local")
+    assert outcome.ambiguous == {}
+    assert r.found == {
+        r.missing[0].stored: moved / "GRID1" / GSSI,
+        r.missing[1].stored: moved / "GRID2" / GSSI,
+    }
+
+
+def test_search_never_gives_one_file_to_two_missing_files(tmp_path):
+    json_path = _gssi_site(tmp_path)
+    moved = _move(tmp_path)
+    flat = tmp_path / "flat"
+    flat.mkdir()
+    shutil.copy(moved / "GRID1" / GSSI, flat / GSSI)
+    r = Relocator(json_path)
+    outcome = r.search(flat)
+    assert outcome.found == []
+    assert set(outcome.ambiguous) == {m.stored for m in r.missing}
+    assert r.found == {}
+
+
+def test_a_file_already_used_for_one_line_is_refused_for_another(tmp_path):
+    json_path = _gssi_site(tmp_path)
+    moved = _move(tmp_path)
+    r = Relocator(json_path)
+    assert r.choose(r.missing[0].stored, moved / "GRID1" / GSSI) is None
+    reason = r.choose(r.missing[1].stored, moved / "GRID1" / GSSI)
+    assert reason == "is already used for GRID1"
+    assert r.missing[1].stored not in r.found
+
+
+def test_a_file_the_site_already_uses_is_refused(tmp_path):
+    json_path = _saved_site(tmp_path)
+    survey = tmp_path / "drive" / "Survey"
+    (survey / "GRID1" / "L1.DZT").unlink()
+    r = Relocator(json_path)
+    assert r.choose(r.missing[0].stored, survey / "GRID1" / "L0.DZT") == (
+        "is already used for line 0"
+    )
+
+
+def test_load_site_refuses_two_files_relocated_onto_one(tmp_path):
+    json_path = _gssi_site(tmp_path)
+    moved = _move(tmp_path)
+    stored = _stored(json_path)
+    with pytest.raises(ProjectError, match="more than one"):
+        load_site(json_path, relocated={s: moved / "GRID1" / GSSI for s in stored})

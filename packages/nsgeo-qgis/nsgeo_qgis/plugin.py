@@ -3339,11 +3339,15 @@ class NsgeoPlugin:
             self.message(f"could not open {json_path}: {exc}", Qgis.MessageLevel.Critical)
             return
         self._after_open()
-        n = len(found)
-        self.message(
-            f"{'1 file was' if n == 1 else f'{n} files were'} found in new places. "
-            "Save the site to record them."
-        )
+        assert self.session.site is not None
+        # One new key per file that really moved; a file found back at its
+        # old place changes nothing and is not counted.
+        n = len(set(self.session.site.relocated_keys.values()))
+        if n:
+            self.message(
+                f"{'1 file was' if n == 1 else f'{n} files were'} found in new places. "
+                "Save the site to record them."
+            )
 
     def _after_open(self) -> None:
         """Move the map onto the site just opened and report what the load repaired."""

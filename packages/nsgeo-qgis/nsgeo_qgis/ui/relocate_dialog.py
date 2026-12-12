@@ -22,6 +22,7 @@ from nsgeo.relocate import Outcome, Relocator
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -36,6 +37,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from nsgeo_qgis.log import log as _log
+from nsgeo_qgis.ui.busy import busy_cursor
 
 HEADERS = ("File", "Kind", "Now")
 KINDS = {"line": "GPR line", "mag": "Mag file"}
@@ -70,6 +72,7 @@ class RelocateDialog(QDialog):
         self.tree.setMinimumWidth(640)
         layout.addWidget(self.tree)
         self._items: dict[str, QTreeWidgetItem] = {}
+        self._order = {m.stored: i for i, m in enumerate(relocator.missing)}
         self._groups: list[tuple[QTreeWidgetItem, list[str]]] = []
         for folder, files in relocator.groups():
             group = QTreeWidgetItem([str(folder), "", ""])
@@ -124,16 +127,24 @@ class RelocateDialog(QDialog):
     def search_folder(self, folder: str | Path) -> None:
         """Look for every file still missing under `folder`, asking which one
         when a name is found in more than one place."""
-        outcome = self.relocator.search(folder)
+        with busy_cursor():
+            self.status.setText("Searching…")
+            QApplication.processEvents()
+            outcome = self.relocator.search(folder)
         for stored, candidates in outcome.ambiguous.items():
+            # An earlier answer may have taken one of these files.
+            left = [c for c in candidates if self.relocator.problem(stored, c) is None]
+            if not left:
+                continue
             name = self._items[stored].text(0)
+            label = self.relocator.missing[self._order[stored]].label
+            question = (
+                f"{name} is in more than one place. Which is the site's?"
+                if len(left) > 1
+                else f"Several of the site's files are named {name}. Is this one {label}'s?"
+            )
             choice, ok = QInputDialog.getItem(
-                self,
-                "Which file?",
-                f"{name} is in more than one place. Which is the site's?",
-                [str(c) for c in candidates],
-                0,
-                False,
+                self, "Which file?", question, [str(c) for c in left], 0, False
             )
             if ok and choice:
                 reason = self.relocator.choose(stored, Path(choice))

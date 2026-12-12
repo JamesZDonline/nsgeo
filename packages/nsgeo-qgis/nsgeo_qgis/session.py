@@ -218,6 +218,8 @@ class SiteSession(QObject):
     site_opened = pyqtSignal()
     site_closed = pyqtSignal()
     dirty_changed = pyqtSignal(bool)
+    #: The site was written to its survey file (`save`).
+    saved = pyqtSignal()
     grids_changed = pyqtSignal()
     lines_changed = pyqtSignal()
     cuts_changed = pyqtSignal()
@@ -613,6 +615,7 @@ class SiteSession(QObject):
         site.validate()
         save_site(site, self._require_path(), allow_absolute=self._allow_absolute)
         self._set_dirty(False)
+        self.saved.emit()
 
     def close_site(self) -> None:
         if self._site is None:

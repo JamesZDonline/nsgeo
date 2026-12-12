@@ -308,3 +308,29 @@ def test_a_second_open_while_the_dialog_is_open_shows_that_one(
     text = fake_iface.messageBar().currentItem().text()
     assert text == "Close the open Find moved data files dialog first."
     # Teardown's unload() rejects it, which opens nothing.
+
+
+def test_picks_go_back_when_the_relocated_site_closes_unsaved(moved_site):
+    plugin, json_path, survey = moved_site
+    old = _pick_keys_on_disk(json_path)
+    plugin.session.open_site(json_path, relocated=_found(json_path, survey))
+    plugin.session.close_site()
+    assert _pick_keys_on_disk(json_path) == old
+
+
+def test_picks_keep_their_new_keys_once_the_site_is_saved(moved_site):
+    plugin, json_path, survey = moved_site
+    plugin.session.open_site(json_path, relocated=_found(json_path, survey))
+    plugin.session.save(allow_absolute=True)
+    plugin.session.close_site()
+    new = [(survey / n).resolve().as_posix() for n in NAMES]
+    assert _pick_keys_on_disk(json_path) == sorted([new[0], new[0], new[1]])
+
+
+def _pick_keys_on_disk(json_path: Path) -> list[str]:
+    """The `picks` rows' line keys, read from the site's GeoPackage itself."""
+    import sqlite3
+
+    (package,) = json_path.parent.glob("*.gpkg")
+    with sqlite3.connect(package) as db:
+        return sorted(row[0] for row in db.execute("SELECT line_key FROM picks"))
