@@ -10,9 +10,14 @@ is the entire rule.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any, Generic, Protocol, TypeVar, cast
+
+import numpy as np
 
 from nsgeo.processing.base import Radargram, build_step, is_unipolar
+
+if TYPE_CHECKING:
+    from typing import Self
 
 _BYPASS_MEMO_SIZE = 2
 
@@ -33,7 +38,20 @@ class StepRefused(ValueError):
         return (type(self), (str(self), self.index, self.title))
 
 
-def _apply(step: Any, previous: Radargram, index: int) -> Radargram:
+class StepRecord(Protocol):
+    """What a stack runs its steps on: a `Radargram` for a GPR line, a
+    `MagReadings` for a magnetometer grid (#306)."""
+
+    @property
+    def data(self) -> np.ndarray: ...
+
+    def replace(self, **changes: Any) -> Self: ...
+
+
+R = TypeVar("R", bound=StepRecord)
+
+
+def _apply(step: Any, previous: R, index: int) -> R:
     try:
         return step.apply(previous)
     except StepRefused:
@@ -42,22 +60,25 @@ def _apply(step: Any, previous: Radargram, index: int) -> Radargram:
         raise StepRefused(str(exc), index, step.title) from exc
 
 
-class StepStack:
+class StepStack(Generic[R]):
+    """The steps and their cached results, generic over the record they run
+    on (`StepStack[Radargram]`, `StepStack[MagReadings]`)."""
+
     def __init__(self) -> None:
         self._entries: list[tuple[Any, bool]] = []
-        self._cache: list[Radargram] = []
-        self._source: Radargram | None = None
+        self._cache: list[R] = []
+        self._source: R | None = None
         # Results of result_bypassing, keyed by the set of bypassed indices,
         # least recently used first. At most _BYPASS_MEMO_SIZE entries.
-        self._bypassed: dict[frozenset[int], Radargram] = {}
+        self._bypassed: dict[frozenset[int], R] = {}
 
     # ---- source -------------------------------------------------------
     @property
-    def source(self) -> Radargram | None:
+    def source(self) -> R | None:
         return self._source
 
     @source.setter
-    def source(self, rg: Radargram) -> None:
+    def source(self, rg: R) -> None:
         self._source = rg
         self._cache = []
         self._drop_bypassed()
@@ -75,7 +96,7 @@ class StepStack:
     def cache_size(self) -> int:
         return len(self._cache)
 
-    def held_records(self) -> list[Radargram]:
+    def held_records(self) -> list[R]:
         """Every record this stack keeps in memory: the source, each remembered
         step result and each remembered bypass result, each listed once (a
         disabled step passes its input through, so the same record can be
@@ -83,7 +104,7 @@ class StepStack:
         memory across many stacks (#32)."""
         if self._source is None:
             return []
-        held: dict[int, Radargram] = {id(self._source): self._source}
+        held: dict[int, R] = {id(self._source): self._source}
         for rg in [*self._cache, *self._bypassed.values()]:
             held.setdefault(id(rg), rg)
         return list(held.values())
@@ -177,9 +198,10 @@ class StepStack:
         indices = self._time_zero_indices()
         if not indices:
             return getattr(self._source, "zero_ns", 0.0) if self._source is not None else 0.0
-        return self.intermediate(indices[-1]).zero_ns
+        # A `time_zero` step is a GPR step: its records are radargrams.
+        return cast(Radargram, self.intermediate(indices[-1])).zero_ns
 
-    def result(self) -> Radargram:
+    def result(self) -> R:
         if self._source is None:
             raise ValueError("stack has no source radargram")
         if not self._entries:
@@ -187,14 +209,14 @@ class StepStack:
         self._ensure(len(self._entries) - 1)
         return self._cache[-1]
 
-    def intermediate(self, index: int) -> Radargram:
+    def intermediate(self, index: int) -> R:
         """State after applying step `index`."""
         if not 0 <= index < len(self._entries):
             raise IndexError(f"step index {index} out of range (0..{len(self._entries) - 1})")
         self._ensure(index)
         return self._cache[index]
 
-    def result_bypassing(self, *indices: int) -> Radargram:
+    def result_bypassing(self, *indices: int) -> R:
         """What `result()` would be with every step in `indices` switched off.
 
         Lets a front end show the data a step is about to hide (the part of
@@ -239,7 +261,7 @@ class StepStack:
             del self._bypassed[next(iter(self._bypassed))]
         return current
 
-    def difference(self, index: int) -> Radargram:
+    def difference(self, index: int) -> R:
         """What step `index` removed: the input minus the output.
 
         Nearly free, because both sides are already cached. Diagnoses
@@ -254,7 +276,7 @@ class StepStack:
             step = self._entries[index][0]
             raise ValueError(
                 f"step {index + 1} ({step.title}) changes the sample count "
-                f"({before.n_samples} -> {after.n_samples}); a difference view is "
+                f"({before.data.shape[0]} -> {after.data.shape[0]}); a difference view is "
                 f"undefined for it"
             )
         return after.replace(data=before.data - after.data)
@@ -264,8 +286,8 @@ class StepStack:
         return [{"step": s.name, "params": s.params, "enabled": e} for s, e in self._entries]
 
     @classmethod
-    def from_dicts(cls, dicts: list[dict[str, Any]]) -> StepStack:
-        stack = cls()
+    def from_dicts(cls, dicts: list[dict[str, Any]]) -> StepStack[Any]:
+        stack: StepStack[Any] = cls()
         for entry in dicts:
             step = build_step(entry["step"], **entry.get("params", {}))
             stack._entries.append((step, bool(entry.get("enabled", True))))

@@ -5,13 +5,14 @@ from __future__ import annotations
 import pytest
 from nsgeo.mag import MagFile, MagSetup
 from nsgeo_qgis.edit_lines_panel import HELP
-from nsgeo_qgis.line_edit import CHANGED_ELSEWHERE, REMOVED, traverse_key, traverse_row
+from nsgeo_qgis.line_edit import CHANGED_ELSEWHERE, REMOVED, LineEdit, traverse_key, traverse_row
 from nsgeo_qgis.ui.edit_lines_dialog import (
     COL_DESTAGGER,
     COL_DIR,
     COL_GRID,
     COL_LABEL,
     COL_LENGTH,
+    COL_NOTE,
     COL_OFFSET,
     COL_SCALE,
     COL_START,
@@ -193,3 +194,49 @@ def test_a_mag_grid_has_chips_and_help_for_scale_destagger_and_measure_only(dial
     n = len(dlg.keys())
     assert dlg.chips["scale"].text() == f"{n} of {n} traverses"
     assert dlg.chips["measure"].text() == f"fills {n} of {n} · compares all {n} traverses"
+
+
+def test_a_mag_row_notes_only_its_scale(dialog):
+    """A traverse starts half a reading inside its edge by construction, so its
+    Note judges the scale alone (M19a)."""
+    session, root, dlg = dialog
+    assert [_cell(dlg, r, COL_NOTE).text() for r in range(8)] == [""] * 8
+    _type(dlg, 1, COL_DESTAGGER, "0.3")
+    assert _cell(dlg, 1, COL_NOTE).text() == ""
+    _type(dlg, 2, COL_SCALE, "1.5")
+    assert _cell(dlg, 2, COL_NOTE).text() == "scale ×1.500 stretches it by 50%"
+
+
+def test_the_mag_status_counts_traverses(dialog):
+    session, root, dlg = dialog
+    _type(dlg, 0, COL_DESTAGGER, "0.3")
+    assert dlg.status.text() == "1 traverse changed"
+    _type(dlg, 1, COL_SCALE, "0.98")
+    assert dlg.status.text() == "2 traverses changed"
+
+
+def test_the_mag_scale_header_has_its_own_tip(dialog):
+    session, root, dlg = dialog
+    assert dlg.table.horizontalHeaderItem(COL_SCALE).toolTip() == MAG_SCALE_TIP
+    assert dlg.table.horizontalHeaderItem(COL_DESTAGGER).toolTip() == MAG_DESTAGGER_TIP
+
+
+def test_edit_traverses_refuses_a_traverse_twice(mag_site):
+    session, root = mag_site
+    mag = session.mag_file_on("M1")
+    key = traverse_key(session.mag_key(mag), 0)
+    seen = mag.traverses(session.grid("M1"))[0].placement
+    with pytest.raises(ValueError, match="a traverse may be edited only once per change"):
+        session.edit_traverses("M1", [LineEdit(key, seen=seen), LineEdit(key, seen=seen)])
+    assert session.mag_file_on("M1") is mag
+
+
+def test_a_grid_holding_no_file_skips_every_traverse_as_removed(mag_site):
+    session, root = mag_site
+    mag = session.mag_file_on("M1")
+    key = traverse_key(session.mag_key(mag), 0)
+    seen = mag.traverses(session.grid("M1"))[0].placement
+    session.remove_mag_file(session.mag_key(mag))
+    outcome = session.edit_traverses("M1", [LineEdit(key, seen=seen, travel_shift=0.3)])
+    assert [s.reason for s in outcome.skipped] == [REMOVED]
+    assert outcome.changed == ()

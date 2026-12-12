@@ -365,12 +365,27 @@ class MagDock(QWidget):
             subtitle = f"{items[0][1].id} · {items[0][0].path.name}"
         else:
             subtitle = f"{len(shown.grids)} mag grids"
+        notes = []
         if shown.left_out:
-            status = (
+            notes.append(
                 "Left out of the whole site, being in another CRS: "
                 + ", ".join(shown.left_out)
                 + "."
             )
+        if shown.refused:
+            notes.append(
+                "Left out of the whole site, a step can't run: "
+                + ", ".join(f"{grid_id} ({exc.title})" for grid_id, exc in shown.refused)
+                + "."
+            )
+        if shown.unreadable:
+            notes.append(
+                "Left out of the whole site, its file can't be read: "
+                + ", ".join(f"{grid_id} ({name})" for grid_id, name in shown.unreadable)
+                + "."
+            )
+        if notes:
+            status = " ".join(notes)
         self._set_map(shown, status, subtitle)
 
     def _compute_difference(self, grid_id: str, index: int) -> None:
@@ -433,8 +448,11 @@ class MagDock(QWidget):
     def _out_of_date(self) -> bool:
         """Whether what would be drawn now differs from what the map was made
         from: a grid added, removed, moved or resized, a file replaced or
-        removed, or steps changed. A Difference view is judged by its own grid."""
+        removed, or steps changed. A Difference view is judged by its own grid.
+        The steps of a grid left out for being in another CRS are not compared:
+        it stays out whatever they are, so they cost the map nothing (#306)."""
         items, _status = self._items()
+        left_out = set(self._map.left_out) if self._map is not None else set()
         if self._difference is not None:
             grid_id, _index = self._difference
             items = [item for item in items if item[1].id == grid_id]
@@ -450,8 +468,10 @@ class MagDock(QWidget):
         ):
             if grid.id != grid_id or _grid_key(grid) != key:
                 return True
-            if mag is not drawn_mag or steps != drawn_steps:
+            if mag is not drawn_mag:
                 return True
+            if steps != drawn_steps and grid.id not in left_out:
+                return True  # a grid in another CRS is left out whatever its steps (#306)
         return False
 
     def _set_map(self, shown: MagMosaic | None, status: str, subtitle: str) -> None:
@@ -636,8 +656,10 @@ class MagDock(QWidget):
             self.error.emit(f"could not update the Map panel's Magnetometer page: {exc}")
 
     def _on_steps_changed(self, grid_id: str) -> None:
-        """`mag_steps_changed`: redraw when the change touches a grid on the map (or
-        nothing is drawn yet); another grid's steps cost the map nothing."""
+        """`mag_steps_changed`: redraw when the change touches a grid on the map, or,
+        with nothing drawn, a grid the view would draw; another grid's steps cost
+        the map nothing, so a map that failed is not tried (and its warning not
+        repeated) for them (#306)."""
         try:
             if self._difference is not None:
                 grid, _index = self._difference
@@ -648,7 +670,10 @@ class MagDock(QWidget):
                     # step. Back to the panel's view (the plugin unticks the page's button).
                     self._difference = None
                 self.refresh()  # an edit or a toggle: redraw and stay on
-            elif self._map is None or self._out_of_date():
+            elif self._map is None:
+                if grid_id in {grid.id for _mag, grid, _steps in self._items()[0]}:
+                    self.refresh()
+            elif self._out_of_date():
                 self.refresh()
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             self.error.emit(f"could not update the Map panel's Magnetometer page: {exc}")

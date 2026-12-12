@@ -158,6 +158,7 @@ release's notes list everything in it.
 | | Edit lines, reorganised: a tab per job over one table, **Alignment** (Scale and Destagger, with Fit and Measure), **Fix placement** (line start, shift, flip, grid and order) and **GPS lines** when the grid has any; value boxes in place of Set, showing the selected lines' value and taking what you type even when you click OK straight away; beside each control a chip saying how many of the selected lines it changes and why it skips the rest, and a line of help under it; **Apply** writes and keeps the dialog open, and **Cancel** after Apply puts back the lines, their order and the grid's slice lines ([#299], [#309]) | next release |
 | | Antenna separation in velocity fits: both velocity dialogs have an **Antenna separation (m)** field whose **Set** saves it on the line or every line on the grid at once and measures their fits again with the two-leg travel time, so shallow fits no longer read too fast; an applied velocity keeps its number and says what its fit now measures; a DZT converted from pulseEKKO data gives its separation and frequency from its header text, and a line imported from one takes the separation; the Profile panel's velocity mode uses the line's separation too. A site with a separation saves as schema 8, which 0.4.0 cannot open ([#296], [#301]) | next release |
 | M22 | Panels, one per job, in three parts: **Panels ▾ ▸ Default layout** puts nsgeo's panels back in their places, Survey on the left, Profile at the bottom and the rest tabbed on the right with Processing in front, docking a floating one back and leaving QGIS's own panels alone; one **nsgeo Map** panel in place of Slices and Mag, with a GPR page and a Magnetometer page switched by tabs, both maps staying on the canvas whichever page shows, and **Map** and **Map work** in the Panels menu; a Survey click turns the Map panel's page without opening it, and a GPR grid click takes Processing back to the open line; on a site with magnetometer grids, Survey lists a **GPR** and a **Magnetometer** section, and a click on a section turns the Map panel to that page ([#244]) | next release |
+| | Magnetometer follow-ups from M19a and M19b Plan A: a `.dat` edited on disk is read afresh, and one reshaped says why; a file gone mid-session leaves the Processing page its own rows; in Whole site a grid whose steps can't run, or whose file can't be read, is left out and named, the rest still drawn; cleaned readings are kept, so a new cell, interpolation or placement no longer re-runs every grid's steps, and Apply to mag grids… redraws the map once; Difference sits under **View**, as on a line's page; the mag steps are safe off the GUI thread, and the magnetometer session code has a module of its own ([#306]) | next release |
 
 ### In progress
 
@@ -261,10 +262,7 @@ Grouped by area. The order within a group is not a priority.
   ([#220]); on a multi-channel line, build the volume, surfaces and 3-D view
   from the channel you chose, with that choice saved per line ([#237]).
 - **Magnetometer:** more cleanup steps after M19b: clip, deslope, high-pass
-  and low-pass filters, a periodic filter and finer interpolation ([#272]);
-  the follow-ups from M19a and M19b's first plan: where Difference sits, a
-  changed or missing `.dat`, one failing grid blanking the whole site, and
-  speed ([#306]).
+  and low-pass filters, a periodic filter and finer interpolation ([#272]).
 - **Output:** annotated, publication-quality profile figures ([#83]); one
   cloud-optimised GeoTIFF per depth band, for hosting slices online ([#146]); a help
   page for each processing step (the first page is built and waiting for a

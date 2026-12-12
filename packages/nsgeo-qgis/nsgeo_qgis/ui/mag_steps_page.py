@@ -14,7 +14,6 @@ from typing import Any
 
 from nsgeo.processing import StepRefused, grouped_steps, step_title
 from qgis.PyQt.QtCore import Qt, pyqtSignal
-from qgis.PyQt.QtGui import QBrush
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -34,7 +33,15 @@ from qgis.PyQt.QtWidgets import (
 from nsgeo_qgis.log import log as _log
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.param_form import ParamForm
-from nsgeo_qgis.ui.step_list import REFUSAL_COLOUR, dest_index, menu_heading
+from nsgeo_qgis.ui.step_list import (
+    ViewButton,
+    confirm_overwrite,
+    dest_index,
+    mark_row,
+    menu_heading,
+    move_selected,
+    refusal_note,
+)
 from nsgeo_qgis.ui.warnings_panel import REFUSAL, Entry, WarningsPanel
 
 NO_FILE_TEXT = "Grid {id} has no magnetometer file yet."
@@ -43,6 +50,9 @@ REFUSAL_TEXT = (
     "{title} (step {n}) can't run on this grid: {reason} The map won't update until this is fixed."
 )
 NO_OTHER_TIP = "No other magnetometer grid holds a file."
+DIFFERENCE_TIP = "Show on the Mag map what the selected step removed instead of the result"
+VIEW_OFF_TIP = "Other views of the map: Difference."
+VIEW_ON_TIP = "View: Difference is on."
 
 
 class MagStepsPage(QWidget):
@@ -87,11 +97,19 @@ class MagStepsPage(QWidget):
         self.down_button = QPushButton("↓")
         for w in (self.add_button, self.remove_button, self.up_button, self.down_button):
             row.addWidget(w)
-        self.diff_button = QToolButton()
-        self.diff_button.setText("Difference")
-        self.diff_button.setCheckable(True)
-        self.diff_button.setToolTip("Show what the selected step removed instead of the result")
-        row.addWidget(self.diff_button)
+        # Under View, as on a line's page (#34), even with one item: the owner's
+        # call on #306.
+        self.view_button = ViewButton()
+        self.view_button.setText("View")
+        self.view_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.view_button.setCheckable(True)
+        self.view_menu = QMenu(self.view_button)
+        self.view_menu.setToolTipsVisible(True)
+        self.diff_action = self.view_menu.addAction("Difference")
+        self.diff_action.setCheckable(True)
+        self.diff_action.setToolTip(DIFFERENCE_TIP)
+        self.view_button.setMenu(self.view_menu)
+        row.addWidget(self.view_button)
         row.addStretch(1)
         layout.addLayout(row)
 
@@ -126,7 +144,10 @@ class MagStepsPage(QWidget):
         self.up_button.clicked.connect(lambda: self.move_selected(-1))
         self.down_button.clicked.connect(lambda: self.move_selected(1))
         self.apply_button.clicked.connect(lambda: self.apply_to_mag_grids())
-        self.diff_button.toggled.connect(self._emit_difference)
+        self.diff_action.toggled.connect(self._emit_difference)
+        self.diff_action.changed.connect(self._sync_view_button)
+        self.view_button.toggled.connect(lambda _on: self._sync_view_button())
+        self._sync_view_button()
         self.form.committed.connect(self._on_form_committed)
         self.list.itemChanged.connect(self._on_item_changed)
         self.list.currentRowChanged.connect(self._on_current_row)
@@ -171,21 +192,20 @@ class MagStepsPage(QWidget):
         self._updating += 1
         try:
             self.list.clear()
-            if grid_id is not None:
-                stack = self.session.mag_stack_for(grid_id)
-                for step, enabled in stack.entries:
-                    item = QListWidgetItem(step.title)
-                    item.setToolTip(step.name)
-                    item.setFlags(
-                        Qt.ItemFlag.ItemIsSelectable
-                        | Qt.ItemFlag.ItemIsEnabled
-                        | Qt.ItemFlag.ItemIsUserCheckable
-                        | Qt.ItemFlag.ItemIsDragEnabled
-                    )
-                    item.setCheckState(
-                        Qt.CheckState.Checked if enabled else Qt.CheckState.Unchecked
-                    )
-                    self.list.addItem(item)
+            # From the saved steps, not the live stack: building that reads the
+            # file, which may be gone or unreadable (#306).
+            for entry in self.session.mag_steps(grid_id) if grid_id is not None else []:
+                name, enabled = str(entry["step"]), bool(entry.get("enabled", True))
+                item = QListWidgetItem(step_title(name))
+                item.setToolTip(name)
+                item.setFlags(
+                    Qt.ItemFlag.ItemIsSelectable
+                    | Qt.ItemFlag.ItemIsEnabled
+                    | Qt.ItemFlag.ItemIsUserCheckable
+                    | Qt.ItemFlag.ItemIsDragEnabled
+                )
+                item.setCheckState(Qt.CheckState.Checked if enabled else Qt.CheckState.Unchecked)
+                self.list.addItem(item)
             if 0 <= keep < self.list.count():
                 self.list.setCurrentRow(keep)
         finally:
@@ -217,6 +237,10 @@ class MagStepsPage(QWidget):
         note = ""
         try:
             note = self._paint_rows_unguarded(grid_id)
+        except OSError as exc:  # the file is gone or unreadable: the rows stay plain titles
+            mag = self.session.mag_file_on(grid_id) if grid_id is not None else None
+            name = mag.path.name if mag is not None else "the file"
+            self.status.setText(f"Could not read {name}: {exc.strerror or exc}")
         except Exception as exc:  # noqa: BLE001
             _log(f"MagStepsPage._paint_rows: {exc}")
         self.warnings.set_entries([Entry(REFUSAL, note)] if note else [])
@@ -229,32 +253,24 @@ class MagStepsPage(QWidget):
         refusal: StepRefused | None = None
         notes: dict[int, str] = {}
         row = self.list.currentRow()
-        diff_row = row if self.diff_button.isChecked() and 0 <= row < len(entries) else None
+        diff_row = row if self.diff_action.isChecked() and 0 <= row < len(entries) else None
         try:
             last = len(entries) - 1 if diff_row is None else diff_row
             for i in range(last + 1):
                 if entries[i][1]:
                     out = stack.intermediate(i)
-                    if out.notes:  # type: ignore[attr-defined]
-                        notes[i] = out.notes[-1]  # type: ignore[attr-defined]
+                    if out.notes:
+                        notes[i] = out.notes[-1]
         except StepRefused as exc:
             refusal = exc
-        text = ""
-        if refusal is not None:
-            reason = str(refusal)
-            if not reason.endswith("."):
-                reason += "."
-            text = REFUSAL_TEXT.format(title=refusal.title, n=refusal.index + 1, reason=reason)
+        text = refusal_note(REFUSAL_TEXT, refusal) if refusal is not None else ""
         self._updating += 1
         try:
             for i in range(min(self.list.count(), len(entries))):
                 step, enabled = entries[i]
                 refused = refusal is not None and refusal.index == i
                 label = f"{step.title} · {notes[i]}" if enabled and i in notes else step.title
-                item = self.list.item(i)
-                item.setText(("⛔ " if refused else "") + label)
-                item.setForeground(QBrush(REFUSAL_COLOUR) if refused else QBrush())
-                item.setToolTip(f"{step.name}\n\n{text}" if refused else step.name)
+                mark_row(self.list.item(i), label, step.name, refused, text)
         finally:
             self._updating -= 1
         return text
@@ -267,7 +283,7 @@ class MagStepsPage(QWidget):
         self.remove_button.setEnabled(has_file and row >= 0)
         self.up_button.setEnabled(has_file and row > 0)
         self.down_button.setEnabled(has_file and 0 <= row < n - 1)
-        self.diff_button.setEnabled(has_file and row >= 0)
+        self.diff_action.setEnabled(has_file and row >= 0)
         others = self._other_file_grids()
         self.apply_button.setEnabled(has_file and bool(others))
         self.apply_button.setToolTip("" if others else NO_OTHER_TIP)
@@ -282,12 +298,31 @@ class MagStepsPage(QWidget):
             if g.id != grid_id and self.session.mag_file_on(g.id) is not None
         ]
 
+    # ---- the View menu (#306) ---------------------------------------------
+    def _sync_view_button(self) -> None:
+        """The View button looks pressed while Difference is on, says so in its
+        tooltip, and is greyed with it. Clicking it only opens the menu, so a
+        check it takes on its own is put back. A slot: never raises."""
+        try:
+            on = self.diff_action.isChecked()
+            button = self.view_button
+            if button.isChecked() != on:
+                blocked = button.blockSignals(True)
+                try:
+                    button.setChecked(on)
+                finally:
+                    button.blockSignals(blocked)
+            button.setToolTip(VIEW_ON_TIP if on else VIEW_OFF_TIP)
+            button.setEnabled(self.diff_action.isEnabled())
+        except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
+            _log(f"MagStepsPage._sync_view_button: {exc}")
+
     # ---- difference ------------------------------------------------------
     def _emit_difference(self, checked: bool) -> None:
         try:
             row = self.list.currentRow()
             if checked and row < 0:
-                self.diff_button.setChecked(False)
+                self.diff_action.setChecked(False)
                 return
             self._paint_rows(self.grid_id())
             self.difference_toggled.emit(row if checked else -1)
@@ -354,10 +389,10 @@ class MagStepsPage(QWidget):
             return
         try:
             self._update_buttons()
-            if self.diff_button.isChecked():
+            if self.diff_action.isChecked():
                 self._paint_rows(self.grid_id())
             self._show_form(row)
-            if self.diff_button.isChecked():
+            if self.diff_action.isChecked():
                 self._emit_difference(True)
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             _log(f"MagStepsPage._on_current_row: {exc}")
@@ -372,7 +407,7 @@ class MagStepsPage(QWidget):
             dst = dest_index(start, row)
             if dst != start:
                 self.session.move_mag_step(grid_id, start, dst)
-                if self.diff_button.isChecked():
+                if self.diff_action.isChecked():
                     self._emit_difference(True)
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             _log(f"MagStepsPage._on_rows_moved: {exc}")
@@ -402,12 +437,11 @@ class MagStepsPage(QWidget):
 
     def move_selected(self, delta: int) -> None:
         try:
-            grid_id, row = self.grid_id(), self.list.currentRow()
-            dst = row + delta
-            if grid_id is None or row < 0 or not 0 <= dst < self.list.count():
-                return
-            self.session.move_mag_step(grid_id, row, dst)
-            self.list.setCurrentRow(dst)
+            grid_id = self.grid_id()
+            if grid_id is not None:
+                move_selected(
+                    self.list, delta, lambda src, dst: self.session.move_mag_step(grid_id, src, dst)
+                )
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             _log(f"MagStepsPage.move_selected: {exc}")
             self.status.setText(f"Could not move the step: {exc}")
@@ -471,15 +505,10 @@ class MagStepsPage(QWidget):
             grid_id = self.grid_id()
             if grid_id is None:
                 return
-            if confirm and name.strip() in self.session.mag_preset_names():
-                answer = QMessageBox.question(
-                    self,
-                    "Overwrite preset",
-                    f"A preset named {name.strip()!r} already exists. Replace it with "
-                    "the current steps?",
-                )
-                if answer != QMessageBox.StandardButton.Yes:
-                    return
+            if confirm and not confirm_overwrite(
+                self, name, self.session.mag_preset_names(), "steps"
+            ):
+                return
             self.session.save_mag_preset(name, grid_id)
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             _log(f"MagStepsPage.save_preset_named: {exc}")

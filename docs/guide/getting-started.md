@@ -1596,7 +1596,7 @@ sensor-and-direction groups (the default) or each traverse; each traverse also
 erases features that run along the traverses. **Despike** is off: it replaces
 single-reading spikes. Tick a step to turn it on, select it to change its
 values, and **Add step**, **Remove**, **↑** and **↓** work as they do for a line
-(you can repeat a step). **Difference** shows on the **nsgeo Map** panel's
+(you can repeat a step). **View → Difference** shows on the **nsgeo Map** panel's
 Magnetometer page what the selected step removed. Each step that ran says what
 it did beside its name, and the map in **nsgeo Map** redraws. **Presets** saves
 the grid's steps under a name, applies a saved one or deletes it; magnetometer

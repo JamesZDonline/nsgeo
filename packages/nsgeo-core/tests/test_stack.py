@@ -477,3 +477,18 @@ def test_a_disabled_step_passes_its_input_through_and_is_held_once():
     st.set_enabled(0, False)
     st.result()
     assert st.held_records() == [st.source]
+
+
+def test_a_stack_runs_on_a_magnetometer_record_too():
+    """`StepStack` is generic over its record (#306): a mag grid's stack takes
+    `MagReadings` as its source and gives `MagReadings` back, notes and all."""
+    from nsgeo.mag import MagReadings, MagSetup, default_mag_stack
+
+    readings = np.full((4, 8), 3.0)
+    stack: StepStack[MagReadings] = StepStack.from_dicts(default_mag_stack())
+    stack.source = MagReadings(readings, MagSetup())
+    out = stack.result()
+    assert isinstance(out, MagReadings)
+    assert out.notes == ("moved -3.00 nT",)
+    np.testing.assert_array_equal(out.data, np.zeros((4, 8)))
+    np.testing.assert_array_equal(stack.difference(0).data, readings)
