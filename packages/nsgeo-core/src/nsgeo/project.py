@@ -12,10 +12,13 @@ absolute paths (see `save_site`).
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import json
 import math
 import os
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +43,8 @@ from nsgeo.velocity_fit import MAX_ANTSEP_M, StoredFit, fit_number
 from nsgeo.velocity_source import METHOD_MEAN, SourceFit, VelocitySource
 
 __all__ = [
+    "MissingFile",
+    "MissingFilesError",
     "ProjectError",
     "line_key",
     "load_site",
@@ -93,6 +98,35 @@ READABLE_SCHEMA_VERSIONS = (
 
 class ProjectError(Exception):
     """Raised when a survey definition file is malformed or unreadable."""
+
+
+@dataclass(frozen=True)
+class MissingFile:
+    """One file a survey definition refers to that is not where it says (#317).
+
+    `kind` is "line" for a radar line or "mag" for a magnetometer file;
+    `stored` is the path exactly as the file records it, the key a relocation
+    is given by; `expected` is the absolute path it was looked for at; `label`
+    names it for a person: the line's label (its file name when it has none),
+    or the mag file's grid id."""
+
+    kind: str
+    stored: str
+    expected: Path
+    label: str
+
+
+class MissingFilesError(ProjectError):
+    """Raised by `load_site` when files the site refers to are missing.
+
+    `missing` holds every one of them, lines first and then mag files, in
+    file order, so a front end can offer to find them all at once rather than
+    one failed open at a time."""
+
+    def __init__(self, missing: tuple[MissingFile, ...]) -> None:
+        self.missing = missing
+        listed = "; ".join(f"{m.expected} (stored as {m.stored!r})" for m in missing)
+        super().__init__(f"referenced file does not exist: {listed}")
 
 
 def _grid_to_dict(grid: Grid) -> dict[str, Any]:
@@ -966,21 +1000,139 @@ def _load_mag_steps(
     return out
 
 
-def load_site(path: str | Path) -> Site:
-    path = Path(path)
+def _read_doc(path: Path) -> dict[str, Any]:
+    """The parsed survey file, its schema version checked. Never writes."""
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise ProjectError(f"{path} is not valid JSON: {exc}") from exc
-
+    if not isinstance(doc, dict):
+        raise ProjectError(f"{path} does not hold a survey definition")
     version = doc.get("schema_version")
     if version not in READABLE_SCHEMA_VERSIONS:
         raise ProjectError(
             f"{path} declares schema version {version}, but this build reads "
             f"versions {list(READABLE_SCHEMA_VERSIONS)}"
         )
+    return doc
 
+
+def _file_entries(doc: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """Every entry that names a file, as (kind, entry): lines, then mag files.
+    An entry too malformed to name one is left for `load_site` to refuse."""
+    out: list[tuple[str, dict[str, Any]]] = []
+    for kind, field in (("line", "lines"), ("mag", "mag_files")):
+        entries = doc.get(field, [])
+        if not isinstance(entries, list):
+            continue
+        out += [
+            (kind, e) for e in entries if isinstance(e, dict) and isinstance(e.get("path"), str)
+        ]
+    return out
+
+
+def _expected(stored: str, root: Path) -> Path:
+    path = Path(stored)
+    return path if path.is_absolute() else root / path
+
+
+def _label(kind: str, entry: dict[str, Any]) -> str:
+    if kind == "mag":
+        grid_id = entry.get("grid_id")
+        return grid_id if isinstance(grid_id, str) else Path(entry["path"]).name
+    placement = entry.get("placement")
+    label = placement.get("label") if isinstance(placement, dict) else None
+    return label if isinstance(label, str) and label else Path(entry["path"]).name
+
+
+def _missing_files(doc: dict[str, Any], root: Path) -> list[MissingFile]:
+    """Every file `doc` refers to that does not exist, in file order."""
+    missing = []
+    for kind, entry in _file_entries(doc):
+        expected = _expected(entry["path"], root)
+        if not expected.exists():
+            missing.append(MissingFile(kind, entry["path"], expected, _label(kind, entry)))
+    return missing
+
+
+def _rename_keys(doc: dict[str, Any], renamed: Mapping[str, str]) -> None:
+    """Rename, in place, every line key `doc` writes outside a file entry's own
+    `path`: velocity record members (lines and grids), cube and slice-source
+    line lists. Anything not of the expected shape is left for load to judge."""
+
+    def members(holder: Any) -> None:
+        source = holder.get("velocity_source") if isinstance(holder, dict) else None
+        found = source.get("members") if isinstance(source, dict) else None
+        for member in found if isinstance(found, list) else []:
+            if isinstance(member, dict) and member.get("line_key") in renamed:
+                member["line_key"] = renamed[member["line_key"]]
+
+    def key_list(holder: Any) -> None:
+        keys = holder.get("lines") if isinstance(holder, dict) else None
+        if isinstance(keys, list):
+            holder["lines"] = [renamed.get(k, k) if isinstance(k, str) else k for k in keys]
+
+    for field in ("lines", "grids"):
+        entries = doc.get(field)
+        for entry in entries if isinstance(entries, list) else []:
+            members(entry)
+    for field in ("cubes", "slice_sources"):
+        records = doc.get(field)
+        for record in records.values() if isinstance(records, dict) else []:
+            key_list(record)
+
+
+def _relocate_doc(
+    doc: dict[str, Any], root: Path, relocated: Mapping[str, str | Path]
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """A copy of `doc` with each file whose stored path is in `relocated`
+    pointed at its new place, and every reference to its old key renamed.
+
+    The new path is stored the way a save would key it (`line_key`): relative
+    when it is inside the site folder, absolute otherwise. Returns the copy and
+    {old key: new key}. `doc` itself is not changed."""
+    doc = copy.deepcopy(doc)
+    renamed: dict[str, str] = {}
+    for _kind, entry in _file_entries(doc):
+        stored = entry["path"]
+        if stored not in relocated:
+            continue
+        old_key = line_key(_expected(stored, root), root, allow_absolute=True)
+        new_key = line_key(Path(relocated[stored]), root, allow_absolute=True)
+        entry["path"] = new_key
+        renamed[old_key] = new_key
+        if stored != old_key:
+            renamed[stored] = new_key
+    _rename_keys(doc, renamed)
+    keys = {
+        old: new
+        for old, new in renamed.items()
+        if old == line_key(_expected(old, root), root, allow_absolute=True)
+    }
+    return doc, keys
+
+
+def load_site(path: str | Path, *, relocated: Mapping[str, str | Path] | None = None) -> Site:
+    """Read a site from its survey definition file. Never writes it.
+
+    Every file the site refers to is checked before any is read; when some
+    are missing, `MissingFilesError` names them all. `relocated` maps a
+    missing file's stored path (`MissingFile.stored`) to where it is now
+    (#317): the site then opens as though it had been saved with the new
+    paths, every reference to the old line keys follows, and
+    `Site.relocated_keys` says which keys changed. The file on disk keeps
+    the old paths until the site is saved.
+    """
+    path = Path(path)
+    doc = _read_doc(path)
     root = path.parent.resolve()
+    relocated_keys: dict[str, str] = {}
+    if relocated:
+        doc, relocated_keys = _relocate_doc(doc, root, relocated)
+    missing = _missing_files(doc, root)
+    if missing:
+        raise MissingFilesError(tuple(missing))
+
     grids = [_grid_from_dict(g) for g in doc.get("grids", [])]
     lines = []
     stacks: dict[str, StepStack] = {}
@@ -1075,6 +1227,7 @@ def load_site(path: str | Path) -> Site:
     site.crs = file_crs
     site.stacks = stacks
     site.load_notes = load_notes
+    site.relocated_keys = relocated_keys
 
     mag_entries = doc.get("mag_files", [])
     if not isinstance(mag_entries, list):
