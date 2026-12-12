@@ -76,7 +76,8 @@ import numpy as np
 from nsgeo.geometry import Grid, fit_frame, measure_spacing
 from nsgeo.model import is_cut_key
 from nsgeo.processing import build_step, retime_ns, time_base_of
-from nsgeo.project import ProjectError, line_key
+from nsgeo.project import MissingFilesError, ProjectError, line_key
+from nsgeo.relocate import Relocator
 from nsgeo.render import PercentileClip, UnipolarClip, colormap_names
 from nsgeo.slices import plan_windows
 from nsgeo.velocity import VelocityModel
@@ -192,6 +193,7 @@ from nsgeo_qgis.ui.new_surface_dialog import NewSurfaceDialog
 from nsgeo_qgis.ui.paraview_dialog import ParaViewExportDialog
 from nsgeo_qgis.ui.processing_dock import ProcessingDock
 from nsgeo_qgis.ui.profile_dock import ProfileDock, curve_param_name
+from nsgeo_qgis.ui.relocate_dialog import RelocateDialog
 from nsgeo_qgis.ui.site_scope import source_keys
 from nsgeo_qgis.ui.slices_dock import CanvasDepthScroll, SlicesDock
 from nsgeo_qgis.ui.surfaces_dock import SurfacesDock
@@ -408,6 +410,8 @@ class NsgeoPlugin:
         self._line_choice_dialog: LineChoiceDialog | None = None
         #: The open Set velocity… / Set velocity override… dialog (#185).
         self._velocity_dialog: VelocityDialog | None = None
+        #: The open Find moved data files dialog (#317), if any.
+        self._relocate_dialog: RelocateDialog | None = None
         # What the gain strip was last given, kept in lockstep with what it
         # actually displays -- the same shape ProcessingDock keeps
         # `_shown`/`_shown_step` in for the parameter form. `_gain_owner`
@@ -1002,6 +1006,10 @@ class NsgeoPlugin:
             self._add_data_dialog.reject()
         if self._mag_import_dialog is not None:
             self._mag_import_dialog.reject()
+        # Find moved data files is modeless too (#317): reject() runs its
+        # finished-signal cleanup, which opens nothing.
+        if self._relocate_dialog is not None:
+            self._relocate_dialog.reject()
         # Same reasoning again: Edit lines tables are modeless too, one per
         # grid, and reject() (not close()) runs each one's finished-signal
         # cleanup instead of leaving it dangling with a reference to a
@@ -3270,6 +3278,11 @@ class NsgeoPlugin:
             return
         try:
             self.session.open_site(Path(path))
+        except MissingFilesError:
+            # Files the site refers to have moved (#317): find them first.
+            # Nothing was installed, so the open site (if any) stays as it is.
+            self._find_moved_files(Path(path))
+            return
         except Exception as exc:  # noqa: BLE001 -- see new_site() above; a
             # malformed survey file or an unreadable/corrupt referenced radar
             # file can raise ProjectError, RadarFileError (a DZT's, or a DT1
@@ -3278,10 +3291,71 @@ class NsgeoPlugin:
             # load_site() fully succeeds).
             self.message(f"could not open {path}: {exc}", Qgis.MessageLevel.Critical)
             return
+        self._after_open()
+
+    def _find_moved_files(self, json_path: Path) -> None:
+        """Show Find moved data files for the site at `json_path` (#317).
+        Modeless and single-instance, as `open_grid_dialog` is: Open in it
+        opens the site with the found paths, Cancel changes nothing. Reached
+        from Open site..., a slot, so it reports rather than raises."""
+        if self._relocate_dialog is not None:
+            self.message("Close the open Find moved data files dialog first.")
+            self._relocate_dialog.show()
+            self._relocate_dialog.raise_()
+            self._relocate_dialog.activateWindow()
+            return
+        try:
+            relocator = Relocator(json_path)
+        except Exception as exc:  # noqa: BLE001 -- see the docstring
+            self.message(f"could not open {json_path}: {exc}", Qgis.MessageLevel.Critical)
+            return
+        dialog = RelocateDialog(relocator, parent=self.iface.mainWindow())
+        self._relocate_dialog = dialog
+
+        def finished(result: int) -> None:
+            try:
+                if result == QDialog.DialogCode.Accepted:
+                    self._open_relocated(json_path, dialog.found())
+            except Exception as exc:  # noqa: BLE001 -- a slot must never raise
+                self.message(f"could not open {json_path}: {exc}", Qgis.MessageLevel.Critical)
+            finally:
+                if self._relocate_dialog is dialog:
+                    self._relocate_dialog = None
+                dialog.deleteLater()
+
+        dialog.finished.connect(finished)
+        dialog.show()
+
+    def _open_relocated(self, json_path: Path, found: dict[str, Path]) -> None:
+        """Open the site with the files found in new places, dirty, so the
+        next save records them. The dialog is modeless, so the site open
+        behind it may have gained unsaved changes since Open site... asked."""
+        assert self.session is not None
+        if self.session.dirty and not self.save_with_prompt(ask_first=True):
+            return
+        try:
+            self.session.open_site(json_path, relocated=found)
+        except Exception as exc:  # noqa: BLE001 -- as open_site() above
+            self.message(f"could not open {json_path}: {exc}", Qgis.MessageLevel.Critical)
+            return
+        self._after_open()
+        assert self.session.site is not None
+        # One new key per file that really moved; a file found back at its
+        # old place changes nothing and is not counted.
+        n = len(set(self.session.site.relocated_keys.values()))
+        if n:
+            self.message(
+                f"{'1 file was' if n == 1 else f'{n} files were'} found in new places. "
+                "Save the site to record them."
+            )
+
+    def _after_open(self) -> None:
+        """Move the map onto the site just opened and report what the load repaired."""
+        assert self.session is not None and self.session.site is not None
         self._zoom_pending = not self._zoom_to_site()
         notes = self.session.site.load_notes
         if notes:
-            # The repair reaches the file at the next save; nothing is dirty.
+            # The repair reaches the file at the next save; it marks nothing dirty.
             for note in notes:
                 QgsMessageLog.logMessage(note, "nsgeo", Qgis.MessageLevel.Warning)
             n = len(notes)

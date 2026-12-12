@@ -326,10 +326,23 @@ The survey definition file (`survey.nsgeo.json`).
 
 | Name | Purpose |
 |---|---|
+| `MissingFile` | One file a site refers to that is not where it says: its kind (line or mag), its path as stored, where it was looked for, and a label. |
+| `MissingFilesError` | A `ProjectError` raised by `load_site` naming every missing file at once (`missing`). |
 | `ProjectError` | A survey definition file is malformed or unreadable. |
 | `line_key` | The string a line is stored, keyed and looked up by. |
-| `load_site` | Read a site from a survey definition file. |
+| `load_site` | Read a site from a survey definition file; `relocated` opens it with moved files at their new paths. Never writes the file. |
 | `save_site` | Write a site to a survey definition file. |
+
+### `nsgeo.relocate`
+
+Finding a site's data files after they have moved (#317). Writes nothing.
+
+| Name | Purpose |
+|---|---|
+| `Outcome` | What one point or search did: the files it found, the ones it refused and why, and names found more than once. |
+| `Relocator` | Finds a site's missing files: `point` at one infers how its folder moved and finds the rest there; `search` a folder by name; `choose` one file. Its `found` goes to `load_site(relocated=...)`. |
+| `folder_move` | How a folder moved, from one file's old and new paths; None when the file names differ. |
+| `relocation_problem` | Why a candidate is not the same file as a missing one (format, readability, the traces or traverses the site refers to), or None. |
 
 ### `nsgeo.render`
 

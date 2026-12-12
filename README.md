@@ -174,6 +174,13 @@ release's notes list everything in it.
   line's own dominant frequency after processing (before any gain step), as a
   yardstick for the smallest thing the radargram resolves. Designed; being
   built.
+- **Open a site whose data files have moved** ([#317]): when files a site
+  saved by full path (on an external or shared drive, say) are no longer
+  there, Open site… shows **Find moved data files** instead of refusing:
+  locate one file and the rest of its folder follows, or search a folder by
+  name; a same-named file that is not the same data is refused with a
+  reason, and the next save records the new places, relative inside the site
+  folder. Built, pull request [#318] open; the walkthrough is next.
 
 ### Next, in order
 
@@ -441,6 +448,8 @@ Grouped by area. The order within a group is not a priority.
 [#310]: https://github.com/JamesZDonline/nsgeo/pull/310
 [#312]: https://github.com/JamesZDonline/nsgeo/pull/312
 [#315]: https://github.com/JamesZDonline/nsgeo/issues/315
+[#317]: https://github.com/JamesZDonline/nsgeo/issues/317
+[#318]: https://github.com/JamesZDonline/nsgeo/pull/318
 
 ## Why
 

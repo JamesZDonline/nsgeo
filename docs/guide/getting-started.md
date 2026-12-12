@@ -1675,6 +1675,56 @@ A few things to know:
   site folder is fine, because nsgeo finds its files inside it by their fixed
   names.
 
+### Moving a site and its data
+
+**Data inside the site folder moves with it.** nsgeo records a file inside the
+site folder by its place in that folder, so you can move, copy or rename the
+whole site folder and it opens as before.
+
+**Data outside the site folder is recorded by its full path.** Say your DZT
+and `.dat` files were on an external drive at `/media/drive/Survey` when you
+saved, and you have since copied them to `~/Data/Survey`, or the drive now
+mounts somewhere else. **Open site…** then shows **Find moved data files**
+instead of refusing to open the site:
+
+- It lists every file that is not where it was, under the folder it was in.
+- Select one and click **Locate…**, then choose that file in its new place.
+  nsgeo works out how the folder moved (here, `/media/drive/Survey` became
+  `~/Data/Survey`) and finds every other missing file from that folder the
+  same way. Files from a second folder, say a share at `/mnt/share/Mag`, stay
+  listed until you locate one of them too.
+- **Search a folder…** looks in a folder, and the folders inside it, for every
+  file still missing, by its name. When a name is in more than one place, it
+  asks which one is the site's.
+- When several of the site's files share a name (GSSI writes
+  `FILE____001.DZT` in every project folder), nsgeo tells them apart by the
+  folders they were in, and asks when it can't. One file is never used for
+  two.
+- nsgeo checks that a file could be the same data before it takes it: the
+  same kind of radar file, readable, with every trace the site uses (its
+  trims and fits), or a Grad601 file with the same number of traverses and
+  readings as the one the site was saved with. A file that fails is not
+  used, and the dialog says why. The check can't tell two files of the same
+  kind and size apart, so point at the right folder. (A site last saved
+  before this version did not record a mag file's size; for it, nsgeo asks
+  only for every traverse the site's corrections name, until you save.)
+- **Open** turns on once every file is found. **Cancel** changes nothing: the
+  site file is not touched, and the site you had open stays open.
+
+The site then opens with the new places, marked as having unsaved changes.
+Opening never writes `survey.nsgeo.json`; **Save site** records the new
+places. Picks on the moved lines show on them straight away; the picks
+layer files them under the new places only when you save, so if you close
+without saving, the site and its picks are exactly as they were.
+
+**To make a site portable, move its data into the site folder.** Move (not
+copy) the data folder into the site folder, for example to `my site/Survey`,
+so it is no longer at its old place. Open the site, locate one file in its
+new place, and save. Every file inside the site folder is then
+saved by its place in the folder, so from then on you can move the whole site
+folder anywhere. A file still outside the site folder makes **Save site** ask
+again whether to record it by its full path.
+
 ---
 
 ## 5. Known issues in 0.4.0

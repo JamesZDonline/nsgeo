@@ -1262,6 +1262,9 @@ def test_a_site_with_mag_saves_as_schema_5_and_round_trips(tmp_path):
             "grid_id": "M",
             "setup": setup.to_dict(),
             "corrections": {"1": {"travel_shift": 0.1}, "2": {"scale": 0.98}},
+            # #317: what a file moved later is checked against.
+            "n_traverses": 4,
+            "n_readings": 16,
         }
     ]
     back = load_site(path)

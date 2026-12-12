@@ -464,6 +464,14 @@ class SiteLayers(QObject):
         # True only while `_on_site_opened`'s refresh runs: the one refresh
         # that may report what following changed (line editing spec §4.4).
         self._report_follow = False
+        # #317: a line whose file was found in a new place on open has a new
+        # key, but its `picks` rows stay filed under the old one until a save
+        # records the new path in the survey file (the owner's call), so the
+        # GeoPackage and the survey file always agree. Meanwhile every pick
+        # read maps an old key to the new one (`_key_of`), and a pick written
+        # on such a line is filed under the old key (`_filed_key`). Old key ->
+        # new key; empty unless the open site was relocated and is unsaved.
+        self._unfiled: dict[str, str] = {}
         self.layers: dict[str, QgsVectorLayer] = {}
         # Depth counter: >0 while the `lines` table is being refilled, so MapLink
         # can tell a refill's selection change from the user's gesture (#57).
@@ -491,6 +499,7 @@ class SiteLayers(QObject):
         self._overlays: dict[str, QgsVectorLayer] = {}
         self._trim_dock: Any = None
         session.site_opened.connect(self._on_site_opened)
+        session.saved.connect(self._on_saved)
         session.site_closed.connect(self.detach)
         session.grids_changed.connect(self.refresh)
         session.lines_changed.connect(self.refresh)
@@ -523,6 +532,8 @@ class SiteLayers(QObject):
     def _on_site_opened(self) -> None:
         self.detach()
         self._detached = False
+        site = self.session.site
+        self._unfiled = dict(site.relocated_keys) if site is not None else {}
         self._report_follow = True
         try:
             self.refresh()
@@ -610,6 +621,7 @@ class SiteLayers(QObject):
             self.layers.clear()
         self._features = None
         self._features_problem = ""
+        self._unfiled = {}
         group = self.group
         if group is not None:
             parent = group.parent()
@@ -809,6 +821,52 @@ class SiteLayers(QObject):
         except Exception as exc:  # noqa: BLE001 -- see this method's own docstring
             _log(f"the on_info callback raised: {exc}", Qgis.MessageLevel.Critical)
 
+    def _key_of(self, feature: QgsFeature) -> str:
+        """A `picks` row's line key as the session knows it: the new key of a
+        line relocated on open and not saved since (#317), else as stored."""
+        stored = _as_str(_attr(feature, "line_key"))
+        return self._unfiled.get(stored, stored)
+
+    def _filed_key(self, key: str) -> str:
+        """The key to file a pick on `key` under: its line's old key while the
+        relocation is unsaved (#317), so the line's picks stay together."""
+        for old, new in self._unfiled.items():
+            if new == key:
+                return old
+        return key
+
+    def _on_saved(self) -> None:
+        """The survey file now records the relocated paths (#317): file the
+        picks under their lines' new keys, committed rows and rows still in
+        QGIS's editing buffer alike."""
+        unfiled, self._unfiled = self._unfiled, {}
+        layer = self._picks_layer()
+        if not unfiled or layer is None:
+            return
+        try:
+            provider = layer.dataProvider()
+            index = provider.fields().indexOf("line_key")
+            changes = {
+                f.id(): {index: unfiled[key]}
+                for f in provider.getFeatures()
+                if (key := _as_str(_attr(f, "line_key"))) in unfiled
+            }
+            if changes and not provider.changeAttributeValues(changes):
+                raise RuntimeError(provider.error().message())
+            buffer = layer.editBuffer()
+            if buffer is not None:
+                layer_index = layer.fields().indexOf("line_key")
+                for fid, feature in buffer.addedFeatures().items():
+                    key = _as_str(_attr(feature, "line_key"))
+                    if key in unfiled:
+                        layer.changeAttributeValue(fid, layer_index, unfiled[key])
+            layer.triggerRepaint()
+        except Exception as exc:  # noqa: BLE001 -- a slot on `saved` must never raise
+            _log(
+                f"could not file the picks under their lines' new paths: {exc}",
+                Qgis.MessageLevel.Critical,
+            )
+
     def follow_lines(self) -> int:
         """Put every authored pick back on its line: map position, distance,
         depth and velocity re-derived from the line's current placement and
@@ -868,7 +926,7 @@ class SiteLayers(QObject):
         geometry_changes: dict[int, QgsGeometry] = {}
         attribute_changes: dict[int, dict[int, Any]] = {}
         for feature in provider.getFeatures():
-            key = _as_str(_attr(feature, "line_key"))
+            key = self._key_of(feature)
             trace, time_ns = _attr(feature, "trace"), _attr(feature, "time_ns")
             if is_cut_key(key):
                 derived_cut = self._cut_pick_derivation(feature, key, cut_keys, failed)
@@ -978,7 +1036,7 @@ class SiteLayers(QObject):
         try:
             layer = self._picks_layer()
             if layer is None or not any(
-                _as_str(_attr(f, "line_key")) == key for f in layer.dataProvider().getFeatures()
+                self._key_of(f) == key for f in layer.dataProvider().getFeatures()
             ):
                 return
             zero = self.session.line_zero(key, load=load)
@@ -1017,7 +1075,7 @@ class SiteLayers(QObject):
                     pending.add(fid)
         changes: dict[int, dict[int, Any]] = {}
         for feature in provider.getFeatures():
-            if _as_str(_attr(feature, "line_key")) != key or feature.id() in pending:
+            if self._key_of(feature) != key or feature.id() in pending:
                 continue
             trace, time_ns = _attr(feature, "trace"), _attr(feature, "time_ns")
             if trace == NULL or time_ns == NULL:
@@ -2230,7 +2288,7 @@ class SiteLayers(QObject):
         # back as its `time_ns`.
         names = {f.name() for f in layer.fields()}
         for name, value in (
-            ("line_key", pick.line_key),
+            ("line_key", self._filed_key(pick.line_key)),
             ("trace", int(pick.trace)),
             ("distance_m", pick.distance_m),
             ("time_ns", float(pick.time_ns)),
@@ -2357,7 +2415,7 @@ class SiteLayers(QObject):
             return []
         picks = []
         for feature in layer.getFeatures():
-            if _as_str(_attr(feature, "line_key")) != key:
+            if self._key_of(feature) != key:
                 continue
             pick = self._row_to_pick(feature, key)
             if pick is not None:
@@ -2489,7 +2547,7 @@ class SiteLayers(QObject):
         # unreadable row (`_row_to_pick` logs, for the reads that skip a row).
         if _attr(feature, "trace") == NULL or _attr(feature, "time_ns") == NULL:
             return None
-        pick = self._row_to_pick(feature, _as_str(_attr(feature, "line_key")))
+        pick = self._row_to_pick(feature, self._key_of(feature))
         if pick is None:
             return None
         geometry = feature.geometry()
