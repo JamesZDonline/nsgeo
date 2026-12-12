@@ -1,35 +1,39 @@
-"""The wavelength at a line's own dominant frequency, for the Profile panel's
-velocity read-out (#315).
+"""The wavelength at a line's centre frequency, for the Profile panel's velocity
+read-out (#315).
 
 The smallest thing a radargram resolves is, as a rule of thumb, about half a
-wavelength, and λ = v / f. The frequency is measured from the line itself, not
-taken from the antenna's rated frequency: what decides resolution is the
-frequency the processed data carries, so λ moves when a bandpass changes what
-is visible.
+wavelength, and λ = v / f. It is a ballpark, so the frequency is measured from
+the line itself rather than taken from the antenna's rated frequency, on the
+plainest record that answers "what waves is this antenna putting into this
+ground": the raw record, put through the line's enabled Bandpass steps and
+nothing else.
 
-It is measured over the whole record, on the stack's output just before its
-first enabled gain or amplitude step (`MEASURE_BEFORE_STEPS`):
+- The raw record is dominated by the pulse the antenna puts into the ground, so
+  its spectrum is steady from line to line and its centre sits near the
+  antenna's rated frequency (356-405 MHz over 120 lines of five surveys from a
+  350 MHz antenna).
+- A bandpass changes which frequencies the picture can show, so it counts.
+- The other steps do not change which wavelengths exist; they remove arrivals
+  or rescale them. Measured after them the number was worse, not better: once
+  background removal takes out the direct wave, what is left is reflections
+  mixed with noise, whose spectrum is flat-topped, so its peak hopped by about
+  120 MHz between neighbouring lines; AGC lifted broadcast interference at about
+  185 MHz to the top on every local line.
 
-- A gain only rescales a trace over time; it does not change the frequencies
-  its reflections carry. What it does change is which part of the record
-  dominates the average spectrum. On the real campus, Grid 2 and GPS lines AGC
-  lifts the deep record, where the reflections have died out and broadcast
-  interference at about 185 MHz remains, until that is the peak (180-189 MHz
-  with AGC against 298-428 MHz without, on 30 lines).
-- An amplitude step's output is no longer the wave: an envelope has a much
-  lower frequency than the wiggle it was taken from.
+Reflections from depth come back somewhat lower in frequency, because the ground
+absorbs high frequencies first, so the tooltip says resolution there is a
+little coarser.
 
-Stopping at a step's cached input costs no processing: `StepStack` keeps every
-step's output. Steps after the first stopping step do not count.
-
-The dominant frequency is the peak of the average amplitude spectrum, taken
-with `nsgeo.spectrum.trace_spectra` (the Spectrum view's own maths), over the
-traces that have one.
+The centre is the amplitude-weighted mean frequency of the average amplitude
+spectrum (`nsgeo.spectrum.trace_spectra`, the Spectrum view's own maths) over
+the traces that have one, above `FLOOR_MHZ`.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 
@@ -37,47 +41,55 @@ from nsgeo.processing import Radargram, StepStack
 from nsgeo.spectrum import spectrum_size, trace_spectra
 
 __all__ = [
-    "MEASURE_BEFORE_STEPS",
-    "dominant_frequency_mhz",
-    "measured_radargram",
+    "FLOOR_MHZ",
+    "centre_frequency_mhz",
+    "enabled_bandpasses",
+    "measured_record",
     "wavelength_m",
     "wavelength_text",
     "wavelength_tip",
 ]
 
-#: The steps the measurement stops before: the gains and the amplitude transforms.
-MEASURE_BEFORE_STEPS: frozenset[str] = frozenset(
-    {"gain_agc", "gain_parametric", "gain_curve", "amp_abs", "amp_square", "amp_envelope"}
-)
+#: Frequencies below this are left out of the centre. A raw record can hold a
+#: strong slow drift (the "wow" Dewow removes): 10 MHz at three times a 300 MHz
+#: signal pulls the centre to 104 MHz with no floor, 248 with 25 and 278 with 50.
+#: On the local raw lines the floor changes the centre by under 1 MHz. The cost
+#: is at the low end: a 100 MHz antenna reads about 5% high, and below that the
+#: number is not to be trusted.
+FLOOR_MHZ = 50.0
 
 
-def measured_radargram(stack: StepStack) -> Radargram | None:
-    """The record the frequency is measured on: the stack's output just before
-    its first enabled step in `MEASURE_BEFORE_STEPS`, the source when that is
-    the first step, or `result()` when there is none. None without a source.
-    A step it runs that refuses raises its own `ValueError`."""
-    if stack.source is None:
-        return None
-    for i, (step, enabled) in enumerate(stack.entries):
-        if enabled and step.name in MEASURE_BEFORE_STEPS:
-            return stack.source if i == 0 else stack.intermediate(i - 1)
-    return stack.result()
+def enabled_bandpasses(stack: StepStack) -> tuple[Any, ...]:
+    """The stack's enabled Bandpass steps, in their order."""
+    return tuple(step for step, enabled in stack.entries if enabled and step.name == "bandpass")
 
 
-def dominant_frequency_mhz(rg: Radargram) -> float | None:
-    """The peak of `rg`'s average amplitude spectrum, in MHz, averaged over the
-    traces that have a spectrum. None when no trace has one, when the spectrum
-    is flat zero, or when the peak is at 0 MHz (no wavelength to give)."""
+def measured_record(source: Radargram, bandpasses: Sequence[Any]) -> Radargram:
+    """`source` put through each of `bandpasses` in turn: the record the centre
+    frequency is measured on. `source` itself when there are none. A bandpass
+    that refuses raises its own `ValueError`, as it does in the stack."""
+    rg = source
+    for step in bandpasses:
+        rg = step.apply(rg)
+    return rg
+
+
+def centre_frequency_mhz(rg: Radargram) -> float | None:
+    """The amplitude-weighted mean frequency, in MHz, of `rg`'s average
+    amplitude spectrum above `FLOOR_MHZ`, averaged over the traces that have a
+    spectrum. None when no trace has one or nothing above the floor is left."""
     amplitude = trace_spectra(rg.data, rg.dt_ns)
     columns = ~np.isnan(amplitude).all(axis=0)
     if not columns.any():
         return None
     mean = amplitude[:, columns].mean(axis=1)
-    row = int(np.argmax(mean))
-    if not mean[row] > 0.0 or row == 0:
-        return None
     _, df_mhz = spectrum_size(rg.data.shape[0], rg.dt_ns)
-    return row * df_mhz
+    freqs = np.arange(mean.size) * df_mhz
+    above = freqs >= FLOOR_MHZ
+    weight = float(mean[above].sum())
+    if not weight > 0.0:
+        return None
+    return float((freqs[above] * mean[above]).sum() / weight)
 
 
 def wavelength_m(v_m_ns: float, f_mhz: float) -> float:
@@ -94,9 +106,11 @@ def wavelength_text(lam_m: float) -> str:
     return f"λ {lam_m:.2f} m"
 
 
-def wavelength_tip(f_mhz: float, lam_m: float) -> str:
-    """The tooltip line: the frequency measured and the rule of thumb it serves."""
+def wavelength_tip(f_mhz: float, lam_m: float, *, bandpassed: bool) -> str:
+    """The tooltip line: the frequency measured, on what, and the rule of thumb
+    it serves."""
+    record = "raw record + bandpass" if bandpassed else "raw record"
     return (
-        f"Dominant frequency {f_mhz:.0f} MHz (whole line, before gain). "
-        f"Smallest you can resolve ≈ λ/2 = {lam_m / 2:.2f} m"
+        f"Centre frequency {f_mhz:.0f} MHz ({record}). "
+        f"Smallest you can resolve ≈ λ/2 = {lam_m / 2:.2f} m, a little more at depth"
     )

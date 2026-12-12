@@ -1,30 +1,29 @@
-"""The wavelength at a line's own dominant frequency (#315)."""
+"""The wavelength at the centre frequency of a line's raw record and its bandpass (#315)."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
 from nsgeo import wavelength
-from nsgeo.processing import Radargram, StepStack, available_steps, build_step
+from nsgeo.processing import Radargram, StepStack, build_step
 from nsgeo.spectrum import spectrum_size
 from nsgeo.wavelength import (
-    MEASURE_BEFORE_STEPS,
-    dominant_frequency_mhz,
-    measured_radargram,
+    FLOOR_MHZ,
+    centre_frequency_mhz,
+    enabled_bandpasses,
+    measured_record,
     wavelength_m,
     wavelength_text,
     wavelength_tip,
 )
 
 DT_NS = 0.2
-
-#: What each stopping step needs beyond its defaults.
-STOP_PARAMS: dict[str, dict] = {"gain_curve": {"points": [[0.0, 0.0], [50.0, 20.0]]}}
+N = 512
 
 
-def _sine(freq_mhz: float, n: int, dt_ns: float, n_traces: int = 3) -> np.ndarray:
-    t_s = np.arange(n) * dt_ns * 1e-9
-    trace = np.sin(2 * np.pi * freq_mhz * 1e6 * t_s)
+def _sine(freq_mhz: float, amplitude: float = 1.0, n_traces: int = 3) -> np.ndarray:
+    t_s = np.arange(N) * DT_NS * 1e-9
+    trace = amplitude * np.sin(2 * np.pi * freq_mhz * 1e6 * t_s)
     return np.repeat(trace[:, None], n_traces, axis=1)
 
 
@@ -32,20 +31,16 @@ def _rg(data: np.ndarray) -> Radargram:
     return Radargram(data=data, dt_ns=DT_NS, t0_ns=0.0)
 
 
+def _bandpass(low: float, high: float) -> object:
+    return build_step("bandpass", low_mhz=low, high_mhz=high)
+
+
 def _stack(*steps: object) -> StepStack:
     stack = StepStack()
-    stack.source = _rg(_sine(300.0, 512, DT_NS))
+    stack.source = _rg(_sine(300.0) + _sine(600.0, 0.4))
     for step in steps:
         stack.append(step)
     return stack
-
-
-def _dewow() -> object:
-    return build_step("dewow", window_ns=4.0)
-
-
-def _agc() -> object:
-    return build_step("gain_agc", window_ns=20.0)
 
 
 def test_wavelength_is_velocity_over_frequency() -> None:
@@ -64,93 +59,99 @@ def test_wavelength_refuses_nonsense(v: float, f: float) -> None:
 
 def test_the_texts() -> None:
     assert wavelength_text(1 / 3) == "λ 0.33 m"
-    assert wavelength_tip(300.0, 1 / 3) == (
-        "Dominant frequency 300 MHz (whole line, before gain). "
-        "Smallest you can resolve ≈ λ/2 = 0.17 m"
+    assert wavelength_tip(300.0, 1 / 3, bandpassed=False) == (
+        "Centre frequency 300 MHz (raw record). "
+        "Smallest you can resolve ≈ λ/2 = 0.17 m, a little more at depth"
+    )
+    assert wavelength_tip(300.0, 1 / 3, bandpassed=True) == (
+        "Centre frequency 300 MHz (raw record + bandpass). "
+        "Smallest you can resolve ≈ λ/2 = 0.17 m, a little more at depth"
     )
 
 
-def test_a_sine_line_peaks_at_its_frequency() -> None:
-    _, df = spectrum_size(512, DT_NS)
-    assert abs(dominant_frequency_mhz(_rg(_sine(300.0, 512, DT_NS))) - 300.0) <= df
+def test_a_sine_line_is_centred_on_its_frequency() -> None:
+    assert centre_frequency_mhz(_rg(_sine(300.0))) == pytest.approx(300.0, abs=2.0)
+
+
+def test_two_tones_are_weighted_by_their_amplitudes() -> None:
+    """The amplitude-weighted centre of 300 MHz at 1 and 600 MHz at 0.4."""
+    f = centre_frequency_mhz(_rg(_sine(300.0) + _sine(600.0, 0.4)))
+    assert f == pytest.approx((300.0 + 0.4 * 600.0) / 1.4, abs=5.0)
+
+
+def test_nothing_below_the_floor_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A raw record can hold a strong slow drift (the "wow" Dewow removes); the
+    floor keeps its main lobe out of the centre."""
+    assert FLOOR_MHZ == 50.0
+    rows, df = spectrum_size(N, DT_NS)
+    low, high = int(FLOOR_MHZ // df) - 1, round(300.0 / df)
+    amplitude = np.zeros((rows, 1))
+    amplitude[low], amplitude[high] = 100.0, 1.0
+    monkeypatch.setattr(wavelength, "trace_spectra", lambda data, dt: amplitude)
+    assert centre_frequency_mhz(_rg(_sine(300.0))) == pytest.approx(high * df)
+
+
+def test_a_strong_drift_barely_moves_it() -> None:
+    """10 MHz at three times the signal: its main lobe is below the floor, and
+    only what leaks above it (a few percent here) is left."""
+    assert centre_frequency_mhz(_rg(_sine(300.0) + _sine(10.0, 3.0))) == pytest.approx(
+        300.0, rel=0.1
+    )
 
 
 def test_traces_that_are_not_finite_are_left_out() -> None:
-    data = _sine(300.0, 512, DT_NS, n_traces=4)
+    data = _sine(300.0, n_traces=4)
     data[:, 1] = np.nan
-    _, df = spectrum_size(512, DT_NS)
-    assert abs(dominant_frequency_mhz(_rg(data)) - 300.0) <= df
-    assert dominant_frequency_mhz(_rg(np.full((512, 3), np.nan))) is None
+    assert centre_frequency_mhz(_rg(data)) == pytest.approx(300.0, abs=2.0)
+    assert centre_frequency_mhz(_rg(np.full((N, 3), np.nan))) is None
 
 
 def test_a_flat_record_has_no_frequency() -> None:
-    assert dominant_frequency_mhz(_rg(np.zeros((512, 3)))) is None
+    assert centre_frequency_mhz(_rg(np.zeros((N, 3)))) is None
 
 
-def test_a_peak_at_zero_mhz_gives_none(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        wavelength, "trace_spectra", lambda data, dt: np.array([[5.0], [1.0], [0.5]])
-    )
-    assert dominant_frequency_mhz(_rg(_sine(300.0, 512, DT_NS))) is None
-
-
-def test_the_stopping_steps_are_the_gains_and_amplitude_transforms() -> None:
-    assert {
-        "gain_agc",
-        "gain_parametric",
-        "gain_curve",
-        "amp_abs",
-        "amp_square",
-        "amp_envelope",
-    } == MEASURE_BEFORE_STEPS
-    assert set(available_steps()) >= MEASURE_BEFORE_STEPS
-
-
-def test_no_source_means_nothing_to_measure() -> None:
-    assert measured_radargram(StepStack()) is None
-
-
-def test_no_stopping_step_measures_the_result() -> None:
-    stack = _stack(_dewow())
-    assert measured_radargram(stack) is stack.result()
-
-
-def test_the_output_before_the_first_gain_is_measured() -> None:
-    stack = _stack(_dewow(), _agc(), build_step("bandpass", low_mhz=100.0, high_mhz=700.0))
-    assert measured_radargram(stack) is stack.intermediate(0)
-
-
-def test_two_gains_stop_it_at_the_first() -> None:
-    """AGC then a gain curve (or a gain then an envelope) is a real stack: measuring
-    before the second would put the AGC-lifted interference back on the peak."""
+def test_only_enabled_bandpasses_count() -> None:
+    first, second = _bandpass(100.0, 700.0), _bandpass(200.0, 500.0)
     stack = _stack(
-        _dewow(),
-        _agc(),
-        build_step("bandpass", low_mhz=100.0, high_mhz=700.0),
-        build_step("gain_curve", **STOP_PARAMS["gain_curve"]),
+        build_step("dewow", window_ns=4.0),
+        first,
+        build_step("gain_agc", window_ns=20.0),
+        build_step("background_mean"),
+        _bandpass(450.0, 750.0),
+        second,
     )
-    assert measured_radargram(stack) is stack.intermediate(0)
+    stack.set_enabled(4, False)
+    assert enabled_bandpasses(stack) == (first, second)
+    assert enabled_bandpasses(_stack(build_step("dewow", window_ns=4.0))) == ()
 
 
-def test_a_gain_first_measures_the_source() -> None:
-    stack = _stack(_agc(), _dewow())
-    assert measured_radargram(stack) is stack.source
+def test_no_bandpass_measures_the_raw_record_itself() -> None:
+    stack = _stack(build_step("dewow", window_ns=4.0), build_step("gain_agc", window_ns=20.0))
+    assert measured_record(stack.source, enabled_bandpasses(stack)) is stack.source
 
 
-@pytest.mark.parametrize("name", sorted(MEASURE_BEFORE_STEPS))
-def test_every_stopping_step_stops_it(name: str) -> None:
-    stack = _stack(_dewow(), build_step(name, **STOP_PARAMS.get(name, {})))
-    assert measured_radargram(stack) is stack.intermediate(0)
+def test_a_bandpass_moves_the_centre() -> None:
+    """300 MHz at 1 and 600 MHz at 0.4: a 450-750 MHz band leaves the 600."""
+    stack = _stack(_bandpass(450.0, 750.0), build_step("gain_agc", window_ns=20.0))
+    rg = measured_record(stack.source, enabled_bandpasses(stack))
+    assert centre_frequency_mhz(rg) == pytest.approx(600.0, abs=10.0)
 
 
-def test_a_disabled_gain_step_does_not_stop_it() -> None:
-    stack = _stack(_dewow(), _agc(), build_step("bandpass", low_mhz=100.0, high_mhz=700.0))
-    stack.set_enabled(1, False)
-    assert measured_radargram(stack) is stack.result()
+def test_bandpasses_run_in_turn_on_the_raw_record() -> None:
+    """Steps between them (here a gain and a background removal) are not run."""
+    stack = _stack(
+        _bandpass(100.0, 700.0),
+        build_step("gain_agc", window_ns=20.0),
+        build_step("background_mean"),
+        _bandpass(450.0, 750.0),
+    )
+    rg = measured_record(stack.source, enabled_bandpasses(stack))
+    expected = _bandpass(450.0, 750.0).apply(_bandpass(100.0, 700.0).apply(stack.source))
+    np.testing.assert_allclose(rg.data, expected.data)
 
 
-def test_a_refusing_step_before_the_gain_raises() -> None:
+def test_a_refusing_bandpass_raises() -> None:
     # 5000 MHz is past the 2500 MHz Nyquist of a 0.2 ns sample interval.
-    stack = _stack(build_step("bandpass", low_mhz=100.0, high_mhz=5000.0), _agc())
+    stack = _stack(_bandpass(100.0, 5000.0))
     with pytest.raises(ValueError):
-        measured_radargram(stack)
+        measured_record(stack.source, enabled_bandpasses(stack))

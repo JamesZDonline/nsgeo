@@ -10,6 +10,13 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-11-nsgeo-wavelength-design.md` (issue #315).
 
+> **Superseded in part after the walkthrough (2026-12-11).** This plan was built as written, then
+> the owner switched the measurement to the centre of the raw record put through the line's
+> bandpasses (spec items 2–4 and "Which data"). `MEASURE_BEFORE_STEPS`, `measured_radargram` and
+> `dominant_frequency_mhz` below were replaced by `enabled_bandpasses`, `measured_record`,
+> `centre_frequency_mhz` and `FLOOR_MHZ`, and the tooltip now reads `Centre frequency … (raw
+> record + bandpass)`. The plan is kept as the record of what was first built.
+
 ## Global Constraints
 
 - The core is numpy only and runs on Python 3.9: `from __future__ import annotations`, no `match`, no 3.10+ syntax.

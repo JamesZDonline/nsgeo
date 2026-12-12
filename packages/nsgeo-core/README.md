@@ -402,16 +402,17 @@ How a velocity is written for the user: in m/ns, or as relative dielectric permi
 
 ### `nsgeo.wavelength`
 
-The wavelength at a line's own dominant frequency, for the Profile panel's velocity read-out. The frequency is measured over the whole record, before any gain or amplitude step.
+The wavelength at a line's centre frequency, for the Profile panel's velocity read-out: a ballpark of what the line can resolve. The frequency is measured on the raw record put through the line's enabled Bandpass steps and nothing else.
 
 | Name | Purpose |
 |---|---|
-| `MEASURE_BEFORE_STEPS` | The steps the measurement stops before: `gain_agc`, `gain_parametric`, `gain_curve`, `amp_abs`, `amp_square`, `amp_envelope`. |
-| `measured_radargram` | The record a stack's frequency is measured on: its output just before the first enabled step in `MEASURE_BEFORE_STEPS` (the source when that is the first step), or its result when there is none. None without a source; raises the stack's `ValueError` when a step it runs refuses. |
-| `dominant_frequency_mhz` | The peak of a radargram's average amplitude spectrum in MHz, over the traces that have one. None when none has one, when it is flat zero, or when the peak is at 0 MHz. |
+| `FLOOR_MHZ` | 50 MHz: frequencies below it are left out of the centre, so a slow drift ("wow") in a raw record cannot drag it down. |
+| `enabled_bandpasses` | A stack's enabled Bandpass steps, in their order. |
+| `measured_record` | A raw record put through the given bandpasses in turn (the record itself when there are none). Raises the bandpass's own `ValueError` when one refuses. |
+| `centre_frequency_mhz` | The amplitude-weighted mean frequency of a radargram's average amplitude spectrum above `FLOOR_MHZ`, in MHz, over the traces that have one. None when none has one or nothing is left above the floor. |
 | `wavelength_m` | λ = v / f in metres, for m/ns and MHz. Raises `ValueError` unless both are positive and finite. |
 | `wavelength_text` | `λ 0.27 m`. |
-| `wavelength_tip` | `Dominant frequency 298 MHz (whole line, before gain). Smallest you can resolve ≈ λ/2 = 0.13 m`. |
+| `wavelength_tip` | `Centre frequency 360 MHz (raw record + bandpass). Smallest you can resolve ≈ λ/2 = 0.10 m, a little more at depth`; without a bandpass it says `(raw record)`. |
 
 ### `nsgeo.destagger`
 

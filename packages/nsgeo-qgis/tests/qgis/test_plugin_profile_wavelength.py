@@ -1,8 +1,9 @@
-"""The wavelength beside the profile's velocity, from the line's own spectrum (#315).
+"""The wavelength beside the profile's velocity, at the centre frequency of the
+line's raw record and its bandpass (#315).
 
-The lines are two sines that sit exactly on spectrum rows, so the measured
-frequency is known: F1 (row 66, 297.7 MHz) is the stronger, and a 450-750 MHz
-bandpass leaves F2 (row 133, 599.8 MHz) as the peak.
+The lines are two sines on spectrum rows: F1 (row 66, 297.7 MHz) at 1 and F2
+(row 133, 599.8 MHz) at 0.4. The raw record's amplitude-weighted centre is
+384 MHz, about (F1 + 0.4 F2) / 1.4; a 450-750 MHz bandpass leaves F2 (597 MHz).
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ DF_MHZ = 1000.0 / (1024 * RANGE_NS / N_SAMPLES)
 F1_MHZ = 66 * DF_MHZ
 F2_MHZ = 133 * DF_MHZ
 
-AT_F1 = "v = 0.080 m/ns · λ 0.27 m (Grid A)"
+AT_RAW = "v = 0.080 m/ns · λ 0.21 m (Grid A)"
 AT_F2 = "v = 0.080 m/ns · λ 0.13 m (Grid A)"
 NO_LAMBDA = "v = 0.080 m/ns (Grid A)"
 
@@ -71,11 +72,11 @@ def test_the_wavelength_appears_once_samples_arrive(sines):
     session, dock, key, line = sines
     assert dock.velocity_label.text() == NO_LAMBDA
     session.set_profiles(key, line.load())
-    assert dock.velocity_label.text() == AT_F1
+    assert dock.velocity_label.text() == AT_RAW
     assert dock.velocity_label.toolTip() == (
-        f"{AT_F1}\n"
-        "Dominant frequency 298 MHz (whole line, before gain). "
-        "Smallest you can resolve ≈ λ/2 = 0.13 m\n"
+        f"{AT_RAW}\n"
+        "Centre frequency 384 MHz (raw record). "
+        "Smallest you can resolve ≈ λ/2 = 0.10 m, a little more at depth\n"
         f"{VELOCITY_CHOICE_TIP}"
     )
 
@@ -84,16 +85,16 @@ def test_rdp_keeps_the_wavelength_in_metres(sines):
     session, dock, key, line = sines
     session.set_profiles(key, line.load())
     dock._set_velocity_quantity("rdp")
-    assert dock.velocity_label.text() == "RDP = 14.0 · λ 0.27 m (Grid A)"
+    assert dock.velocity_label.text() == "RDP = 14.0 · λ 0.21 m (Grid A)"
 
 
 def test_a_new_grid_velocity_rescales_the_wavelength(sines):
     session, dock, key, line = sines
     session.set_profiles(key, line.load())
     session.replace_grid(dataclasses.replace(GRID, velocity=VelocityModel.constant(0.1)))
-    # 1000 * 0.1 / 297.7 MHz = 0.336 m; the frequency is the line's, so it stays.
-    assert dock.velocity_label.text() == "v = 0.100 m/ns · λ 0.34 m (Grid A)"
-    assert "Dominant frequency 298 MHz" in dock.velocity_label.toolTip()
+    # 1000 * 0.1 / 384 MHz = 0.260 m; the frequency is the line's, so it stays.
+    assert dock.velocity_label.text() == "v = 0.100 m/ns · λ 0.26 m (Grid A)"
+    assert "Centre frequency 384 MHz" in dock.velocity_label.toolTip()
 
 
 def test_a_bandpass_moves_the_wavelength(sines):
@@ -101,8 +102,27 @@ def test_a_bandpass_moves_the_wavelength(sines):
     session.set_profiles(key, line.load())
     session.append_step(key, build_step("bandpass", low_mhz=450.0, high_mhz=750.0))
     assert dock.velocity_label.text() == AT_F2
-    assert "Dominant frequency 600 MHz" in dock.velocity_label.toolTip()
+    assert "Centre frequency 597 MHz (raw record + bandpass)" in dock.velocity_label.toolTip()
     assert "λ/2 = 0.07 m" in dock.velocity_label.toolTip()
+
+
+def test_turning_the_bandpass_off_goes_back_to_the_raw_record(sines):
+    session, dock, key, line = sines
+    session.set_profiles(key, line.load())
+    session.append_step(key, build_step("bandpass", low_mhz=450.0, high_mhz=750.0))
+    session.set_step_enabled(key, 0, False)
+    assert dock.velocity_label.text() == AT_RAW
+    assert "(raw record)" in dock.velocity_label.toolTip()
+
+
+def test_a_bandpass_counts_wherever_it_sits(sines):
+    """The bandpass runs on the raw record whatever comes before it: a background
+    removal before it, which here would take out both sines, changes nothing."""
+    session, dock, key, line = sines
+    session.set_profiles(key, line.load())
+    session.append_step(key, build_step("background_mean"))
+    session.append_step(key, build_step("bandpass", low_mhz=450.0, high_mhz=750.0))
+    assert dock.velocity_label.text() == AT_F2
 
 
 def test_agc_after_the_bandpass_leaves_it_alone(sines):
@@ -113,26 +133,31 @@ def test_agc_after_the_bandpass_leaves_it_alone(sines):
     assert dock.velocity_label.text() == AT_F2
 
 
-def test_editing_a_gain_step_does_not_measure_again(sines, monkeypatch):
-    """A gain-curve drag sends stack_changed many times a second; the data
-    before the gain is the same object each time, so it is measured once."""
+def test_steps_other_than_a_bandpass_do_not_measure_again(sines, monkeypatch):
+    """A gain-curve drag sends stack_changed many times a second. Only the raw
+    record and the bandpasses decide the frequency, so it is measured once."""
     session, dock, key, line = sines
     session.set_profiles(key, line.load())
+    session.append_step(key, build_step("bandpass", low_mhz=450.0, high_mhz=750.0))
     session.append_step(key, build_step("gain_curve", points=[[0.0, 0.0], [50.0, 20.0]]))
     calls = []
-    real = profile_dock.dominant_frequency_mhz
+    real = profile_dock.centre_frequency_mhz
 
     def counting(rg):
         calls.append(rg)
         return real(rg)
 
-    monkeypatch.setattr(profile_dock, "dominant_frequency_mhz", counting)
-    session.replace_step(key, 0, build_step("gain_curve", points=[[0.0, 0.0], [50.0, 30.0]]))
+    monkeypatch.setattr(profile_dock, "centre_frequency_mhz", counting)
+    session.replace_step(key, 1, build_step("gain_curve", points=[[0.0, 0.0], [50.0, 30.0]]))
+    session.insert_step(key, 0, build_step("dewow", window_ns=4.0))
+    session.append_step(key, build_step("gain_agc", window_ns=20.0))
     assert calls == []
-    assert dock.velocity_label.text() == AT_F1
+    assert dock.velocity_label.text() == AT_F2
+    session.replace_step(key, 1, build_step("bandpass", low_mhz=200.0, high_mhz=750.0))
+    assert len(calls) == 1
 
 
-def test_a_step_that_refuses_before_gain_leaves_no_wavelength(sines, monkeypatch):
+def test_a_bandpass_that_refuses_leaves_no_wavelength(sines, monkeypatch):
     session, dock, key, line = sines
     session.set_profiles(key, line.load())
     logged = []
@@ -168,7 +193,7 @@ def test_a_previewed_line_shows_its_wavelength_and_plants_no_stack(sines):
     key2 = next(k for k in session.keys() if k != key)  # noqa: SIM118 -- SiteSession.keys(), not a dict
     session.set_preview(key2, 3)
     session.set_profiles(key2, line2.load())
-    assert dock.velocity_label.text() == AT_F1
+    assert dock.velocity_label.text() == AT_RAW
     assert key2 not in session.site.stacks
 
 
@@ -186,6 +211,6 @@ def test_the_working_line_gets_its_own_wavelength_back_after_a_preview(sines):
     key2 = next(k for k in session.keys() if k != key)  # noqa: SIM118 -- SiteSession.keys(), not a dict
     session.set_preview(key2, 3)
     session.set_profiles(key2, line2.load())
-    assert dock.velocity_label.text() == AT_F1
+    assert dock.velocity_label.text() == AT_RAW
     session.clear_preview()
     assert dock.velocity_label.text() == AT_F2
