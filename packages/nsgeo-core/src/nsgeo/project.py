@@ -340,6 +340,11 @@ def _mag_file_to_dict(mag: MagFile, key: str) -> dict[str, Any]:
         "grid_id": mag.grid_id,
         "setup": mag.setup.to_dict(),
         "corrections": corrections,
+        # The file's shape, so a file found in a new place can be checked to
+        # be this one (#317). Read by nothing else; a build without them
+        # ignores them, so they need no new schema version.
+        "n_traverses": mag.n_rows,
+        "n_readings": mag.n_readings,
     }
 
 

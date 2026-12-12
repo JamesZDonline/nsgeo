@@ -133,6 +133,15 @@ def _mag_problem(entry: dict[str, Any], candidate: Path) -> str | None:
         mag = MagFile.open(candidate, "", setup)
     except (OSError, ValueError) as exc:
         return f"is not a Grad601 grid file: {exc}"
+    want = (entry.get("n_traverses"), entry.get("n_readings"))
+    if all(isinstance(n, int) and not isinstance(n, bool) for n in want):
+        if (mag.n_rows, mag.n_readings) != want:
+            return (
+                f"has {mag.n_rows} traverses of {mag.n_readings} readings, "
+                f"but the site's file had {want[0]} of {want[1]}"
+            )
+        return None
+    # A site saved before the counts were: only the traverses its corrections name.
     corrections = entry.get("corrections")
     rows = []
     for key in corrections if isinstance(corrections, dict) else []:
@@ -152,9 +161,10 @@ def relocation_problem(missing: MissingFile, entry: dict[str, Any], candidate: P
     `entry` is the file's entry in the survey file. A radar line must be of
     the same format, readable (so the files read beside it, such as a DT1's
     .HD, must be beside it too), and hold every trace the site refers to. A
-    mag file must read as a Grad601 file and hold every traverse the site's
-    corrections name. The reason reads after the file's name: "L0.DZT has 40
-    traces, but ..."."""
+    mag file must read as a Grad601 file with the traverse and reading counts
+    the site saved; a site saved before it saved them asks only for every
+    traverse its corrections name. The reason reads after the file's name:
+    "L0.DZT has 40 traces, but ..."."""
     if not candidate.is_file():
         return "is not a file"
     if missing.kind == "mag":

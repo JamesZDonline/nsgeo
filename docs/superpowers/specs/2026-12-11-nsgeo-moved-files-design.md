@@ -100,9 +100,9 @@ tested on plain paths without QGIS.
     reads (so a DT1's .HD and the like must be beside it); and every trace
     the site refers to exists in it (trims, kept rows, real carries, a GPS
     line's fixes).
-  - Mag file: it reads as a Grad601 file, and every traverse the site's
-    corrections name exists in it. *Traverse and reading counts: see
-    question `mag-same-file`.*
+  - Mag file: it reads as a Grad601 file with the traverse and reading
+    counts saved with it; a site saved before the counts were has every
+    traverse its corrections name (owner's answer 1).
 - `Relocator(json_path)`: reads the JSON (never writes), finds every missing
   file. `found` (`{stored: Path}`), `refused` (`{stored: reason}`),
   `still_missing`, `groups()` (missing files by old folder, in first-seen
@@ -137,9 +137,8 @@ tested on plain paths without QGIS.
   **Search a folder…**, a status line, **Open** (on only when nothing is
   missing) and **Cancel**. An ambiguous name asks with a list of its
   candidates. *Wording: question `dialog-wording`.*
-- `SiteLayers`: on the open that follows a relocation, `picks` rows keyed by
-  an old key are rewritten to the new key before picks follow their lines,
-  so they stay on their lines. (Opening already writes the GeoPackage.)
+- `SiteLayers`: picks on a relocated line follow it under its new key; the
+  GeoPackage is re-filed only on save (owner's answer 5).
 
 ### Guide
 
@@ -154,14 +153,30 @@ save afterwards; move data into the site folder to make it portable.
 - A pick whose file name differs from the missing file's moves only that one.
 - Search matches exact file names; same-data checks narrow candidates before
   asking.
-- Picks in the GeoPackage are rekeyed at open, alongside the refresh that
-  already writes it.
+- Picks: superseded by the owner's answer 5 below.
 
-## Open questions (sent to firstmate)
+## The owner's answers (2026-12-12)
 
-`mag-same-file`, `two-folders`, `dialog-wording`, `search-match`: full text
-in the task's questions file. The build follows each recommendation until
-answered.
+"Go with your recommendations", and one change to the picks call:
+
+1. `mag-same-file`: **A.** Save records each mag entry's `n_traverses` and
+   `n_readings` (extra keys, no schema bump; older builds ignore them). A
+   relocated `.dat` must match them exactly. A site saved before has no
+   counts, and gets the weaker check (Grad601, every corrected traverse).
+2. `two-folders`: **A.** One pick moves only its own old folder.
+3. `dialog-wording`: as built.
+4. `search-match`: **A.** Exact file names; only same-data candidates offered.
+5. Picks: **B.** The GeoPackage's `picks` rows are not rewritten on open.
+   They are re-filed under the new keys on save, when the survey file
+   records the new paths. Until then `SiteLayers` maps an old key to the new
+   one on every pick read, and files a new pick on a relocated line under
+   the old key, so the picks show on the relocated line in that session and
+   an unsaved session leaves the GeoPackage untouched.
+
+After code review: one file is never used for two (refused in the
+`Relocator`, and by `load_site` for a relocation that would make two entries
+one file); same-named files (GSSI's `FILE____001.DZT`) are told apart by
+their old folders when searching.
 
 ## Tests
 
@@ -175,5 +190,5 @@ and slice-source line lists follow the new key.
 
 nsgeo-qgis: the dialog's states (Open off until all found, Locate, Search
 with a chooser, refusal reasons, Cancel) and the plugin's open path end to
-end, including the site marked dirty, picks rekeyed and Cancel leaving the
+end, including the site marked dirty, picks following their lines and re-filed only on save, and Cancel leaving the
 file untouched.

@@ -345,8 +345,23 @@ def test_a_radar_file_of_another_format_is_refused(tmp_path):
     assert reason is not None and "GSSI DZT" in reason
 
 
-def test_a_same_named_mag_file_with_fewer_traverses_is_refused(tmp_path):
+def test_a_same_named_mag_file_of_another_shape_is_refused(tmp_path):
     json_path = _saved_site(tmp_path)
+    _move(tmp_path)
+    other = tmp_path / "other" / "mag" / "a.dat"
+    other.parent.mkdir(parents=True)
+    write_grad601(other, np.ones((4, 12)))
+    r = Relocator(json_path)
+    reason = r.choose(r.missing[3].stored, other)
+    assert reason == "has 4 traverses of 12 readings, but the site's file had 4 of 16"
+
+
+def test_a_site_saved_before_the_counts_checks_the_corrected_traverses(tmp_path):
+    json_path = _saved_site(tmp_path)
+    doc = json.loads(json_path.read_text())
+    for key in ("n_traverses", "n_readings"):
+        del doc["mag_files"][0][key]
+    json_path.write_text(json.dumps(doc))
     _move(tmp_path)
     other = tmp_path / "other" / "mag" / "a.dat"
     other.parent.mkdir(parents=True)
@@ -354,6 +369,14 @@ def test_a_same_named_mag_file_with_fewer_traverses_is_refused(tmp_path):
     r = Relocator(json_path)
     reason = r.choose(r.missing[3].stored, other)
     assert reason == "has 2 traverses, but the site corrects traverse 4"
+    # Any shape that holds the corrected traverses is taken.
+    write_grad601(other, np.ones((5, 12)))
+    assert r.choose(r.missing[3].stored, other) is None
+
+
+def test_the_counts_are_saved_with_each_mag_file(tmp_path):
+    doc = json.loads(_saved_site(tmp_path).read_text())
+    assert (doc["mag_files"][0]["n_traverses"], doc["mag_files"][0]["n_readings"]) == (4, 16)
 
 
 def test_a_same_named_mag_file_that_is_not_grad601_is_refused(tmp_path):

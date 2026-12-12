@@ -115,11 +115,55 @@ def test_a_plain_open_is_still_clean(moved_site):
     assert not plugin.session.dirty
 
 
-def test_picks_follow_their_relocated_lines(moved_site):
+def test_picks_show_on_their_relocated_lines_before_any_save(moved_site, tmp_path):
     plugin, json_path, survey = moved_site
+    old = _pick_keys_on_disk(json_path)
     plugin.session.open_site(json_path, relocated=_found(json_path, survey))
     new = [(survey / n).resolve().as_posix() for n in NAMES]
-    assert _pick_keys(plugin) == sorted([new[0], new[0], new[1]])
+    assert [len(plugin.layers.picks_for(k)) for k in new] == [2, 1]
+    assert all(p.line_key in new for k in new for p in plugin.layers.picks_for(k))
+    # The GeoPackage still files them under the old paths until a save.
+    assert _pick_keys_on_disk(json_path) == old
+
+
+def test_unsaved_relocation_leaves_picks_under_the_old_paths(moved_site, tmp_path):
+    plugin, json_path, survey = moved_site
+    old = _pick_keys_on_disk(json_path)
+    plugin.session.open_site(json_path, relocated=_found(json_path, survey))
+    plugin.session.close_site()
+    # The files come back to their old place, and the site opens as saved.
+    shutil.move(str(survey), str(tmp_path / "drive" / "Survey"))
+    plugin.session.open_site(json_path)
+    assert _pick_keys_on_disk(json_path) == old
+    keys = plugin.session.keys()
+    assert [len(plugin.layers.picks_for(k)) for k in keys] == [2, 1]
+
+
+def test_a_pick_made_before_the_save_is_filed_with_the_others(moved_site):
+    from nsgeo_qgis.session import Pick
+
+    plugin, json_path, survey = moved_site
+    plugin.session.open_site(json_path, relocated=_found(json_path, survey))
+    new = (survey / NAMES[1]).resolve().as_posix()
+    plugin.layers.write_pick(
+        Pick(
+            line_key=new,
+            trace=30,
+            time_ns=12.0,
+            distance_m=None,
+            depth_m=None,
+            velocity_m_ns=None,
+            stack_json="",
+            note="",
+            created="2026-11-13T00:00:00+00:00",
+            zero_ns=None,
+        )
+    )
+    assert len(plugin.layers.picks_for(new)) == 2
+    old_keys = set(_pick_keys_on_disk(json_path))
+    assert new not in old_keys
+    plugin.session.save(allow_absolute=True)
+    assert _pick_keys_on_disk(json_path).count(new) == 2
 
 
 def test_a_relocated_open_writes_nothing_to_the_site_file(moved_site):
@@ -308,14 +352,6 @@ def test_a_second_open_while_the_dialog_is_open_shows_that_one(
     text = fake_iface.messageBar().currentItem().text()
     assert text == "Close the open Find moved data files dialog first."
     # Teardown's unload() rejects it, which opens nothing.
-
-
-def test_picks_go_back_when_the_relocated_site_closes_unsaved(moved_site):
-    plugin, json_path, survey = moved_site
-    old = _pick_keys_on_disk(json_path)
-    plugin.session.open_site(json_path, relocated=_found(json_path, survey))
-    plugin.session.close_site()
-    assert _pick_keys_on_disk(json_path) == old
 
 
 def test_picks_keep_their_new_keys_once_the_site_is_saved(moved_site):

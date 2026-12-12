@@ -1702,16 +1702,20 @@ instead of refusing to open the site:
   two.
 - nsgeo checks that a file could be the same data before it takes it: the
   same kind of radar file, readable, with every trace the site uses (its
-  trims and fits), or a Grad601 file with every traverse the site's
-  corrections name. A file that fails is not used, and the dialog says why.
-  The check can't tell two files of the same kind and size apart, so point
-  at the right folder.
+  trims and fits), or a Grad601 file with the same number of traverses and
+  readings as the one the site was saved with. A file that fails is not
+  used, and the dialog says why. The check can't tell two files of the same
+  kind and size apart, so point at the right folder. (A site last saved
+  before this version did not record a mag file's size; for it, nsgeo asks
+  only for every traverse the site's corrections name, until you save.)
 - **Open** turns on once every file is found. **Cancel** changes nothing: the
   site file is not touched, and the site you had open stays open.
 
 The site then opens with the new places, marked as having unsaved changes.
 Opening never writes `survey.nsgeo.json`; **Save site** records the new
-places. Picks on the moved lines stay with them.
+places. Picks on the moved lines show on them straight away; the picks
+layer files them under the new places only when you save, so if you close
+without saving, the site and its picks are exactly as they were.
 
 **To make a site portable, move its data into the site folder.** Move (not
 copy) the data folder into the site folder, for example to `my site/Survey`,
