@@ -20,7 +20,7 @@ import datetime as _dt
 import json
 import math
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -417,10 +417,19 @@ class SiteSession(QObject):
         self._install(site, json_path)
         self.site_opened.emit()
 
-    def open_site(self, json_path: str | Path) -> None:
+    def open_site(
+        self, json_path: str | Path, relocated: Mapping[str, str | Path] | None = None
+    ) -> None:
+        """Open the site at `json_path`. `relocated` maps a missing file's
+        stored path to where it is now (#317, `nsgeo.relocate`): the site then
+        opens with the new paths and is dirty, so the next save records them.
+        Raises `MissingFilesError` (a `ProjectError`) when files are missing,
+        and installs nothing."""
         json_path = Path(json_path)
-        site = load_site(json_path)
+        site = load_site(json_path, relocated=relocated)
         self._install(site, json_path)
+        if site.relocated_keys:
+            self._set_dirty(True)
         self.site_opened.emit()
 
     def _install(self, site: Site, json_path: Path) -> None:

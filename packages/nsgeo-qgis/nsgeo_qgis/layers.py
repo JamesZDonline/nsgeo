@@ -784,6 +784,16 @@ class SiteLayers(QObject):
                 fn()
             except Exception as exc:  # noqa: BLE001 -- see rule 4 above
                 _log(f"could not refill {name!r}: {exc}", Qgis.MessageLevel.Critical)
+        if self._report_follow:
+            # The open's refresh: picks kept under a key the open relocated
+            # (#317) move to the new key first, so they follow their lines.
+            try:
+                self._rekey_picks(self.session.site.relocated_keys)
+            except Exception as exc:  # noqa: BLE001 -- see rule 4 above
+                _log(
+                    f"could not move the picks to their lines' new paths: {exc}",
+                    Qgis.MessageLevel.Critical,
+                )
         # After the refills, so a pick follows the line as it is NOW. Every
         # change to a line or grid reaches here through `lines_changed` or
         # `grids_changed`, which is why following needs no hook of its own
@@ -808,6 +818,28 @@ class SiteLayers(QObject):
             self.on_info(message)
         except Exception as exc:  # noqa: BLE001 -- see this method's own docstring
             _log(f"the on_info callback raised: {exc}", Qgis.MessageLevel.Critical)
+
+    def _rekey_picks(self, renamed: dict[str, str]) -> int:
+        """Rename `picks` rows' `line_key` by `renamed` (old key -> new key):
+        a line whose file was found in a new place on open has a new key
+        (#317), and its picks, which cannot be regenerated, go with it.
+        Committed rows only, through the data provider, as `follow_lines`
+        writes. Returns how many rows changed."""
+        layer = self._picks_layer()
+        if not renamed or layer is None:
+            return 0
+        provider = layer.dataProvider()
+        index = provider.fields().indexOf("line_key")
+        changes = {
+            f.id(): {index: renamed[key]}
+            for f in provider.getFeatures()
+            if (key := _as_str(_attr(f, "line_key"))) in renamed
+        }
+        if changes and not provider.changeAttributeValues(changes):
+            raise RuntimeError(provider.error().message())
+        if changes:
+            layer.triggerRepaint()
+        return len(changes)
 
     def follow_lines(self) -> int:
         """Put every authored pick back on its line: map position, distance,
