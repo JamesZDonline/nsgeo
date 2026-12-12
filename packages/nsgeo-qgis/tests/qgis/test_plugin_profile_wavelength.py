@@ -7,6 +7,7 @@ bandpass leaves F2 (row 133, 599.8 MHz) as the peak.
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import numpy as np
@@ -86,6 +87,15 @@ def test_rdp_keeps_the_wavelength_in_metres(sines):
     assert dock.velocity_label.text() == "RDP = 14.0 · λ 0.27 m (Grid A)"
 
 
+def test_a_new_grid_velocity_rescales_the_wavelength(sines):
+    session, dock, key, line = sines
+    session.set_profiles(key, line.load())
+    session.replace_grid(dataclasses.replace(GRID, velocity=VelocityModel.constant(0.1)))
+    # 1000 * 0.1 / 297.7 MHz = 0.336 m; the frequency is the line's, so it stays.
+    assert dock.velocity_label.text() == "v = 0.100 m/ns · λ 0.34 m (Grid A)"
+    assert "Dominant frequency 298 MHz" in dock.velocity_label.toolTip()
+
+
 def test_a_bandpass_moves_the_wavelength(sines):
     session, dock, key, line = sines
     session.set_profiles(key, line.load())
@@ -160,3 +170,22 @@ def test_a_previewed_line_shows_its_wavelength_and_plants_no_stack(sines):
     session.set_profiles(key2, line2.load())
     assert dock.velocity_label.text() == AT_F1
     assert key2 not in session.site.stacks
+
+
+def test_the_working_line_gets_its_own_wavelength_back_after_a_preview(sines):
+    """The working line is bandpassed to F2 and the previewed one is raw (F1), so
+    the two λ differ and the label must swap there and back."""
+    session, dock, key, line = sines
+    session.set_profiles(key, line.load())
+    session.append_step(key, build_step("bandpass", low_mhz=450.0, high_mhz=750.0))
+    line2 = Line.open(
+        _sines_dzt(session.root / "raw", "FILE__002.DZT"),
+        GridPlacement("A", "y", 0.5, 0.0, 1, "FILE__002"),
+    )
+    session.add_lines([line2])
+    key2 = next(k for k in session.keys() if k != key)  # noqa: SIM118 -- SiteSession.keys(), not a dict
+    session.set_preview(key2, 3)
+    session.set_profiles(key2, line2.load())
+    assert dock.velocity_label.text() == AT_F1
+    session.clear_preview()
+    assert dock.velocity_label.text() == AT_F2
