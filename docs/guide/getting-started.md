@@ -1675,6 +1675,45 @@ A few things to know:
   site folder is fine, because nsgeo finds its files inside it by their fixed
   names.
 
+### Moving a site and its data
+
+**Data inside the site folder moves with it.** nsgeo records a file inside the
+site folder by its place in that folder, so you can move, copy or rename the
+whole site folder and it opens as before.
+
+**Data outside the site folder is recorded by its full path.** Say your DZT
+and `.dat` files were on an external drive at `/media/drive/Survey` when you
+saved, and you have since copied them to `~/Data/Survey`, or the drive now
+mounts somewhere else. **Open site…** then shows **Find moved data files**
+instead of refusing to open the site:
+
+- It lists every file that is not where it was, under the folder it was in.
+- Select one and click **Locate…**, then choose that file in its new place.
+  nsgeo works out how the folder moved (here, `/media/drive/Survey` became
+  `~/Data/Survey`) and finds every other missing file from that folder the
+  same way. Files from a second folder, say a share at `/mnt/share/Mag`, stay
+  listed until you locate one of them too.
+- **Search a folder…** looks in a folder, and the folders inside it, for every
+  file still missing, by its name. When a name is in more than one place, it
+  asks which one is the site's.
+- nsgeo only takes a file that is the same data: the same kind of radar file,
+  readable, with every trace the site uses (its trims and fits), or a Grad601
+  file with every traverse the site's corrections name. A different file with
+  the same name is not used, and the dialog says why.
+- **Open** turns on once every file is found. **Cancel** changes nothing: the
+  site file is not touched, and the site you had open stays open.
+
+The site then opens with the new places, marked as having unsaved changes.
+Opening never writes `survey.nsgeo.json`; **Save site** records the new
+places. Picks on the moved lines stay with them.
+
+**To make a site portable, move its data into the site folder.** Copy the data
+folder into the site folder (for example to `my site/Survey`), open the site,
+locate one file there, and save. Every file inside the site folder is then
+saved by its place in the folder, so from then on you can move the whole site
+folder anywhere. A file still outside the site folder makes **Save site** ask
+again whether to record it by its full path.
+
 ---
 
 ## 5. Known issues in 0.4.0
