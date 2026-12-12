@@ -19,6 +19,7 @@ from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
 from nsgeo.mag import MagFile, MagSetup
 from nsgeo.model.survey import Line, Site
+from nsgeo.model.trim import Trim
 from nsgeo.processing import StepStack, build_step
 from nsgeo.project import (
     MissingFile,
@@ -28,6 +29,7 @@ from nsgeo.project import (
     load_site,
     save_site,
 )
+from nsgeo.relocate import Relocator, folder_move
 from nsgeo.velocity_fit import StoredFit
 from nsgeo.velocity_source import SourceFit, VelocitySource
 
@@ -77,6 +79,7 @@ def _saved_site(tmp_path: Path) -> Path:
     fit = _fit()
     record = VelocitySource.from_fits([SourceFit.of(keys[0], "f1", "line 0", fit)], None)
     lines[0] = dataclasses.replace(lines[0], velocity_fits={"f1": fit}, velocity_source=record)
+    lines[1] = dataclasses.replace(lines[1], trims=(Trim(50, 55),))
     grid = dataclasses.replace(grid, velocity_source=record)
     (survey / "mag").mkdir()
     mag_path = write_grad601(survey / "mag" / "a.dat", np.ones((4, 16)))
@@ -191,3 +194,238 @@ def test_a_plain_open_relocates_nothing(tmp_path):
 def test_missing_file_is_a_value(tmp_path):
     a = MissingFile("line", "/x/L0.DZT", Path("/x/L0.DZT"), "line 0")
     assert a == MissingFile("line", "/x/L0.DZT", Path("/x/L0.DZT"), "line 0")
+
+
+# ---- folder_move --------------------------------------------------------------
+
+
+def test_folder_move_takes_the_shared_tail_as_unchanged():
+    old = Path("/media/drive/Survey/GRID1/L0.DZT")
+    assert folder_move(old, Path("/data/Survey/GRID1/L0.DZT")) == (
+        Path("/media/drive"),
+        Path("/data"),
+    )
+
+
+def test_folder_move_follows_a_renamed_folder():
+    old = Path("/media/drive/Survey/GRID1/L0.DZT")
+    assert folder_move(old, Path("/data/Copy/GRID1/L0.DZT")) == (
+        Path("/media/drive/Survey"),
+        Path("/data/Copy"),
+    )
+
+
+def test_folder_move_needs_the_same_file_name():
+    assert folder_move(Path("/media/drive/L0.DZT"), Path("/data/L0 copy.DZT")) is None
+
+
+def test_folder_move_never_consumes_a_whole_path():
+    assert folder_move(Path("/Survey/L0.DZT"), Path("/data/Survey/L0.DZT")) == (
+        Path("/"),
+        Path("/data"),
+    )
+
+
+# ---- Relocator ---------------------------------------------------------------
+
+
+def test_pointing_at_one_file_finds_the_rest_of_its_folder(tmp_path):
+    json_path = _saved_site(tmp_path)
+    moved = _move(tmp_path)
+    r = Relocator(json_path)
+    assert len(r.still_missing) == 4
+    outcome = r.point(r.missing[1].stored, moved / "GRID1" / "L1.DZT")
+    assert sorted(outcome.found) == sorted(_stored(json_path))
+    assert outcome.refused == {}
+    assert r.still_missing == []
+    assert r.found[r.missing[3].stored] == moved / "mag" / "a.dat"
+
+
+def test_one_pick_moves_only_its_own_old_folder(tmp_path):
+    json_path = _saved_site(tmp_path)
+    # The mag file was on a second drive.
+    share = tmp_path / "share" / "Mag"
+    share.mkdir(parents=True)
+    shutil.move(str(tmp_path / "drive" / "Survey" / "mag" / "a.dat"), str(share / "a.dat"))
+    doc = json.loads(json_path.read_text())
+    doc["mag_files"][0]["path"] = (share / "a.dat").as_posix()
+    json_path.write_text(json.dumps(doc))
+    moved = _move(tmp_path)
+    shutil.move(str(share), str(tmp_path / "local" / "Mag"))
+    r = Relocator(json_path)
+    assert [str(folder) for folder, _ in r.groups()] == [
+        str(tmp_path / "drive" / "Survey" / "GRID1"),
+        str(share),
+    ]
+    r.point(r.missing[0].stored, moved / "GRID1" / "L0.DZT")
+    assert [m.kind for m in r.still_missing] == ["mag"]
+    r.point(r.missing[3].stored, tmp_path / "local" / "Mag" / "a.dat")
+    assert r.still_missing == []
+
+
+def test_a_pick_with_another_name_moves_only_that_file(tmp_path):
+    json_path = _saved_site(tmp_path)
+    moved = _move(tmp_path)
+    shutil.copy(moved / "GRID1" / "L0.DZT", moved / "L0 copy.DZT")
+    r = Relocator(json_path)
+    outcome = r.point(r.missing[0].stored, moved / "L0 copy.DZT")
+    assert outcome.found == [r.missing[0].stored]
+    assert len(r.still_missing) == 3
+
+
+def test_search_asks_when_a_name_is_found_twice(tmp_path):
+    json_path = _saved_site(tmp_path)
+    moved = _move(tmp_path)
+    (tmp_path / "local" / "Backup").mkdir()
+    shutil.copy(moved / "GRID1" / "L0.DZT", tmp_path / "local" / "Backup" / "L0.DZT")
+    r = Relocator(json_path)
+    outcome = r.search(tmp_path / "local")
+    l0 = r.missing[0].stored
+    assert sorted(outcome.found) == sorted(_stored(json_path)[1:])
+    assert {k: sorted(v) for k, v in outcome.ambiguous.items()} == {
+        l0: sorted([moved / "GRID1" / "L0.DZT", tmp_path / "local" / "Backup" / "L0.DZT"])
+    }
+    assert [m.stored for m in r.still_missing] == [l0]
+    assert r.choose(l0, tmp_path / "local" / "Backup" / "L0.DZT") is None
+    assert r.still_missing == []
+
+
+def test_search_offers_only_same_data_candidates(tmp_path):
+    json_path = _saved_site(tmp_path)
+    moved = _move(tmp_path)
+    (tmp_path / "local" / "Other").mkdir()
+    (tmp_path / "local" / "Other" / "L0.DZT").write_bytes(b"not radar data")
+    r = Relocator(json_path)
+    outcome = r.search(tmp_path / "local")
+    assert outcome.ambiguous == {}
+    assert r.found[r.missing[0].stored] == moved / "GRID1" / "L0.DZT"
+
+
+def test_search_finds_nothing_in_an_unrelated_folder(tmp_path):
+    json_path = _saved_site(tmp_path)
+    _move(tmp_path)
+    (tmp_path / "elsewhere").mkdir()
+    r = Relocator(json_path)
+    outcome = r.search(tmp_path / "elsewhere")
+    assert (outcome.found, outcome.refused, outcome.ambiguous) == ([], {}, {})
+    assert len(r.still_missing) == 4
+
+
+def test_a_same_named_radar_file_that_is_not_radar_data_is_refused(tmp_path):
+    json_path = _saved_site(tmp_path)
+    _move(tmp_path)
+    fake = tmp_path / "fake" / "GRID1" / "L0.DZT"
+    fake.parent.mkdir(parents=True)
+    fake.write_bytes(b"not radar data")
+    r = Relocator(json_path)
+    outcome = r.point(r.missing[0].stored, fake)
+    assert outcome.found == []
+    assert r.refused[r.missing[0].stored].startswith("cannot be read")
+    assert len(r.still_missing) == 4
+
+
+def test_a_same_named_radar_file_too_short_for_the_site_is_refused(tmp_path):
+    json_path = _saved_site(tmp_path)
+    _move(tmp_path)
+    short = _write_line(tmp_path / "other" / "GRID1" / "L1.DZT", n_traces=40)
+    r = Relocator(json_path)
+    reason = r.choose(r.missing[1].stored, short)
+    assert reason == "has 40 traces, but the site refers to trace 56"
+    assert r.refused[r.missing[1].stored] == reason
+
+
+def test_a_radar_file_of_another_format_is_refused(tmp_path):
+    json_path = _saved_site(tmp_path)
+    _move(tmp_path)
+    other = tmp_path / "other" / "L0.rd3"
+    other.parent.mkdir()
+    other.write_bytes(b"\0" * 64)
+    r = Relocator(json_path)
+    reason = r.choose(r.missing[0].stored, other)
+    assert reason is not None and "GSSI DZT" in reason
+
+
+def test_a_same_named_mag_file_with_fewer_traverses_is_refused(tmp_path):
+    json_path = _saved_site(tmp_path)
+    _move(tmp_path)
+    other = tmp_path / "other" / "mag" / "a.dat"
+    other.parent.mkdir(parents=True)
+    write_grad601(other, np.ones((2, 16)))
+    r = Relocator(json_path)
+    reason = r.choose(r.missing[3].stored, other)
+    assert reason == "has 2 traverses, but the site corrects traverse 4"
+
+
+def test_a_same_named_mag_file_that_is_not_grad601_is_refused(tmp_path):
+    json_path = _saved_site(tmp_path)
+    _move(tmp_path)
+    other = tmp_path / "other" / "mag" / "a.dat"
+    other.parent.mkdir(parents=True)
+    other.write_text("hello, world\n")
+    r = Relocator(json_path)
+    reason = r.choose(r.missing[3].stored, other)
+    assert reason is not None and reason.startswith("is not a Grad601 grid file")
+
+
+def test_a_folder_is_not_a_file(tmp_path):
+    json_path = _saved_site(tmp_path)
+    moved = _move(tmp_path)
+    r = Relocator(json_path)
+    assert r.choose(r.missing[0].stored, moved) == "is not a file"
+
+
+def test_pointing_at_the_original_place_once_the_drive_is_back(tmp_path):
+    json_path = _saved_site(tmp_path)
+    moved = _move(tmp_path)
+    r = Relocator(json_path)
+    shutil.move(str(moved), str(tmp_path / "drive" / "Survey"))
+    r.point(r.missing[0].stored, r.missing[0].expected)
+    assert r.still_missing == []
+
+
+def test_a_relative_path_inside_the_site_folder_relocates_too(tmp_path):
+    site_dir = tmp_path / "site"
+    line = Line.open(
+        _write_line(site_dir / "data" / "L0.DZT"), GridPlacement("G1", "y", 0.0, 0.0, 1)
+    )
+    grid = Grid("G1", (500.0, 700.0), 0.0, 20.0, 20.0, "EPSG:32616", 0.5)
+    json_path = site_dir / "survey.nsgeo.json"
+    save_site(Site(grids=[grid], lines=[line]), json_path)
+    (site_dir / "data").rename(site_dir / "radar")
+    r = Relocator(json_path)
+    assert r.missing[0].stored == "data/L0.DZT"
+    r.point("data/L0.DZT", site_dir / "radar" / "L0.DZT")
+    site = load_site(json_path, relocated=r.found)
+    assert site.lines[0].path == site_dir.resolve() / "radar" / "L0.DZT"
+
+
+def test_the_relocator_never_writes_the_site_file(tmp_path):
+    json_path = _saved_site(tmp_path)
+    before = json_path.read_bytes()
+    moved = _move(tmp_path)
+    r = Relocator(json_path)
+    r.point(r.missing[0].stored, moved / "GRID1" / "L0.DZT")
+    r.search(tmp_path / "local")
+    assert json_path.read_bytes() == before
+
+
+def test_the_next_save_records_files_moved_into_the_site_folder_as_relative(tmp_path):
+    json_path = _saved_site(tmp_path)
+    moved = _move(tmp_path, "site/Survey")
+    r = Relocator(json_path)
+    r.point(r.missing[0].stored, moved / "GRID1" / "L0.DZT")
+    site = load_site(json_path, relocated=r.found)
+    save_site(site, json_path)  # no allow_absolute: every file is in the site folder now
+    assert _stored(json_path) == [
+        "Survey/GRID1/L0.DZT",
+        "Survey/GRID1/L1.DZT",
+        "Survey/GRID1/L2.DZT",
+        "Survey/mag/a.dat",
+    ]
+    doc = json.loads(json_path.read_text())
+    assert doc["lines"][0]["velocity_source"]["members"][0]["line_key"] == "Survey/GRID1/L0.DZT"
+    # The site is portable now: move the whole folder and it opens as it is.
+    shutil.move(str(tmp_path / "site"), str(tmp_path / "moved-site"))
+    again = load_site(tmp_path / "moved-site" / "survey.nsgeo.json")
+    assert list(again.stacks) == ["Survey/GRID1/L0.DZT"]
+    assert again.lines[1].trims == (Trim(50, 55),)

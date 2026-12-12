@@ -26,6 +26,7 @@ EXPECTED_PUBLIC = {
     "spectrum",
     "suggest",
     "project",
+    "relocate",
     "render",
     "velocity",
     "velocity_display",

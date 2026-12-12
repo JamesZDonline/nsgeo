@@ -333,6 +333,17 @@ The survey definition file (`survey.nsgeo.json`).
 | `load_site` | Read a site from a survey definition file; `relocated` opens it with moved files at their new paths. Never writes the file. |
 | `save_site` | Write a site to a survey definition file. |
 
+### `nsgeo.relocate`
+
+Finding a site's data files after they have moved (#317). Writes nothing.
+
+| Name | Purpose |
+|---|---|
+| `Outcome` | What one point or search did: the files it found, the ones it refused and why, and names found more than once. |
+| `Relocator` | Finds a site's missing files: `point` at one infers how its folder moved and finds the rest there; `search` a folder by name; `choose` one file. Its `found` goes to `load_site(relocated=...)`. |
+| `folder_move` | How a folder moved, from one file's old and new paths; None when the file names differ. |
+| `relocation_problem` | Why a candidate is not the same file as a missing one (format, readability, the traces or traverses the site refers to), or None. |
+
 ### `nsgeo.render`
 
 Amplitude to pixels, with no Qt.
