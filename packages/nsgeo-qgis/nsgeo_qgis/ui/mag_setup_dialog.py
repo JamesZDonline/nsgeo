@@ -9,6 +9,7 @@ guards its own body and reports on the status line instead of raising.
 from __future__ import annotations
 
 import dataclasses
+from pathlib import Path
 from typing import Any
 
 from nsgeo.mag import MagSetup, fit_problems, missing_summary
@@ -74,18 +75,19 @@ class MagSetupDialog(QDialog):
         mag = self._mag
         return fit_problems(setup, mag.n_rows, mag.n_readings, self.session.grid(self.grid_id))
 
-    def _other_misfits(self, setup: MagSetup) -> list[str]:
+    def _other_misfits(self, setup: MagSetup) -> list[tuple[Path, str]]:
         """With the every-file box ticked, each OTHER file's problems against its own
-        grid, prefixed by the file name; [] otherwise."""
+        grid, as (its path, the problem prefixed by its name); [] otherwise. Files
+        are told apart by path: two of one name can sit in different folders."""
         if not self.every_box.isChecked():
             return []
-        lines: list[str] = []
+        lines: list[tuple[Path, str]] = []
         for other in self.session.mag_files():
             if other.grid_id == self.grid_id:
                 continue
             grid = self.session.grid(other.grid_id)
             lines += [
-                f"{other.path.name}: {p}"
+                (other.path, f"{other.path.name}: {p}")
                 for p in fit_problems(setup, other.n_rows, other.n_readings, grid)
             ]
         return lines
@@ -104,7 +106,7 @@ class MagSetupDialog(QDialog):
         lines = [missing_summary(dataclasses.replace(self._mag, setup=setup).readings())]
         if self._same_site():
             lines += self._problems(setup)
-            n_other = len({m.split(": ", 1)[0] for m in self._other_misfits(setup)})
+            n_other = len({path for path, _ in self._other_misfits(setup)})
             if n_other:
                 lines.append(f"{n_other} other file(s) would not fit with this setup.")
         self.status.setText("\n".join(lines))
@@ -126,11 +128,11 @@ class MagSetupDialog(QDialog):
         problems = self._problems(setup)
         others = self._other_misfits(setup)
         if others:
-            misfits = [f"{self._mag.path.name}: {p}" for p in problems] + others
-            n_files = len({m.split(": ", 1)[0] for m in misfits})
+            misfits = [(self._mag.path, f"{self._mag.path.name}: {p}") for p in problems] + others
+            n_files = len({path for path, _ in misfits})
             text = (
                 f"{n_files} file(s) do not fit their grids:\n"
-                + "\n".join(misfits)
+                + "\n".join(line for _, line in misfits)
                 + "\nApply anyway? Readings past a grid's edge are left off the map"
                 + " until the grid is made bigger. Nothing is stretched."
             )

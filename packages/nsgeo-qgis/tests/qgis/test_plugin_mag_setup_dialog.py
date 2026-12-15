@@ -202,11 +202,14 @@ def test_apply_after_the_site_was_replaced_changes_nothing(mag_site, dialog):
     session.save()
     session.open_site(root / SURVEY_FILE)  # a new Site object
     dialog.form.set_setup(dataclasses.replace(MagSetup(), far_x=True))
+    dialog.show()
     dialog.accept()
     assert dialog.status.text() == "The site changed; nothing was changed."
     assert session.mag_file_on("M1").setup == MagSetup()
     assert dialog.changed_grids == []
-    assert dialog.isVisible() is False
+    # Not accepted: it stays open on its message.
+    assert dialog.isVisible()
+    assert dialog.result() != QDialog.DialogCode.Accepted
 
 
 def test_the_status_shows_missing_and_fit_live(mag_site):
@@ -285,3 +288,21 @@ def test_a_cancelled_change_setup_says_nothing(plugin, mag_site, drive_dialog):
     drive_dialog(QDialog, "exec", lambda dlg: dlg.reject())
     plugin.open_mag_setup_dialog("M1")
     assert plugin.messages == []
+
+
+def test_other_files_are_counted_by_path_not_name(mag_site, dialog, answer_modal):
+    """Two files of one name in different folders are two files (#306)."""
+    from nsgeo.geometry.grid import Grid
+
+    session, root = mag_site
+    session.add_grid(Grid("M3", (108.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32616", 0.5, instrument="mag"))
+    for grid_id, folder in (("M2", "a"), ("M3", "b")):
+        path = synthetic_grad601(root / "raw" / folder, "m.dat", readings=16)  # do not fit
+        session.set_mag_file(MagFile.open(path, grid_id, MagSetup()))
+    new = dataclasses.replace(MagSetup(), far_x=True)
+    dialog.form.set_setup(new)
+    dialog.every_box.setChecked(True)
+    assert dialog.status.text().endswith("\n2 other file(s) would not fit with this setup.")
+    calls = answer_modal(QMessageBox, "question", NO)
+    dialog.accept()
+    assert calls[0][0][2].startswith("2 file(s) do not fit their grids:\nm.dat: ")

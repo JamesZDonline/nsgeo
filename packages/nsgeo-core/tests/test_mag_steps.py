@@ -204,3 +204,79 @@ def test_every_mag_step_builds_applies_and_keeps_input(name):
     np.testing.assert_array_equal(np.isnan(out.data), np.isnan(data))
     assert len(out.notes) == 1
     assert name in available_steps()
+
+
+def _gappy(seed=2):
+    rng = np.random.default_rng(seed)
+    data = rng.normal(5.0, 2.0, size=(12, 40))
+    data[rng.random(data.shape) < 0.3] = np.nan
+    data[3] = np.nan  # an all-NaN traverse
+    data[7, :9] = np.nan  # a run longer than any small window
+    return data
+
+
+@pytest.mark.parametrize("width", [1, 2, 3, 4, 5, 9])
+def test_the_median_matches_numpys_and_is_quiet(width):
+    """`_nanmedian` gives np.nanmedian's numbers, NaN for an all-NaN slice,
+    and never warns (#306 item 5)."""
+    from nsgeo.mag.steps import _nanmedian, _windows
+
+    data = _gappy()
+    half = width // 2
+    padded = np.full((data.shape[0], data.shape[1] + 2 * half), np.nan)
+    padded[:, half : half + data.shape[1]] = data
+    wins = _windows(padded, data.shape[1], width) if width > 1 else data[..., None]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        want_windows = np.nanmedian(wins, axis=-1)
+        want_all = np.nanmedian(data)
+        want_rows = np.nanmedian(data, axis=1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        np.testing.assert_array_equal(_nanmedian(wins, axis=-1), want_windows)
+        assert _nanmedian(data) == want_all
+        np.testing.assert_array_equal(_nanmedian(data, axis=1), want_rows)
+        assert np.isnan(_nanmedian(np.full((3, 3), np.nan)))
+
+
+def test_the_steps_never_touch_the_warnings_filters(monkeypatch):
+    """The filters are process-global, so a step that changes them is not safe
+    off the GUI thread (#306 item 5)."""
+
+    import nsgeo.mag.steps as steps
+
+    class Forbidden:
+        def __getattr__(self, name):
+            raise AssertionError(f"a mag step used warnings.{name}, which is process-global")
+
+    monkeypatch.setattr(steps, "warnings", Forbidden(), raising=False)
+    rec = MagReadings(_gappy(), MagSetup())
+    for step in (ZeroGrid(), Destripe("groups"), Destripe("traverses"), Despike()):
+        out = step.apply(rec)
+        np.testing.assert_array_equal(np.isnan(out.data), np.isnan(rec.data))
+
+
+def test_the_median_of_nothing_or_of_infinities_is_quiet():
+    from nsgeo.mag.steps import _nanmedian
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert np.isnan(_nanmedian(np.empty(0)))
+        assert _nanmedian(np.empty((3, 0)), axis=-1).shape == (3,)
+        assert np.isnan(_nanmedian(np.empty((3, 0)), axis=-1)).all()
+        assert np.isnan(_nanmedian(np.array([-np.inf, np.inf])))
+        assert _nanmedian(np.array([1.0, np.inf, np.inf])) == np.inf
+
+
+def test_the_steps_are_quiet_on_all_nan_groups_and_windows():
+    """Run with warnings as errors: a group or window with no readings must not
+    warn, now that no step silences warnings around it (#306 item 5)."""
+    import nsgeo.mag.steps as steps
+
+    assert not hasattr(steps, "warnings")
+    rec = MagReadings(_gappy(), MagSetup())
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for step in (ZeroGrid(), Destripe("groups"), Destripe("traverses"), Despike()):
+            step.apply(rec)
+        ZeroGrid().apply(MagReadings(np.full((4, 8), np.nan), MagSetup()))

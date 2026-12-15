@@ -176,7 +176,7 @@ def test_a_grid_without_a_file_disables_everything(world):
         page.remove_button,
         page.up_button,
         page.down_button,
-        page.diff_button,
+        page.diff_action,
     ):
         assert not w.isEnabled()
     assert page.form.step_name is None
@@ -344,7 +344,7 @@ def test_difference_shows_what_zero_removed(world):
     session, page, mag = world.session, world.page, world.mag_dock
     session.open_mag_grid("M1")
     page.list.setCurrentRow(0)
-    page.diff_button.setChecked(True)
+    page.diff_action.setChecked(True)
     shown = mag.current_map()
     assert shown is not None and shown.grids == ("M1",)
     raw = float(np.nanmedian(session.mag_file_on("M1").readings()))
@@ -373,7 +373,7 @@ def test_difference_follows_the_selected_row_and_turns_off(mag_site):
     whole = mag.current_map()
     assert whole is not None and set(whole.grids) == {"M1", "M2"}
     page.list.setCurrentRow(0)
-    page.diff_button.setChecked(True)
+    page.diff_action.setChecked(True)
     zero = mag.current_map()
     assert zero.grids == ("M2",)
     page.list.setCurrentRow(2)
@@ -384,7 +384,7 @@ def test_difference_follows_the_selected_row_and_turns_off(mag_site):
     assert np.count_nonzero(np.abs(finite) > 1e-3) > 0
     assert np.count_nonzero(np.abs(finite) < 1e-6) > np.count_nonzero(np.abs(finite) > 1e-3)
     assert mag.scope() == "site"
-    page.diff_button.setChecked(False)
+    page.diff_action.setChecked(False)
     back = mag.current_map()
     assert set(back.grids) == {"M1", "M2"}
     assert back.array.shape == whole.array.shape
@@ -395,7 +395,7 @@ def test_difference_on_a_step_that_is_off_is_all_zero_and_says_so(world):
     session, page, mag = world.session, world.page, world.mag_dock
     session.open_mag_grid("M1")
     page.list.setCurrentRow(2)  # Despike is off by default
-    page.diff_button.setChecked(True)
+    page.diff_action.setChecked(True)
     finite = _finite(mag.current_map().array)
     assert finite.size and np.all(finite == 0.0)
     assert mag.status().endswith(" The step is off.")
@@ -409,13 +409,13 @@ def test_difference_ends_on_a_switch_a_close_or_a_changed_list(world):
     ):
         session.open_mag_grid("M1")
         page.list.setCurrentRow(0)
-        page.diff_button.setChecked(True)
+        page.diff_action.setChecked(True)
         assert mag._difference is not None
         end()
         assert mag._difference is None
     session.open_mag_grid("M1")
     page.list.setCurrentRow(0)
-    page.diff_button.setChecked(True)
+    page.diff_action.setChecked(True)
     session.close_site()
     assert mag._difference is None and mag.current_map() is None
 
@@ -430,10 +430,10 @@ def test_the_plugin_unticks_difference_when_the_map_stops_showing_it(surface_plu
     page = plugin.processing_dock.mag_page
     session.open_mag_grid("M1")
     page.list.setCurrentRow(0)
-    page.diff_button.setChecked(True)
+    page.diff_action.setChecked(True)
     assert plugin.mag_dock._difference == ("M1", 0)
     session.append_mag_step("M1", "mag_despike")
-    assert not page.diff_button.isChecked()
+    assert not page.diff_action.isChecked()
     assert plugin.mag_dock._difference is None
 
 
@@ -452,13 +452,13 @@ def test_an_edit_or_toggle_keeps_difference_on_and_redraws(surface_plugin):
     plugin, session, page = _plugin_with_mag(surface_plugin)
     session.open_mag_grid("M1")
     page.list.setCurrentRow(2)
-    page.diff_button.setChecked(True)
+    page.diff_action.setChecked(True)
     drawn = Spy(plugin.mag_dock.map_changed)
     session.set_mag_step_params("M1", 2, {**session.mag_steps("M1")[2]["params"], "threshold": 8.0})
-    assert plugin.mag_dock._difference == ("M1", 2) and page.diff_button.isChecked()
+    assert plugin.mag_dock._difference == ("M1", 2) and page.diff_action.isChecked()
     assert len(drawn.calls) == 1
     session.set_mag_step_enabled("M1", 2, True)
-    assert plugin.mag_dock._difference == ("M1", 2) and page.diff_button.isChecked()
+    assert plugin.mag_dock._difference == ("M1", 2) and page.diff_action.isChecked()
     assert len(drawn.calls) == 2
 
 
@@ -471,22 +471,22 @@ def test_adding_removing_or_moving_a_step_ends_difference_and_unticks(surface_pl
         lambda: session.remove_mag_step("M1", 3),
     ):
         page.list.setCurrentRow(0)
-        page.diff_button.setChecked(True)
+        page.diff_action.setChecked(True)
         assert plugin.mag_dock._difference is not None
         change()
         assert plugin.mag_dock._difference is None
-        assert not page.diff_button.isChecked()
+        assert not page.diff_action.isChecked()
 
 
 def test_removing_the_file_unticks_difference(surface_plugin):
     plugin, session, page = _plugin_with_mag(surface_plugin)
     session.open_mag_grid("M1")
     page.list.setCurrentRow(0)
-    page.diff_button.setChecked(True)
+    page.diff_action.setChecked(True)
     assert plugin.mag_dock._difference is not None
     session.remove_mag_file(session.mag_key(session.mag_file_on("M1")))
     assert plugin.mag_dock._difference is None
-    assert not page.diff_button.isChecked()
+    assert not page.diff_action.isChecked()
 
 
 def test_export_is_off_while_difference_is_on(surface_plugin):
@@ -497,10 +497,10 @@ def test_export_is_off_while_difference_is_on(surface_plugin):
     normal = button.toolTip()
     assert button.isEnabled()
     page.list.setCurrentRow(0)
-    page.diff_button.setChecked(True)
+    page.diff_action.setChecked(True)
     assert not button.isEnabled()
     assert button.toolTip() == "Turn Difference off to export the map."
-    page.diff_button.setChecked(False)
+    page.diff_action.setChecked(False)
     assert button.isEnabled()
     assert button.toolTip() == normal
 
@@ -509,10 +509,12 @@ def test_apply_to_mag_grids_leaves_difference_on(surface_plugin, answer_modal):
     plugin, session, page = _plugin_with_mag(surface_plugin)
     session.open_mag_grid("M1")
     page.list.setCurrentRow(0)
-    page.diff_button.setChecked(True)
+    page.diff_action.setChecked(True)
+    redraws = Spy(plugin.mag_dock.map_changed)
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Yes)
     page.apply_button.click()
-    assert plugin.mag_dock._difference == ("M1", 0) and page.diff_button.isChecked()
+    assert plugin.mag_dock._difference == ("M1", 0) and page.diff_action.isChecked()
+    assert redraws.calls == []  # other grids' steps: the difference on the map is unaffected
 
 
 def test_difference_is_grey_and_leaves_the_own_colours_alone(surface_plugin):
@@ -526,9 +528,55 @@ def test_difference_is_grey_and_leaves_the_own_colours_alone(surface_plugin):
     saved = dict(session.slice_colours("mag"))
     session.open_mag_grid("M1")
     page.list.setCurrentRow(0)
-    page.diff_button.setChecked(True)
+    page.diff_action.setChecked(True)
     assert not layer.shows_own_colours()
     assert session.slice_colours("mag") == saved
-    page.diff_button.setChecked(False)
+    page.diff_action.setChecked(False)
     assert layer.shows_own_colours()
     assert session.slice_colours("mag") == saved
+
+
+def test_a_file_gone_from_disk_still_shows_the_grids_own_rows(world, mag_site):
+    """#306 item 2: the label, rows and buttons come from the session's saved
+    steps, so a `.dat` missing mid-session cannot leave the last grid's showing."""
+    session, root = mag_site
+    page = world.page
+    m2 = synthetic_grad601(root / "raw" / "mag", "m2.dat")
+    session.set_mag_file(MagFile.open(m2, "M2", MagSetup()))
+    session.append_mag_step("M2", "mag_despike")
+    session.open_mag_grid("M1")
+    m2.unlink()
+    session.open_mag_grid("M2")
+    assert page.label.text() == "<b>Mag grid M2 · m2.dat</b>"
+    assert _rows(page) == ["Zero the grid", "Destripe", "Despike", "Despike"]
+    assert page.add_button.isEnabled()
+    assert page.presets_button.isEnabled()
+    assert page.status.text().startswith("Could not read m2.dat: ")
+    session.open_mag_grid("M1")  # and back: no word left over
+    assert page.status.text() == ""
+    assert _rows(page)[0].startswith("Zero the grid · moved ")
+
+
+def test_difference_sits_under_a_view_button_as_a_lines_does(world):
+    """The owner's call on #306: the mag page's Difference moves under a View
+    button, as on a line's page (#34), even with one item."""
+    session, page = world.session, world.page
+    session.open_mag_grid("M1")
+    assert page.view_button.text() == "View"
+    assert [a.text() for a in page.view_menu.actions()] == ["Difference"]
+    assert page.diff_action.toolTip() == (
+        "Show on the Mag map what the selected step removed instead of the result"
+    )
+    page.list.setCurrentRow(-1)
+    assert not page.view_button.isEnabled()
+    page.list.setCurrentRow(0)
+    assert page.view_button.isEnabled()
+    assert not page.view_button.isChecked()
+    assert page.view_button.toolTip() == "Other views of the map: Difference."
+    page.diff_action.setChecked(True)
+    assert page.view_button.isChecked()
+    assert page.view_button.toolTip() == "View: Difference is on."
+    assert world.mag_dock.difference_on()
+    page.diff_action.setChecked(False)
+    assert not page.view_button.isChecked()
+    assert not world.mag_dock.difference_on()

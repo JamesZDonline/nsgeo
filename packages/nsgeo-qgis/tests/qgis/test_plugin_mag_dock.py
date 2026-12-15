@@ -521,3 +521,200 @@ def test_the_map_follows_the_grids_steps(world):
     assert median() == pytest.approx(6.5, abs=0.5)
     world.session.set_mag_step_enabled("M1", 0, True)
     assert median() == pytest.approx(0.0, abs=0.2)
+
+
+def _rewrite(path, **kwargs):
+    import os
+
+    before = path.stat().st_mtime_ns
+    synthetic_grad601(path.parent, path.name, **kwargs)
+    os.utime(path, ns=(before + 2_000_000_000, before + 2_000_000_000))
+
+
+def test_a_file_edited_on_disk_is_drawn_afresh_and_a_reshaped_one_says_why(world):
+    """#306 item 1: the next draw reads the `.dat` as it is on disk now."""
+    dock = world.dock
+    dock.show_grid("M1")
+    world.session.set_mag_step_enabled("M1", 0, False)  # the raw readings, for their level
+
+    def median():
+        finite = dock.current_map().array
+        return float(np.median(finite[np.isfinite(finite)]))
+
+    assert median() == pytest.approx(6.5, abs=0.5)
+    path = world.session.mag_file_on("M1").path
+    _rewrite(path, value=10.0)
+    dock.show_grid("M1")
+    assert median() == pytest.approx(11.5, abs=0.5)
+    _rewrite(path, rows=9)
+    dock.show_grid("M1")
+    assert dock.current_map() is None
+    assert dock.status().startswith(
+        "Could not draw the mag map: m1.dat has changed on disk: it now holds 9 traverses"
+    )
+
+
+def test_whole_site_leaves_a_refusing_grid_out_and_names_it(world, mag_site, monkeypatch):
+    """#306 item 3: one grid's refusing step leaves that grid out, not the whole map."""
+    from nsgeo.mag import Destripe
+
+    def refuse(self, rec):
+        raise ValueError("no good")
+
+    monkeypatch.setattr(Destripe, "apply", refuse)
+    session, root = mag_site
+    m2 = synthetic_grad601(root / "raw" / "mag", "m2.dat")
+    session.set_mag_file(MagFile.open(m2, "M2", MagSetup()))
+    session.set_mag_step_enabled("M2", 1, True)
+    dock = world.dock
+    dock.set_scope("site")
+    assert dock.current_map().grids == ("M1",)
+    assert dock.status() == "Left out of the whole site, a step can't run: M2 (Destripe)."
+    assert world.errors == []
+    assert world.drawn()
+    dock.set_scope("grid")
+    dock.show_grid("M2")
+    assert dock.current_map() is None
+    assert dock.status() == "Could not draw the mag map: no good"
+
+
+def _third_grid(session, root):
+    m2 = synthetic_grad601(root / "raw" / "mag", "m2.dat")
+    session.set_mag_file(MagFile.open(m2, "M2", MagSetup()))
+    session.add_grid(Grid("M3", (108.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32616", 0.5, instrument="mag"))
+    m3 = synthetic_grad601(root / "raw" / "mag", "m3.dat")
+    session.set_mag_file(MagFile.open(m3, "M3", MagSetup()))
+
+
+def _count(signal):
+    calls = []
+    signal.connect(lambda *args: calls.append(args))
+    return calls
+
+
+def test_apply_to_mag_grids_redraws_once(world, mag_site):
+    """#306 item 4: Apply to mag grids… writes every grid, then the map redraws once."""
+    session, root = mag_site
+    _third_grid(session, root)
+    dock = world.dock
+    dock.set_scope("site")
+    assert dock.current_map().grids == ("M1", "M2", "M3")
+    session.set_mag_step_enabled("M1", 1, True)
+    redraws = _count(dock.map_changed)
+    session.apply_mag_steps_to("M1", ["M2", "M3"])
+    assert len(redraws) == 1
+    drawn_steps = {grid_id: steps for grid_id, _key, _mag, steps in dock._drawn}
+    assert drawn_steps["M2"] == drawn_steps["M3"] == drawn_steps["M1"]
+
+
+def test_a_step_change_on_a_grid_not_drawn_does_not_redraw(world, mag_site):
+    session, root = mag_site
+    _third_grid(session, root)
+    dock = world.dock
+    dock.show_grid("M1")
+    redraws = _count(dock.map_changed)
+    session.set_mag_step_enabled("M2", 1, True)
+    assert redraws == []
+    session.set_mag_step_enabled("M1", 1, True)
+    assert len(redraws) == 1
+
+
+def test_a_failed_map_is_not_tried_again_for_a_grid_it_does_not_show(world, mag_site, monkeypatch):
+    """This grid on a grid whose steps refuse: the map is None and says why. A step
+    change on another grid (Apply to mag grids…) neither redraws nor warns again;
+    one on the shown grid does (#306 item 4)."""
+    from nsgeo.mag import Destripe
+
+    def refuse(self, rec):
+        raise ValueError("no good")
+
+    monkeypatch.setattr(Destripe, "apply", refuse)
+    session, root = mag_site
+    _third_grid(session, root)
+    dock = world.dock
+    dock.show_grid("M2")
+    session.set_mag_step_enabled("M2", 1, True)
+    assert dock.current_map() is None
+    redraws = _count(dock.map_changed)
+    errors = _count(dock.error)
+    session.apply_mag_steps_to("M2", ["M1", "M3"])
+    assert redraws == [] and errors == []
+    session.set_mag_step_enabled("M2", 1, False)
+    assert dock.current_map() is not None
+    assert len(redraws) == 1
+
+
+def test_a_step_change_on_a_refusing_grid_redraws(world, mag_site, monkeypatch):
+    """A grid left out because it refused is redrawn when its steps change: the
+    change may be the fix."""
+    from nsgeo.mag import Destripe
+
+    def refuse(self, rec):
+        raise ValueError("no good")
+
+    monkeypatch.setattr(Destripe, "apply", refuse)
+    session, root = mag_site
+    _third_grid(session, root)
+    dock = world.dock
+    dock.set_scope("site")
+    session.set_mag_step_enabled("M2", 1, True)
+    assert dock.current_map().grids == ("M1", "M3")
+    session.set_mag_step_enabled("M2", 1, False)
+    assert dock.current_map().grids == ("M1", "M2", "M3")
+    assert dock.status() == ""
+
+
+def test_a_step_change_on_a_grid_in_another_crs_does_not_redraw(world, mag_site):
+    """It is left out whatever its steps, so Apply to mag grids still redraws once."""
+    session, root = mag_site
+    _third_grid(session, root)
+    session.add_grid(Grid("M4", (200.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32617", 0.5, instrument="mag"))
+    m4 = synthetic_grad601(root / "raw" / "mag", "m4.dat")
+    session.set_mag_file(MagFile.open(m4, "M4", MagSetup()))
+    dock = world.dock
+    dock.set_scope("site")
+    assert dock.current_map().left_out == ("M4",)
+    redraws = _count(dock.map_changed)
+    session.set_mag_step_enabled("M4", 1, True)
+    assert redraws == []
+    session.apply_mag_steps_to("M4", ["M1", "M2", "M3"])
+    assert len(redraws) == 1
+
+
+def test_a_hidden_panel_redraws_when_a_refused_grid_is_fixed(world, mag_site, monkeypatch):
+    from nsgeo.mag import Destripe
+
+    def refuse(self, rec):
+        raise ValueError("no good")
+
+    monkeypatch.setattr(Destripe, "apply", refuse)
+    session, root = mag_site
+    _third_grid(session, root)
+    dock = world.dock
+    dock.set_scope("site")
+    session.set_mag_step_enabled("M2", 1, True)
+    assert dock.current_map().grids == ("M1", "M3")
+    dock.hide()
+    session.set_mag_step_enabled("M2", 1, False)
+    assert dock.current_map().grids == ("M1", "M2", "M3")
+
+
+def test_whole_site_leaves_a_grid_whose_file_is_gone_out_and_names_it(world, mag_site):
+    """The owner's answer on #306: a .dat deleted, moved or reshaped on disk leaves
+    its grid out of the whole site, named; the other grids are still drawn."""
+    session, root = mag_site
+    _third_grid(session, root)
+    dock = world.dock
+    dock.set_scope("site")
+    assert dock.current_map().grids == ("M1", "M2", "M3")
+    (root / "raw" / "mag" / "m2.dat").rename(root / "raw" / "mag" / "m2.dat.away")
+    dock.set_scope("grid")
+    dock.set_scope("site")
+    assert dock.current_map().grids == ("M1", "M3")
+    assert dock.status() == "Left out of the whole site, its file can't be read: M2 (m2.dat)."
+    assert world.errors == []
+    (root / "raw" / "mag" / "m2.dat.away").rename(root / "raw" / "mag" / "m2.dat")
+    dock.set_scope("grid")
+    dock.set_scope("site")
+    assert dock.current_map().grids == ("M1", "M2", "M3")
+    assert dock.status() == ""
