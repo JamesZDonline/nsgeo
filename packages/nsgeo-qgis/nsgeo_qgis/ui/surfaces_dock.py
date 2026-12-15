@@ -207,6 +207,8 @@ class SurfacesDock(QgsDockWidget):
             session.presets_changed,
             session.site_opened,
             session.site_closed,
+            # A save carries a relocated site's surfaces to their new paths (#317).
+            session.saved,
         )
         for signal in self._signals:
             signal.connect(self.request_refresh)

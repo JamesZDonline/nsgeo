@@ -1756,6 +1756,14 @@ places. Picks on the moved lines show on them straight away; the picks
 layer files them under the new places only when you save, so if you close
 without saving, the site and its picks are exactly as they were.
 
+Built surfaces on the moved lines show as stale ("its picks changed; the
+grid's processing, lines or placement changed") until you save. The save
+carries each surface that was up to date before the move to the new places,
+so it shows as current again without a rebuild; a surface that was already
+stale stays stale. The grid's 3-D fill is remembered by its lines' old
+places, so the first **3-D export** or surface rebuild on a moved grid fills
+the grid again, which takes about as long as its first build did.
+
 **To make a site portable, move its data into the site folder.** Move (not
 copy) the data folder into the site folder, for example to `my site/Survey`,
 so it is no longer at its old place. Open the site, locate one file in its

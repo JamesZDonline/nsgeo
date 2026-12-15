@@ -209,3 +209,19 @@ nsgeo-qgis: the dialog's states (Open off until all found, Locate, Search
 with a chooser, refusal reasons, Cancel) and the plugin's open path end to
 end, including the site marked dirty, picks following their lines and re-filed only on save, and Cancel leaving the
 file untouched.
+
+## Built surfaces after a move (owner's answer, 2026-12-15)
+
+A built surface's `picks` and `source` input hashes include its lines' keys, so
+after a relocated open every built surface on a moved grid read stale only
+because the paths changed. The owner chose option A: on the save that files
+the picks under the new keys, `Surfaces` checks each built surface. If its
+stored inputs equal `inputs(..., as_keys=new->old)` (it was current before the
+move), its `picks` and `source` hashes and its outliers' `line_key`s are
+rewritten under the new keys, with a build's `.part` + `os.replace` write. A
+surface stale before the move is left as it is, and nothing is written on
+open, on Cancel, or for a session closed without a save. The grid's 3-D fill
+cache is not renamed (the optional extra, not chosen): its name hashes the
+line keys, so the first 3-D export or rebuild after a move refills the grid.
+The Surfaces dock and the map's surface layers refresh on `saved`.
+

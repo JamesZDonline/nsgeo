@@ -127,6 +127,8 @@ class SurfaceLayers:
         session.grids_changed.connect(self.request_sync)
         session.presets_changed.connect(self.request_sync)
         session.site_opened.connect(self.request_sync)
+        # A save carries a relocated site's surfaces to their new paths (#317).
+        session.saved.connect(self.request_sync)
         session.site_closed.connect(self._on_site_closed)
         self.project.cleared.connect(self._on_cleared)
 
@@ -194,6 +196,7 @@ class SurfaceLayers:
             self.session.grids_changed,
             self.session.presets_changed,
             self.session.site_opened,
+            self.session.saved,
         ):
             with contextlib.suppress(TypeError, RuntimeError):
                 signal.disconnect(self.request_sync)
