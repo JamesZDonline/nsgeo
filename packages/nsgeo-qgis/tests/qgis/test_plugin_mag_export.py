@@ -39,7 +39,7 @@ def shown(plugin, mag_site):
     plugin.session.open_site(root / SURVEY_FILE)
     QCoreApplication.processEvents()
     plugin.mag_dock.show_grid("M1")
-    plugin.mag_dock.refresh(closed_ok=True)
+    plugin.mag_dock.refresh()
     assert plugin.mag_dock.current_map() is not None
     return plugin, root
 
@@ -97,7 +97,7 @@ def test_exporting_this_grid_writes_one_band_in_nt(shown, answer_modal):
 def test_the_site_scope_defaults_to_mag_site_tif(shown, answer_modal):
     plugin, root = shown
     plugin.mag_dock.set_scope("site")
-    plugin.mag_dock.refresh(closed_ok=True)
+    plugin.mag_dock.refresh()
     calls = _save_as(answer_modal, root / "mag-site.tif")
     plugin.mag_dock.export_requested.emit()
     assert calls[0][0][2] == str(root / "mag-site.tif")
@@ -121,7 +121,7 @@ def test_the_style_follows_the_panel(shown, answer_modal):
 
     # Own colours: the user's style is what is written.
     dock.colours_combo.setCurrentIndex(1)
-    dock.refresh(closed_ok=True)
+    dock.refresh()
     from nsgeo_qgis.own_colours import set_range
 
     set_range(plugin.mag_layer.layer, -3.0, 7.0)
@@ -145,7 +145,7 @@ def test_exporting_over_a_shown_file_asks_then_replaces_the_layer(shown, answer_
 
     # Change the picture, so a second export would differ.
     dock.cell_spin.setValue(0.25)
-    dock.refresh(closed_ok=True)
+    dock.refresh()
 
     asks = answer_modal(QMessageBox, "question", QMessageBox.StandardButton.No)
     dock.export_requested.emit()
@@ -297,12 +297,12 @@ def test_export_is_disabled_with_nothing_drawn(plugin, mag_site):
     plugin.session.open_site(root / SURVEY_FILE)
     QCoreApplication.processEvents()
     plugin.mag_dock.show_grid("M2")  # no file on M2
-    plugin.mag_dock.refresh(closed_ok=True)
+    plugin.mag_dock.refresh()
     assert plugin.mag_dock.current_map() is None
     assert not plugin.mag_dock.export_button.isEnabled()
     assert plugin.mag_dock.export_map() is None
     plugin.mag_dock.show_grid("M1")
-    plugin.mag_dock.refresh(closed_ok=True)
+    plugin.mag_dock.refresh()
     assert plugin.mag_dock.export_button.isEnabled()
 
 
@@ -339,7 +339,7 @@ def test_different_spacings_write_a_max_distance_per_grid_in_grid_order(shown, a
         )
     )
     plugin.mag_dock.set_scope("site")
-    plugin.mag_dock.refresh(closed_ok=True)
+    plugin.mag_dock.refresh()
     assert plugin.mag_dock.current_map().grids == ("M1", "M2")
     target = root / "mag-site.tif"
     _save_as(answer_modal, target)
@@ -360,7 +360,7 @@ def test_an_export_writes_the_cleaned_map(shown, answer_modal):
     plugin.session.set_mag_step_enabled("M1", 0, False)
     raw = root / "mag-raw.tif"
     _save_as(answer_modal, raw)
-    plugin.mag_dock.refresh(closed_ok=True)
+    plugin.mag_dock.refresh()
     plugin.mag_dock.export_requested.emit()
     (band,) = read_bands(raw)
     assert float(np.nanmedian(band)) == pytest.approx(6.5, abs=0.5)

@@ -398,7 +398,7 @@ def test_the_exact_texts():
     assert BUILD_FAILED_TEXT == "{grid}'s cube could not be built for this cut: {reason}"
     assert TOO_BIG_TEXT == (
         "{grid}'s cube is too large to hold in memory for a cut. "
-        "Use a coarser cell or a shorter depth range in the Slices panel."
+        "Use a coarser cell or a shorter depth range in the Map panel."
     )
 
 

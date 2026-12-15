@@ -290,9 +290,10 @@ def test_five_points_produce_a_velocity_and_a_sigma_in_the_strip(plugin):
     assert fit.v_m_ns == pytest.approx(TRUE_V, rel=1e-2)
     assert fit.n_points == 5
     text = dock.velocity_readout.text()
-    assert "±" in text
+    assert "±" not in text
     # a fixed VELOCITY_DECIMALS (3), so the read-out does not jitter
-    assert f"v = {0.1:.{VELOCITY_DECIMALS}f} ± " in text
+    assert f"v = {0.1:.{VELOCITY_DECIMALS}f} m/ns" in text
+    assert "rms" in text
     assert "5 pts" in text
 
 
@@ -454,14 +455,13 @@ def test_save_fit_says_where_the_fit_went_and_keeps_the_readout(plugin):
     assert readout.startswith("v = ")
     assert "Set velocity override" not in readout
     v = dock.velocity_fit_result().v_m_ns
-    sigma = dock.velocity_fit_result().v_stderr_m_ns
 
     dock.save_fit_button.click()
 
     # The points are cleared (#128), so the read-out carries the saved fit's
     # own numbers rather than the live fit's line.
     text = dock.velocity_readout.text()
-    assert text.startswith(f"Fit saved: {velocity_fit_text(v, sigma, 'velocity')}.")
+    assert text.startswith(f"Fit saved: {velocity_fit_text(v, 'velocity')}.")
     assert "Set velocity override" in text
     assert "Survey panel" in text
     assert "next hyperbola" in text
@@ -1208,7 +1208,7 @@ def _stub_fit(monkeypatch, v, sigma):
 
 
 def test_a_sigma_over_a_fifth_of_v_adds_a_poorly_constrained_note(plugin, monkeypatch):
-    _stub_fit(monkeypatch, 0.1, 0.021)  # 21 %
+    _stub_fit(monkeypatch, 0.1, 0.025)  # 25 %
     dock = _velocity_on(plugin)
     _click_hyperbola(plugin)
     text = dock.velocity_readout.text()
@@ -1218,11 +1218,11 @@ def test_a_sigma_over_a_fifth_of_v_adds_a_poorly_constrained_note(plugin, monkey
 
 
 def test_a_sigma_under_a_fifth_of_v_adds_no_note(plugin, monkeypatch):
-    _stub_fit(monkeypatch, 0.1, 0.019)  # 19 %
+    _stub_fit(monkeypatch, 0.1, 0.02)  # exactly a fifth: the shared rule is strict
     dock = _velocity_on(plugin)
     _click_hyperbola(plugin)
     assert "poorly constrained" not in dock.velocity_readout.text()
-    assert "±" in dock.velocity_readout.text()
+    assert "±" not in dock.velocity_readout.text()
 
 
 def test_the_live_fit_reads_in_rdp(plugin):
@@ -1231,7 +1231,7 @@ def test_the_live_fit_reads_in_rdp(plugin):
     _click_hyperbola(plugin)
     fit = dock.velocity_fit_result()
     text = dock.velocity_readout.text()
-    assert text.startswith(velocity_fit_text(fit.v_m_ns, fit.v_stderr_m_ns, "rdp"))
+    assert text.startswith(velocity_fit_text(fit.v_m_ns, "rdp"))
     assert text.startswith("RDP = ")  # 0.1 m/ns: about 9.0
     assert f"rms {fit.rms_ns:5.2f} ns" in text and "5 pts" in text
     assert "m/ns" not in text
@@ -1252,10 +1252,9 @@ def test_the_saved_fit_reads_in_rdp(plugin):
     dock._set_velocity_quantity("rdp")
     _click_hyperbola(plugin)
     v = dock.velocity_fit_result().v_m_ns
-    sigma = dock.velocity_fit_result().v_stderr_m_ns
     dock.save_fit_button.click()
     text = dock.velocity_readout.text()
-    assert text.startswith(f"Fit saved: {velocity_fit_text(v, sigma, 'rdp')}.")
+    assert text.startswith(f"Fit saved: {velocity_fit_text(v, 'rdp')}.")
     assert "Set velocity override" in text
 
 

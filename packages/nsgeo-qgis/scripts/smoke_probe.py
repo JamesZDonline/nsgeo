@@ -12,7 +12,7 @@ import traceback
 
 from qgis.PyQt.QtCore import QTimer
 
-DOCKS = ("nsgeo Survey", "nsgeo Profile", "nsgeo Processing", "nsgeo Slices")
+DOCKS = ("nsgeo Survey", "nsgeo Profile", "nsgeo Processing", "nsgeo Map")
 
 
 def _under(path, parent):

@@ -571,8 +571,8 @@ def test_the_step_row_says_when_its_velocity_is_not_this_lines(opened):
 
     text = dock.list.item(0).text()
 
-    assert "0.0733 m/ns" in text
-    assert "this line says 0.0801" in text
+    assert "0.073 m/ns" in text
+    assert "this line says 0.080" in text
 
 
 def test_the_step_row_says_nothing_when_they_agree(opened):
@@ -584,7 +584,7 @@ def test_the_step_row_says_nothing_when_they_agree(opened):
 
     text = dock.list.item(0).text()
 
-    assert "0.0810 m/ns" in text
+    assert "0.081 m/ns" in text
     assert "this line says" not in text
 
 

@@ -27,11 +27,14 @@ from dataclasses import dataclass
 import numpy as np
 
 from nsgeo.destagger.prepare import EnvelopeBins
+from nsgeo.destagger.tuning import GPR_TUNING, Tuning
 
 STEP_M = 0.02
-LOWPASS_M = 0.15
-HIGHPASS_M = 3.0
-END_TRIM_M = 2.0
+# The radar values of the numbers each instrument tunes for itself (`tuning.Tuning`),
+# kept here under their old names.
+LOWPASS_M = GPR_TUNING.lowpass_m
+HIGHPASS_M = GPR_TUNING.highpass_m
+END_TRIM_M = GPR_TUNING.end_trim_m
 MIN_SEARCH_M = 1.0
 SEARCH_FRACTION = 0.03
 T_START_NS = 4.0
@@ -101,11 +104,12 @@ def stretches(n: int, breaks: np.ndarray | None) -> list[slice]:
     return [slice(a, b) for a, b in zip(edges[:-1], edges[1:])]
 
 
-def usable_m(along: np.ndarray, breaks: np.ndarray | None) -> float:
-    """Metres of a line left to measure: each stretch's span less `END_TRIM_M` at each
-    end, never below zero, summed."""
+def usable_m(along: np.ndarray, breaks: np.ndarray | None, tuning: Tuning = GPR_TUNING) -> float:
+    """Metres of a line left to measure: each stretch's span less the tuning's end trim at
+    each end, never below zero, summed."""
     return sum(
-        max(0.0, float(np.ptp(along[s])) - 2 * END_TRIM_M) for s in stretches(along.size, breaks)
+        max(0.0, float(np.ptp(along[s])) - 2 * tuning.end_trim_m)
+        for s in stretches(along.size, breaks)
     )
 
 
@@ -116,6 +120,7 @@ def line_profiles(
     gain: np.ndarray,
     window: np.ndarray,
     breaks: np.ndarray | None = None,
+    tuning: Tuning = GPR_TUNING,
 ) -> tuple[np.ndarray, np.ndarray]:
     """One line's profiles (len(window), len(axis)) and its valid mask over `axis`.
 
@@ -126,16 +131,17 @@ def line_profiles(
     is resampled, low-passed and high-passed from that stretch's traces alone, the
     stretch's own ends are left out, and its valid part is normalised jointly over all
     bins. So no filter reads across a break, and a stretch too short to keep anything
-    adds nothing. Zero outside the valid part.
+    adds nothing. Zero outside the valid part. The end trim and filter lengths are the
+    `tuning`'s.
     """
-    lp = int(round(LOWPASS_M / STEP_M)) | 1
-    hp = int(round(HIGHPASS_M / STEP_M))
+    lp = int(round(tuning.lowpass_m / STEP_M)) | 1
+    hp = int(round(tuning.highpass_m / STEP_M))
     out = np.zeros((window.size, axis.size))
     valid = np.zeros(axis.size, dtype=bool)
     for part in stretches(along.size, breaks):
         order = np.argsort(along[part], kind="stable")
         a = along[part][order]
-        mine = (axis >= a[0] + END_TRIM_M) & (axis <= a[-1] - END_TRIM_M)
+        mine = (axis >= a[0] + tuning.end_trim_m) & (axis <= a[-1] - tuning.end_trim_m)
         if not mine.any():
             continue
         sel = data[window][:, part][:, order].astype(float) / gain[window][:, None]
@@ -229,12 +235,13 @@ def pair_curves(
     lags: int,
     check: Callable[[], None] = lambda: None,
     breaks: Sequence[np.ndarray | None] | None = None,
+    tuning: Tuning = GPR_TUNING,
 ) -> PairCurves:
     """Profile every line and compare each with the next in `order` when it runs the other way.
 
     `datas[k]` is line k's (n_bins, n_traces) envelope, `alongs[k]` its trace positions and
-    `breaks[k]` its breaks (None, or None for every line: no breaks); `gain` and `window`
-    are as for `line_profiles`. Lines are visited in `order` (by offset), so only the
+    `breaks[k]` its breaks (None, or None for every line: no breaks); `gain`, `window` and
+    `tuning` are as for `line_profiles`. Lines are visited in `order` (by offset), so only the
     previous line's transforms are held. `check` is called once per line.
     """
     n = axis.size
@@ -253,7 +260,7 @@ def pair_curves(
     for k in order:
         check()
         f, _ = line_profiles(
-            datas[k], alongs[k], axis, gain, window, None if breaks is None else breaks[k]
+            datas[k], alongs[k], axis, gain, window, None if breaks is None else breaks[k], tuning
         )
         energy[k] = (f * f).sum(axis=1) / n
         half_energy[k] = [(f[:, mask] ** 2).sum() / n for mask in masks]
@@ -308,12 +315,13 @@ def peak(curve: np.ndarray) -> tuple[float, float]:
 
 #: Peaks closer than this to the highest point are its own shoulder, not another match.
 SHOULDER_M = 0.12
-#: The highest other local maximum must be at most this fraction of the peak.
-CLEAR_RATIO = 0.8
-#: The peak must be at least this correlation coefficient. On the GPS survey, unrelated lines
-#: (Grid 1 and Grid 2 alternating) give a grid curve peaking at 0.04 to 0.05, and the real
-#: grids 0.27 to 0.43; one line against its neighbours peaks at 0.1 to 0.8 when it matches.
-MIN_CORRELATION = 0.10
+#: The highest other local maximum must be at most this fraction of the peak (radar value).
+CLEAR_RATIO = GPR_TUNING.clear_ratio
+#: The peak must be at least this correlation coefficient (radar value). On the GPS survey,
+#: unrelated lines (Grid 1 and Grid 2 alternating) give a grid curve peaking at 0.04 to 0.05,
+#: and the real grids 0.27 to 0.43; one line against its neighbours peaks at 0.1 to 0.8 when
+#: it matches.
+MIN_CORRELATION = GPR_TUNING.min_correlation
 
 
 def is_clear(
@@ -346,17 +354,24 @@ class AxisPeak:
     clear: bool
 
 
-def grid_peak(curves: np.ndarray, normalised: np.ndarray, boot: int, seed: int = 0) -> AxisPeak:
+def grid_peak(
+    curves: np.ndarray,
+    normalised: np.ndarray,
+    boot: int,
+    seed: int = 0,
+    tuning: Tuning = GPR_TUNING,
+) -> AxisPeak:
     """The grid value from per-line curves (n_lines, n_lags): the peak of their mean.
 
     destagger = -lag / 2, since opposite lines each move half their disagreement.
     `spread_m` is half the width of the 95% interval over `boot` resamplings of the lines.
     Whether the peak is clear is judged on the mean of `normalised`, the same curves as
-    correlation coefficients.
+    correlation coefficients, with the `tuning`'s minimum correlation and clear ratio.
     """
     lag, _ = peak(curves.mean(axis=0))
     rng = np.random.default_rng(seed)
     n = curves.shape[0]
     shifts = [peak(curves[rng.integers(0, n, n)].mean(axis=0))[0] for _ in range(boot)]
     lo, hi = np.percentile(shifts, [2.5, 97.5])
-    return AxisPeak(-lag * STEP_M / 2, (hi - lo) * STEP_M / 4, is_clear(normalised.mean(axis=0)))
+    clear = is_clear(normalised.mean(axis=0), tuning.min_correlation, tuning.clear_ratio)
+    return AxisPeak(-lag * STEP_M / 2, (hi - lo) * STEP_M / 4, clear)

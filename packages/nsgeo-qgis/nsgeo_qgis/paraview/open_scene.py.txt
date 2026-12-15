@@ -93,7 +93,7 @@ cut_d = Show(cut, view)
 ColorBy(cut_d, ("POINTS", "true_depth_m"))
 Hide(cut, view)
 
-# ---------------------------------------------------------------- three slices, coloured like the Slices panel
+# ---------------------------------------------------------------- three slices, coloured like the Map panel
 
 
 def make_slice(name, normal, origin):
@@ -185,7 +185,7 @@ depth_lut.InvertTransferFunction()  # shallow = warm, deep = cool
 
 amp_lut = GetColorTransferFunction("amplitude")
 apply_preset(amp_lut, "Grayscale", "X Ray")
-amp_lut.InvertTransferFunction()  # black = strong, like the Slices panel
+amp_lut.InvertTransferFunction()  # black = strong, like the Map panel
 try_set(amp_lut, AutomaticRescaleRangeMode="Never")
 amp_lut.RescaleTransferFunction(*AMPLITUDE_RANGE)
 try_set(amp_lut, NanColor=[0.12, 0.12, 0.14], NanOpacity=0.0)  # no data = a hole

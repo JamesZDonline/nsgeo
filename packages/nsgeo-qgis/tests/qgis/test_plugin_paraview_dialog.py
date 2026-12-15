@@ -108,7 +108,7 @@ def test_the_entry_opens_the_dialog_on_the_panels_grid(plugin, drive_dialog):
     grid, cell, hint = shown[0]
     assert grid == plugin_obj.slices_dock.grid_combo.currentText()
     assert cell == pytest.approx(export.defaults(grid).cell)
-    assert hint.startswith("Slices panel:")
+    assert hint.startswith("Map panel:")
 
 
 def test_editing_the_cell_refreshes_the_size(plugin):

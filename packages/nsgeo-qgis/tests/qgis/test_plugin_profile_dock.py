@@ -2560,10 +2560,10 @@ def plugin(fake_iface, answer_modal, tmp_path):
     QgsSettings().setValue("nsgeo/surfacesDockTabified", False)
 
 
-def test_closing_the_slices_panel_leaves_the_band(plugin):
+def test_closing_the_map_panel_leaves_the_band(plugin):
     plugin.slices_dock.window_changed.emit(18.0, 22.0)
     first = plugin.profile_dock.view._slice_band
-    plugin.slices_dock.close()
+    plugin.map_dock.close()
     assert plugin.profile_dock.view._slice_band == pytest.approx(first)
     plugin.slices_dock.window_changed.emit(19.0, 23.0)
     band = plugin.profile_dock.view._slice_band

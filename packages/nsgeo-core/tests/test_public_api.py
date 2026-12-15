@@ -31,6 +31,7 @@ EXPECTED_PUBLIC = {
     "velocity_display",
     "velocity_fit",
     "velocity_source",
+    "velocity_spread",
     "vtkxml",
 }
 

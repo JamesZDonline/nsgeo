@@ -18,6 +18,7 @@ from nsgeo_qgis.line_edit import (
     is_fitted,
     length_along,
     placement_note,
+    put_back,
     same_placement,
     span_m,
     start_at_inset,
@@ -251,3 +252,82 @@ def test_a_track_edit_applies_travel_shift_and_label():
     placed = TrackEdit("k", _track("A"), travel_shift=0.3, label="x").placed(FRAMES)
     assert (placed.travel_shift, placed.label, placed.grid_id) == (0.3, "x", "A")
     assert TrackEdit("k", _track("A"), travel_shift=0.3).changes(FRAMES)
+
+
+# ---- #299: putting a line back ----------------------------------------------------
+
+_BEFORE = dataclasses.replace(FWD, start_along=0.3, label="line 1")
+
+
+def _label_change(e):
+    return dataclasses.replace(e, label="x")
+
+
+def _destagger_change(e):
+    return dataclasses.replace(e, travel_shift=0.4)
+
+
+def _everything(e):
+    e = e.flipped(FRAMES).moved_to("B", FRAMES).fitted(12.0).shifted(0.5, FRAMES)
+    return dataclasses.replace(e, label="x", travel_shift=0.4)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda e: e.flipped(FRAMES),
+        lambda e: e.moved_to("B", FRAMES),
+        lambda e: e.fitted(12.0),
+        lambda e: e.shifted(0.5, FRAMES),
+        _label_change,
+        _destagger_change,
+        _everything,
+    ],
+)
+def test_put_back_undoes_each_kind_of_edit(make):
+    before = _BEFORE
+    after = make(LineEdit("k", before)).placed(FRAMES)
+    assert put_back("k", after, before).placed(FRAMES) == before
+
+
+def test_put_back_clears_a_label_the_line_never_had():
+    before = dataclasses.replace(_BEFORE, label=None)
+    after = LineEdit("k", before, label="x").placed(FRAMES)
+    assert after.label == "x"
+    assert put_back("k", after, before).placed(FRAMES).label is None
+
+
+def test_put_back_undoes_a_gps_lines_grid_label_destagger_spacing_and_smoothing():
+    before = dataclasses.replace(_track("A"), anchor_on="all")
+    after = TrackEdit(
+        "k", before, label="x", grid_id="B", travel_shift=0.6, smooth_m=2.0, even=not before.even
+    ).placed(FRAMES)
+    assert after != before
+    assert put_back("k", after, before).placed(FRAMES) == before
+    unlabelled = dataclasses.replace(before, label=None)
+    labelled = TrackEdit("k", unlabelled, label="x").placed(FRAMES)
+    assert put_back("k", labelled, unlabelled).placed(FRAMES).label is None
+
+
+def test_put_back_message():
+    out = EditOutcome(changed=("a", "b"))
+    assert out.put_back_message() == "put 2 lines back as they were when Edit lines opened"
+    one = EditOutcome(changed=("a",), skipped=(Skipped("c", "L1", CHANGED_ELSEWHERE),))
+    assert one.put_back_message() == (
+        "put 1 line back as it was when Edit lines opened"
+        "; L1 changed elsewhere while the table was open, so it was left as it is"
+    )
+    assert EditOutcome().put_back_message() == "nothing needed putting back"
+    both = EditOutcome(changed=("a", "b"), reordered=True)
+    assert both.put_back_message() == (
+        "put 2 lines and the order back as they were when Edit lines opened"
+    )
+    one_and_order = EditOutcome(changed=("a",), reordered=True)
+    assert one_and_order.put_back_message() == (
+        "put 1 line and the order back as they were when Edit lines opened"
+    )
+    order = EditOutcome(reordered=True, skipped=(Skipped("c", "L1", CHANGED_ELSEWHERE),))
+    assert order.put_back_message() == (
+        "put the order back as it was when Edit lines opened"
+        "; L1 changed elsewhere while the table was open, so it was left as it is"
+    )

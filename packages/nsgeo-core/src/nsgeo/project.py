@@ -36,8 +36,8 @@ from nsgeo.processing.base import (
 from nsgeo.processing.stack import StepStack
 from nsgeo.slices.interpolate import METHODS
 from nsgeo.velocity import VelocityModel
-from nsgeo.velocity_fit import StoredFit, fit_number
-from nsgeo.velocity_source import SourceFit, VelocitySource
+from nsgeo.velocity_fit import MAX_ANTSEP_M, StoredFit, fit_number
+from nsgeo.velocity_source import METHOD_MEAN, SourceFit, VelocitySource
 
 __all__ = [
     "ProjectError",
@@ -69,6 +69,16 @@ MAG_SCHEMA_VERSION = TRACK_SCHEMA_VERSION + 1
 #: 4, or 5 with mag (radar formats spec §16). M19's magnetometer version merged
 #: first, so this one chains from it.
 TRACK_ANCHOR_SCHEMA_VERSION = MAG_SCHEMA_VERSION + 1
+#: A site with any `"mean"` velocity record saves as 7, so a build that predates
+#: it refuses the file instead of failing on the unknown method. A site whose
+#: only record is an old `"weighted mean"` keeps its old version.
+MEAN_RECORD_SCHEMA_VERSION = TRACK_ANCHOR_SCHEMA_VERSION + 1
+#: A site where any line has an antenna separation above 0, or any saved fit or
+#: velocity record notes one, saves as 8 (#296): an older build would open it
+#: at 0 m and drop the separation on its next save. Any other site still saves
+#: as 1 to 7. The mean-record version (#312) merged first, so this one chains
+#: from it.
+ANTENNA_SEP_SCHEMA_VERSION = MEAN_RECORD_SCHEMA_VERSION + 1
 READABLE_SCHEMA_VERSIONS = (
     SCHEMA_VERSION,
     CUTS_SCHEMA_VERSION,
@@ -76,6 +86,8 @@ READABLE_SCHEMA_VERSIONS = (
     TRACK_SCHEMA_VERSION,
     MAG_SCHEMA_VERSION,
     TRACK_ANCHOR_SCHEMA_VERSION,
+    MEAN_RECORD_SCHEMA_VERSION,
+    ANTENNA_SEP_SCHEMA_VERSION,
 )
 
 
@@ -450,6 +462,8 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
             entry["kept"] = [t.to_dict() for t in line.kept]
         if line.real_carries:
             entry["real_carries"] = [list(pair) for pair in line.real_carries]
+        if line.antenna_sep_m is not None:
+            entry["antenna_sep_m"] = line.antenna_sep_m
         lines_data.append(entry)
 
     orphans = sorted(set(site.stacks) - set(keys_written))
@@ -473,6 +487,13 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
     has_record = any(g.velocity_source is not None for g in site.grids) or any(
         ln.velocity_source is not None for ln in site.lines
     )
+    has_mean = any(
+        g.velocity_source is not None and g.velocity_source.method == METHOD_MEAN
+        for g in site.grids
+    ) or any(
+        ln.velocity_source is not None and ln.velocity_source.method == METHOD_MEAN
+        for ln in site.lines
+    )
     anchored = any(
         isinstance(ln.placement, TrackPlacement)
         and (ln.placement.anchor_on != ANCHOR_RTK or ln.placement.smooth_m != 0.0)
@@ -486,7 +507,11 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
     )
     # The highest feature the site holds names the version, so a build that
     # cannot read that feature refuses the file instead of dropping it.
-    if anchored:
+    if _has_antenna_sep(site):
+        version = ANTENNA_SEP_SCHEMA_VERSION
+    elif has_mean:
+        version = MEAN_RECORD_SCHEMA_VERSION
+    elif anchored:
         version = TRACK_ANCHOR_SCHEMA_VERSION
     elif has_mag:
         version = MAG_SCHEMA_VERSION
@@ -848,6 +873,32 @@ def _repair_steps(
     return out
 
 
+def _has_antenna_sep(site: Site) -> bool:
+    """Whether any line has a separation above 0, or any saved fit or velocity
+    record member notes one."""
+    sources = [ln.velocity_source for ln in site.lines] + [g.velocity_source for g in site.grids]
+    return (
+        any(ln.fit_antsep_m > 0 for ln in site.lines)
+        or any(f.antsep_m > 0 for ln in site.lines for f in ln.velocity_fits.values())
+        or any(m.antsep_m > 0 for s in sources if s is not None for m in s.members)
+    )
+
+
+def _load_antenna_sep(entry: dict[str, Any]) -> float | None:
+    """A line entry's saved separation, None when it holds none. Raises
+    `ProjectError` for one that is not a number from 0 to `MAX_ANTSEP_M`."""
+    if "antenna_sep_m" not in entry:
+        return None
+    value = entry["antenna_sep_m"]
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+    if not (ok and math.isfinite(value) and 0.0 <= value <= MAX_ANTSEP_M):
+        raise ProjectError(
+            f"invalid antenna separation for line {entry.get('path')!r}: {value!r}; "
+            f"expected a number of metres from 0 to {MAX_ANTSEP_M:g}"
+        )
+    return float(value)
+
+
 def _finite_fit(fit: StoredFit | None) -> bool:
     """True when `fit` exists and every number a record copies from it is finite."""
     if fit is None:
@@ -989,6 +1040,7 @@ def load_site(path: str | Path) -> Site:
         if not isinstance(serial, int) or isinstance(serial, bool) or serial < 0:
             serial = 0
         serial = max([serial, *map(fit_number, fits)])
+        antenna_sep = _load_antenna_sep(entry)
         line = Line.open(dzt, placement, velocity=velocity)
         trims = _load_trims(entry, "trims", line, load_notes)
         kept = _load_trims(entry, "kept", line, load_notes)
@@ -1002,6 +1054,7 @@ def load_site(path: str | Path) -> Site:
                 trims=trims,
                 kept=kept,
                 real_carries=real_carries,
+                antenna_sep_m=antenna_sep,
             )
         )
         if "stack" in entry:

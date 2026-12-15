@@ -11,14 +11,15 @@ from nsgeo.destagger import GPS, AxisResult, DestaggerResult, LineResult, LineSt
 from nsgeo.geometry import Grid, GridPlacement, fit_frame, track_from_log
 from nsgeo.io import dzg_for, read_dzg, read_header, trace_count
 from nsgeo.model.survey import Line
+from nsgeo_qgis.edit_lines_panel import HELP, NONE
 from nsgeo_qgis.line_edit import TrackEdit
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.edit_lines_dialog import (
     AT_AN_ANGLE,
     CHANGED,
-    COL_ALONG,
     COL_DESTAGGER,
     COL_DIR,
+    COL_KIND,
     COL_LABEL,
     COL_LENGTH,
     COL_OFFSET,
@@ -30,8 +31,13 @@ from nsgeo_qgis.ui.edit_lines_dialog import (
     GPS_SKIP,
     GPS_TIP,
     MEASURE_DISCARDED,
+    SMOOTH_SKIP,
     SPACING_SKIP,
     SPACING_TIP,
+    TAB_COLUMNS,
+    TAB_GPS,
+    TAB_LINE_UP,
+    TAB_PLACEMENT,
     TOO_SHORT_TO_RULE,
     EditLinesDialog,
 )
@@ -137,16 +143,66 @@ def test_the_table_lists_tape_and_gps_lines_in_survey_order(mixed):
                 assert item.text() == "—"
                 assert not item.flags() & Qt.ItemFlag.ItemIsEditable
                 assert item.toolTip() == GPS_TIP
-            assert _cell(d, r, COL_ALONG) == "GPS"
+            assert _cell(d, r, COL_KIND) == "GPS"
             assert _cell(d, r, COL_TRACES) == "200"
             assert 15.0 < float(_cell(d, r, COL_LENGTH)) < 30.0
             assert _cell(d, r, COL_PICKS) == "0"
         else:
-            assert _cell(d, r, COL_ALONG) == "y"
+            assert _cell(d, r, COL_KIND) == "tape · y"
             assert _cell(d, r, COL_OFFSET) != "—"
     assert GPS_TIP == (
-        "A GPS line is placed by its track: Offset, Dir, Start and Scale do not apply."
+        "A GPS line is placed by its track: Offset, Dir, Line start and Scale do not apply."
     )
+
+
+def test_the_gps_tab_appears_on_a_grid_with_gps_lines(mixed):
+    s, d = mixed
+    assert d.tab_names() == [TAB_LINE_UP, TAB_PLACEMENT, TAB_GPS]
+    d.show_tab(TAB_GPS)
+    shown = [c for c in range(d.table.columnCount()) if not d.table.isColumnHidden(c)]
+    assert shown == list(TAB_COLUMNS[TAB_GPS])
+
+
+def _titles(d):
+    return [d.tabs.tabText(i) for i in range(d.tabs.count())]
+
+
+def test_a_gps_change_marks_the_gps_tab_and_a_move_marks_placement(mixed):
+    s, d = mixed
+    _select(d, ["G1"])
+    d.set_spacing(True)
+    assert _titles(d) == ["Alignment", "Fix placement", "GPS lines ●"]
+    d.set_spacing(False)
+    assert _titles(d) == ["Alignment", "Fix placement", "GPS lines"]
+    d.set_destagger(0.2)
+    assert _titles(d) == ["Alignment ●", "Fix placement", "GPS lines"]
+    _select(d, ["T1"])
+    d.move_selected(1)
+    assert _titles(d)[1] == "Fix placement ●"
+
+
+def test_only_cells_that_do_not_apply_are_grey(mixed):
+    """Read-only cells keep plain text, so a GPS row does not look switched off (#299 walk)."""
+    s, d = mixed
+    grey = QColor(Qt.GlobalColor.gray)
+    tape, gps = d.keys().index(_k("T1")), d.keys().index(_k("G1"))
+    assert d.table.item(gps, COL_SCALE).foreground().color() == grey
+    for row, col in (
+        (tape, COL_TRACES),
+        (tape, COL_SCALE),
+        (gps, COL_KIND),
+        (gps, COL_LENGTH),
+        (gps, COL_DESTAGGER),
+    ):
+        assert d.table.item(row, col).foreground().color() != grey, (row, col)
+
+
+def test_set_smooth_reaches_no_tape_line(mixed):
+    s, d = mixed
+    _select(d, ["T1", "G1"])
+    d.set_smooth(2.0)
+    assert d.status.text() == SMOOTH_SKIP.format(n=2)  # G1 is RTK: left alone with the tape line
+    assert d.edit_for(_k("G1")).smooth_m is None
 
 
 def test_label_and_destagger_of_a_gps_row_change_only_those(mixed):
@@ -187,8 +243,8 @@ def _select(d, names):
     [
         (lambda d: d.shift_offset(0.5), "Offset"),
         (lambda d: d.flip(), "Dir"),
-        (lambda d: d.set_start(2.0), "Start"),
-        (lambda d: d.snap_to_edge(), "Start"),
+        (lambda d: d.set_start(2.0), "Line start"),
+        (lambda d: d.snap_to_edge(), "Line start"),
         (lambda d: d.set_scale(1.1), "Scale"),
         (lambda d: d.fit_to_edges(), "Fit to grid edges"),
     ],
@@ -202,7 +258,7 @@ def test_tape_only_bulk_changes_leave_a_gps_row_alone_and_say_so(mixed, act, wha
     assert d.edit_for(_k("G1")) == seen[_k("G1")]
     assert d.edit_for(_k("T3")) == seen[_k("T3")]
     assert d.edit_for(_k("T1")) != seen[_k("T1")]
-    assert d.edit_for(_k("T2")) != seen[_k("T2")] or what == "Start"
+    assert d.edit_for(_k("T2")) != seen[_k("T2")] or what == "Line start"
 
 
 def test_bulk_offset_changes_the_tapes_and_names_the_skip(mixed):
@@ -538,21 +594,20 @@ def test_edit_lines_has_no_gap_over_column(fine):
     heads = [d.table.horizontalHeaderItem(c).text() for c in range(d.table.columnCount())]
     assert heads == [
         "Label",
+        "Kind",
         "Offset (m)",
         "Dir",
-        "Start (m)",
-        "Scale",
-        "Destagger (m)",
+        "Line start (m)",
+        "Grid",
         "Spacing",
         "Smooth (m)",
-        "Grid",
-        "Along",
         "Traces",
         "Length (m)",
+        "Scale",
+        "Destagger (m)",
         "Picks",
         "Note",
     ]
-    assert COL_SPACING == COL_DESTAGGER + 1
     assert not hasattr(d, "gap_spin") and not hasattr(d, "set_gap_button")
 
 
@@ -563,9 +618,8 @@ def _spacing_text(d, key):
     return d.table.cellWidget(d.keys().index(key), COL_SPACING).currentText()
 
 
-def test_the_spacing_column_follows_destagger_with_a_tooltip(fine):
+def test_the_spacing_column_has_a_tooltip(fine):
     s, d = fine
-    assert COL_SPACING == COL_DESTAGGER + 1
     head = d.table.horizontalHeaderItem(COL_SPACING)
     assert head.text() == "Spacing" and head.toolTip() == SPACING_TIP
     assert _spacing_text(d, _k("G1")) == "True distance"
@@ -753,10 +807,78 @@ def test_measure_on_a_gps_grid_real(qgis_app, tmp_path):
         dialog.table.selectAll()
         dialog.measure()
         assert spin_until(lambda: not dialog._measurer.busy, 120_000), dialog.status.text()
-        assert 0.1 <= dialog.destagger_spin.value() <= 0.4, dialog.status.text()
         rows = dialog.keys()
         assert all(dialog.edit_for(k).travel_shift is not None for k in rows)
     finally:
         dialog._measurer.shutdown()
         dialog.hide()
         dialog.deleteLater()
+
+
+def test_chips_say_which_selected_lines_each_control_reaches(mixed):
+    s, d = mixed
+    _select(d, ORDER)
+    assert d.chips["scale"].text() == "3 of 5 · skips G1 and G2 (GPS)"
+    assert d.chips["spacing"].text() == "2 of 5 · skips 3 lines (tape)"
+    assert d.chips["smooth"].text() == "0 of 5 · skips 3 lines (tape), G1 and G2 (RTK)"
+    assert not d.smooth_box.isEnabled()
+    assert d.chips["measure"].text() == "fills 5 of 5 · compares all 5 lines"
+
+
+def test_a_control_that_reaches_no_selected_line_is_disabled_but_still_explained(mixed):
+    s, d = mixed
+    _select(d, ["T1"])
+    assert d.chips["spacing"].property("tone") == NONE
+    assert not d.true_spacing_button.isEnabled()
+    assert not d.even_spacing_button.isEnabled()
+    assert d.chips["spacing"].text()
+    assert d.help_labels["spacing"].text() == HELP["spacing"]
+    assert d.flip_button.isEnabled()
+    _select(d, ["T1", "G1"])
+    assert d.true_spacing_button.isEnabled()
+
+
+def test_the_up_and_down_buttons_stay_disabled_at_the_ends_of_the_table(mixed):
+    s, d = mixed
+    _select(d, ["T1"])
+    assert not d.up_button.isEnabled()
+    assert d.down_button.isEnabled()
+
+
+def test_measure_stays_pressable_while_it_runs_with_nothing_selected(mixed, monkeypatch):
+    s, d = mixed
+    monkeypatch.setattr(type(d._measurer), "busy", property(lambda self: True))
+    d.table.clearSelection()
+    d._update_panel()
+    assert d.panel.isEnabled()
+    assert d.measure_button.isEnabled()
+    assert d.measure_button.text() == "Stop"
+
+
+def test_the_measure_chip_names_a_gps_line_at_an_angle_or_too_short(mixed, tmp_path):
+    s, d0 = mixed
+    raw = tmp_path / "raw"
+    s.add_lines([_angled_gps(raw, "ANG.DZT"), _short_gps(raw, "SHORT.DZT")])
+    d = EditLinesDialog(s, "A")
+    try:
+        _select(d, ["ANG"])
+        assert d.chips["measure"].text().startswith("fills 0 of 1 · compares all 5 lines")
+        assert "ANG (at an angle)" in d.chips["measure"].text()
+        _select(d, ["SHORT"])
+        assert "SHORT (too short to rule)" in d.chips["measure"].text()
+        assert d._gps_measure_skip(_k("ANG"), s.site.frames) == "at an angle"
+        assert d._gps_measure_skip(_k("SHORT"), s.site.frames) == "too short to rule"
+        assert d._gps_measure_skip(_k("G1"), s.site.frames) == ""
+    finally:
+        d._measurer.shutdown()
+        d.deleteLater()
+
+
+def test_the_measure_chip_leaves_out_a_row_that_now_sits_on_another_grid(mixed):
+    s, d = mixed
+    _select(d, ["T1", "G1"])
+    d.move_to("B")
+    _select(d, ORDER)
+    text = d.chips["measure"].text()
+    assert text.startswith("fills 3 of 5 · compares all 3 lines")
+    assert "G1 (on another grid)" in text

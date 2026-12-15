@@ -9,9 +9,10 @@ from nsgeo.geometry import Grid, GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo.project import load_site
 from nsgeo_qgis.session import SiteSession
-from nsgeo_qgis.ui.edit_lines_dialog import CHANGED, COL_SMOOTH, EditLinesDialog
+from nsgeo_qgis.ui.edit_lines_dialog import CHANGED, COL_SMOOTH, SMOOTH_SKIP, EditLinesDialog
 from plugin_testing import CRS, LAT0, LON0, M_PER_DEG, open_gps, synthetic_dzt, synthetic_gps_dzt
 from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtTest import QTest
 
 GA = Grid("A", (0.0, 0.0), 0.0, 10.0, 30.0, CRS, 0.5)
 
@@ -80,6 +81,30 @@ def test_a_line_without_rtk_is_smoothed_from_its_cell_and_back(site):
     np.testing.assert_allclose(_coords(s, "G1"), raw)
     again._measurer.shutdown()
     again.deleteLater()
+
+
+def test_set_smooth_sets_lines_without_rtk_and_names_the_rest(site):
+    s, d = site
+    d.select_keys([f"raw/{n}.DZT" for n in ("G1", "G2", "T1")])
+    assert d.smooth_box.text() == "0.0"  # only G1 is shown: the rows Smooth reaches
+    d.set_smooth(4.0)
+    assert d.edit_for("raw/G1.DZT").smooth_m == 4.0
+    assert d.edit_for("raw/G2.DZT").smooth_m is None
+    assert d.status.text() == SMOOTH_SKIP.format(n=2)
+    assert d.table.item(_row(d, "G1"), COL_SMOOTH).text() == "4.0"
+    assert d.tabs.tabText(d.tab_names().index("gps")) == "GPS lines ●"
+    d.accept()
+    assert s.line_for_key("raw/G1.DZT").placement.smooth_m == 4.0
+    assert s.line_for_key("raw/G2.DZT").placement.smooth_m == 0.0
+
+
+def test_a_smooth_typed_in_its_box_and_not_entered_still_counts_at_ok(site):
+    s, d = site
+    d.select_keys(["raw/G1.DZT"])
+    d.smooth_box.clear()
+    QTest.keyClicks(d.smooth_box, "3")
+    d.accept()
+    assert s.line_for_key("raw/G1.DZT").placement.smooth_m == 3.0
 
 
 def test_rtk_and_tape_lines_cannot_be_smoothed(site):

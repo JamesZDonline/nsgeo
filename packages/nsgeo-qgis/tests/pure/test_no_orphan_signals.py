@@ -83,9 +83,11 @@ SHADOWED = {
     # Task 3 (M11) adds a third: SlicesDock.error, connected in plugin.py
     # the same way ProfileDock's is -- declared rises to 3, connects to 2,
     # and ParamForm.error stays the one genuine orphan of the three.
-    "error": {"declared": 4, "connects": 3},
+    "error": {"declared": 5, "connects": 4},
     # M19a Task 6: MagDock.error is connected in plugin.py the same way
     # (declared 4, connects 3); ParamForm.error stays the one orphan.
+    # M22 (#244): MapDock.error is connected in plugin.py the same way
+    # (declared 5, connects 4); ParamForm.error stays the one orphan.
     # M12 Task 5: SlicesDock.choose_lines_requested (plugin.py connects it to
     # open_line_choice_dialog) and SiteSourcePanel's own, carrying the grid
     # id (slices_dock.py connects it to re-emit the dock's). Both consumed.
@@ -129,6 +131,10 @@ SHADOWED = {
     # M19b Task 3: MagStepsPage.difference_toggled joins ProcessingDock's own. The
     # plugin connects the dock's, and (Task 4) the page's to the Mag panel.
     "difference_toggled": {"declared": 2, "connects": 2},
+    # #299 Task 3: ValueBox.committed joins ParamForm.committed. ProcessingDock and
+    # MagStepsPage connect the form's; the Edit lines dialog its four boxes' (#299 Task 4
+    # adds Smooth).
+    "committed": {"declared": 2, "connects": 6},
 }
 
 

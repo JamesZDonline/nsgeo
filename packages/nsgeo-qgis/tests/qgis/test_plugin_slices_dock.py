@@ -58,7 +58,7 @@ from plugin_testing import (
 )
 from qgis.PyQt.QtCore import QCoreApplication, QEvent, Qt
 from qgis.PyQt.QtTest import QTest
-from qgis.PyQt.QtWidgets import QApplication, QMessageBox, QScrollArea
+from qgis.PyQt.QtWidgets import QApplication, QDockWidget, QMessageBox, QScrollArea
 from tests.real_data import CAMPUS_LINES, GPS_LINES, GRID2_LINES
 
 GRID = Grid("A", (500.0, 700.0), 0.0, 6.0, 6.0, "EPSG:32616", 0.5)
@@ -779,6 +779,11 @@ def _limit(dock):
         "the fill flow never went idle"
     )
     return dock.display_limit()
+
+
+def test_the_slices_panel_is_a_plain_page_not_a_dock(docked):
+    dock, _session = docked
+    assert not isinstance(dock, QDockWidget)
 
 
 def test_the_seeded_default_resolution_actually_slices(docked):
@@ -3872,7 +3877,6 @@ def test_the_refine_states_do_not_move_the_panel_under_the_wheel(docked, monkeyp
     goes normal, preview, refining the slice, measuring the stretch, final. The
     old bottom status line changed height between them (47, 70, 24 px)."""
     dock, _ = docked
-    dock.setFloating(True)
     dock.resize(layout_width(dock, width), 700)
     dock.show()
     _slow_unsolved(dock, monkeypatch)
@@ -3938,7 +3942,6 @@ def test_the_indicator_never_raises_the_dock_minimum_width(docked):
     claim is on the scrolled content's: the longest text must not raise it."""
     dock, _ = docked
     _ready(dock)
-    dock.setFloating(True)
     dock.show()
     probe = LayoutProbe(dock)
     probe.settle()
@@ -3954,7 +3957,6 @@ def test_the_indicator_never_raises_the_dock_minimum_width(docked):
 
 def test_the_dock_layout_probe_sees_the_width_it_is_given(docked):
     dock, _ = docked
-    dock.setFloating(True)
     dock.show()
     probe = LayoutProbe(dock)
     widths = []
@@ -5173,7 +5175,6 @@ def test_the_symbology_button_is_off_while_coverage_shows(docked):
 
 def _short_and_active(dock):
     """Floated short enough to scroll, shown and active, so focus is real."""
-    dock.setFloating(True)
     dock.resize(420, 300)
     dock.show()
     dock.activateWindow()
@@ -5264,7 +5265,6 @@ def test_a_warning_coming_and_going_keeps_the_box_you_type_in(docked):
 def test_a_long_warning_never_widens_the_panel(docked):
     dock, _ = docked
     _ready(dock)
-    dock.setFloating(True)
     dock.show()
     content = dock.findChild(QScrollArea).widget()
     QApplication.processEvents()
@@ -5552,7 +5552,6 @@ FOLDING = ("resolution_group", "grid_finish", "display_group")
 
 
 def _shown(dock):
-    dock.setFloating(True)
     dock.resize(420, 900)
     dock.show()
     QCoreApplication.processEvents()

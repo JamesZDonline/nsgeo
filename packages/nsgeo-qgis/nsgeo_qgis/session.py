@@ -51,7 +51,7 @@ from nsgeo.processing import (
 from nsgeo.project import ProjectError, line_key, load_site, save_site
 from nsgeo.slices import NORMALISATION_METHODS
 from nsgeo.velocity import VelocityModel, resolve_velocity
-from nsgeo.velocity_fit import StoredFit, fit_number
+from nsgeo.velocity_fit import MAX_ANTSEP_M, StoredFit, fit_number
 from nsgeo.velocity_source import SourceFit, VelocitySource
 from qgis.core import Qgis, QgsMessageLog
 from qgis.PyQt.QtCore import QObject, pyqtSignal
@@ -351,7 +351,10 @@ class SiteSession(QObject):
         self._current_mag_grid = grid_id
         self.processing_target_changed.emit()
 
-    def _leave_mag_grid(self) -> None:
+    def leave_mag_grid(self) -> None:
+        """Make the open line, or nothing, the Processing panel's target again:
+        a click on a GPR grid in Survey (M22 walk C1), a line opening, the mag
+        grid removed, the site closing."""
         if self._current_mag_grid is not None:
             self._current_mag_grid = None
             self.processing_target_changed.emit()
@@ -607,7 +610,7 @@ class SiteSession(QObject):
             return
         had_current_line = self._current_key is not None
         self._current_key = None
-        self._leave_mag_grid()
+        self.leave_mag_grid()
         self._previous_key = None
         self._current_trace = -1
         self._selection = (-1, -1)
@@ -958,7 +961,7 @@ class SiteSession(QObject):
         site.mag_stacks.pop(grid_id, None)
         self._mag_live.pop(grid_id, None)
         if self._current_mag_grid == grid_id:
-            self._leave_mag_grid()
+            self.leave_mag_grid()
         if site.mag_view.get("grid") == grid_id:
             site.mag_view = {k: v for k, v in site.mag_view.items() if k != "grid"}
         # M12: the grid's remembered slice source and its place in the
@@ -1319,6 +1322,7 @@ class SiteSession(QObject):
         *,
         grid_id: str | None = None,
         order: Sequence[str] | None = None,
+        slice_lines: Sequence[str] | None = None,
     ) -> EditOutcome:
         """Apply every edit, and an optional survey order for `grid_id`, as
         one change: one dirty mark and one `lines_changed` (line editing spec
@@ -1330,6 +1334,11 @@ class SiteSession(QObject):
         grid is in another CRS than the line's track. The rest still apply.
         A `TrackEdit` changes only a GPS line's grid, label, destagger and Spacing.
 
+        `slice_lines` puts `grid_id`'s remembered slice lines back to that list
+        once the edits are done, when the grid remembers a list (a remembered
+        "every line", or none, is left alone); a change marks the site dirty
+        and emits `slice_sources_changed` once.
+
         A key is the file path, so editing never changes one: the current
         and preview lines, stacks, profiles, velocity, fits and channels all
         stay attached. `ValueError` for `order` without `grid_id` or a key
@@ -1338,6 +1347,8 @@ class SiteSession(QObject):
         site = self._require_site()
         if order is not None and grid_id is None:
             raise ValueError("an order needs the grid it orders")
+        if slice_lines is not None and grid_id is None:
+            raise ValueError("slice lines need the grid they belong to")
         keys = [e.key for e in edits]
         if len(set(keys)) != len(keys):
             raise ValueError("a line may be edited only once per change")
@@ -1450,6 +1461,10 @@ class SiteSession(QObject):
             self.lines_changed.emit()
         for key in reattached:
             self.stack_changed.emit(key)
+        if slice_lines is not None and grid_id is not None:
+            remembered = site.slice_sources.get(grid_id, {}).get("lines")
+            if isinstance(remembered, list) and remembered != list(slice_lines):
+                self._update_source(grid_id, lines=list(slice_lines))
         return EditOutcome(
             changed=tuple(key for key, _, _ in applied),
             reordered=reordered,
@@ -1538,6 +1553,28 @@ class SiteSession(QObject):
         self._set_dirty(True)
         self.lines_changed.emit()
         return fit_id
+
+    def set_antenna_sep(self, keys: Iterable[str], value: float | None) -> None:
+        """Set the antenna separation of the lines under `keys` to `value`
+        metres, or unset it with None (#296), as one change: one dirty mark and
+        one `lines_changed`, and none when no line changes. Their fits are then
+        measured with it wherever they are shown; no velocity changes. Raises
+        `ValueError` for a value outside 0 to `MAX_ANTSEP_M` and `KeyError` for a
+        key that names no line, before changing anything."""
+        if value is not None and not (math.isfinite(value) and 0.0 <= value <= MAX_ANTSEP_M):
+            raise ValueError(
+                f"The antenna separation must be from 0 to {MAX_ANTSEP_M:g} m; got {value}."
+            )
+        lines = {key: self.line_for_key(key) for key in keys}
+        changed = False
+        for key, line in lines.items():
+            if line.antenna_sep_m == value:
+                continue
+            self._replace_line(key, dataclasses.replace(line, antenna_sep_m=value))
+            changed = True
+        if changed:
+            self._set_dirty(True)
+            self.lines_changed.emit()
 
     def remove_velocity_fit(self, key: str, fit_id: str) -> None:
         """Delete a stored fit. A velocity it set stays, and so does the record
@@ -2283,7 +2320,7 @@ class SiteSession(QObject):
     # ---- current line, samples, cursor ------------------------------------
     def open_line(self, key: str) -> None:
         self._require_key(key)
-        self._leave_mag_grid()
+        self.leave_mag_grid()
         if key == self._current_key:
             # Re-selecting the line already open -- reachable in normal
             # use, not just a defensive corner case: Task 5 promotes a

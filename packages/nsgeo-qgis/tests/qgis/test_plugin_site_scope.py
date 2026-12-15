@@ -3668,7 +3668,9 @@ def test_the_site_refine_states_do_not_move_the_panel_under_the_wheel(plugin, mo
     change from normal through preview, refining the grids and measuring the
     stretch, to final."""
     dock = _slow_site_unsolved(plugin, monkeypatch)
-    dock.setFloating(True)  # the main window is never shown, so a docked one never lays out
+    # The main window is never shown, so a docked panel never lays out: float the Map panel.
+    plugin.map_dock.setFloating(True)
+    plugin.map_dock.show()
     dock.resize(layout_width(dock, width), 700)
     dock.show()
     probe = LayoutProbe(dock)
@@ -3739,7 +3741,8 @@ def test_the_site_layout_probe_sees_the_width_it_is_given(plugin):
     """The two layout widths are different layouts (the content's minimum is
     between them), so passing at both is two proofs, not one."""
     dock = whole_site(plugin)
-    dock.setFloating(True)
+    plugin.map_dock.setFloating(True)
+    plugin.map_dock.show()
     dock.show()
     probe = LayoutProbe(dock)
     widths = []
@@ -3911,7 +3914,8 @@ def test_a_later_good_resolution_clears_the_problem(plugin, monkeypatch):
 
 def test_a_long_warning_never_widens_the_site_panel(plugin):
     dock = whole_site(plugin)
-    dock.setFloating(True)
+    plugin.map_dock.setFloating(True)
+    plugin.map_dock.show()
     dock.show()
     probe = LayoutProbe(dock)
     probe.settle()
@@ -4735,7 +4739,8 @@ def test_the_legend_follows_an_edit_without_a_redraw(plugin):
 def test_a_half_typed_value_survives_a_whole_site_ready_tick(plugin):
     dock = whole_site(plugin)
     scope = dock._site
-    dock.setFloating(True)
+    plugin.map_dock.setFloating(True)
+    plugin.map_dock.show()
     dock.show()
     dock.activateWindow()
     assert QTest.qWaitForWindowActive(dock)
@@ -4868,7 +4873,8 @@ def test_the_normalisation_section_folds_and_is_remembered(plugin):
     from nsgeo_qgis.ui.slices_dock import SlicesDock
 
     dock = whole_site(plugin)
-    dock.setFloating(True)
+    plugin.map_dock.setFloating(True)
+    plugin.map_dock.show()
     dock.show()
     _events()
     group = dock.normalisation_panel.group
@@ -4879,7 +4885,6 @@ def test_the_normalisation_section_folds_and_is_remembered(plugin):
     assert folds.fold_settings().value("nsgeo/slices/folded/normalisation", type=bool) is True
     again = SlicesDock(plugin.slices_dock.session)
     try:
-        again.setFloating(True)
         again.show()
         again.set_scope("site")
         settle(again)

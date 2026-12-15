@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+
 import numpy as np
 import pytest
 from nsgeo.geometry.grid import Grid
@@ -9,6 +11,13 @@ from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo.processing import build_step
 from nsgeo.velocity import VelocityModel
+from nsgeo.velocity_display import (
+    rdp_from_velocity,
+    rdp_number,
+    rdp_sigma,
+    same_velocity,
+    velocity_number,
+)
 from nsgeo.velocity_fit import (
     CROSSES_CARRY_FIT,
     StoredFit,
@@ -16,6 +25,7 @@ from nsgeo.velocity_fit import (
     fit_at_zero,
     fit_hyperbola,
 )
+from nsgeo.velocity_spread import apex_trend, fit_spread
 from nsgeo_qgis.ui.velocity_dialog import VelocityDialog
 from plugin_testing import (
     CARRIED_WALK,
@@ -35,7 +45,7 @@ from plugin_testing import (
 )
 from qgis.core import Qgis
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtWidgets import QDialog, QMessageBox
+from qgis.PyQt.QtWidgets import QDialog, QFileDialog, QMessageBox
 
 GRID = Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, "EPSG:32616", 0.5)
 
@@ -68,6 +78,17 @@ def plugin(fake_iface, tmp_path, answer_modal):
         plugin.unload()
 
 
+def _average_text(v, sg):
+    """What the average line reads for a mean v and its standard error `sg`
+    (None for one or two fits, which show no ±)."""
+    if sg is None:
+        return f"{velocity_number(v)} m/ns · RDP {rdp_number(rdp_from_velocity(v))}"
+    return (
+        f"{velocity_number(v)} ± {velocity_number(sg)} m/ns · "
+        f"RDP {rdp_number(rdp_from_velocity(v))} ± {rdp_number(rdp_sigma(v, sg))}"
+    )
+
+
 def _stored(t0, v, sigma=0.002, apex=30, n=4):
     """A saved fit from real points on the synthetic lines' wheel: measured
     again, it gives these t0, v and σ (its rms is what the points give)."""
@@ -81,15 +102,15 @@ def _dialog(plugin, key=None):
     return VelocityDialog(plugin.session, key)
 
 
-def _flagged(plugin, a, b):
-    """Save two fits, each (v, sigma), and return their ids, the ids the
-    dialog flags, and the dialog."""
+def _save_fits(plugin, spec):
+    """Save one fit per (v, sigma) on the first line, and return their ids and
+    the dialog."""
     s, key = plugin.session, plugin.session.keys()[0]
-    ids = [
-        s.add_velocity_fit(key, _stored(18.0 + 23 * i, v, sg)) for i, (v, sg) in enumerate((a, b))
-    ]
-    dialog = _dialog(plugin)
-    return ids, dialog.flagged_fit_ids(), dialog
+    ids = [s.add_velocity_fit(key, _stored(12.0 + 9 * i, v, sg)) for i, (v, sg) in enumerate(spec)]
+    return ids, _dialog(plugin)
+
+
+_FIVE = ((0.10, 0.002), (0.11, 0.002), (0.12, 0.002), (0.13, 0.002), (0.17, 0.002))
 
 
 def _row_text(dialog, row):
@@ -109,9 +130,9 @@ def test_the_dialog_lists_every_saved_fit_for_the_line(plugin):
     dialog = _dialog(plugin)
 
     assert dialog.table.rowCount() == 2
-    for expected in ("18.0", "0.0900", "0.0021", f"{shallow.rms_ns:.2f}", "5"):
+    for expected in ("18.0", "0.090", f"{shallow.rms_ns:.2f}", "5"):
         assert expected in _row_text(dialog, 0), _row_text(dialog, 0)
-    for expected in ("41.0", "0.1200", "0.0034", f"{deep.rms_ns:.2f}", "7"):
+    for expected in ("41.0", "0.120", f"{deep.rms_ns:.2f}", "7"):
         assert expected in _row_text(dialog, 1), _row_text(dialog, 1)
 
 
@@ -148,14 +169,14 @@ def test_selecting_a_fit_and_accepting_applies_its_velocity(plugin, drive_dialog
 def test_the_dialog_opens_seeded_with_the_resolved_velocity(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
     s.apply_line_velocity(key, VelocityModel.constant(0.0777), None)
-    assert _dialog(plugin).spin.value() == pytest.approx(0.0777)
+    assert _dialog(plugin).spin.value() == pytest.approx(0.0777, abs=5e-4)
 
 
 def test_the_dialog_seeds_from_the_grid_when_the_line_has_no_override(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
     s.apply_grid_velocity("A", VelocityModel.constant(0.0888), None)
     assert s.line_for_key(key).velocity is None
-    assert _dialog(plugin).spin.value() == pytest.approx(0.0888)
+    assert _dialog(plugin).spin.value() == pytest.approx(0.0888, abs=5e-4)
 
 
 def test_the_dialog_seeds_from_the_header_dielectric_with_no_line_or_grid_velocity(plugin):
@@ -163,16 +184,16 @@ def test_the_dialog_seeds_from_the_header_dielectric_with_no_line_or_grid_veloci
     line = s.line_for_key(key)
     assert line.velocity is None and s.grid_for_line(line).velocity is None
     expected = VelocityModel.from_dielectric(line.header.epsr).surface_velocity
-    assert _dialog(plugin).spin.value() == pytest.approx(expected, abs=1e-4)
+    assert _dialog(plugin).spin.value() == pytest.approx(expected, abs=5e-4)
 
 
-def test_the_spin_box_is_a_four_decimal_velocity_bounded_at_the_speed_of_light_in_air(plugin):
+def test_the_spin_box_is_a_three_decimal_velocity_bounded_at_the_speed_of_light_in_air(plugin):
     dialog = _dialog(plugin)
     spin = dialog.spin
     assert (spin.minimum(), spin.maximum(), spin.decimals(), spin.singleStep()) == (
         0.0,
         0.3,
-        4,
+        3,
         0.001,
     )
 
@@ -317,59 +338,52 @@ def test_applying_a_fit_stores_its_exact_velocity_not_the_spin_boxs_rounding(plu
     assert dialog.velocity() == VelocityModel.constant(exact)  # spin shows 0.0900
 
 
-# ---- the disagreement flag, pinned with literal numbers ---------------------
+# ---- the far-from-the-others flag, pinned with literal numbers ---------------
 
 
-def test_two_fits_far_apart_are_flagged(plugin):
-    # sigma 0.002 each: 2*hypot = 0.00566; the gap is 0.030
-    ids, flagged, dialog = _flagged(plugin, (0.090, 0.002), (0.120, 0.002))
-    assert flagged == frozenset(ids)
-    assert dialog.flag_text(0) and dialog.flag_text(1)  # the rows say so too
+def test_a_fit_far_from_four_others_is_flagged_and_ticking_does_not_move_it(plugin):
+    # others 0.10..0.13: mean 0.115, SD 0.0129; the 5-fit limit is 3.56 SD = 0.046,
+    # so 0.17 (0.055 out, 4.3 SD) is far
+    ids, dialog = _save_fits(plugin, _FIVE)
+    assert dialog.flagged_fit_ids() == {ids[4]}
+    row = next(r for r in range(5) if dialog.fit_id_at_row(r) == ids[4])
+    assert dialog.flag_text(row) == "far from the other fits"
+    dialog.set_ticked([(plugin.session.keys()[0], ids[0]), (plugin.session.keys()[0], ids[1])])
+    assert dialog.flagged_fit_ids() == {ids[4]}
+    dialog.set_ticked([])
+    assert dialog.flagged_fit_ids() == {ids[4]}
+    assert dialog.flag_text(row) == "far from the other fits"
 
 
-def test_the_walkthrough_pair_one_sigma_apart_is_not_flagged(plugin):
-    # Real fits from the M13 walkthrough: 0.0701 +- 0.0018 and 0.0733 +- 0.0024.
-    # Gap 0.0032, hypot 0.0030 (1.07 sigma): indistinguishable. The old 1-sigma
-    # rule flagged this pair; 2*hypot is 0.0060.
-    _, flagged, dialog = _flagged(plugin, (0.0701, 0.0018), (0.0733, 0.0024))
-    assert flagged == frozenset()
-    assert not dialog.flag_text(0) and not dialog.flag_text(1)
+def test_four_fits_flag_nothing_however_far(plugin):
+    _, dialog = _save_fits(plugin, [(0.10, 0.002)] * 3 + [(0.20, 0.002)])
+    assert dialog.flagged_fit_ids() == frozenset()
+    assert all(dialog.flag_text(r) == "" for r in range(4))
 
 
-def test_a_gap_of_about_two_and_a_half_sigma_is_not_flagged_which_a_summed_sigma_would_flag(plugin):
-    # sigma 0.002 each: gap 0.0050 is under 2*hypot (0.00566) but over the sum
-    # of the sigmas (0.004)
-    _, flagged, _ = _flagged(plugin, (0.0900, 0.002), (0.0950, 0.002))
-    assert flagged == frozenset()
+def test_a_poorly_constrained_fit_is_flagged(plugin):
+    ids, dialog = _save_fits(plugin, [(0.1, 0.025), (0.1, 0.019)])
+    by_id = {dialog.fit_id_at_row(r): dialog.flag_text(r) for r in range(2)}
+    assert by_id[ids[0]] == "poorly constrained"
+    assert by_id[ids[1]] == ""
 
 
-def test_a_gap_just_over_two_combined_sigma_is_flagged(plugin):
-    # sigma 0.002 each: gap 0.0060 is over 2*hypot (0.00566), under 3*hypot (0.0085)
-    ids, flagged, _ = _flagged(plugin, (0.0900, 0.002), (0.0960, 0.002))
-    assert flagged == frozenset(ids)
+def test_both_flags_read_far_then_poorly(plugin):
+    spec = list(_FIVE[:4]) + [(0.17, 0.04)]
+    ids, dialog = _save_fits(plugin, spec)
+    row = next(r for r in range(5) if dialog.fit_id_at_row(r) == ids[4])
+    assert dialog.flag_text(row) == "far from the other fits; poorly constrained"
 
 
-def test_unequal_sigmas_a_gap_inside_twice_the_quadrature_sum_is_not_flagged(plugin):
-    # sigmas 0.001 and 0.004: 2*hypot = 0.00825. A gap of 0.0080 is inside it,
-    # though well beyond hypot alone (0.00412).
-    _, flagged, _ = _flagged(plugin, (0.0900, 0.001), (0.0980, 0.004))
-    assert flagged == frozenset()
-
-
-def test_unequal_sigmas_a_gap_beyond_twice_the_quadrature_sum_is_flagged(plugin):
-    # the same sigmas, gap 0.0084 over 0.00825
-    ids, flagged, _ = _flagged(plugin, (0.0900, 0.001), (0.0984, 0.004))
-    assert flagged == frozenset(ids)
-
-
-def test_flagging_is_per_pair_so_the_fit_that_agrees_with_both_neighbours_is_not_flagged(plugin):
-    # sigma 0.003 each: 2*hypot = 0.00849. a-b gap 0.0050 and b-c gap 0.0050
-    # are inside it; a-c gap 0.0100 is outside it.
-    s, key = plugin.session, plugin.session.keys()[0]
-    a = s.add_velocity_fit(key, _stored(10.0, 0.0900, 0.003))
-    s.add_velocity_fit(key, _stored(30.0, 0.0950, 0.003))
-    c = s.add_velocity_fit(key, _stored(50.0, 0.1000, 0.003))
-    assert _dialog(plugin).flagged_fit_ids() == frozenset({a, c})
+def test_the_table_has_no_plus_minus(plugin):
+    _save_fits(plugin, [(0.1, 0.002)])
+    dialog = _dialog(plugin)
+    headers = [
+        dialog.table.horizontalHeaderItem(c).text() for c in range(dialog.table.columnCount())
+    ]
+    assert "v (m/ns)" in headers and "RDP" in headers
+    assert not any("±" in h or "σ" in h for h in headers)
+    assert "±" not in _row_text(dialog, 0)
 
 
 def test_a_single_fit_is_never_flagged(plugin):
@@ -483,7 +497,7 @@ def test_delete_asks_which_fit_then_removes_it_from_the_line_and_the_list(plugin
     dialog.delete_button.click()
 
     (args, _), *_ = asked
-    assert "41.0 ns" in args[2] and "0.1500" in args[2]  # names the fit being deleted
+    assert "41.0 ns" in args[2] and "0.150" in args[2]  # names the fit being deleted
     assert set(s.line_for_key(key).velocity_fits) == {keep}
     assert dialog.table.rowCount() == 1
     assert dialog.fit_id_at_row(0) == keep
@@ -503,16 +517,30 @@ def test_answering_no_keeps_the_fit(plugin, answer_modal):
     assert dialog.table.rowCount() == 1
 
 
-def test_deleting_the_odd_fit_out_clears_the_disagreement_flag_on_the_rest(plugin, answer_modal):
-    ids, flagged, dialog = _flagged(plugin, (0.090, 0.002), (0.150, 0.002))
-    assert flagged == frozenset(ids)
+def test_delete_asks_without_sigma(plugin, answer_modal):
+    s, key = plugin.session, plugin.session.keys()[0]
+    fit_id = s.add_velocity_fit(key, _stored(6.0, 0.128))
+    asked = _answer_delete(answer_modal, QMessageBox.StandardButton.No)
+    dialog = _dialog(plugin)
+    dialog.select_fit(fit_id)
+
+    dialog.delete_button.click()
+
+    (args, _), *_ = asked
+    assert args[2].splitlines()[0] == "Delete the fit at 6.0 ns (0.128 m/ns)?", args[2]
+    assert "±" not in args[2]
+
+
+def test_deleting_the_odd_fit_out_clears_the_far_flag_on_the_rest(plugin, answer_modal):
+    ids, dialog = _save_fits(plugin, _FIVE)
+    assert dialog.flagged_fit_ids() == {ids[4]}
     _answer_delete(answer_modal, QMessageBox.StandardButton.Yes)
-    dialog.select_fit(ids[1])
+    dialog.select_fit(ids[4])
 
     dialog.delete_button.click()
 
     assert dialog.flagged_fit_ids() == frozenset()
-    assert dialog.flag_text(0) == ""
+    assert all(dialog.flag_text(r) == "" for r in range(4))
 
 
 def test_deleting_the_fit_behind_the_velocity_says_the_velocity_stays(plugin, answer_modal):
@@ -558,7 +586,7 @@ def test_after_a_delete_the_spin_box_shows_the_lines_own_velocity_again(plugin, 
 
     dialog.delete_button.click()
 
-    assert dialog.spin.value() == pytest.approx(0.0777)  # not the deleted fit's number
+    assert dialog.spin.value() == pytest.approx(0.0777, abs=5e-4)  # not the deleted fit's number
     assert dialog.selected_fit_id() is None
 
 
@@ -862,7 +890,7 @@ def test_the_dialog_lists_each_fit_at_the_lines_current_scale(plugin, message_lo
 
     dialog = _dialog(plugin)
 
-    assert dialog.table.item(0, 2).text().startswith(f"{stored.v_m_ns * 1.05:.4f}")
+    assert dialog.table.item(0, 2).text().startswith(f"{velocity_number(stored.v_m_ns * 1.05)}")
     assert message_log == []
 
 
@@ -896,8 +924,11 @@ def test_an_applied_velocity_stays_put_and_is_flagged_after_a_scale_change(
 
     dialog = _dialog(plugin)
 
-    assert f"applied {stored.v_m_ns:.4f}; now measures {current:.4f}" in dialog.flag_text(0)
-    assert f"now gives {current:.4f}" in dialog.source_note_text()
+    assert (
+        f"applied {velocity_number(stored.v_m_ns)}; now measures {velocity_number(current)}"
+        in dialog.flag_text(0)
+    )
+    assert f"now gives {velocity_number(current)}" in dialog.source_note_text()
     assert s.line_for_key(key).velocity == before.velocity
 
     def _click_then_accept(d):
@@ -916,7 +947,7 @@ def test_the_dialog_lists_each_fit_at_the_lines_current_zero(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
     stored = _hyperbola_fit(plugin)
     s.add_velocity_fit(key, stored)
-    s.append_step(key, build_step("time_zero", mode="sample", sample=51))
+    s.append_step(key, build_step("time_zero", mode="sample", sample=80))
     distance = s.line_for_key(key).distance_along()
     moved = fit_at_zero(stored, distance, s.line_zero(key))
     assert moved.v_m_ns != pytest.approx(stored.v_m_ns, abs=1e-5)
@@ -924,8 +955,8 @@ def test_the_dialog_lists_each_fit_at_the_lines_current_zero(plugin):
     dialog = _dialog(plugin)
 
     cell = dialog.table.item(0, 2).text()
-    assert cell.startswith(f"{moved.v_m_ns:.4f}")
-    assert not cell.startswith(f"{stored.v_m_ns:.4f}")
+    assert cell.startswith(f"{velocity_number(moved.v_m_ns)}")
+    assert not cell.startswith(f"{velocity_number(stored.v_m_ns)}")
 
 
 def test_the_dialog_flags_an_applied_velocity_its_fit_no_longer_measures(
@@ -938,14 +969,16 @@ def test_the_dialog_flags_an_applied_velocity_its_fit_no_longer_measures(
     fit_id = s.add_velocity_fit(key, stored)
     apply_fit(s, key, fit_id)
     before = s.line_for_key(key)
-    s.append_step(key, build_step("time_zero", mode="sample", sample=51))
+    s.append_step(key, build_step("time_zero", mode="sample", sample=80))
     distance = s.line_for_key(key).distance_along()
     current = fit_at_zero(stored, distance, s.line_zero(key)).v_m_ns
-    assert round(current, 4) != round(stored.v_m_ns, 4)
+    assert not same_velocity(current, stored.v_m_ns)
+    assert applied_fit_note(stored.v_m_ns, current)
 
     dialog = _dialog(plugin)
 
     assert applied_fit_note(stored.v_m_ns, current) in dialog.flag_text(0)
+    assert dialog.flag_text(0)
     assert dialog.highlighted_fit_id() == fit_id  # selected for the profile curve
     assert dialog.spin.value() == pytest.approx(stored.v_m_ns, abs=1e-4)  # box not filled
     drive_dialog(VelocityDialog, "show", lambda d: d.accept())
@@ -987,8 +1020,8 @@ def test_ticking_and_unticking_through_the_table_updates_the_average(plugin, mes
     dialog = _dialog(plugin)
     dialog.table.item(2, 0).setCheckState(Qt.CheckState.Unchecked)
     v, sg = _expected_mean(_THREE[:2])
-    assert dialog.average_text() == f"{v:.4f} ± {sg:.4f} m/ns"
-    assert dialog.average_meta_text() == "2 fits · t0 from 9.8 to 15.0 ns"
+    assert dialog.average_text() == _average_text(v, sg)
+    assert dialog.average_meta_text().startswith("2 fits · apex from 9.8 to 15.0 ns")
     assert dialog.all_check.checkState() == Qt.CheckState.PartiallyChecked
     assert dialog.ticked_refs() == _refs(plugin, ids[:2])
     dialog.table.item(0, 0).setCheckState(Qt.CheckState.Unchecked)
@@ -996,7 +1029,7 @@ def test_ticking_and_unticking_through_the_table_updates_the_average(plugin, mes
     assert dialog.average_text() == "No fits ticked"
     assert dialog.all_check.checkState() == Qt.CheckState.Unchecked
     dialog.table.item(1, 0).setCheckState(Qt.CheckState.Checked)
-    assert dialog.average_meta_text() == "1 fit · t0 15.0 ns"
+    assert dialog.average_meta_text() == "1 fit · apex 15.0 ns"
     assert message_log == []
 
 
@@ -1045,7 +1078,7 @@ def test_a_pick_is_kept_when_an_unusable_row_is_then_selected(plugin, message_lo
 def test_a_real_click_in_a_tick_cell_off_the_box_does_not_pick(plugin, shown, message_log):
     # The click selects the row (an unselected one), which is what used to
     # pick: a selection made from the tick column must not fill the box.
-    from nsgeo.velocity_source import METHOD_FIT, METHOD_WEIGHTED_MEAN
+    from nsgeo.velocity_source import METHOD_FIT, METHOD_MEAN
 
     ids = _save_three(plugin)
     dialog = shown(_dialog(plugin))
@@ -1058,7 +1091,7 @@ def test_a_real_click_in_a_tick_cell_off_the_box_does_not_pick(plugin, shown, me
     assert dialog.highlighted_fit_id() == ids[2]  # selected, for the curve
     assert dialog.spin.value() == held
     source = dialog.chosen_source()
-    assert source.method == METHOD_WEIGHTED_MEAN
+    assert source.method == METHOD_MEAN
     assert [m.fit_id for m in source.members] == ids  # the average stays the record
 
     click_table_cell(dialog.table, 1, 2)  # a data cell does pick
@@ -1121,8 +1154,6 @@ def test_a_real_click_on_the_tick_columns_header_leaves_the_sort_indicator(
 
 
 def test_use_average_after_a_time_zero_change_records_the_remeasured_numbers(plugin, message_log):
-    from nsgeo.velocity_source import weighted_mean
-
     s, key = plugin.session, plugin.session.keys()[0]
     stored = _hyperbola_fit(plugin)
     ids = [s.add_velocity_fit(key, stored), s.add_velocity_fit(key, stored)]
@@ -1139,7 +1170,7 @@ def test_use_average_after_a_time_zero_change_records_the_remeasured_numbers(plu
     for m in record.members:
         assert m.v_m_ns == moved.v_m_ns and m.t0_ns == moved.t0_ns
         assert m.zero_ns == moved.zero_ns == pytest.approx(zero)
-    expected, _ = weighted_mean([(moved.v_m_ns, moved.v_stderr_m_ns)] * 2)
+    expected = fit_spread([moved.v_m_ns] * 2).mean
     assert line.velocity.surface_velocity == pytest.approx(expected, rel=1e-12)
     assert message_log == []
 
@@ -1152,7 +1183,9 @@ def test_the_dialog_shows_stored_values_when_the_line_cannot_be_read(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
     stored = _hyperbola_fit(plugin)
     s.add_velocity_fit(key, stored)
-    s.append_step(key, build_step("time_zero", mode="sample", sample=51))
+    s.append_step(key, build_step("time_zero", mode="sample", sample=80))
+    moved = fit_at_zero(stored, s.line_for_key(key).distance_along(), s.line_zero(key))
+    assert not same_velocity(moved.v_m_ns, stored.v_m_ns)
     s.set_profiles(key, [])  # no source attached: the dialog must read the file
     s.line_for_key(key).path.rename(s.line_for_key(key).path.with_suffix(".gone"))
 
@@ -1161,7 +1194,7 @@ def test_the_dialog_shows_stored_values_when_the_line_cannot_be_read(plugin):
     finally:
         disconnect()
 
-    assert dialog.table.item(0, 2).text().startswith(f"{stored.v_m_ns:.4f}")
+    assert dialog.table.item(0, 2).text().startswith(f"{velocity_number(stored.v_m_ns)}")
     assert not [m for m, level in logged if level == Qgis.MessageLevel.Critical]
 
 
@@ -1169,15 +1202,18 @@ def test_a_line_with_no_cached_profiles_is_read_for_the_refit(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
     stored = _hyperbola_fit(plugin)
     s.add_velocity_fit(key, stored)
-    s.append_step(key, build_step("time_zero", mode="sample", sample=51))
+    s.append_step(key, build_step("time_zero", mode="sample", sample=80))
     distance = s.line_for_key(key).distance_along()
     moved = fit_at_zero(stored, distance, s.line_zero(key))
+    assert not same_velocity(moved.v_m_ns, stored.v_m_ns)
     s.set_profiles(key, [])  # nothing cached: the dialog loads the file itself
     assert s.line_zero(key) is None
 
     dialog = _dialog(plugin)
 
-    assert dialog.table.item(0, 2).text().startswith(f"{moved.v_m_ns:.4f}")
+    cell = dialog.table.item(0, 2).text()
+    assert cell.startswith(velocity_number(moved.v_m_ns))
+    assert not cell.startswith(velocity_number(stored.v_m_ns))
 
 
 def test_an_unrefittable_fit_is_listed_but_never_applied(plugin, drive_dialog):
@@ -1197,7 +1233,9 @@ def test_an_unrefittable_fit_is_listed_but_never_applied(plugin, drive_dialog):
     dialog.select_fit(fit_id)
 
     assert "cannot be measured: " in dialog.flag_text(0)
-    assert dialog.table.item(0, 2).text().startswith(f"{bad.v_m_ns:.4f}")  # stored values shown
+    assert (
+        dialog.table.item(0, 2).text().startswith(f"{velocity_number(bad.v_m_ns)}")
+    )  # stored values shown
     assert dialog.delete_button.isEnabled()
     assert dialog.highlighted_fit_id() == fit_id
     assert dialog.selected_fit_id() is None
@@ -1211,7 +1249,7 @@ def test_an_unrefittable_fit_is_listed_but_never_applied(plugin, drive_dialog):
     assert line.velocity_from_fit is None
 
 
-# ---- tick boxes, the weighted average and what Apply records -------------------
+# ---- tick boxes, the plain average and what Apply records -------------------
 
 _THREE = ((9.8, 0.0900, 0.002), (15.0, 0.0910, 0.002), (22.4, 0.0920, 0.003))
 
@@ -1232,11 +1270,11 @@ def _apply(plugin, dialog, key=None):
 
 
 def _expected_mean(fits=_THREE):
-    """The weighted mean of `fits` as saved: their measured numbers."""
-    from nsgeo.velocity_source import weighted_mean
-
+    """The plain mean of `fits` as saved: their measured numbers, and the
+    standard error the average line shows (None for fewer than three)."""
     saved = [_stored(t0, v, sg) for t0, v, sg in fits]
-    return weighted_mean([(f.v_m_ns, f.v_stderr_m_ns) for f in saved])
+    spread = fit_spread([f.v_m_ns for f in saved])
+    return spread.mean, (spread.se if len(saved) >= 3 else None)
 
 
 def test_every_usable_fit_is_ticked_when_there_is_no_record(plugin, message_log):
@@ -1269,12 +1307,12 @@ def test_an_unusable_fit_cannot_be_ticked(plugin, message_log):
     assert message_log == []
 
 
-def test_the_average_reads_weighted_mean_count_and_depth_range(plugin, message_log):
+def test_the_average_reads_mean_count_and_depth_range(plugin, message_log):
     _save_three(plugin)
     dialog = _dialog(plugin)
     v, sg = _expected_mean()
-    assert dialog.average_text() == f"{v:.4f} ± {sg:.4f} m/ns"
-    assert dialog.average_meta_text() == "3 fits · t0 from 9.8 to 22.4 ns"
+    assert dialog.average_text() == _average_text(v, sg)
+    assert dialog.average_meta_text().startswith("3 fits · apex from 9.8 to 22.4 ns")
     assert dialog.use_average_button.isEnabled()
     assert dialog.average_warning_text() == ""
     assert message_log == []
@@ -1297,33 +1335,76 @@ def test_a_partly_ticked_table_shows_the_all_box_partly_checked(plugin, message_
     dialog = _dialog(plugin)
     dialog.set_ticked(_refs(plugin, ids[:2]))
     assert dialog.all_check.checkState() == Qt.CheckState.PartiallyChecked
-    assert dialog.average_meta_text() == "2 fits · t0 from 9.8 to 15.0 ns"
+    assert dialog.average_meta_text().startswith("2 fits · apex from 9.8 to 15.0 ns")
     assert message_log == []
 
 
-def test_disagreeing_ticked_fits_show_the_warning_and_agreeing_ones_do_not(plugin, message_log):
-    warning = (
-        "Some ticked fits disagree with each other. The ground may be layered, "
-        "and one number may not suit every depth."
+_RISING = ((5.0, 0.100, 0.002), (15.0, 0.112, 0.002), (25.0, 0.118, 0.002), (35.0, 0.131, 0.002))
+
+
+def _depth_warning(fits, word):
+    saved = [_stored(t0, v, sg) for t0, v, sg in fits]
+    trend = apex_trend([(f.t0_ns, f.v_m_ns) for f in saved])
+    return (
+        f"Velocity {word} with apex time, from about {velocity_number(trend.v_lo)} "
+        f"at {trend.t_lo:.1f} ns to {velocity_number(trend.v_hi)} at {trend.t_hi:.1f} ns; "
+        "one number may not suit every depth."
     )
-    ids = _save_three(plugin, ((10.0, 0.090, 0.002), (20.0, 0.091, 0.002), (30.0, 0.140, 0.002)))
+
+
+def test_a_clear_rise_with_apex_time_is_warned(plugin, message_log):
+    _save_three(plugin, _RISING)
     dialog = _dialog(plugin)
-    assert dialog.average_warning_text() == warning
-    dialog.set_ticked(_refs(plugin, ids[:2]))
-    assert dialog.average_warning_text() == ""
+    assert dialog.average_warning_text() == _depth_warning(_RISING, "rises")
+    assert dialog.average_warning_text().startswith(
+        "Velocity rises with apex time, from about 0.100 at 5.0 ns to 0.13"
+    )
+    assert dialog.depth_note_text() == ""
     assert dialog.use_average_button.isEnabled()  # a warning never blocks
     assert message_log == []
 
 
-def test_a_zero_sigma_fit_ticked_shows_why_and_disables_use_average(
-    plugin, message_log, monkeypatch
-):
+def test_a_falling_trend_says_falls(plugin, message_log):
+    falling = tuple((t, v, sg) for (t, _, sg), v in zip(_RISING, (0.131, 0.118, 0.112, 0.100)))
+    _save_three(plugin, falling)
+    dialog = _dialog(plugin)
+    assert dialog.average_warning_text() == _depth_warning(falling, "falls")
+    assert dialog.average_warning_text().startswith("Velocity falls with apex time")
+    assert message_log == []
+
+
+def test_scatter_without_a_trend_is_not_warned(plugin, message_log):
+    scatter = tuple(
+        (t, v, 0.002) for t, v in zip((5.0, 15.0, 25.0, 35.0), (0.110, 0.125, 0.105, 0.122))
+    )
+    _save_three(plugin, scatter)
+    dialog = _dialog(plugin)
+    assert dialog.average_warning_text() == ""
+    assert dialog.depth_note_text() == ""
+    assert message_log == []
+
+
+def test_two_or_three_ticked_say_too_few(plugin, message_log):
+    ids = _save_three(plugin)
+    dialog = _dialog(plugin)
+    too_few = "Too few fits to check for a change with depth."
+    assert dialog.depth_note_text() == too_few
+    assert dialog.average_warning_text() == ""
+    dialog.set_ticked(_refs(plugin, ids[:2]))
+    assert dialog.depth_note_text() == too_few
+    dialog.set_ticked(_refs(plugin, ids[:1]))
+    assert dialog.depth_note_text() == ""
+    dialog.set_ticked([])
+    assert dialog.depth_note_text() == ""
+    assert message_log == []
+
+
+def test_a_zero_sigma_fit_ticked_still_averages(plugin, message_log, monkeypatch):
     import dataclasses
 
     from nsgeo_qgis.ui import velocity_fits
 
-    # Points exactly on a hyperbola measure a σ of rounding error, not 0: the
-    # fit at 20 ns is given a measured σ of 0 here, as a degenerate fit might.
+    # The plain mean ignores each fit's own σ, so a σ of 0 no longer blocks it.
     real = velocity_fits.fit_at_zero
 
     def zero_sigma(fit, *args, **kwargs):
@@ -1335,35 +1416,9 @@ def test_a_zero_sigma_fit_ticked_shows_why_and_disables_use_average(
     monkeypatch.setattr(velocity_fits, "fit_at_zero", zero_sigma)
     _save_three(plugin, ((10.0, 0.090, 0.002), (20.0, 0.091, 0.0)))
     dialog = _dialog(plugin)
-    assert "cannot be weighted" in dialog.average_text()
-    assert "20.0 ns" in dialog.average_text()
-    assert not dialog.use_average_button.isEnabled()
-    assert message_log == []
-
-
-def test_two_tiny_sigmas_ticked_name_the_fit_that_overflows_the_total(
-    plugin, message_log, monkeypatch
-):
-    import dataclasses
-
-    from nsgeo_qgis.ui import velocity_fits
-
-    # Each weight 1/σ² is finite (1e308); the two together are not (#189).
-    real = velocity_fits.fit_at_zero
-
-    def tiny_sigma(fit, *args, **kwargs):
-        measured = real(fit, *args, **kwargs)
-        if round(measured.t0_ns, 1) in (9.8, 15.0):
-            return dataclasses.replace(measured, v_stderr_m_ns=1e-154)
-        return measured
-
-    monkeypatch.setattr(velocity_fits, "fit_at_zero", tiny_sigma)
-    _save_three(plugin)
-    dialog = _dialog(plugin)
-    assert dialog.average_text() == (
-        "The fit at 15.0 ns has σ 1e-154; it cannot be weighted with the fits before it."
-    )
-    assert not dialog.use_average_button.isEnabled()
+    v, sg = _expected_mean(((10.0, 0.090, 0.002), (20.0, 0.091, 0.002)))
+    assert dialog.average_text() == _average_text(v, sg)
+    assert dialog.use_average_button.isEnabled()
     assert message_log == []
 
 
@@ -1371,17 +1426,81 @@ def test_opening_the_dialog_computes_the_average_once(plugin, message_log, monke
     from nsgeo_qgis.ui import velocity_dialog
 
     _save_three(plugin)
-    real = velocity_dialog.weighted_mean
+    real = velocity_dialog.fit_spread
     calls = []
 
     def counting(values):
         calls.append(list(values))
         return real(values)
 
-    monkeypatch.setattr(velocity_dialog, "weighted_mean", counting)
+    monkeypatch.setattr(velocity_dialog, "fit_spread", counting)
     _dialog(plugin)
     assert len(calls) == 1
     assert message_log == []
+
+
+def test_the_columns_say_apex_and_rdp(plugin):
+    dialog = _dialog(plugin)
+    headers = [
+        dialog.table.horizontalHeaderItem(c).text() for c in range(dialog.table.columnCount())
+    ]
+    assert headers == ["", "Apex (ns)", "v (m/ns)", "RDP", "rms (ns)", "points", ""]
+
+
+def test_a_fit_shows_its_velocity_and_rdp_at_display_precision(plugin):
+    s, key = plugin.session, plugin.session.keys()[0]
+    s.add_velocity_fit(key, _stored(20.0, 0.1, 0.002))
+    dialog = _dialog(plugin)
+    assert dialog.table.item(0, 1).text() == "20.0"
+    assert dialog.table.item(0, 2).text() == "0.100"
+    assert dialog.table.item(0, 3).text() == "9.0"
+
+
+def test_a_header_click_sorts_by_rdp(plugin):
+    s, key = plugin.session, plugin.session.keys()[0]
+    for i, v in enumerate((0.08, 0.10, 0.09)):
+        s.add_velocity_fit(key, _stored(15.0 + 12 * i, v))
+    dialog = _dialog(plugin)
+    dialog.table.horizontalHeader().sectionClicked.emit(3)
+    shown = [dialog.table.item(r, 2).text() for r in range(3)]
+    assert shown == ["0.100", "0.090", "0.080"]  # RDP ascending is v descending
+
+
+def test_a_picked_fit_is_applied_unrounded_at_three_decimals(plugin):
+    s, key = plugin.session, plugin.session.keys()[0]
+    fit_id = s.add_velocity_fit(key, _stored(20.0, 0.10234, 0.002))
+    dialog = _dialog(plugin)
+    dialog.select_fit(fit_id)
+    assert dialog.spin.value() == pytest.approx(0.102)
+    assert dialog.velocity().surface_velocity == pytest.approx(0.10234, abs=1e-6)
+    assert [(m.line_key, m.fit_id) for m in dialog.chosen_source().members] == [(key, fit_id)]
+
+
+def test_an_untouched_apply_keeps_a_velocity_with_more_decimals_than_the_box(plugin):
+    s, key = plugin.session, plugin.session.keys()[0]
+    fit_id = s.add_velocity_fit(key, _stored(20.0, 0.08, 0.002))
+    first = _dialog(plugin)
+    first.select_fit(fit_id)
+    record = first.chosen_source()
+    s.apply_line_velocity(key, VelocityModel.constant(0.08012345678), record)
+
+    dialog = _dialog(plugin)
+    _apply(plugin, dialog)
+
+    line = s.line_for_key(key)
+    assert line.velocity.surface_velocity == 0.08012345678
+    assert line.velocity_source == record
+
+
+def test_the_average_shows_rdp_too(plugin):
+    _save_three(plugin)
+    dialog = _dialog(plugin)
+    v, sg = _expected_mean()
+    assert dialog.average_text() == (
+        f"{velocity_number(v)} ± {velocity_number(sg)} m/ns · "
+        f"RDP {rdp_number(rdp_from_velocity(v))} ± {rdp_number(rdp_sigma(v, sg))}"
+    )
+    assert dialog.average_meta_text().endswith(" · v from 0.090 to 0.092")
 
 
 def test_use_average_then_apply_records_the_ticked_fits_unrounded(plugin, message_log):
@@ -1389,14 +1508,14 @@ def test_use_average_then_apply_records_the_ticked_fits_unrounded(plugin, messag
     ids = _save_three(plugin)
     dialog = _dialog(plugin)
     dialog.use_average_button.click()
-    assert dialog.spin.value() == pytest.approx(_expected_mean()[0], abs=5e-5)
+    assert dialog.spin.value() == pytest.approx(_expected_mean()[0], abs=5e-4)
     _apply(plugin, dialog)
 
     line = s.line_for_key(key)
     assert line.velocity.surface_velocity == pytest.approx(_expected_mean()[0], rel=1e-12)
-    from nsgeo.velocity_source import METHOD_WEIGHTED_MEAN
+    from nsgeo.velocity_source import METHOD_MEAN
 
-    assert line.velocity_source.method == METHOD_WEIGHTED_MEAN
+    assert line.velocity_source.method == METHOD_MEAN
     assert [(m.line_key, m.fit_id) for m in line.velocity_source.members] == _refs(plugin, ids)
     assert line.velocity_source.applied_at is not None
     assert message_log == []
@@ -1465,10 +1584,10 @@ def test_a_number_typed_over_the_average_drops_the_record(plugin, message_log):
     _save_three(plugin)
     dialog = _dialog(plugin)
     dialog.use_average_button.click()
-    dialog.spin.setValue(0.0777)
+    dialog.spin.setValue(0.078)
     _apply(plugin, dialog)
     line = s.line_for_key(key)
-    assert line.velocity == VelocityModel.constant(0.0777)
+    assert line.velocity == VelocityModel.constant(0.078)
     assert line.velocity_source is None
     assert message_log == []
 
@@ -1507,14 +1626,14 @@ def test_the_note_names_a_deleted_member_and_a_time_zero_change(plugin, message_
     _record_of(plugin, [first, second])
     assert "(applied 2026-11-01)" in _dialog(plugin).source_note_text()
     s.remove_velocity_fit(key, second)
-    s.append_step(key, build_step("time_zero", mode="sample", sample=51))
+    s.append_step(key, build_step("time_zero", mode="sample", sample=80))
     moved = fit_at_zero(stored, s.line_for_key(key).distance_along(), s.line_zero(key))
 
     note = _dialog(plugin).source_note_text()
 
     assert "This velocity is the average of 2 fits" in note
     assert "deleted" in note
-    assert f"now gives {moved.v_m_ns:.4f}" in note
+    assert f"now gives {velocity_number(moved.v_m_ns)}" in note
     assert message_log == []
 
 
@@ -1524,6 +1643,84 @@ def test_a_record_with_every_member_unchanged_has_no_change_lines(plugin, messag
     note = _dialog(plugin).source_note_text()
     assert note == "This velocity is the average of 3 fits (applied 2026-11-01)."
     assert _dialog_without_record(plugin) is not None
+    assert message_log == []
+
+
+def _old_weighted_record(plugin, ids, v):
+    """A record as a build before this change applied an average: method "weighted mean"."""
+    from nsgeo.velocity_source import METHOD_WEIGHTED_MEAN, SourceFit, VelocitySource
+
+    s, key = plugin.session, plugin.session.keys()[0]
+    line = s.line_for_key(key)
+    members = tuple(SourceFit.of(key, i, line.path.stem, line.velocity_fits[i]) for i in ids)
+    record = VelocitySource(METHOD_WEIGHTED_MEAN, members, v, 0.001, "2026-11-01T00:00:00Z")
+    s.apply_line_velocity(key, VelocityModel.constant(v), record)
+    return record
+
+
+def test_old_weighted_record_note_names_the_plain_mean(plugin, message_log):
+    ids = _save_three(plugin, ((9.8, 0.10, 0.001), (15.0, 0.12, 0.010), (22.4, 0.14, 0.002)))
+    _old_weighted_record(plugin, ids, 0.10809523809523809)
+    mean = fit_spread([_stored(t, v).v_m_ns for t, v in ((9.8, 0.10), (15.0, 0.12), (22.4, 0.14))])
+    note = _dialog(plugin).source_note_text()
+    assert note.split("\n")[0] == (
+        "This velocity is the average of 3 fits (applied 2026-11-01), weighted the old way; "
+        f"these fits now average {velocity_number(mean.mean)}."
+    )
+    assert "0.120" in note
+    assert message_log == []
+
+
+def test_an_untouched_apply_on_an_old_record_keeps_it_and_the_site_version(plugin, message_log):
+    import json
+
+    from nsgeo_qgis.session import SURVEY_FILE
+
+    s, key = plugin.session, plugin.session.keys()[0]
+    ids = _save_three(plugin)
+    record = _old_weighted_record(plugin, ids, 0.0911)
+    dialog = _dialog(plugin)
+    dialog.accept()  # Apply, touching nothing
+    s.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
+
+    s.save(allow_absolute=True)
+
+    line = s.line_for_key(key)
+    assert line.velocity_source == record and line.velocity == VelocityModel.constant(0.0911)
+    saved = json.loads((s.root / SURVEY_FILE).read_text())
+    assert saved["schema_version"] == 3
+    assert message_log == []
+
+
+def test_old_record_whose_plain_mean_agrees_has_no_clause(plugin, message_log):
+    ids = _save_three(plugin, ((9.8, 0.10, 0.002), (15.0, 0.12, 0.002), (22.4, 0.14, 0.002)))
+    mean = fit_spread([_stored(t, v).v_m_ns for t, v in ((9.8, 0.10), (15.0, 0.12), (22.4, 0.14))])
+    _old_weighted_record(plugin, ids, mean.mean)
+    assert _dialog(plugin).source_note_text() == (
+        "This velocity is the average of 3 fits (applied 2026-11-01), weighted the old way."
+    )
+    assert message_log == []
+
+
+def test_old_record_with_no_members_left(plugin, message_log):
+    s, key = plugin.session, plugin.session.keys()[0]
+    ids = _save_three(plugin)
+    _old_weighted_record(plugin, ids, 0.0911)
+    for i in ids:
+        s.remove_velocity_fit(key, i)
+    note = _dialog(plugin).source_note_text()
+    first = note.split("\n")[0]
+    assert first == (
+        "This velocity is the average of 3 fits (applied 2026-11-01), weighted the old way."
+    )
+    assert message_log == []
+
+
+def test_a_new_mean_record_note_is_unchanged(plugin, message_log):
+    ids = _save_three(plugin)
+    _record_of(plugin, ids)
+    first = _dialog(plugin).source_note_text().split("\n")[0]
+    assert first == "This velocity is the average of 3 fits (applied 2026-11-01)."
     assert message_log == []
 
 
@@ -1636,7 +1833,7 @@ def test_a_gps_fit_is_listed_at_its_wheel_velocity(gps_site, even, message_log):
     dialog = _gps_dialog(session, key)
 
     cell = dialog.table.item(0, 2).text()
-    v = float(cell.split(" ± ")[0])
+    v = float(cell)
     assert v == pytest.approx(0.1, abs=5e-4)  # the wheel's, not the GPS's
     assert dialog.flag_text(0) == ""
     dialog.select_row(0)
@@ -1655,12 +1852,15 @@ def test_an_applied_velocity_whose_fit_changed_is_flagged_not_changed(gps_site, 
 
     dialog = _gps_dialog(session, key)
 
-    new = float(dialog.table.item(0, 2).text().split(" ± ")[0])
+    new = float(dialog.table.item(0, 2).text())
     note = dialog.source_note_text()
-    assert f"FILE__001's fit at {old.t0_ns:.1f} ns now gives {new:.4f}" in note
+    assert f"FILE__001's fit at {old.t0_ns:.1f} ns now gives {velocity_number(new)}" in note
     assert "time zero changed" not in note
     # The row says so too, as neutrally: the zero did not change, the ruler did.
-    assert f"applied {old.v_m_ns:.4f}; now measures {new:.4f}" in dialog.flag_text(0)
+    assert (
+        f"applied {velocity_number(old.v_m_ns)}; now measures {velocity_number(new)}"
+        in dialog.flag_text(0)
+    )
     assert "time zero" not in dialog.flag_text(0)
     dialog.accept()  # untouched: the applied velocity is flagged, never rewritten
     session.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
@@ -1685,7 +1885,9 @@ def test_a_fit_across_a_carry_is_listed_and_cannot_be_applied(gps_site, message_
     assert dialog.table.rowCount() == 1
     assert CROSSES_CARRY_FIT in dialog.flag_text(0)
     assert "time zero" not in dialog.flag_text(0)
-    assert f"{old.v_m_ns:.4f}" not in _row_text(dialog, 0)  # no stored velocity offered
+    assert f"{velocity_number(old.v_m_ns)}" not in _row_text(
+        dialog, 0
+    )  # no stored velocity offered
     assert not dialog.table.item(0, 0).flags() & Qt.ItemFlag.ItemIsUserCheckable
     assert dialog.ticked_refs() == []
     assert not dialog.use_average_button.isEnabled()
@@ -1697,6 +1899,63 @@ def test_a_fit_across_a_carry_is_listed_and_cannot_be_applied(gps_site, message_
     session.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
     assert session.line_for_key(key).velocity is None
     assert list(session.line_for_key(key).velocity_fits) == [fit_id]  # kept
+    assert message_log == []
+
+
+def test_an_old_average_note_counts_only_the_usable_members(gps_site, message_log):
+    # Three members of an old weighted record: one now crosses the carry, so the
+    # clause "these fits now average" is the mean of the other two alone.
+    import dataclasses
+
+    from nsgeo.velocity_source import METHOD_WEIGHTED_MEAN, SourceFit, VelocitySource
+
+    session, add = gps_site
+    key = add(CARRIED_WALK)
+    wheel = np.arange(WALK_N) / WALK_TPM
+    odd = dataclasses.replace(fit_saved_on(wheel), v_m_ns=0.2)  # far from the others' 0.100
+    across = session.add_velocity_fit(key, odd)
+    left_a = session.add_velocity_fit(key, fit_saved_on(wheel, traces=(50, 40, 30, 20, 10)))
+    left_b = session.add_velocity_fit(key, fit_saved_on(wheel, traces=(55, 45, 35, 25, 15)))
+    line = session.line_for_key(key)
+    members = tuple(
+        SourceFit.of(key, i, line.path.stem, line.velocity_fits[i])
+        for i in (across, left_a, left_b)
+    )
+    record = VelocitySource(METHOD_WEIGHTED_MEAN, members, 0.07, 0.001, "2026-11-01T00:00:00Z")
+    session.apply_line_velocity(key, VelocityModel.constant(0.07), record)
+
+    dialog = _gps_dialog(session, key)
+
+    rows = {dialog.fit_id_at_row(r): r for r in range(dialog.table.rowCount())}
+    assert CROSSES_CARRY_FIT in dialog.flag_text(rows[across])
+    usable = [dialog._by_ref[(key, i)].v_m_ns for i in (left_a, left_b)]
+    assert all(v == pytest.approx(0.1, abs=5e-4) for v in usable)
+    assert dialog.source_note_text().splitlines()[0] == (
+        "This velocity is the average of 3 fits (applied 2026-11-01), weighted the old way; "
+        f"these fits now average {velocity_number(sum(usable) / 2)}."
+    )
+    assert message_log == []
+
+
+def test_poorly_constrained_is_not_shown_on_a_fit_that_cannot_be_measured(
+    gps_site, monkeypatch, message_log
+):
+    # Noise-free test points always fit tightly, so make the rule say yes for every fit:
+    # a fit across a carry still gets only its carry note.
+    import nsgeo_qgis.ui.velocity_dialog as vd
+
+    monkeypatch.setattr(vd, "poorly_constrained", lambda *a, **k: True)
+    session, add = gps_site
+    key = add(CARRIED_WALK)
+    wheel = np.arange(WALK_N) / WALK_TPM
+    across = session.add_velocity_fit(key, fit_saved_on(wheel))
+    beside = session.add_velocity_fit(key, fit_saved_on(wheel, traces=(50, 40, 30, 20, 10)))
+
+    dialog = _gps_dialog(session, key)
+
+    rows = {dialog.fit_id_at_row(r): r for r in range(dialog.table.rowCount())}
+    assert dialog.flag_text(rows[across]) == CROSSES_CARRY_FIT
+    assert "poorly constrained" in dialog.flag_text(rows[beside])  # the rule still bites
     assert message_log == []
 
 
@@ -1759,10 +2018,11 @@ def test_a_fit_across_a_carry_is_flagged_even_when_the_zero_is_unknown(gps_site)
     a, b = rows[across], rows[beside]
     assert CROSSES_CARRY_FIT in dialog.flag_text(a)  # a carry needs no zero to be found
     assert dialog.table.item(a, 2).text() == "—"
+    assert dialog.table.item(a, 3).text() == "—"  # the RDP, as the velocity
     assert not dialog.table.item(a, 0).flags() & Qt.ItemFlag.ItemIsUserCheckable
     # The other fit as today with an unknown zero: its stored numbers, usable.
     assert dialog.flag_text(b) == ""
-    assert dialog.table.item(b, 2).text().startswith(f"{one_side.v_m_ns:.4f}")
+    assert dialog.table.item(b, 2).text().startswith(f"{velocity_number(one_side.v_m_ns)}")
     assert dialog.ticked_refs() == [(key, beside)]
     seeded = dialog.spin.value()
     dialog.select_fit(across)
@@ -1785,3 +2045,203 @@ def test_the_profile_label_names_the_carry_when_the_zero_is_unknown(gps_site):
     assert session.line_zero(key) is None  # nothing attached: the label does not read the line
 
     assert velocity_source(session, key) == f"line override (its fit {CROSSES_CARRY_FIT})"
+
+
+# ---- Export CSV… ---------------------------------------------------------------
+
+
+def _save_as(answer_modal, path):
+    return answer_modal(QFileDialog, "getSaveFileName", (str(path), "CSV (*.csv)"))
+
+
+def _read_csv(path):
+    with open(path, encoding="utf-8", newline="") as handle:
+        header, *rows = csv.reader(handle)
+    return header, [dict(zip(header, row, strict=True)) for row in rows]
+
+
+def test_export_writes_every_fit_in_table_order(plugin, answer_modal, tmp_path, message_log):
+    s, key = plugin.session, plugin.session.keys()[0]
+    ids = [
+        s.add_velocity_fit(key, _stored(18.0 + 10 * i, v, apex=apex))
+        for i, (v, apex) in enumerate(((0.0900, 20), (0.1200, 30), (0.1000, 40)))
+    ]
+    dialog = _dialog(plugin)
+    dialog.set_ticked([(key, ids[0]), (key, ids[1])])  # one unticked: still exported
+    click_header_section(dialog.table.horizontalHeader(), 2)  # by v
+    target = tmp_path / "out.csv"
+    _save_as(answer_modal, target)
+
+    dialog.export_button.click()
+
+    header, rows = _read_csv(target)
+    assert header[0] == "line" and len(rows) == 3
+    assert [r["fit"] for r in rows] == [dialog.fit_id_at_row(r) for r in range(3)]
+    assert [r["fit"] for r in rows] == [ids[0], ids[2], ids[1]]
+    metres = synthetic_metres()
+    for row, line in zip(range(3), rows, strict=True):
+        assert line["v_m_ns"] == dialog.table.item(row, 2).text()
+        assert line["apex_distance_m"] == f"{metres[int(line['apex_trace'])]:.2f}"
+        assert line["flag"] == dialog.flag_text(row)
+    assert message_log == []
+
+
+def test_export_offers_the_line_name_in_the_site_folder(plugin, answer_modal, tmp_path):
+    s, key = plugin.session, plugin.session.keys()[0]
+    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    calls = _save_as(answer_modal, tmp_path / "x.csv")
+    dialog = _dialog(plugin)
+
+    dialog.export_button.click()
+
+    assert calls[0][0][2] == str(s.root / "FILE__001-velocity-fits.csv")
+    assert calls[0][0][3] == "CSV (*.csv)"
+
+
+def test_export_adds_csv_to_a_bare_name(plugin, answer_modal, tmp_path):
+    s, key = plugin.session, plugin.session.keys()[0]
+    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    _save_as(answer_modal, tmp_path / "fits")
+    dialog = _dialog(plugin)
+
+    dialog.export_button.click()
+
+    assert (tmp_path / "fits.csv").is_file()
+
+
+def test_export_adds_csv_to_a_name_with_a_dot(plugin, answer_modal, tmp_path):
+    s, key = plugin.session, plugin.session.keys()[0]
+    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    _save_as(answer_modal, tmp_path / "PP v1.2")
+    dialog = _dialog(plugin)
+
+    dialog.export_button.click()
+
+    assert (tmp_path / "PP v1.2.csv").is_file()
+    assert not (tmp_path / "PP v1.2").exists()
+
+
+def test_export_changes_nothing(plugin, answer_modal, tmp_path):
+    s, key = plugin.session, plugin.session.keys()[0]
+    s.apply_line_velocity(key, VelocityModel.constant(0.0889), None)
+    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    line = s.line_for_key(key)
+    before = (line.velocity, line.velocity_source, dict(line.velocity_fits))
+    _save_as(answer_modal, tmp_path / "out.csv")
+    dialog = _dialog(plugin)
+    dialog.show()
+    shown, result = dialog.isVisible(), dialog.result()
+
+    dialog.export_button.click()
+
+    line = s.line_for_key(key)
+    assert (line.velocity, line.velocity_source, dict(line.velocity_fits)) == before
+    assert dialog.isVisible() == shown and dialog.result() == result
+    dialog.close()
+
+
+def test_export_cancelled_writes_nothing(plugin, answer_modal):
+    s, key = plugin.session, plugin.session.keys()[0]
+    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    answer_modal(QFileDialog, "getSaveFileName", ("", ""))
+    dialog = _dialog(plugin)
+
+    dialog.export_button.click()
+
+    assert not list(s.root.glob("*.csv"))
+
+
+def test_a_failed_export_says_why(plugin, answer_modal, tmp_path, message_log):
+    s, key = plugin.session, plugin.session.keys()[0]
+    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    folder = tmp_path / "a folder.csv"
+    folder.mkdir()
+    _save_as(answer_modal, folder)
+    warned = answer_modal(QMessageBox, "warning", QMessageBox.StandardButton.Ok)
+    dialog = _dialog(plugin)
+    dialog.show()
+
+    dialog.export_button.click()
+
+    assert len(warned) == 1 and str(folder) in warned[0][0][2]
+    assert dialog.isVisible()
+    assert message_log == []
+    dialog.close()
+
+
+def test_export_needs_a_fit(plugin, answer_modal):
+    s, key = plugin.session, plugin.session.keys()[0]
+    assert not _dialog(plugin).export_button.isEnabled()
+    fit_id = s.add_velocity_fit(key, _stored(18.0, 0.09))
+    dialog = _dialog(plugin)
+    assert dialog.export_button.isEnabled()
+
+    answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Yes)
+    dialog.select_fit(fit_id)
+    dialog.delete_button.click()
+
+    assert dialog.table.rowCount() == 0
+    assert not dialog.export_button.isEnabled()
+
+
+def test_export_with_no_distance_calibration_leaves_distance_blank(
+    plugin, answer_modal, tmp_path, monkeypatch, message_log
+):
+    s, key = plugin.session, plugin.session.keys()[0]
+    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    dialog = _dialog(plugin)
+
+    def _no_axis(self):
+        raise ValueError("no distance calibration")
+
+    monkeypatch.setattr(Line, "measuring_axis", _no_axis)
+    target = tmp_path / "out.csv"
+    _save_as(answer_modal, target)
+
+    dialog.export_button.click()
+
+    _, rows = _read_csv(target)
+    assert rows[0]["apex_distance_m"] == "" and rows[0]["v_m_ns"] != ""
+    assert message_log == []
+
+
+# ---- the plain mean and its scatter ---------------------------------------------
+
+
+def test_three_ticked_fits_show_the_plain_mean_and_its_scatter(plugin):
+    # The old weighted mean of these would be 0.1081.
+    _save_three(plugin, ((9.8, 0.10, 0.001), (15.0, 0.12, 0.010), (22.4, 0.14, 0.002)))
+    dialog = _dialog(plugin)
+    v, se = _expected_mean(((9.8, 0.10, 0.001), (15.0, 0.12, 0.010), (22.4, 0.14, 0.002)))
+    assert v == pytest.approx(0.12)
+    assert dialog.average_text() == _average_text(v, se)
+    assert dialog.average_text().startswith("0.120 ± 0.012 m/ns · RDP ")
+    assert dialog.average_meta_text().endswith(" · v from 0.100 to 0.140")
+
+
+def test_two_ticked_fits_show_no_plus_minus(plugin):
+    _save_three(plugin, ((9.8, 0.109, 0.002), (15.0, 0.135, 0.002)))
+    dialog = _dialog(plugin)
+    v = fit_spread([0.109, 0.135]).mean
+    assert dialog.average_text() == _average_text(v, None)
+    assert dialog.average_text().startswith("0.122 m/ns")
+    assert dialog.average_meta_text().endswith(" · apex from 9.8 to 15.0 ns · v 0.109 and 0.135")
+
+
+def test_three_identical_fits_average_with_zero_spread(plugin, message_log):
+    _save_three(plugin, ((9.8, 0.10, 0.002), (15.0, 0.10, 0.002), (22.4, 0.10, 0.002)))
+    dialog = _dialog(plugin)
+    assert dialog.average_text().startswith("0.100 ± 0.000 m/ns")
+    assert message_log == []
+
+
+def test_use_average_and_apply_stores_a_mean_record(plugin, message_log):
+    s, key = plugin.session, plugin.session.keys()[0]
+    _save_three(plugin, ((9.8, 0.10, 0.002), (15.0, 0.12, 0.002), (22.4, 0.14, 0.002)))
+    dialog = _dialog(plugin)
+    dialog.use_average_button.click()
+    _apply(plugin, dialog)
+    line = s.line_for_key(key)
+    assert line.velocity.surface_velocity == pytest.approx(0.12, rel=1e-9)
+    assert line.velocity_source.method == "mean"
+    assert message_log == []

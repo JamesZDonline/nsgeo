@@ -24,6 +24,7 @@ def plugin(fake_iface, tmp_path, answer_modal):
     has a fit at apex 100, line 2 two fits (fit-2 at apex 200), line 3 none."""
     import nsgeo_qgis
 
+    _delete_later_now()
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
     plugin = nsgeo_qgis.classFactory(fake_iface)
     plugin.initGui()
@@ -53,6 +54,17 @@ def plugin(fake_iface, tmp_path, answer_modal):
         yield plugin
     finally:
         plugin.unload()
+        _delete_later_now()
+
+
+def _delete_later_now():
+    """Delete now what earlier tests' unloads left to `deleteLater`. Nothing
+    runs an event loop between tests, so otherwise a whole plugin's panels
+    are torn down inside the next `_wait()`, and the review's settle timer
+    fires after the wait has ended."""
+    from qgis.PyQt.QtCore import QCoreApplication, QEvent
+
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def _stored(t0, v, *, apex):

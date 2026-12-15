@@ -7,6 +7,7 @@ from nsgeo.velocity_fit import (
     fit_at_zero,
     fit_hyperbola,
     fit_number,
+    poorly_constrained,
     radar_clock_note,
     refit,
     unusable_fit_note,
@@ -431,10 +432,11 @@ def test_radar_clock_note_without_velocities_has_no_middle_sentence():
     assert "Measured from" not in radar_clock_note(-0.48, 0.2165, None, 0.07)
 
 
-def test_applied_fit_note_is_quiet_when_the_velocities_agree_at_4dp():
+def test_applied_fit_note_is_quiet_when_the_velocities_agree_at_3dp():
     assert applied_fit_note(0.07031, 0.07034) == ""
+    assert applied_fit_note(0.0703, 0.0704) == ""
     # Neutral about the cause: a new time zero, or a new ruler (#262).
-    assert applied_fit_note(0.0703, 0.0712) == "applied 0.0703; now measures 0.0712"
+    assert applied_fit_note(0.0703, 0.0712) == "applied 0.070; now measures 0.071"
 
 
 def test_unusable_fit_note_carries_the_reason():
@@ -456,3 +458,8 @@ def test_unusable_fit_note_carries_the_reason():
 )
 def test_fit_number_reads_n_of_a_fit_n_id_and_0_otherwise(fit_id, n):
     assert fit_number(fit_id) == n
+
+
+def test_poorly_constrained_is_strictly_over_a_fifth():
+    assert not poorly_constrained(0.1, 0.02)
+    assert poorly_constrained(0.1, 0.0201)
