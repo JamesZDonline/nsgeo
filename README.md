@@ -98,7 +98,7 @@ issues and smaller gaps are tracked in the
 
 ## Roadmap
 
-*Last updated 2026-12-11.* Large pieces of work are numbered milestones (M0,
+*Last updated 2026-12-14.* Large pieces of work are numbered milestones (M0,
 M1, …), each designed in [`docs/superpowers/specs/`](docs/superpowers/specs/)
 before it is built. Smaller requests are issues. This list is updated whenever
 a milestone merges or the plan changes.
@@ -170,10 +170,11 @@ release's notes list everything in it.
   line added on its own. A **Place by** column on the GPS page changes it per
   line, both ways; a survey without RTK keeps placing such lines on their
   fixes. Built, pull request [#308] open; the walkthrough is next.
-- **Wavelength on the profile** ([#315]): λ beside the velocity, from the
-  line's own dominant frequency after processing (before any gain step), as a
-  yardstick for the smallest thing the radargram resolves. Designed; being
-  built.
+- **Wavelength on the profile** ([#315]): λ beside the velocity, as a
+  yardstick for the smallest thing the radargram resolves (about λ/2). The
+  frequency is the centre of the line's raw record, put through its ticked
+  Bandpass steps. Built and walked, pull request [#321] open; merging is
+  next.
 
 ### Next, in order
 
@@ -237,7 +238,9 @@ Grouped by area. The order within a group is not a priority.
   slices ([#201]); the hyperbola tracer's known limits on layered ground and
   on very wide boxes ([#209]).
 - **Processing and the profile:** deconvolution, with ways to see whether a
-  real reflection hides in a multiple ([#214]).
+  real reflection hides in a multiple ([#214]); in the Spectrum view, mark
+  the centre frequency λ is worked out from ([#319]), and an option to show
+  the raw record's spectrum through the ticked bandpasses ([#320]).
 - **Sites and the Survey panel:** more than one site in a QGIS project
   ([#132]); Whole site sharpening as you zoom, for sites too big to draw at the
   cell size ([#138]). Whether several sites will ever be open at once is still
@@ -441,6 +444,9 @@ Grouped by area. The order within a group is not a priority.
 [#310]: https://github.com/JamesZDonline/nsgeo/pull/310
 [#312]: https://github.com/JamesZDonline/nsgeo/pull/312
 [#315]: https://github.com/JamesZDonline/nsgeo/issues/315
+[#319]: https://github.com/JamesZDonline/nsgeo/issues/319
+[#320]: https://github.com/JamesZDonline/nsgeo/issues/320
+[#321]: https://github.com/JamesZDonline/nsgeo/pull/321
 
 ## Why
 
