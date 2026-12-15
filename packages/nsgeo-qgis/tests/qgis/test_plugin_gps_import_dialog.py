@@ -8,22 +8,27 @@ import numpy as np
 import pytest
 from nsgeo.geometry import Grid, GridPlacement, TrackPlacement
 from nsgeo.processing import build_step
+from nsgeo_qgis.gps_import import LOST_RTK
 from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.ui.add_data_dialog import GPS, AddDataDialog
 from nsgeo_qgis.ui.add_data_dialog import GRID as MODE_GRID
 from nsgeo_qgis.ui.gps_import_dialog import (
     COL_ENDS,
     COL_GAP,
+    COL_OUTSIDE,
+    COL_PLACE,
     COL_STATUS,
+    COL_STATUS_OUTSIDE,
     EMPTY_STATUS,
     HEADERS,
+    NEW_GRID_NEEDS_GPS,
     lonlat_to_xy,
 )
 from nsgeo_qgis.ui.preset_box import PRESET_GONE
 from plugin_testing import synthetic_dzt, synthetic_gps_dzt
 from qgis.core import QgsCoordinateReferenceSystem, QgsProject
 from qgis.PyQt.QtCore import QEvent, Qt
-from qgis.PyQt.QtWidgets import QFormLayout, QMessageBox
+from qgis.PyQt.QtWidgets import QComboBox, QFormLayout, QMessageBox
 from tests.real_data import GPS_LINES
 
 LAT0, LON0 = 45.2, 10.5
@@ -120,8 +125,8 @@ def test_adding_files_plans_rows_and_shows_the_coordinates(session, tmp_path):
     d_dlg = gps_dialog(session)
     d = d_dlg.gps_page
     assert d_dlg.windowTitle() == "Add GPR data into a new grid"
-    assert [d.table.horizontalHeaderItem(c).text() for c in range(6)] == HEADERS
-    assert HEADERS == ["File", "Traces", "RTK fixes", "Without RTK", "Ends", "Status"]
+    assert [d.table.horizontalHeaderItem(c).text() for c in range(7)] == HEADERS
+    assert HEADERS == ["File", "Traces", "RTK fixes", "Without RTK", "Place by", "Ends", "Status"]
     assert d.status.text() == EMPTY_STATUS
     assert not d_dlg.import_button.isEnabled()
 
@@ -133,16 +138,24 @@ def test_adding_files_plans_rows_and_shows_the_coordinates(session, tmp_path):
 
     assert d.table.rowCount() == 3
     # sorted like the tape import: by trailing number
-    assert cells(d, 0) == ["FILE__001.DZT", "200", "4 of 4", "—", "2.50 / 2.40 m", "ready"]
-    assert cells(d, 1) == ["FILE__002.DZT", "200", "3 of 4", "10.0 m", "2.50 / 2.40 m", "ready"]
-    assert cells(d, 2) == ["FILE__003.DZT", "60", "—", "—", "—", "no DZG beside it"]
+    assert cells(d, 0) == ["FILE__001.DZT", "200", "4 of 4", "—", "GPS", "2.50 / 2.40 m", "ready"]
+    assert cells(d, 1) == [
+        "FILE__002.DZT",
+        "200",
+        "3 of 4",
+        "10.0 m",
+        "GPS",
+        "2.50 / 2.40 m",
+        "ready",
+    ]
+    assert cells(d, 2) == ["FILE__003.DZT", "60", "—", "—", "Grid", "—", "no DZG beside it"]
     assert d.status.text() == "Name the new grid."
     assert not d_dlg.import_button.isEnabled()
-    assert d_dlg.import_button.text() == "Import 2 line(s) into a new grid"
+    assert d_dlg.import_button.text() == "Import 2 line(s) into a new grid, hand on 1 to Grid"
     ready(d)
-    assert d.status.text() == "2 of 3 file(s) ready to import."
+    assert d.status.text() == "2 of 3 file(s) ready to import, 1 to hand on to Grid."
     assert d_dlg.windowTitle() == "Add GPR data into new grid G1"
-    assert d_dlg.import_button.text() == "Import 2 line(s) into new grid G1"
+    assert d_dlg.import_button.text() == "Import 2 line(s) into new grid G1, hand on 1 to Grid"
     assert d_dlg.import_button.isEnabled()
     assert d.crs_label.text() == "EPSG:32632"
     assert d.note_label.text() == ""
@@ -213,6 +226,7 @@ def test_a_file_already_in_the_site_shows_how_to_switch(session, tmp_path):
         "200",
         "4 of 4",
         "—",
+        "",
         "2.50 / 2.40 m",
         "already in the site",
     ]
@@ -819,12 +833,13 @@ def test_an_existing_grid_shows_metres_outside_and_refuses_a_line_wholly_outside
     d.add_files(files)
     d.target_combo.setCurrentIndex(d.target_combo.findData("A"))
     heads = [d.table.horizontalHeaderItem(c).text() for c in range(d.table.columnCount())]
-    assert heads == [*HEADERS[:5], "Outside A", "Status"]
-    assert cells(d, 0)[5].endswith(" m") and not cells(d, 0)[5].startswith("all")
-    assert 6.5 < float(cells(d, 0)[5].split()[0]) < 7.3
-    assert colours(d, 0, 5) == AMBER
-    assert cells(d, 2)[5].startswith("all 19.") and cells(d, 2)[6] == "outside A"
-    assert colours(d, 2, 5) == RED and colours(d, 2, 6) == RED
+    assert heads == [*HEADERS[:6], "Outside A", "Status"]
+    assert cells(d, 0)[6].endswith(" m") and not cells(d, 0)[6].startswith("all")
+    assert 6.5 < float(cells(d, 0)[6].split()[0]) < 7.3
+    assert colours(d, 0, 6) == AMBER
+    assert cells(d, 2)[6].startswith("all 19.") and cells(d, 2)[7] == "outside A"
+    assert cells(d, 2)[COL_PLACE] == ""
+    assert colours(d, 2, 6) == RED and colours(d, 2, 7) == RED
     assert d_dlg.import_button.text() == "Import 2 line(s) into A"
     d_dlg.accept()
     assert [ln.placement.grid_id for ln in session.site.lines] == ["A", "A"]
@@ -1064,3 +1079,197 @@ def test_the_sixty_real_lines_fit_a_new_grid_they_sit_inside(plugin, project_deg
     # inside to the last trace or two.
     assert float(np.mean(fractions)) >= 0.99
     assert sorted(fractions)[1] >= 0.99 and min(fractions) >= 0.85
+
+
+# ---- Place by: a line without RTK among RTK lines (M17d) -------------------------
+
+FLOAT = {25: 5, 75: 5, 125: 5, 175: 5}
+
+
+def place_combo(d, row):
+    return d.table.cellWidget(row, COL_PLACE)
+
+
+def three_rows(session, tmp_path):
+    """An RTK line, a line without RTK and a file with no DZG, on the GPS page."""
+    raw = tmp_path / "raw"
+    a = gps_file(raw, "FILE__001.DZT")
+    b = gps_file(raw, "FILE__002.DZT", FLOAT)
+    c = synthetic_dzt(raw, "FILE__003.DZT")
+    d_dlg = gps_dialog(session)
+    d_dlg.gps_page.add_files([a, b, c])
+    return d_dlg, d_dlg.gps_page, (a, b, c)
+
+
+def test_place_by_shows_gps_a_drop_down_or_grid(session, tmp_path):
+    d_dlg, d, (a, b, c) = three_rows(session, tmp_path)
+    assert HEADERS[COL_PLACE] == "Place by"
+    assert [cells(d, r)[COL_PLACE] for r in range(3)] == ["GPS", "Grid", "Grid"]
+    assert place_combo(d, 0) is None and place_combo(d, 2) is None
+    combo = place_combo(d, 1)
+    assert isinstance(combo, QComboBox)
+    assert [combo.itemText(i) for i in range(combo.count())] == ["GPS fixes", "Grid"]
+    assert combo.currentText() == "Grid"
+    assert cells(d, 1)[COL_STATUS] == LOST_RTK
+    assert cells(d, 1)[COL_ENDS] != "—"  # planned: its ends still show
+    assert (d.n_ready, d.n_hand_on) == (1, 2)
+    assert (d.place_by(a), d.place_by(b), d.place_by(c)) == ("GPS", "Grid", "Grid")
+    d_dlg.reject()
+
+
+def test_the_import_button_and_status_name_the_hand_on(session, tmp_path):
+    d_dlg, d, _ = three_rows(session, tmp_path)
+    ready(d)
+    assert d_dlg.import_button.text() == "Import 1 line(s) into new grid G1, hand on 2 to Grid"
+    assert d.status.text() == "1 of 3 file(s) ready to import, 2 to hand on to Grid."
+    d_dlg.reject()
+
+
+def test_setting_a_lost_line_to_gps_fixes_makes_it_ready(session, tmp_path):
+    d_dlg, d, (_, b, _) = three_rows(session, tmp_path)
+    d.set_place_by(b, "GPS fixes")
+    assert (d.n_ready, d.n_hand_on) == (2, 1)
+    assert cells(d, 1)[COL_STATUS].startswith("ready · no RTK fix")
+    assert place_combo(d, 1).currentText() == "GPS fixes"
+    assert d.place_by(b) == "GPS fixes"
+    d_dlg.reject()
+
+
+def test_changing_place_by_twice_in_a_row_keeps_the_page_working(session, tmp_path, qgis_app):
+    d_dlg, d, (_, b, _) = three_rows(session, tmp_path)
+    place_combo(d, 1).setCurrentText("GPS fixes")
+    qgis_app.processEvents()
+    qgis_app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert d.place_by(b) == "GPS fixes" and d.n_ready == 2
+    place_combo(d, 1).setCurrentText("Grid")
+    qgis_app.processEvents()
+    qgis_app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert d.place_by(b) == "Grid" and d.n_ready == 1
+    assert place_combo(d, 1).currentText() == "Grid"
+    d_dlg.reject()
+
+
+def test_a_choice_survives_smooth_a_new_file_and_a_new_target(session, tmp_path):
+    session.add_grid(Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, "EPSG:32632", 0.5))
+    d_dlg, d, (_, b, _) = three_rows(session, tmp_path)
+    d.set_place_by(b, "GPS fixes")
+    d.smooth.setValue(2.0)
+    d._smooth_timer.stop()
+    d._smooth_settled()  # what the debounce timer does when the value settles
+    assert d.place_by(b) == "GPS fixes"
+    d.add_files([gps_file(tmp_path / "raw", "FILE__004.DZT")])
+    assert d.place_by(b) == "GPS fixes"
+    d.target_combo.setCurrentIndex(d.target_combo.findData("A"))
+    d.target_combo.setCurrentIndex(0)  # back to New grid
+    assert d.place_by(b) == "GPS fixes"
+    d_dlg.reject()
+
+
+def test_a_survey_with_no_rtk_starts_on_gps_fixes_and_imports_as_before(session, tmp_path):
+    raw = tmp_path / "raw"
+    b = gps_file(raw, "FILE__002.DZT", FLOAT)
+    e = gps_file(raw, "FILE__004.DZT", FLOAT)
+    d_dlg = gps_dialog(session)
+    d = d_dlg.gps_page
+    d.add_files([b, e])
+    ready(d)
+    assert (d.place_by(b), d.place_by(e)) == ("GPS fixes", "GPS fixes")
+    assert d.n_hand_on == 0
+    assert d_dlg.import_button.text() == "Import 2 line(s) into new grid G1"
+    d_dlg.accept()
+    assert [ln.placement.anchor_on for ln in session.site.lines] == ["all", "all"]
+
+
+def test_a_new_grid_with_nothing_for_gps_cannot_import(session, tmp_path):
+    from nsgeo.model import Line
+
+    raw = tmp_path / "raw"
+    a = gps_file(raw, "FILE__001.DZT")
+    b = gps_file(raw, "FILE__002.DZT", FLOAT)
+    session.add_grid(Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, "EPSG:32632", 0.5))
+    session.add_lines(
+        [Line.open(a, GridPlacement(grid_id="A", axis="y", offset=0.5, start_along=0.0))]
+    )
+    d_dlg = gps_dialog(session)
+    d = d_dlg.gps_page
+    d.add_files([a, b])
+    ready(d)
+    assert d.place_by(b) == "Grid"  # A is already in the site, and has RTK
+    assert (d.n_ready, d.n_hand_on) == (0, 1)
+    assert not d.can_import()
+    assert d.status.text() == NEW_GRID_NEEDS_GPS
+    assert NEW_GRID_NEEDS_GPS == (
+        "A new grid is fitted around GPS lines: set a line to GPS fixes, "
+        "or choose an existing grid."
+    )
+    d_dlg.reject()
+
+
+def test_an_existing_grid_takes_a_hand_on_with_nothing_for_gps(session, tmp_path):
+    raw = tmp_path / "raw"
+    first_dlg = gps_dialog(session)
+    first_dlg.gps_page.add_files([gps_file(raw, "FILE__001.DZT")])
+    ready(first_dlg.gps_page, "G1")
+    first_dlg.accept()
+    assert len(session.site.lines) == 1
+    b = gps_file(raw, "FILE__002.DZT", FLOAT)
+    d_dlg = gps_dialog(session)
+    d = d_dlg.gps_page
+    d.add_files([b])
+    d.target_combo.setCurrentIndex(d.target_combo.findData("G1"))
+    assert d.place_by(b) == "Grid"  # G1's line has RTK
+    assert (d.n_ready, d.n_hand_on) == (0, 1)
+    assert d.can_import()
+    assert d_dlg.import_button.text() == "Hand on 1 file(s) to Grid"
+    assert d.import_lines()
+    assert len(session.site.lines) == 1
+    assert d.last_import.leftovers == [b]
+    assert d.last_import.placed == {}
+    assert not any("imported 0" in t for t, _ in d.messages)
+    d_dlg.reject()
+
+
+def test_the_wheel_over_an_unfocused_place_by_changes_nothing(session, tmp_path, qgis_app):
+    from plugin_testing import wheel_event
+    from qgis.PyQt.QtTest import QTest
+    from qgis.PyQt.QtWidgets import QApplication
+
+    b = gps_file(tmp_path / "raw", "FILE__002.DZT", FLOAT)
+    d_dlg = gps_dialog(session)
+    d = d_dlg.gps_page
+    d.add_files([b])
+    ready(d)
+    d_dlg.show()
+    d_dlg.activateWindow()
+    assert QTest.qWaitForWindowActive(d_dlg)
+    d.table.setFocus()
+    combo = place_combo(d, 0)
+    assert combo.focusPolicy() == Qt.FocusPolicy.StrongFocus
+    QApplication.sendEvent(combo, wheel_event(-120))
+    qgis_app.processEvents()
+    assert d.place_by(b) == "GPS fixes" and d.n_hand_on == 0
+    assert d_dlg.import_button.text() == "Import 1 line(s) into new grid G1"
+    d_dlg.reject()
+
+
+def test_a_lost_line_outside_the_grid_set_to_gps_fixes_can_be_set_back(session, tmp_path):
+    raw = tmp_path / "raw"
+    first_dlg = gps_dialog(session)
+    first_dlg.gps_page.add_files([gps_file(raw, "FILE__001.DZT")])
+    ready(first_dlg.gps_page, "G1")
+    first_dlg.accept()
+    far = gps_file(raw, "FILE__002.DZT", FLOAT, lon=LON0 + 0.0002)  # some 15 m east
+    d_dlg = gps_dialog(session)
+    d = d_dlg.gps_page
+    d.add_files([far])
+    d.target_combo.setCurrentIndex(d.target_combo.findData("G1"))
+    assert d.place_by(far) == "Grid"
+    d.set_place_by(far, "GPS fixes")
+    assert cells(d, 0)[COL_OUTSIDE] == "all 19.9 m"
+    assert cells(d, 0)[COL_STATUS_OUTSIDE] == "outside G1"
+    assert d.place_by(far) == "GPS fixes"
+    assert place_combo(d, 0).currentText() == "GPS fixes"
+    d.set_place_by(far, "Grid")
+    assert d.place_by(far) == "Grid" and d.n_hand_on == 1
+    assert d_dlg.import_button.text() == "Hand on 1 file(s) to Grid"
+    d_dlg.reject()
