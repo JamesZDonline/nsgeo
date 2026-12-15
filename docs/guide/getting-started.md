@@ -1756,8 +1756,9 @@ places. Picks on the moved lines show on them straight away; the picks
 layer files them under the new places only when you save, so if you close
 without saving, the site and its picks are exactly as they were.
 
-Built surfaces on the moved lines show as stale ("its picks changed; the
-grid's processing, lines or placement changed") until you save. The save
+Built surfaces on the moved lines show as stale until you save: the
+Surfaces panel says "Stale: its picks changed and the grid's processing,
+lines or placement changed since it was built." The save
 carries each surface that was up to date before the move to the new places,
 so it shows as current again without a rebuild; a surface that was already
 stale stays stale. The grid's 3-D fill is remembered by its lines' old
