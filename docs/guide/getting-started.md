@@ -211,6 +211,15 @@ velocity and choose **Relative permittivity (RDP)** to show it as `RDP = 14.0 (h
 ε 14)` instead, or **Velocity (m/ns)** to go back. Velocity mode's read-outs follow
 the same choice, and it is kept for your next session.
 
+Once the line's samples are loaded, the velocity is followed by the wavelength, as
+in `v = 0.080 m/ns · λ 0.21 m (header ε 14)`. It is a ballpark of what the line can
+resolve, worked out at the centre frequency of the line's raw record put through
+its ticked Bandpass steps, and nothing else. On raw data from a 350 MHz antenna that
+centre lands near 350 MHz. A bandpass moves it, wherever it sits in the list; the
+other steps, pan and zoom do not. Its tooltip gives that frequency and the smallest
+thing you can resolve, about λ/2. Deeper reflections come back at somewhat lower
+frequencies, so resolution there is a little coarser. A cut shows no wavelength.
+
 **Set velocity…** on a grid's right-click menu opens the grid's velocity dialog.
 It lists every velocity fit saved on the grid's lines, with the line each one is
 on. Each fit is listed with its apex time, its velocity and its relative
