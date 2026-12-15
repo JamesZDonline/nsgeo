@@ -97,9 +97,10 @@ tested on plain paths without QGIS.
   None when the file names differ (then the pick moves only that file).
 - `relocation_problem(...)`: why a candidate is not the same file, or None.
   - GPR line: same registered format (by extension, any case); its header
-    reads (so a DT1's .HD and the like must be beside it); and every trace
-    the site refers to exists in it (trims, kept rows, real carries, a GPS
-    line's fixes).
+    reads (so a DT1's .HD and the like must be beside it); and its trace
+    and sample counts match the ones saved with it (after the walkthrough,
+    below). A site saved before the counts were needs only every trace it
+    refers to (trims, kept rows, real carries, a GPS line's fixes).
   - Mag file: it reads as a Grad601 file with the traverse and reading
     counts saved with it; a site saved before the counts were has every
     traverse its corrections name (owner's answer 1).

@@ -175,11 +175,12 @@ def relocation_problem(missing: MissingFile, entry: dict[str, Any], candidate: P
 
     `entry` is the file's entry in the survey file. A radar line must be of
     the same format, readable (so the files read beside it, such as a DT1's
-    .HD, must be beside it too), and hold every trace the site refers to. A
-    mag file must read as a Grad601 file with the traverse and reading counts
-    the site saved; a site saved before it saved them asks only for every
-    traverse its corrections name. The reason reads after the file's name:
-    "L0.DZT has 40 traces, but ..."."""
+    .HD, must be beside it too), and have the trace and sample counts the
+    site saved. A mag file must read as a Grad601 file with the traverse and
+    reading counts the site saved. A site saved before it saved counts asks
+    only for every trace it refers to (trims, kept rows, carries, GPS fixes,
+    fits) and every traverse its corrections name. The reason reads after
+    the file's name: "L0.DZT has 40 traces of 512 samples, but ..."."""
     if not candidate.is_file():
         return "is not a file"
     if missing.kind == "mag":

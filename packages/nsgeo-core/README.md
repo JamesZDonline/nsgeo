@@ -342,7 +342,7 @@ Finding a site's data files after they have moved (#317). Writes nothing.
 | `Outcome` | What one point or search did: the files it found, the ones it refused and why, and names found more than once. |
 | `Relocator` | Finds a site's missing files: `point` at one infers how its folder moved and finds the rest there; `search` a folder by name; `choose` one file. Its `found` goes to `load_site(relocated=...)`. |
 | `folder_move` | How a folder moved, from one file's old and new paths; None when the file names differ. |
-| `relocation_problem` | Why a candidate is not the same file as a missing one (format, readability, the traces or traverses the site refers to), or None. |
+| `relocation_problem` | Why a candidate is not the same file as a missing one (format, readability, and the trace and sample, or traverse and reading, counts the site saved; for a site saved before those, the traces or traverses it refers to), or None. |
 
 ### `nsgeo.render`
 
