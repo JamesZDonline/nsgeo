@@ -160,47 +160,28 @@ release's notes list everything in it.
 | | Edit lines, reorganised: a tab per job over one table, **Alignment** (Scale and Destagger, with Fit and Measure), **Fix placement** (line start, shift, flip, grid and order) and **GPS lines** when the grid has any; value boxes in place of Set, showing the selected lines' value and taking what you type even when you click OK straight away; beside each control a chip saying how many of the selected lines it changes and why it skips the rest, and a line of help under it; **Apply** writes and keeps the dialog open, and **Cancel** after Apply puts back the lines, their order and the grid's slice lines ([#299], [#309]) | next release |
 | | Antenna separation in velocity fits: both velocity dialogs have an **Antenna separation (m)** field whose **Set** saves it on the line or every line on the grid at once and measures their fits again with the two-leg travel time, so shallow fits no longer read too fast; an applied velocity keeps its number and says what its fit now measures; a DZT converted from pulseEKKO data gives its separation and frequency from its header text, and a line imported from one takes the separation; the Profile panel's velocity mode uses the line's separation too. A site with a separation saves as schema 8, which 0.4.0 cannot open ([#296], [#301]) | next release |
 | M22 | Panels, one per job, in three parts: **Panels ▾ ▸ Default layout** puts nsgeo's panels back in their places, Survey on the left, Profile at the bottom and the rest tabbed on the right with Processing in front, docking a floating one back and leaving QGIS's own panels alone; one **nsgeo Map** panel in place of Slices and Mag, with a GPR page and a Magnetometer page switched by tabs, both maps staying on the canvas whichever page shows, and **Map** and **Map work** in the Panels menu; a Survey click turns the Map panel's page without opening it, and a GPR grid click takes Processing back to the open line; on a site with magnetometer grids, Survey lists a **GPR** and a **Magnetometer** section, and a click on a section turns the Map panel to that page ([#244]) | next release |
-| | Magnetometer follow-ups from M19a and M19b Plan A: a `.dat` edited on disk is read afresh, and one reshaped says why; a file gone mid-session leaves the Processing page its own rows; in Whole site a grid whose steps can't run, or whose file can't be read, is left out and named, the rest still drawn; cleaned readings are kept, so a new cell, interpolation or placement no longer re-runs every grid's steps, and Apply to mag grids… redraws the map once; Difference sits under **View**, as on a line's page; the mag steps are safe off the GUI thread, and the magnetometer session code has a module of its own ([#306]) | next release |
+| | Magnetometer follow-ups from M19a and M19b Plan A: a `.dat` edited on disk is read afresh, and one reshaped says why; a file gone mid-session leaves the Processing page its own rows; in Whole site a grid whose steps can't run, or whose file can't be read, is left out and named, the rest still drawn; cleaned readings are kept, so a new cell, interpolation or placement no longer re-runs every grid's steps, and Apply to mag grids… redraws the map once; Difference sits under **View**, as on a line's page; the mag steps are safe off the GUI thread, and the magnetometer session code has a module of its own ([#306], [#316]) | next release |
+| M17d | A line that lost its RTK fix, M17's last part: in a GPS survey with RTK, a line whose GPS never fixed is handed on to Grid and placed by the tapes, its offset and direction guessed from the lines either side of it in file order, or from the grid's own lines for a line added on its own; a **Place by** column on the GPS page changes it per line, both ways, and a survey without RTK keeps placing such lines on their fixes. M17 is done ([#134], [#308]) | next release |
 
 ### In progress
 
 - **M18: issue cleanup**, in small batches, each its own pull request (the
-  batches so far are in Done above). Open now, both built with their
-  walkthroughs set up: the magnetometer follow-ups from M19a and M19b's first
-  plan, where Difference sits, a changed or missing `.dat`, one failing grid
-  no longer blanking the whole site, and cached cleaned readings ([#316],
-  [#306]); and **Find moved data files**, which opens a site whose data files
-  have moved once you point nsgeo at where they are ([#318], [#317]).
-- **M17d: a line that lost its RTK fix** ([#134]): in a GPS survey with RTK,
-  a line whose GPS never fixed is handed on to Grid and placed by the tapes,
-  its offset and direction guessed from the lines either side of it in file
-  order, the grid's own lines standing in when the import has none, as for a
-  line added on its own. A **Place by** column on the GPS page changes it per
-  line, both ways; a survey without RTK keeps placing such lines on their
-  fixes. Built, pull request [#308] open, main merged in; the walkthrough is
-  set up.
+  batches so far are in Done above). Open now: **Find moved data files**,
+  which opens a site whose data files have moved once you point nsgeo at
+  where they are ([#318], [#317]). At its walkthrough a wrong file with the
+  right name was taken for a line that names none of its traces, so a save
+  now records each line's trace and sample counts and a found file must
+  match them; that check is walked again next.
 
 ### Next, in order
 
 Most are things the next milestones build on, so doing them now is cheaper
 than reworking M16–M17 afterwards.
 
-1. **M17: GPS lines.** Read the RTK GPS records in GSSI `.DZG` files and place
-   lines by their track ([#134]). Designed, in four parts: GPS lines placed
-   along their track (M17a) and one **Add data** menu with GPS lines going
-   into grids (M17b), both merged above; **M17c**, profiles at true distance,
-   with GPS lines drawn on their grid's ruler (reversed lines mirrored, as
-   tape lines are) and their destagger measured, both moved up from M17d at
-   the M17b walkthrough, merged above, with Not a carry ([#263]), its last
-   follow-up; and **M17d**, a line that lost its RTK fix placed by the tapes
-   among its neighbours, in progress (above). The GPS lines spec's Place by
-   GPS (a tape line moved onto its track, C9) was dropped from M17d on
-   2026-12-09, and its grid outlines with holes were set aside on 2026-12-08
-   and wait in the wishlist.
-2. **M18: issue cleanup.** Work through the backlog of open bugs and review
+1. **M18: issue cleanup.** Work through the backlog of open bugs and review
    follow-ups in the [issues](https://github.com/JamesZDonline/nsgeo/issues).
    In progress (above).
-3. **M19: magnetometer data.** The first instrument other than GPR:
+2. **M19: magnetometer data.** The first instrument other than GPR:
    Bartington Grad601 grids placed on the map with the GPR, cleaned up in
    the Processing panel (zero, destripe, despike) and Edit lines (destagger),
    joined into one map with the grids levelled to each other, and a mag strip
@@ -227,7 +208,9 @@ Grouped by area. The order within a group is not a priority.
   and C13) and set aside on 2026-12-08; choose the coordinate system in GPS
   mode rather than only take the suggested one ([#231]); click a row in Add
   data ▸ GPR to see its line in the Profile panel before importing it
-  ([#305]); balancing lines walked in different directions
+  ([#305]); draw the GPS lines' tracks on the map from Add data's GPS page,
+  as its Grid page draws its lines ([#322]); set a handed-on line's Start and
+  Offset by eye on the Grid page before importing it ([#323]); balancing lines walked in different directions
   (the second half of [#47]); profile-only surveys, lines not walked as a
   grid, such as the MALÅ and SEG-Y samples M21 was walked on: how nsgeo
   should handle them is to be discussed.
@@ -451,6 +434,8 @@ Grouped by area. The order within a group is not a priority.
 [#319]: https://github.com/JamesZDonline/nsgeo/issues/319
 [#320]: https://github.com/JamesZDonline/nsgeo/issues/320
 [#321]: https://github.com/JamesZDonline/nsgeo/pull/321
+[#322]: https://github.com/JamesZDonline/nsgeo/issues/322
+[#323]: https://github.com/JamesZDonline/nsgeo/issues/323
 
 ## Why
 
