@@ -164,14 +164,20 @@ release's notes list everything in it.
 ### In progress
 
 - **M18: issue cleanup**, in small batches, each its own pull request (the
-  batches so far are in Done above). No batch is open right now.
+  batches so far are in Done above). Open now, both built with their
+  walkthroughs set up: the magnetometer follow-ups from M19a and M19b's first
+  plan, where Difference sits, a changed or missing `.dat`, one failing grid
+  no longer blanking the whole site, and cached cleaned readings ([#316],
+  [#306]); and **Find moved data files**, which opens a site whose data files
+  have moved once you point nsgeo at where they are ([#318], [#317]).
 - **M17d: a line that lost its RTK fix** ([#134]): in a GPS survey with RTK,
   a line whose GPS never fixed is handed on to Grid and placed by the tapes,
   its offset and direction guessed from the lines either side of it in file
   order, the grid's own lines standing in when the import has none, as for a
   line added on its own. A **Place by** column on the GPS page changes it per
   line, both ways; a survey without RTK keeps placing such lines on their
-  fixes. Built, pull request [#308] open; the walkthrough is next.
+  fixes. Built, pull request [#308] open, main merged in; the walkthrough is
+  set up.
 
 ### Next, in order
 
@@ -261,10 +267,7 @@ Grouped by area. The order within a group is not a priority.
   ([#220]); on a multi-channel line, build the volume, surfaces and 3-D view
   from the channel you chose, with that choice saved per line ([#237]).
 - **Magnetometer:** more cleanup steps after M19b: clip, deslope, high-pass
-  and low-pass filters, a periodic filter and finer interpolation ([#272]);
-  the follow-ups from M19a and M19b's first plan: where Difference sits, a
-  changed or missing `.dat`, one failing grid blanking the whole site, and
-  speed ([#306]).
+  and low-pass filters, a periodic filter and finer interpolation ([#272]).
 - **Output:** annotated, publication-quality profile figures ([#83]); one
   cloud-optimised GeoTIFF per depth band, for hosting slices online ([#146]); a help
   page for each processing step (the first page is built and waiting for a
@@ -441,6 +444,9 @@ Grouped by area. The order within a group is not a priority.
 [#310]: https://github.com/JamesZDonline/nsgeo/pull/310
 [#312]: https://github.com/JamesZDonline/nsgeo/pull/312
 [#315]: https://github.com/JamesZDonline/nsgeo/issues/315
+[#316]: https://github.com/JamesZDonline/nsgeo/pull/316
+[#317]: https://github.com/JamesZDonline/nsgeo/issues/317
+[#318]: https://github.com/JamesZDonline/nsgeo/pull/318
 [#319]: https://github.com/JamesZDonline/nsgeo/issues/319
 [#320]: https://github.com/JamesZDonline/nsgeo/issues/320
 [#321]: https://github.com/JamesZDonline/nsgeo/pull/321
