@@ -330,8 +330,77 @@ def test_a_same_named_radar_file_too_short_for_the_site_is_refused(tmp_path):
     short = _write_line(tmp_path / "other" / "GRID1" / "L1.DZT", n_traces=40)
     r = Relocator(json_path)
     reason = r.choose(r.missing[1].stored, short)
-    assert reason == "has 40 traces, but the site refers to trace 56"
+    assert reason == "has 40 traces of 512 samples, but the site's line had 60 of 512"
     assert r.refused[r.missing[1].stored] == reason
+
+
+def test_the_counts_are_saved_with_each_line(tmp_path):
+    doc = json.loads(_saved_site(tmp_path).read_text())
+    assert [(e["n_traces"], e["n_samples"]) for e in doc["lines"]] == [(N_TRACES, 512)] * 3
+
+
+def test_a_same_named_radar_file_with_another_trace_count_is_refused(tmp_path):
+    # Walkthrough R4 (2026-12-14): line 2 has no trims, fits or GPS, so it
+    # refers to no trace, and before the counts any readable DZT of its name
+    # was taken -- GSSI's FILE__003.DZT from another project, say.
+    json_path = _saved_site(tmp_path)
+    _move(tmp_path)
+    other = _write_line(tmp_path / "other" / "GRID1" / "L2.DZT", n_traces=N_TRACES + 5)
+    r = Relocator(json_path)
+    reason = r.choose(r.missing[2].stored, other)
+    assert reason == "has 65 traces of 512 samples, but the site's line had 60 of 512"
+    assert r.refused[r.missing[2].stored] == reason
+    assert r.missing[2].stored not in r.found
+
+
+def test_a_same_named_radar_file_with_other_samples_per_trace_is_refused(tmp_path):
+    json_path = _saved_site(tmp_path)
+    _move(tmp_path)
+    other = tmp_path / "other" / "GRID1" / "L2.DZT"
+    other.parent.mkdir(parents=True)
+    write_dzt(other, np.zeros((256, N_TRACES), dtype=np.int32))
+    r = Relocator(json_path)
+    reason = r.choose(r.missing[2].stored, other)
+    assert reason == "has 60 traces of 256 samples, but the site's line had 60 of 512"
+
+
+def test_pointing_at_a_wrong_line_finds_nothing_else(tmp_path):
+    # A wrong file is refused before its folder is taken as the move, so the
+    # rest of that folder does not come with it.
+    json_path = _saved_site(tmp_path)
+    _move(tmp_path)
+    for i in range(3):
+        _write_line(tmp_path / "other" / "GRID1" / f"L{i}.DZT", n_traces=N_TRACES + 1)
+    r = Relocator(json_path)
+    outcome = r.point(r.missing[2].stored, tmp_path / "other" / "GRID1" / "L2.DZT")
+    assert outcome.found == []
+    assert len(r.still_missing) == 4
+
+
+def test_search_skips_a_same_named_radar_file_with_another_trace_count(tmp_path):
+    json_path = _saved_site(tmp_path)
+    moved = _move(tmp_path)
+    _write_line(tmp_path / "local" / "Other" / "L2.DZT", n_traces=N_TRACES + 1)
+    r = Relocator(json_path)
+    outcome = r.search(tmp_path / "local")
+    assert outcome.ambiguous == {}
+    assert r.found[r.missing[2].stored] == moved / "GRID1" / "L2.DZT"
+
+
+def test_a_site_saved_before_the_line_counts_checks_the_traces_it_refers_to(tmp_path):
+    json_path = _saved_site(tmp_path)
+    doc = json.loads(json_path.read_text())
+    for entry in doc["lines"]:
+        del entry["n_traces"], entry["n_samples"]
+    json_path.write_text(json.dumps(doc))
+    _move(tmp_path)
+    short = _write_line(tmp_path / "other" / "GRID1" / "L1.DZT", n_traces=40)
+    r = Relocator(json_path)
+    assert r.choose(r.missing[1].stored, short) == "has 40 traces, but the site refers to trace 56"
+    # A line with nothing that names a trace takes any readable file of its
+    # name until the site is saved with the counts.
+    other = _write_line(tmp_path / "other" / "GRID1" / "L2.DZT", n_traces=N_TRACES + 5)
+    assert r.choose(r.missing[2].stored, other) is None
 
 
 def test_a_radar_file_of_another_format_is_refused(tmp_path):
@@ -461,9 +530,10 @@ def test_the_next_save_records_files_moved_into_the_site_folder_as_relative(tmp_
 GSSI = "FILE____001.DZT"
 
 
-def _gssi_site(tmp_path: Path) -> Path:
+def _gssi_site(tmp_path: Path, lengths: tuple[int, int] = (60, 70)) -> Path:
     """Two lines with the same file name in `drive/Survey/GRID1` and `GRID2`,
-    of different lengths, each with its own processing stack."""
+    of different lengths unless `lengths` says otherwise, each with its own
+    processing stack."""
     survey = tmp_path / "drive" / "Survey"
     site_dir = tmp_path / "site"
     site_dir.mkdir()
@@ -473,7 +543,7 @@ def _gssi_site(tmp_path: Path) -> Path:
             _write_line(survey / folder / GSSI, n_traces=n),
             GridPlacement("G1", "y", i * 0.5, 0.0, 1, label=folder),
         )
-        for i, (folder, n) in enumerate([("GRID1", 60), ("GRID2", 70)])
+        for i, (folder, n) in enumerate(zip(("GRID1", "GRID2"), lengths))
     ]
     site = Site(grids=[grid], lines=lines)
     root = site_dir.resolve()
@@ -499,7 +569,8 @@ def test_search_tells_same_named_files_apart_by_their_folders(tmp_path):
 
 
 def test_search_never_gives_one_file_to_two_missing_files(tmp_path):
-    json_path = _gssi_site(tmp_path)
+    # Lines of one length, so the one file found could be either.
+    json_path = _gssi_site(tmp_path, lengths=(60, 60))
     moved = _move(tmp_path)
     flat = tmp_path / "flat"
     flat.mkdir()
@@ -508,6 +579,22 @@ def test_search_never_gives_one_file_to_two_missing_files(tmp_path):
     outcome = r.search(flat)
     assert outcome.found == []
     assert set(outcome.ambiguous) == {m.stored for m in r.missing}
+    assert r.found == {}
+
+
+def test_search_offers_a_same_named_file_only_to_the_line_of_its_size(tmp_path):
+    json_path = _gssi_site(tmp_path)
+    moved = _move(tmp_path)
+    flat = tmp_path / "flat"
+    flat.mkdir()
+    shutil.copy(moved / "GRID1" / GSSI, flat / GSSI)
+    r = Relocator(json_path)
+    outcome = r.search(flat)
+    grid1, grid2 = (m.stored for m in r.missing)
+    # Its folder can't say it is GRID1's, so that is asked; GRID2's says why not.
+    assert outcome.ambiguous == {grid1: [flat / GSSI]}
+    why = "has 60 traces of 512 samples, but the site's line had 70 of 512"
+    assert outcome.refused == {grid2: why}
     assert r.found == {}
 
 

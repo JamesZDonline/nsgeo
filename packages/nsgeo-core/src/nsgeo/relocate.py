@@ -115,13 +115,28 @@ def _line_problem(missing: MissingFile, entry: dict[str, Any], candidate: Path) 
     if want is not None and got.name != want.name:
         return f"is a {got.name} file, but the site's line is a {want.name} file"
     try:
-        n_traces = trace_count(candidate, read_header(candidate))
+        header = read_header(candidate)
+        n_traces = trace_count(candidate, header)
     except (RadarFileError, OSError, ValueError) as exc:
         return f"cannot be read: {exc}"
+    want_traces, want_samples = entry.get("n_traces"), entry.get("n_samples")
+    if _count(want_traces) and _count(want_samples):
+        if (n_traces, header.n_samples) != (want_traces, want_samples):
+            return (
+                f"has {n_traces} traces of {header.n_samples} samples, "
+                f"but the site's line had {want_traces} of {want_samples}"
+            )
+        return None
+    # A site last saved before the counts: only the traces it names can be checked.
     last = _trace_refs(entry)
     if last >= n_traces:
         return f"has {n_traces} traces, but the site refers to trace {last + 1}"
     return None
+
+
+def _count(value: Any) -> bool:
+    """A saved count: a whole number, not a bool."""
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _mag_problem(entry: dict[str, Any], candidate: Path) -> str | None:

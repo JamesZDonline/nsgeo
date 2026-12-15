@@ -173,6 +173,22 @@ save afterwards; move data into the site folder to make it portable.
    the old key, so the picks show on the relocated line in that session and
    an unsaved session leaves the GeoPackage untouched.
 
+## After the walkthrough (2026-12-14)
+
+R4 failed: a decoy `FILE__003.DZT` (another line's data, fewer traces) was
+taken for a plain tape line. A GPR line was checked only against the traces
+the site names (trims, kept rows, real carries, GPS fixes, fits), and a tape
+line with none of those names no trace, so any readable file of its name
+passed. GSSI repeats its file names in every project folder, so this is the
+common case. The owner chose to fix it before merging, as answer 1 does for
+mag files: save records each line's `n_traces` and `n_samples` (extra keys,
+no schema bump; older builds ignore them), and a relocated line must match
+both exactly. A site saved before has no counts and keeps the weaker check.
+R3 (the mag files followed the GPR line) and R7 (the GeoPackage's bytes
+change on open) were the walkthrough page's wrong expectations: the inferred
+move was the whole walk folder, and every open rebuilds the grids and lines
+tables on main too, leaving `picks` alone.
+
 After code review: one file is never used for two (refused in the
 `Relocator`, and by `load_site` for a relocation that would make two entries
 one file); same-named files (GSSI's `FILE____001.DZT`) are told apart by

@@ -483,6 +483,12 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
         entry: dict[str, Any] = {
             "path": key,
             "placement": _placement_to_dict(line.placement),
+            # The file's size, so a file found in a new place can be checked to
+            # be this one (#317, walkthrough R4): a line with no trims, fits or
+            # GPS names no trace of its own. Read by nothing else; a build
+            # without them ignores them, so they need no new schema version.
+            "n_traces": line.n_traces,
+            "n_samples": line.header.n_samples,
         }
         stack = site.stacks.get(key)
         if stack is not None:

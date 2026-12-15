@@ -1701,13 +1701,17 @@ instead of refusing to open the site:
   folders they were in, and asks when it can't. One file is never used for
   two.
 - nsgeo checks that a file could be the same data before it takes it: the
-  same kind of radar file, readable, with every trace the site uses (its
-  trims and fits), or a Grad601 file with the same number of traverses and
-  readings as the one the site was saved with. A file that fails is not
-  used, and the dialog says why. The check can't tell two files of the same
+  same kind of radar file, readable, with the same number of traces and of
+  samples per trace as the line the site was saved with, or a Grad601 file
+  with the same number of traverses and readings. A file that fails is not
+  used, and the dialog says why, and a wrong file you locate does not bring
+  the rest of its folder with it. The check can't tell two files of the same
   kind and size apart, so point at the right folder. (A site last saved
-  before this version did not record a mag file's size; for it, nsgeo asks
-  only for every traverse the site's corrections name, until you save.)
+  before this version did not record these sizes; for it, nsgeo asks only
+  for every trace the site uses, in its trims, fits and GPS, and every
+  traverse its corrections name, so a line with none of those takes any
+  readable file of its name. Save the site once with this version, before
+  you move its data, to have the sizes checked.)
 - **Open** turns on once every file is found. **Cancel** changes nothing: the
   site file is not touched, and the site you had open stays open.
 
