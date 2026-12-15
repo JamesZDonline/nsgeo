@@ -34,6 +34,7 @@ EXPECTED_PUBLIC = {
     "velocity_source",
     "velocity_spread",
     "vtkxml",
+    "wavelength",
 }
 
 

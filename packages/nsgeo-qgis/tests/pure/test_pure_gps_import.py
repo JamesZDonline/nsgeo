@@ -2,19 +2,29 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import pytest
-from nsgeo.geometry import END_LIMIT_M, Grid, TrackPlacement
+from nsgeo.geometry import ANCHOR_ALL, ANCHOR_RTK, END_LIMIT_M, Grid, GridPlacement, TrackPlacement
 from nsgeo_qgis.gps_import import (
+    ALREADY_IN_SITE,
+    LOST_RTK,
     NO_GPS_FORMAT,
     OUTSIDE,
+    OUTSIDE_CRS,
+    PLACE_FIXES,
+    PLACE_GRID,
     count_with_gps,
     first_fixed_lonlat,
+    handed_on,
     import_messages,
+    place_by_defaults,
     plan_gps_rows,
+    rtk_survey,
     shifted_lines,
     with_grid,
+    with_place_by,
 )
 from plugin_testing import (
     synthetic_dt1,
@@ -547,3 +557,237 @@ def test_an_rtk_dzt_row_is_unchanged_and_has_no_note(tmp_path):
     (row,) = plan([make(tmp_path, "FILE__001.DZT")])
     assert row.refusal is None and row.notes == ()
     assert row.line.placement.anchor_on == "rtk" and row.line.placement.smooth_m == 0.0
+
+
+# ---- lines without RTK in an RTK survey (M17d) -----------------------------------
+
+FLOAT = {25: 5, 75: 5, 125: 5, 175: 5}
+
+
+def test_rows_carry_their_anchor(tmp_path):
+    rtk, lost, bare = plan(
+        [make(tmp_path, "A.DZT"), make(tmp_path, "B.DZT", FLOAT), synthetic_dzt(tmp_path, "C.DZT")]
+    )
+    assert (rtk.anchor_on, lost.anchor_on, bare.anchor_on) == (ANCHOR_RTK, ANCHOR_ALL, None)
+
+
+def test_a_line_without_rtk_among_rtk_lines_starts_on_grid(tmp_path):
+    a, b = make(tmp_path, "A.DZT"), make(tmp_path, "B.DZT", FLOAT)
+    rows = plan([a, b])
+    assert rtk_survey(rows)
+    assert place_by_defaults(rows) == {b: PLACE_GRID}
+
+
+def test_a_survey_with_no_rtk_starts_every_line_on_its_fixes(tmp_path):
+    b, d = make(tmp_path, "B.DZT", FLOAT), make(tmp_path, "D.DZT", FLOAT)
+    rows = plan([b, d])
+    assert not rtk_survey(rows)
+    assert place_by_defaults(rows) == {b: PLACE_FIXES, d: PLACE_FIXES}
+
+
+def test_the_target_grids_rtk_lines_make_an_rtk_survey(tmp_path):
+    (rtk_row,) = plan([make(tmp_path / "old", "A.DZT")])
+    b = make(tmp_path, "B.DZT", FLOAT)
+    rows = plan([b])
+    assert rtk_survey(rows, [rtk_row.line])
+    assert place_by_defaults(rows, [rtk_row.line]) == {b: PLACE_GRID}
+
+
+def test_a_tape_only_grid_makes_no_rtk_survey(tmp_path):
+    (rtk_row,) = plan([make(tmp_path / "old", "A.DZT")])
+    tape = dataclasses.replace(rtk_row.line, placement=GridPlacement("G1", "y", 0.5))
+    b = make(tmp_path, "B.DZT", FLOAT)
+    rows = plan([b])
+    assert not rtk_survey(rows, [tape])
+    assert place_by_defaults(rows, [tape]) == {b: PLACE_FIXES}
+
+
+def test_an_already_in_site_rtk_row_counts_and_an_already_in_site_lost_row_is_not_handed_on(
+    tmp_path,
+):
+    a, b = make(tmp_path, "A.DZT"), make(tmp_path, "B.DZT", FLOAT)
+    rows = plan([a, b], taken=lambda p: p in {a, b})
+    assert [r.refusal for r in rows] == [ALREADY_IN_SITE, ALREADY_IN_SITE]
+    assert rtk_survey(rows)
+    assert place_by_defaults(rows) == {}
+    assert handed_on(with_place_by(rows, {b: PLACE_GRID}), None) == []
+
+
+def test_with_place_by_hands_a_grid_choice_on_and_keeps_its_counts(tmp_path):
+    a, b = make(tmp_path, "A.DZT"), make(tmp_path, "B.DZT", FLOAT)
+    rows = plan([a, b])
+    out = with_place_by(rows, {b: PLACE_GRID})
+    assert out[0] is rows[0]
+    lost = out[1]
+    assert lost.line is None and lost.refusal == LOST_RTK
+    assert LOST_RTK == "no RTK fix, where other lines have one: handed on to Grid"
+    assert (lost.n_traces, lost.n_fixes, lost.n_fixed) == (200, 4, 0)
+    assert lost.bridges == rows[1].bridges and lost.end_runs == rows[1].end_runs
+    assert lost.anchor_on == ANCHOR_ALL
+    assert handed_on(out, None) == [b]
+
+
+def test_with_place_by_leaves_a_fixes_choice_and_an_rtk_row_alone(tmp_path):
+    a, b = make(tmp_path, "A.DZT"), make(tmp_path, "B.DZT", FLOAT)
+    rows = plan([a, b])
+    out = with_place_by(rows, {b: PLACE_FIXES, a: PLACE_GRID})
+    assert out[0] is rows[0] and out[1] is rows[1]
+
+
+def test_a_lost_line_wholly_outside_the_grid_is_still_handed_on(tmp_path):
+    a, b = make(tmp_path, "A.DZT"), make(tmp_path, "B.DZT", FLOAT)
+    rows = plan([a, b])
+    grid = _grid_around(rows[:1])
+    far = Grid("G2", (grid.origin[0] + 500.0, grid.origin[1]), 0.0, 5.0, 40.0, CRS, 0.5)
+    kept, _ = with_grid(with_place_by(rows, {b: PLACE_GRID}), far)
+    assert kept[1].refusal == LOST_RTK
+    assert handed_on(kept, "G2") == [b]
+
+
+def test_handed_on_keeps_todays_rule(tmp_path):
+    bare = synthetic_dzt(tmp_path, "FILE__001.DZT")
+    taken = make(tmp_path, "FILE__002.DZT")
+    junk = tmp_path / "FILE__003.DZT"
+    junk.write_bytes(b"not a radar file")
+    rows = plan([bare, taken, junk], taken=lambda p: p == taken)
+    assert handed_on(rows, None) == [bare]
+    (far,) = plan([make(tmp_path, "FILE__004.DZT")], usable=lambda _lon, _lat: False)
+    assert far.refusal == OUTSIDE_CRS.format(crs=CRS)
+    assert handed_on([far], None) == []
+    (ok,) = plan([make(tmp_path, "FILE__005.DZT")])
+    grid = _grid_around([ok])
+    away = Grid("G2", (grid.origin[0] + 500.0, grid.origin[1]), 0.0, 5.0, 40.0, CRS, 0.5)
+    kept, _ = with_grid([ok], away)
+    assert kept[0].refusal == OUTSIDE.format(gid="G2")
+    assert handed_on(kept, "G2") == []
+
+
+def test_import_messages_with_nothing_imported_have_no_headline(tmp_path):
+    bare = synthetic_dzt(tmp_path, "FILE__001.DZT")
+    junk = tmp_path / "FILE__002.DZT"
+    junk.write_bytes(b"not a radar file")
+    rows = plan([bare, junk])
+    out = import_messages(rows, 0, into="G1", gid="G1", handed_on=[bare])
+    assert len(out) == 1
+    assert out[0].startswith("not imported: FILE__002.DZT (could not read it: ")
+
+
+# ---- the hand-on's neighbours: the grid's lines too (lost RTK, Task 3) ----------
+from nsgeo_qgis.gps_import import neighbours  # noqa: E402
+
+
+def _tape(base, path, offset, up=True):
+    """`base` moved onto G0 by the tapes: along y at `offset`, 19.9 m long."""
+    placement = GridPlacement(
+        "G", "y", offset, start_along=0.0 if up else 19.9, direction=1 if up else -1
+    )
+    return dataclasses.replace(base, path=path, placement=placement)
+
+
+def test_neighbours_add_the_grids_lines_in_file_order(tmp_path):
+    (row,) = plan([make(tmp_path, "A.DZT")])
+    site, new = tmp_path / "site", tmp_path / "new"
+    grid_lines = [
+        _tape(row.line, site / "FILE__305.DZT", 1.75, up=True),
+        _tape(row.line, site / "FILE__303.DZT", 0.75, up=True),
+    ]
+    order, placed = neighbours([new / "FILE__304.DZT"], {}, grid_lines, G0)
+    assert order == [site / "FILE__303.DZT", new / "FILE__304.DZT", site / "FILE__305.DZT"]
+    assert set(placed) == {site / "FILE__303.DZT", site / "FILE__305.DZT"}
+    g = guess_tape_rows(order, placed, G0)[new / "FILE__304.DZT"]
+    assert g == TapeGuess("y", pytest.approx(1.25), -1, "between FILE__303 and FILE__305")
+
+
+def test_neighbours_leave_out_a_grid_line_placed_without_rtk(tmp_path):
+    rtk = make(tmp_path / "site", "FILE__303.DZT")
+    lost = make(tmp_path / "site", "FILE__305.DZT", FLOAT)
+    rows = plan([rtk, lost])
+    assert [r.anchor_on for r in rows] == [ANCHOR_RTK, ANCHOR_ALL]
+    new = tmp_path / "new" / "FILE__304.DZT"
+    order, placed = neighbours([new], {}, [r.line for r in rows], G0)
+    assert order == [rtk, new]
+    assert set(placed) == {rtk}
+
+
+def test_neighbours_keep_the_imports_own_entry_for_a_line_already_in_the_grid(tmp_path):
+    (row,) = plan([make(tmp_path, "A.DZT")])
+    mine = tmp_path / "raw" / "FILE__303.DZT"
+    mine.parent.mkdir()
+    mine.touch()
+    same = tmp_path / "raw" / ".." / "raw" / "FILE__303.DZT"
+    own = _along_y(0.25)
+    leftover = tmp_path / "raw" / "FILE__304.DZT"
+    order, placed = neighbours([mine, leftover], {mine: own}, [_tape(row.line, same, 3.0)], G0)
+    assert order == [mine, leftover]
+    assert set(placed) == {mine}
+    assert placed[mine] is own
+
+
+def test_neighbours_give_the_grids_lines_to_files_reselected_as_already_in_the_site(tmp_path):
+    (row,) = plan([make(tmp_path, "A.DZT")])
+    raw = tmp_path / "raw"
+    order = [raw / "FILE__303.DZT", raw / "FILE__304.DZT", raw / "FILE__305.DZT"]
+    grid_lines = [_tape(row.line, order[0], 0.75), _tape(row.line, order[2], 1.75)]
+    order_out, placed = neighbours(order, {}, grid_lines, G0)
+    assert order_out == order
+    assert set(placed) == {order[0], order[2]}
+    g = guess_tape_rows(order_out, placed, G0)[order[1]]
+    assert (g.offset, g.note) == (pytest.approx(1.25), "between FILE__303 and FILE__305")
+
+
+from nsgeo_qgis.gps_import import guess_hand_on  # noqa: E402
+
+
+def _numbered(base, folder, numbers, first_x):
+    """Tape lines in `folder` named FILE__<n> for each n in `numbers`, half a
+    metre apart from `first_x`, zigzag, and the same as `placed` arrays."""
+    lines, placed = [], {}
+    for i, n in enumerate(numbers):
+        path = folder / f"FILE__{n:03d}.DZT"
+        x = first_x + 0.5 * i
+        lines.append(_tape(base, path, x, up=i % 2 == 0))
+        placed[path] = _along_y(x, up=i % 2 == 0)
+    return lines, placed
+
+
+def test_guess_hand_on_keeps_the_imports_guess_when_numbering_restarts(tmp_path):
+    (row,) = plan([make(tmp_path, "A.DZT")])
+    day1, _ = _numbered(row.line, tmp_path / "day1", range(1, 8), 0.25)
+    _, day2 = _numbered(row.line, tmp_path / "day2", range(1, 8), 5.25)
+    lost = tmp_path / "day2" / "FILE__004.DZT"
+    del day2[lost]
+    order = sorted([*day2, lost])
+    g = guess_hand_on(order, day2, day1, G0)[lost]
+    assert (g.offset, g.note) == (pytest.approx(6.75), "between FILE__003 and FILE__005")
+
+
+def test_guess_hand_on_keeps_the_imports_end_guess_beside_higher_numbers(tmp_path):
+    (row,) = plan([make(tmp_path, "A.DZT")])
+    grid_lines, _ = _numbered(row.line, tmp_path / "old", range(101, 108), 5.25)
+    _, mine = _numbered(row.line, tmp_path / "new", range(1, 8), 0.25)
+    lost = tmp_path / "new" / "FILE__007.DZT"
+    del mine[lost]
+    order = sorted([*mine, lost])
+    g = guess_hand_on(order, mine, grid_lines, G0)[lost]
+    assert (g.offset, g.note) == (pytest.approx(3.25), "1 spacing after FILE__006")
+
+
+def test_guess_hand_on_uses_the_grids_lines_where_the_import_gives_none(tmp_path):
+    (row,) = plan([make(tmp_path, "A.DZT")])
+    site, new = tmp_path / "site", tmp_path / "new"
+    grid_lines = [
+        _tape(row.line, site / "FILE__303.DZT", 0.75),
+        _tape(row.line, site / "FILE__305.DZT", 1.75, up=False),
+    ]
+    lone = new / "FILE__304.DZT"
+    g = guess_hand_on([lone], {}, grid_lines, G0)[lone]
+    assert (g.offset, g.note) == (pytest.approx(1.25), "between FILE__303 and FILE__305")
+    assert guess_hand_on([lone], {}, [], G0) == {}
+
+
+def test_handed_on_leaves_out_the_lesser_file_of_a_mala_pair(tmp_path):
+    rd7, rd3 = synthetic_mala_pair(tmp_path, "DAT_0004", n_traces=200)
+    write_cor(rd7.with_suffix(".cor"), _cor_rows())
+    rows = plan([rd3, rd7])
+    assert handed_on(rows, None) == []
+    assert place_by_defaults(rows) == {rd7: PLACE_FIXES}

@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Walkthrough: wavelength on the profile (#315)</title>
+<meta name="claude:search" content="A manual test checklist for a QGIS plugin feature: the radar wavelength shown beside the velocity on a profile panel. Each check has steps, an expected result, Pass, Fail and Skip buttons and a note that saves as you go. Includes an open design question with measured numbers.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Same look as the earlier nsgeo walkthroughs, so a walk reads the same from PR to PR. */
+:root {
+  --bg: #f6f7f6; --surface: #ffffff; --ink: #1d2422; --muted: #5d6965; --line: #d9dfdc;
+  --accent: #1f7a6d; --accent-soft: #e1f0ec;
+  --pass: #2f7d3b; --pass-soft: #e4f2e5; --fail: #b3372f; --fail-soft: #f7e3e1; --skip: #6b6f74; --skip-soft: #ececec;
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  color-scheme: light; box-sizing: border-box;
+  padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121615; --surface: #1a201e; --ink: #e3e9e6; --muted: #9aa7a2; --line: #2c3532;
+  --accent: #5cc0ae; --accent-soft: #183530;
+  --pass: #7fcf8a; --pass-soft: #1c3320; --fail: #f08a80; --fail-soft: #3a1e1b; --skip: #a9adb2; --skip-soft: #2a2d30;
+  color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121615; --surface: #1a201e; --ink: #e3e9e6; --muted: #9aa7a2; --line: #2c3532;
+  --accent: #5cc0ae; --accent-soft: #183530;
+  --pass: #7fcf8a; --pass-soft: #1c3320; --fail: #f08a80; --fail-soft: #3a1e1b; --skip: #a9adb2; --skip-soft: #2a2d30;
+  color-scheme: dark }
+[hidden] { display: none !important; }
+*, *::before, *::after { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 16px; line-height: 1.55; overflow-x: clip; }
+.wrap { max-width: 760px; margin: 0 auto; padding-block: 28px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1 { font-size: 30px; font-weight: 600; margin: 0 0 4px; line-height: 1.1; text-wrap: balance; letter-spacing: -0.01em; }
+h2 { font-size: 15px; font-weight: 600; color: var(--muted); margin: 34px 0 10px; }
+p { margin: 0 0 10px; max-width: 68ch; }
+.lede { color: var(--muted); }
+a { color: var(--accent); }
+code, .mono { font-family: var(--mono); font-size: 13px; }
+code { background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.readout { font-family: var(--mono); font-size: 15px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 14px 0 6px; overflow-x: auto; white-space: nowrap; }
+.readout b { color: var(--accent); font-weight: 500; }
+.setup { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: grid; gap: 6px; }
+.setup div { display: grid; grid-template-columns: 9.5em 1fr; gap: 10px; }
+.setup div > span:first-child { color: var(--muted); font-size: 14px; }
+@media (max-width: 520px) { .setup div { grid-template-columns: 1fr; gap: 0; } .bar { grid-template-columns: 1fr; gap: 2px; } .axis { margin-left: 0; } }
+.question { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 14px 16px; }
+.question p:last-child { margin-bottom: 0; }
+.bars { display: grid; gap: 8px; margin: 12px 0; }
+.bar { display: grid; grid-template-columns: 15em 1fr; gap: 10px; align-items: center; font-size: 14px; }
+.track { position: relative; height: 22px; background: var(--bg); border-radius: 4px; }
+.span { position: absolute; top: 3px; bottom: 3px; border-radius: 3px; }
+.span.pk { background: var(--fail); opacity: .75; }
+.span.ce { background: var(--accent); }
+.axis { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-left: calc(15em + 10px); }
+.tally { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg); padding: 10px 0; margin-top: 18px;
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border-bottom: 1px solid var(--line); }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+.chip { font-size: 13px; padding: 2px 10px; border-radius: 999px; font-variant-numeric: tabular-nums; }
+.chip.pass { background: var(--pass-soft); color: var(--pass); }
+.chip.fail { background: var(--fail-soft); color: var(--fail); }
+.chip.skip { background: var(--skip-soft); color: var(--skip); }
+.chip.todo { background: var(--accent-soft); color: var(--accent); }
+.status { margin-left: auto; font-size: 13px; color: var(--muted); }
+.checks { display: grid; gap: 12px; }
+.check { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: grid; gap: 8px; }
+.check[data-result="pass"] { border-left: 4px solid var(--pass); }
+.check[data-result="fail"] { border-left: 4px solid var(--fail); }
+.check[data-result="skip"] { border-left: 4px solid var(--skip); }
+.check h3 { margin: 0; font-size: 17px; font-weight: 600; }
+.check .tag { font-size: 13px; color: var(--muted); }
+.check dl { margin: 0; display: grid; grid-template-columns: 4.5em 1fr; gap: 4px 10px; }
+.check dt { color: var(--muted); font-size: 14px; padding-top: 1px; }
+.check dd { margin: 0; overflow-wrap: anywhere; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+button { font: inherit; font-size: 14px; padding: 4px 14px; min-height: 44px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"].b-pass { background: var(--pass-soft); color: var(--pass); border-color: var(--pass); }
+button[aria-pressed="true"].b-fail { background: var(--fail-soft); color: var(--fail); border-color: var(--fail); }
+button[aria-pressed="true"].b-skip { background: var(--skip-soft); color: var(--skip); border-color: var(--skip); }
+button:disabled { opacity: 0.5; cursor: default; }
+textarea { font: inherit; font-size: 16px; width: 100%; min-height: 2.6em; resize: vertical; padding: 6px 8px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
+.saved { font-size: 13px; color: var(--muted); }
+.notwalked { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; max-width: 70ch; color: var(--muted); font-size: 15px; }
+</style></head><body>
+
+<div class="wrap">
+  <h1>Wavelength on the profile</h1>
+  <p class="lede">Walkthrough for <a href="https://github.com/JamesZDonline/nsgeo/issues/315">#315</a>. The Profile panel now shows the wavelength between the velocity and its source:</p>
+  <div class="readout">v = 0.071 m/ns · <b>λ 0.20 m</b> (Grid 1)</div>
+  <p class="lede">λ = velocity ÷ the centre frequency of the line's raw record put through its ticked Bandpass steps, and nothing else. A bandpass moves it wherever it sits in the list; every other step, pan and zoom leave it alone. The numbers above are an example. <strong>Round 2</strong> re-walks only the two checks the switch affects; round 1's marks are kept below them. Everything the tests already guarantee is listed under “Not walked” and needs no clicking.</p>
+
+  <h2>Setup</h2>
+  <div class="setup">
+    <div><span>Start QGIS</span><span><code>qgis --profile ns_geo_wavelength</code></span></div>
+    <div><span>Site</span><span>Open site… → <code>~/nsgeo-wavelength-walk/Sunnyside/survey.nsgeo.json</code>, a copy of your Sunnyside site with no cubes. It reads the radar files where they are on /mnt/DataStorage and changes nothing there.</span></div>
+    <div><span>If it gets messy</span><span>Replace the copy with <code>Sunnyside.orig</code> beside it.</span></div>
+    <div><span>Code</span><span>Branch <code>nsgeo-wavelength</code> at <code>0db404d0</code>, the switch to the raw record's centre. <strong>Restart QGIS</strong> if it was open before the switch: a running QGIS keeps the code it started with. The profile loads the plugin and its core from that branch's worktree.</span></div>
+  </div>
+
+  <h2>What changed after round 1</h2>
+  <div class="question">
+    <p>Round 1 failed “Compare across Grid 1”: the number moved too much between lines. It was the <strong>peak</strong> of the processed record, and after background removal your lines have two near-equal humps (about 280 and 400 MHz), so it hopped between them. You chose to switch to the <strong>centre of the raw record through its bandpass</strong>. Grid 1's 40 lines, MHz:</p>
+    <div class="bars" id="bars"></div>
+    <div class="axis"><span>250 MHz</span><span>300</span><span>350</span><span>400</span><span>450</span></div>
+    <p>The raw centre sits near your antenna's 350 MHz. Deeper reflections come back somewhat lower, so the tooltip says resolution is a little coarser at depth.</p>
+  </div>
+
+  <h2>Not walked: the tests cover these</h2>
+  <ul class="notwalked">
+    <li>The read-out's form <code>v = … · λ … m (source)</code>, the tooltip's wording (<code>Centre frequency N MHz (raw record + bandpass)</code>, or <code>(raw record)</code> without one, then ≈ λ/2), and the arithmetic λ = 1000 × v ÷ f.</li>
+    <li>Only ticked Bandpass steps count, in their order, wherever they sit: a background removal before the bandpass changes nothing. Turning the bandpass off goes back to the raw record.</li>
+    <li>Every other step (time zero, dewow, background removal, cutoff, gains, amplitude) leaves λ alone, and editing one does not measure again (counted), so a gain drag costs nothing extra. Changing the bandpass measures once.</li>
+    <li>Pan and zoom cannot change λ: it depends only on the line, its raw record, its bandpasses and the velocity.</li>
+    <li>RDP mode keeps λ in metres: <code>RDP = … · λ … m (source)</code>.</li>
+    <li>A new grid velocity rescales λ, and the frequency stays the line's.</li>
+    <li>A previewed line shows its own λ, without getting a processing stack, and the working line's λ comes back when the preview ends.</li>
+    <li>A cut shows no λ and ends in “(cut velocity)” as before.</li>
+    <li>No velocity, a bandpass that refuses to run, a line with every trace trimmed, or a flat record: no λ. A refusing bandpass adds no log message of its own.</li>
+    <li>Below 50 MHz nothing counts, so a slow drift in a raw record cannot drag the centre down.</li>
+    <li>On the ten campus lines the raw centre is 358–367 MHz, 323–331 through a 100–700 MHz bandpass and 285–290 through 100–400.</li>
+  </ul>
+
+  <div class="tally" id="tally" aria-live="polite"></div>
+  <div class="checks" id="checks"></div>
+</div>
+
+<script>
+{
+const CHECKS = [
+ { id: "band-r2", tag: "Round 2 · design", title: "Editing the band, again",
+   doit: "On Grid 1's <code>FILE__001</code>, tick its Bandpass step in nsgeo Processing (it is there but unticked, 250–750 MHz). Nudge its edges by 20–50 MHz a few times, then make one big move. Untick it at the end.",
+   expect: "Your judgement. λ moves with the band in proportion: small nudges, small changes; no jumps. The tooltip says <code>(raw record + bandpass)</code> while it is ticked, and <code>(raw record)</code> with the first λ back once it is unticked." },
+ { id: "spread-r2", tag: "Round 2 · design", title: "Compare across Grid 1, again",
+   doit: "Open the same five Grid 1 lines (FILE__001, 010, 020, 030, 040) and note each tooltip's frequency.",
+   expect: "Measured beforehand: Grid 1's raw centres are 356–373 MHz, so the five should sit within about 20 MHz of each other, near the antenna's 350. Pass if that is steady enough to be a useful yardstick; write the numbers in the note." },
+ { id: "look", tag: "Round 1 · design", title: "First look on a real line",
+   doit: "Open the Sunnyside copy, then Grid 1's <code>FILE__001</code> from nsgeo Survey. Read the toolbar read-out, then hover it.",
+   expect: "Your judgement. Does λ read clearly between the velocity and its source? Does the tooltip (frequency, then ≈ λ/2) tell you what you need while interpreting? Does λ/2 look plausible against the smallest features you can make out on this line? Did the line open as quickly as it used to?" },
+ { id: "band", tag: "Round 1 · design", title: "Editing the band on real data",
+   doit: "In nsgeo Processing, nudge the Bandpass edges a few times by 20–50 MHz, then make one big move (raise the low edge by about 200 MHz). Put it back afterwards.",
+   expect: "Your judgement. Does λ move the way you'd expect from what becomes visible? Watch for a big jump from a small nudge: that is the peak hopping between bumps, from the question above." },
+ { id: "hover", tag: "Round 1 · design", title: "Hover previews: useful or distracting?",
+   doit: "Sweep the pointer slowly across several Grid 1 lines on the map, so the panel previews each in turn.",
+   expect: "Your judgement. λ changes to each previewed line's own value. You were wary of a constantly changing number: say whether this is useful, tolerable, or should hold the working line's λ during a preview." },
+ { id: "spread", tag: "Round 1 · the open question", title: "Compare the frequency across Grid 1",
+   doit: "Open five Grid 1 lines in turn, say FILE__001, 010, 020, 030 and 040, with their processing as it is, and note each tooltip's frequency.",
+   expect: "Write the five numbers in the note. How far apart they are tells us whether the peak is steady enough on your data or whether to switch to the centroid. Also note any pause when switching lines (measuring takes up to about 45 ms on a large line)." },
+ { id: "narrow", tag: "Round 1 · design", title: "At your usual panel width",
+   doit: "Narrow the Profile panel to the width you normally work at.",
+   expect: "λ is cut from the right with “…” below about 1130 px of panel, before the velocity is (the velocity itself has been cut below about 1020 px since before this build). The tooltip always has the whole text. Pass if you are happy with it at your width; say in the note if λ should move." }
+];
+
+const state = {};
+let db = null;
+const el = (tag, attrs = {}, kids = []) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "text") e.textContent = v;
+    else if (k === "html") e.innerHTML = v;  /* fixed text written in this file only */
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+  for (const c of kids) e.append(c);
+  return e;
+};
+
+const SPREAD = [
+  ["Round 1 · peak, processed", 280, 433, "pk"],
+  ["Now · centre, raw", 356, 373, "ce"],
+  ["Now · centre, raw + 250–750", 339, 363, "ce"],
+];
+const LO = 250, HI = 450;
+const pct = (f) => Math.max(0, Math.min(100, (f - LO) / (HI - LO) * 100));
+document.getElementById("bars").replaceChildren(...SPREAD.map(([label, a, b, cls]) => {
+  const span = el("div", { class: `span ${cls}`, style: `left:${pct(a)}%;width:${Math.max(1, pct(b) - pct(a))}%` });
+  return el("div", { class: "bar" }, [el("span", { text: `${label} ${a}–${b}` }), el("div", { class: "track" }, [span])]);
+}));
+
+let statusText = "Connecting…";
+function renderTally() {
+  const n = { pass: 0, fail: 0, skip: 0 };
+  for (const c of CHECKS) { const r = state[c.id]?.result; if (r in n) n[r]++; }
+  const todo = CHECKS.length - n.pass - n.fail - n.skip;
+  document.getElementById("tally").replaceChildren(
+    el("span", { class: "chip pass", text: `${n.pass} pass` }),
+    el("span", { class: "chip fail", text: `${n.fail} fail` }),
+    el("span", { class: "chip skip", text: `${n.skip} skipped` }),
+    el("span", { class: "chip todo", text: `${todo} to do` }),
+    el("span", { class: "status", text: statusText }),
+  );
+}
+
+function render() {
+  const box = document.getElementById("checks");
+  const focused = document.activeElement?.tagName === "TEXTAREA" ? document.activeElement : null;
+  const keep = focused ? { id: focused.id, value: focused.value, start: focused.selectionStart, end: focused.selectionEnd } : null;
+  box.replaceChildren(...CHECKS.map((c, i) => {
+    const s = state[c.id] || {};
+    const card = el("section", { class: "check", "data-result": s.result || "", "aria-labelledby": `t-${c.id}` });
+    const btn = (r, label) => el("button", {
+      class: `b-${r}`, type: "button", "aria-pressed": String(s.result === r), text: label,
+      onclick: () => save(c.id, { result: s.result === r ? null : r }),
+    });
+    const note = el("textarea", { id: `note-${c.id}`, "aria-label": `Note for ${c.title}`, placeholder: "Note (optional)" });
+    note.value = s.note || "";
+    note.addEventListener("change", () => save(c.id, { note: note.value }));
+    const buttons = [btn("pass", "Pass"), btn("fail", "Fail"), btn("skip", "Skip")];
+    if (!db) { buttons.forEach(b => b.disabled = true); note.disabled = true; }
+    card.append(
+      el("div", { class: "tag", text: `${i + 1} · ${c.tag}` }),
+      el("h3", { id: `t-${c.id}`, text: c.title }),
+      el("dl", {}, [el("dt", { text: "Do" }), el("dd", { html: c.doit }), el("dt", { text: "Expect" }), el("dd", { html: c.expect })]),
+      el("div", { class: "row" }, buttons),
+      note,
+      el("span", { class: "saved", text: s.at ? `Saved ${new Date(s.at).toLocaleString()}` : "" }),
+    );
+    return card;
+  }));
+  if (keep) {
+    const t = document.getElementById(keep.id);
+    if (t) { t.value = keep.value; t.focus(); try { t.setSelectionRange(keep.start, keep.end); } catch {} }
+  }
+  renderTally();
+}
+
+async function save(id, patch) {
+  if (!db) return;
+  const next = { ...(state[id] || {}), ...patch, at: Date.now() };
+  state[id] = next; render();
+  try { await db.doc(`checks/${id}`).set({ result: next.result ?? null, note: next.note ?? "", at: next.at }); statusText = "Saved"; }
+  catch (e) { statusText = "Not saved: " + (e?.message || "the store refused the write"); }
+  renderTally();
+}
+
+render();
+(async () => {
+  const unavailable = "Saving is unavailable here; the checks still read fine.";
+  const timer = setTimeout(() => { statusText = unavailable; renderTally(); }, 10000);
+  try { db = await window.claude?.use?.("db"); } catch { db = null; }
+  if (!db) { clearTimeout(timer); statusText = unavailable; render(); return; }
+  db.collection("checks").onSnapshot((snap) => {
+    clearTimeout(timer);
+    for (const d of snap.docs) { const v = d.data() || {}; if (CHECKS.some(c => c.id === d.id)) state[d.id] = { result: v.result ?? null, note: v.note ?? "", at: v.at ?? null }; }
+    statusText = "Your marks save as you go"; render();
+  }, (e) => { clearTimeout(timer); statusText = "Could not load saved marks: " + (e?.message || "error"); render(); });
+})();
+}
+</script>
+</body></html>

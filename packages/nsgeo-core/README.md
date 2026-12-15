@@ -413,6 +413,20 @@ How a velocity is written for the user: in m/ns, or as relative dielectric permi
 | `same_velocity` | Whether two velocities read the same at `VELOCITY_DECIMALS`. |
 | `velocity_fit_text` | A single fit's value at a fixed width, with no ±: `v = 0.101 m/ns` or `RDP =  8.8`. |
 
+### `nsgeo.wavelength`
+
+The wavelength at a line's centre frequency, for the Profile panel's velocity read-out: a ballpark of what the line can resolve. The frequency is measured on the raw record put through the line's enabled Bandpass steps and nothing else.
+
+| Name | Purpose |
+|---|---|
+| `FLOOR_MHZ` | 50 MHz: frequencies below it are left out of the centre, so a slow drift ("wow") in a raw record cannot drag it down. |
+| `enabled_bandpasses` | A stack's enabled Bandpass steps, in their order. |
+| `measured_record` | A raw record put through the given bandpasses in turn (the record itself when there are none). Raises the bandpass's own `ValueError` when one refuses. |
+| `centre_frequency_mhz` | The amplitude-weighted mean frequency of a radargram's average amplitude spectrum above `FLOOR_MHZ`, in MHz, over the traces that have one. None when none has one or nothing is left above the floor. |
+| `wavelength_m` | λ = v / f in metres, for m/ns and MHz. Raises `ValueError` unless both are positive and finite. |
+| `wavelength_text` | `λ 0.27 m`. |
+| `wavelength_tip` | `Centre frequency 360 MHz (raw record + bandpass). Smallest you can resolve ≈ λ/2 = 0.10 m, a little more at depth`; without a bandpass it says `(raw record)`. |
+
 ### `nsgeo.destagger`
 
 The destagger a grid's lines need, measured from the lines themselves: each line is compared with its neighbours walked the other way. A magnetometer grid's traverses are measured the same way, with their own tuning.

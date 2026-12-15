@@ -434,9 +434,9 @@ class EditLinesDialog(QDialog):
                         self._picks[key] = 0
             else:
                 self._grid_ids = [g.id for g in session.gpr_grids()] if session.site else []
-            for key in [] if self._mag else session.keys_on_grid(grid_id):
-                self._order.append(key)
-                self._read_line(key)
+                for key in session.keys_on_grid(grid_id):
+                    self._order.append(key)
+                    self._read_line(key)
         except (KeyError, ProjectError):
             pass  # an empty table; _refresh says why
         # What Cancel puts back: the placements, the survey order and the grid's remembered

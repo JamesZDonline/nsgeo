@@ -173,9 +173,9 @@ def test_a_quarter_metre_destagger_lines_up_real_neighbours():
     unshifted = _median_neighbour_lag(0.0)
     plus = _median_neighbour_lag(0.25)
     minus = _median_neighbour_lag(-0.25)
-    print(f"example1 median |lag|: 0 -> {unshifted}, +0.25 -> {plus}, -0.25 -> {minus}")
-    assert unshifted >= 0.375
-    assert min(plus, minus) <= 0.125
+    lags = f"example1's median |lag|: 0 -> {unshifted}, +0.25 -> {plus}, -0.25 -> {minus}"
+    assert unshifted >= 0.375, lags
+    assert min(plus, minus) <= 0.125, lags
 
 
 def _marked(name):
