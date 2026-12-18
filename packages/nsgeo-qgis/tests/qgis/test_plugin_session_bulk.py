@@ -91,15 +91,15 @@ def _fit() -> StoredFit:
 
 
 def test_set_lines_velocity_is_one_change_and_keeps_fits(session):
-    fit_id = session.add_velocity_fit(A[0], _fit())
+    fit_id = session.line_velocity.add_velocity_fit(A[0], _fit())
     member = SourceFit.of(A[0], fit_id, "FILE__001", _fit())
-    session.apply_line_velocity(
+    session.line_velocity.apply_line_velocity(
         A[0], VelocityModel.constant(0.09), VelocitySource.from_fits([member], None)
     )
-    session.apply_line_velocity(A[2], MODEL, None)  # already at the model, no record
+    session.line_velocity.apply_line_velocity(A[2], MODEL, None)  # already at the model, no record
     session.save()
     spy = Spy(session.lines_changed)
-    changed = session.set_lines_velocity(A, MODEL)
+    changed = session.line_velocity.set_lines_velocity(A, MODEL)
     assert len(spy.calls) == 1
     assert changed == [A[0], A[1]]
     for k in A:
@@ -111,18 +111,18 @@ def test_set_lines_velocity_is_one_change_and_keeps_fits(session):
 
 def test_set_lines_velocity_checks_every_key_first(session):
     with pytest.raises(KeyError):
-        session.set_lines_velocity([A[0], "raw/NOPE.DZT"], MODEL)
+        session.line_velocity.set_lines_velocity([A[0], "raw/NOPE.DZT"], MODEL)
     assert session.line_for_key(A[0]).velocity is None
     assert not session.dirty
 
 
 def test_set_lines_velocity_none_clears_and_is_silent_when_nothing_changes(session):
     spy = Spy(session.lines_changed)
-    assert session.set_lines_velocity(A, None) == []
+    assert session.line_velocity.set_lines_velocity(A, None) == []
     assert spy.calls == [] and not session.dirty
-    session.apply_line_velocity(A[1], MODEL, None)
+    session.line_velocity.apply_line_velocity(A[1], MODEL, None)
     spy.calls.clear()
-    assert session.set_lines_velocity(A, None) == [A[1]]
+    assert session.line_velocity.set_lines_velocity(A, None) == [A[1]]
     assert len(spy.calls) == 1
     assert session.line_for_key(A[1]).velocity is None
 

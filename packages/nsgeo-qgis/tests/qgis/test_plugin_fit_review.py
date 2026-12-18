@@ -42,10 +42,10 @@ def plugin(fake_iface, tmp_path, answer_modal):
     for key, line in zip(s.keys()[:3], lines[:3], strict=True):
         s.set_profiles(key, line.load())
     k1, k2, _, k4 = s.keys()
-    s.add_velocity_fit(k1, _stored(15.0, 0.1, apex=100))
-    s.add_velocity_fit(k2, _stored(10.0, 0.095, apex=120))
-    s.add_velocity_fit(k2, _stored(20.0, 0.09, apex=200))
-    s.add_velocity_fit(k4, _stored(20.0, 0.09, apex=200))
+    s.line_velocity.add_velocity_fit(k1, _stored(15.0, 0.1, apex=100))
+    s.line_velocity.add_velocity_fit(k2, _stored(10.0, 0.095, apex=120))
+    s.line_velocity.add_velocity_fit(k2, _stored(20.0, 0.09, apex=200))
+    s.line_velocity.add_velocity_fit(k4, _stored(20.0, 0.09, apex=200))
     # A tall view, so 1:1 with the whole record down (about 5 m) is narrower
     # than the line; set before line 1's view is laid out.
     plugin.profile_dock.view.resize(300, 500)

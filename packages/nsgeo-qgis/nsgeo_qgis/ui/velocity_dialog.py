@@ -407,7 +407,10 @@ class VelocityDialog(QDialog):
             return None
         member = record.members[0]
         ref = (member.line_key, member.fit_id)
-        if ref not in self._by_ref or self.session.member_state(member, self.grid_id) != "present":
+        if (
+            ref not in self._by_ref
+            or self.session.line_velocity.member_state(member, self.grid_id) != "present"
+        ):
             return None
         return ref
 
@@ -464,7 +467,7 @@ class VelocityDialog(QDialog):
         return [
             ref
             for m in record.members
-            if self.session.member_state(m, self.grid_id) == "present"
+            if self.session.line_velocity.member_state(m, self.grid_id) == "present"
             and (ref := (m.line_key, m.fit_id)) in self._by_ref
             and ref not in self._unusable
         ]
@@ -732,7 +735,7 @@ class VelocityDialog(QDialog):
             lines = [f"This velocity is {m.line_label}'s fit at {m.t0_ns:.1f} ns{when}."]
         for m in record.members:
             who = f"{m.line_label}'s fit at {m.t0_ns:.1f} ns"
-            state = self.session.member_state(m, self.grid_id)
+            state = self.session.line_velocity.member_state(m, self.grid_id)
             if state != "present":
                 lines.append(f"{who}: {state}")
                 continue
@@ -888,7 +891,7 @@ class VelocityDialog(QDialog):
                 return
             ticked = set(self.ticked_refs())
             selected = self._selected
-            self.session.set_antenna_sep(self._keys, target)
+            self.session.line_velocity.set_antenna_sep(self._keys, target)
             self._measure_fits()
             self._fill_kind = "none"
             self._load_rows()
@@ -1232,7 +1235,7 @@ class VelocityDialog(QDialog):
             if answer != QMessageBox.StandardButton.Yes:
                 return
             ticked = {r for r in self.ticked_refs() if r != ref}
-            self.session.remove_velocity_fit(key, fit_id)
+            self.session.line_velocity.remove_velocity_fit(key, fit_id)
             self._at_zero.pop(ref, None)
             self._unusable.pop(ref, None)
             self._fill_kind = "none"

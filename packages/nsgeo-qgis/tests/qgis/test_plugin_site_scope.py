@@ -1064,7 +1064,7 @@ def test_whole_site_uses_each_grids_velocity(plugin, message_log):
     session.apply_grid_velocity("A", v_a, None)
     # the hazard: every line, first of each grid included, overrides
     for key in session.keys():  # noqa: SIM118 -- SiteSession.keys(), not a dict
-        session.apply_line_velocity(key, VelocityModel.constant(0.12), None)
+        session.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.12), None)
     dock = whole_site(plugin)
     velocities = dock.site_velocities()
     assert velocities["A"] == v_a == session.grid_depth_velocity("A")

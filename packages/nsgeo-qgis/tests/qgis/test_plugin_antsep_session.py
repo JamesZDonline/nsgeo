@@ -1,4 +1,4 @@
-"""`SiteSession.set_antenna_sep` (#296): sets the antenna separation of the
+"""`LineVelocity.set_antenna_sep` (#296): sets the antenna separation of the
 lines named, in one change, and refuses a value a fit cannot take."""
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ def _changes(session) -> list[None]:
 def test_setting_the_separation_of_several_lines_is_one_change(session):
     a, b, c = session.keys()
     seen = _changes(session)
-    session.set_antenna_sep([a, b], 0.23)
+    session.line_velocity.set_antenna_sep([a, b], 0.23)
     assert session.line_for_key(a).antenna_sep_m == 0.23
     assert session.line_for_key(b).antenna_sep_m == 0.23
     assert session.line_for_key(c).antenna_sep_m is None
@@ -50,25 +50,25 @@ def test_setting_the_separation_of_several_lines_is_one_change(session):
 
 def test_setting_the_same_value_changes_nothing(session):
     a, *_ = session.keys()
-    session.set_antenna_sep([a], 0.23)
+    session.line_velocity.set_antenna_sep([a], 0.23)
     session._set_dirty(False)
     seen = _changes(session)
-    session.set_antenna_sep([a], 0.23)
+    session.line_velocity.set_antenna_sep([a], 0.23)
     assert seen == []
     assert not session.dirty
 
 
 def test_none_unsets_a_line(session):
     a, *_ = session.keys()
-    session.set_antenna_sep([a], 0.23)
-    session.set_antenna_sep([a], None)
+    session.line_velocity.set_antenna_sep([a], 0.23)
+    session.line_velocity.set_antenna_sep([a], None)
     assert session.line_for_key(a).antenna_sep_m is None
     assert session.line_for_key(a).fit_antsep_m == 0.0
 
 
 def test_an_explicit_zero_is_kept_apart_from_unset(session):
     a, *_ = session.keys()
-    session.set_antenna_sep([a], 0.0)
+    session.line_velocity.set_antenna_sep([a], 0.0)
     assert session.line_for_key(a).antenna_sep_m == 0.0
 
 
@@ -77,7 +77,7 @@ def test_a_value_a_fit_cannot_take_is_refused_and_nothing_changes(session, bad):
     a, b, _ = session.keys()
     seen = _changes(session)
     with pytest.raises(ValueError, match="antenna separation"):
-        session.set_antenna_sep([a, b], bad)
+        session.line_velocity.set_antenna_sep([a, b], bad)
     assert session.line_for_key(a).antenna_sep_m is None
     assert seen == []
 
@@ -85,13 +85,13 @@ def test_a_value_a_fit_cannot_take_is_refused_and_nothing_changes(session, bad):
 def test_an_unknown_key_is_refused_and_nothing_changes(session):
     a, *_ = session.keys()
     with pytest.raises(KeyError):
-        session.set_antenna_sep([a, "nope.DZT"], 0.23)
+        session.line_velocity.set_antenna_sep([a, "nope.DZT"], 0.23)
     assert session.line_for_key(a).antenna_sep_m is None
 
 
 def test_the_separation_is_saved_with_the_site(session, tmp_path):
     a, *_ = session.keys()
-    session.set_antenna_sep([a], 0.23)
+    session.line_velocity.set_antenna_sep([a], 0.23)
     session.save()
     doc = json.loads(session.json_path.read_text())
     (entry,) = [e for e in doc["lines"] if e.get("antenna_sep_m") is not None]

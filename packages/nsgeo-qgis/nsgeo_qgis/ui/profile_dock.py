@@ -3220,12 +3220,14 @@ class ProfileDock(QgsDockWidget):
                 # Just saved: the working points are gone, and the stored fit
                 # is the one being applied, with its record.
                 key, v, record = saved
-                self.session.apply_line_velocity(key, VelocityModel.constant(v), record)
+                self.session.line_velocity.apply_line_velocity(
+                    key, VelocityModel.constant(v), record
+                )
                 return
             fit = self._velocity_fit
             working = self._working_key
             if fit is not None and working is not None:
-                self.session.apply_line_velocity(
+                self.session.line_velocity.apply_line_velocity(
                     working,
                     VelocityModel.constant(fit.v_m_ns),
                     self._stored_twin_record(working),
@@ -3272,7 +3274,7 @@ class ProfileDock(QgsDockWidget):
                 antsep_m=fit.antsep_m,
                 lead_ns=fit.lead_ns,
             )
-            fit_id = self.session.add_velocity_fit(key, stored)
+            fit_id = self.session.line_velocity.add_velocity_fit(key, stored)
             # The points are spent: clear them, ready for the next hyperbola.
             # The read-out says where the fit went (`_update_velocity_fit`).
             self._velocity_points = []

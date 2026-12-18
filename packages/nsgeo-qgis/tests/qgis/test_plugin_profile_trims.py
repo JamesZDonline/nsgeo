@@ -262,7 +262,7 @@ def test_a_saved_velocity_fit_point_on_a_trimmed_trace_is_greyed_and_left_out_of
         (tr, float(np.sqrt(t0**2 + (2 * (tr - 30) * 0.1 / v) ** 2))) for tr in (30, 22, 38, 45, 15)
     )
     fit = StoredFit(t0, v, 0.001, 0.1, 30, pts, "2026-10-23T00:00:00+00:00")
-    session.add_velocity_fit(key, fit)
+    session.line_velocity.add_velocity_fit(key, fit)
     dock._render()
     assert _point_colour(dock, 22, pts[1][1] - dock.shown_zero_ns()) != (150, 150, 150)
     saved = dock._saved_velocity_curves()
@@ -374,7 +374,7 @@ def test_the_dialog_applies_the_fit_the_profile_draws_when_a_point_is_trimmed(ba
         (tr, float(np.sqrt(t0**2 + (2 * (tr - 30) * 0.1 / v) ** 2)) + (5.0 if tr == 22 else 0.0))
         for tr in (30, 22, 38, 45, 15)
     )
-    session.add_velocity_fit(
+    session.line_velocity.add_velocity_fit(
         key, StoredFit(t0, 0.2, 0.001, 0.1, 30, pts, "2026-10-23T00:00:00+00:00")
     )
     _retrim(session, dock, key, Trim(20, 24))

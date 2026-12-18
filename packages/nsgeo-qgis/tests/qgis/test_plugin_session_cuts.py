@@ -105,8 +105,8 @@ def test_grid_depth_velocity_is_the_grids_then_the_first_lines_header(session, t
     assert session.grid_depth_velocity("A") == header
     # A line override never moves a cut (spec call 16): not the second line's,
     # and not the first's either.
-    session.apply_line_velocity(keys[1], VelocityModel.constant(0.05), None)
-    session.apply_line_velocity(keys[0], VelocityModel.constant(0.07), None)
+    session.line_velocity.apply_line_velocity(keys[1], VelocityModel.constant(0.05), None)
+    session.line_velocity.apply_line_velocity(keys[0], VelocityModel.constant(0.07), None)
     assert session.grid_depth_velocity("A") == header
     with pytest.raises(KeyError):
         session.grid_depth_velocity("nope")

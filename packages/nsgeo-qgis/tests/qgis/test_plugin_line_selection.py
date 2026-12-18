@@ -176,7 +176,7 @@ def test_the_selection_survives_a_bulk_velocity_in_both_places(wired):
     _select_on_map(plugin, keys)
     assert _panel_keys(plugin) == keys
 
-    plugin.session.set_lines_velocity(keys, VelocityModel.constant(0.1))
+    plugin.session.line_velocity.set_lines_velocity(keys, VelocityModel.constant(0.1))
 
     assert _panel_keys(plugin) == keys
     assert _layer_keys(plugin) == sorted(keys)
@@ -251,7 +251,7 @@ def test_a_refill_that_changes_the_layers_selection_is_not_a_gesture(
     monkeypatch.setattr(plugin.layers, "_refill_table", refill)
     message_log.clear()
 
-    plugin.session.set_lines_velocity(keys, VelocityModel.constant(0.1))
+    plugin.session.line_velocity.set_lines_velocity(keys, VelocityModel.constant(0.1))
 
     assert _panel_keys(plugin) == keys
     assert _layer_keys(plugin) == sorted(keys)

@@ -21,7 +21,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 | # | File | Lines | Status |
 |---|------|------:|--------|
 | 1 | plugin.py | 4,668 | **done** (1,151 after the review commits); CI's whole QGIS tier is the check (call 35) |
-| 2 | session.py | 2,625 | split plan written (7 steps); steps 1–4 done (1,581) |
+| 2 | session.py | 2,625 | split plan written (7 steps); steps 1–5 done (1,461) |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
 | 5 | layers.py | 3,202 | not started |
@@ -1673,7 +1673,7 @@ Considered and not planned (call 37 has the details):
   and plugin_parts/line_edits_flow.py, and the smoke set: 2,298 passed);
   `-m real_data` (70 passed, 2 skipped).
 
-- [ ] **Step 5. `LineVelocity`** (~130 lines). Move
+- [x] **Step 5. `LineVelocity`** (~130 lines). Move
   `set_lines_velocity`, `apply_line_velocity`, `add_velocity_fit`,
   `set_antenna_sep`, `remove_velocity_fit`, `member_state` and
   `member_fit` to `session_parts/line_velocity.py`, class
@@ -1702,6 +1702,35 @@ Considered and not planned (call 37 has the details):
   test_plugin_site_scope, test_plugin_slices_dock,
   test_plugin_surface_build, test_plugin_survey_dock. Run: those and the
   session files. Lines after: about 1,480.
+
+  **Done 2026-12-18: session.py 1,581 → 1,461 lines**;
+  `line_velocity.py` is 178. `SiteSession.__init__` builds
+  `self.line_velocity` right after `self.line_corrections`, lending it
+  `require_site`, `mark_dirty`, `replace_line` and `find_line`
+  (convention 3). The moved code differs from the original only in the
+  planned rewrites. The three hand swaps became `self._replace_line(key,
+  new_line)` (call 41), and in those three methods `site =
+  self._require_site()` became `self._require_site()`, since nothing
+  reads `site` any more (call 48). Two `self._lines_by_key.get(…)` became
+  `self._find_line(…)`. Five `self.line_for_key` calls and the five
+  `lines_changed` emits now go through `self._session`, and five
+  `self._set_dirty(True)` became `self._mark_dirty()`. Checked by undoing
+  those rewrites and comparing with the original block: identical.
+  session.py no longer imports `math`, `MAX_ANTSEP_M`, `StoredFit`,
+  `fit_number` or `SourceFit`. No fake or other class defines a moved
+  name, no test reaches in by a name string, and every caller was a
+  session (`session`, `s`, `self.session`, `plugin.session`, and once
+  `back`). 11 source calls in 4 files (plugin_parts/velocity_flow.py,
+  ui/velocity_dialog.py, ui/profile_dock.py, ui/survey_dock.py) and 292
+  test calls in tests/plugin_testing.py and 23 test files, the ones
+  listed above, now go through `session.line_velocity`. Each changed
+  file parses to the same syntax tree as before once `line_velocity.` is
+  taken out, apart from the two docstring pointers (call 48). Checks:
+  ruff; the pure tier (681 passed, 4 skipped); 58 QGIS test files (the
+  session files, every file that names a moved name or uses
+  plugin_testing's `apply_fit` or `override_every_line`, the files for
+  the four source modules edited, and the smoke set: 2,912 passed); `-m
+  real_data` (70 passed, 2 skipped).
 
 - [ ] **Step 6. `MagGrids`** (session_mag.py, 311 lines, made a part).
   `git mv` session_mag.py to `session_parts/mag_grids.py`.
@@ -2343,7 +2372,7 @@ the old home) was added after the review.
       - "The big pieces" and `###` headings in `docs/code-map.md`, which
         settles (c).
 
-### session.py (calls 36–47)
+### session.py (calls 36–48)
 
 36. **Parts held as attributes, and callers changed to reach them.**
     `session.add_pick(…)` becomes `session.picks.add_pick(…)`,
@@ -2520,3 +2549,38 @@ the old home) was added after the review.
     methods. No test patches any of them (grep, 2026-12-18). The one
     patched method, `_set_dirty` in `test_set_travel_shift_is_one_change`,
     is reached through the `mark_dirty` lambda, and that test passes.
+48. **Step 5's small choices.** (a) Beyond call 41's swap:
+    `apply_line_velocity`, `add_velocity_fit` and `remove_velocity_fit`
+    began `site = self._require_site()` and used `site` only for the
+    swap. With the swap gone, each now calls `self._require_site()`
+    without keeping the result; ruff's F841 refuses an unused name. The
+    check runs at the same point, and `_replace_line` checks again before
+    it writes. (b) Pointers that named the old home now name the new one,
+    and nothing else in them changed. plugin_parts/velocity_flow.py's
+    module docstring said the answers are written through "session.py's
+    `apply_grid_velocity`, `apply_line_velocity` and
+    `set_lines_velocity`"; it now names session.py's
+    `apply_grid_velocity` and session_parts/line_velocity.py's other two
+    (re-wrapped). test_plugin_antsep_session.py's module docstring began
+    "`SiteSession.set_antenna_sep`" and now begins
+    "`LineVelocity.set_antenna_sep`". A comment in test_plugin_session.py,
+    "apply_line_velocity swaps in a new Line object at the same key",
+    names no home and stays. (c) `resolved_velocity` now follows
+    `move_lines` directly, under `# ---- lines`, where the velocity
+    methods sat before; step 7 checks the section comments. The new class
+    has no `# ----` heading, as in call 47 (c). (d) `ruff format`
+    re-wrapped the lines that the longer `session.line_velocity.…` path
+    took past 100 columns: one call in ui/profile_dock.py
+    (`_apply_velocity_to_line`), one condition in ui/velocity_dialog.py
+    (`_applied_ref`, now `if (… or …):` over four lines), and calls in
+    test_plugin_layers, test_plugin_slices_dock, test_plugin_survey_dock,
+    test_plugin_velocity_dialog and test_plugin_velocity_fit. Layout
+    only. (e) The module docstring sends the reader to
+    ui/velocity_dialog.py, which lists the fits and their records and
+    calls four of the seven methods. It also names the other callers:
+    ui/profile_dock.py (a fit stored and applied), the Survey panel's Set
+    velocity… items in plugin_parts/velocity_flow.py, and its Clear
+    velocity override in ui/survey_dock.py. (f) `find_line` is a lambda
+    (convention 3), because `_install` and `close_site` replace
+    `_lines_by_key`. `require_site` and `replace_line` are bound methods,
+    and no test patches either (grep, 2026-12-18).

@@ -5090,7 +5090,9 @@ def test_real_grid2_slice_depth_follows_the_grid_with_an_override_on_the_first_l
     session.site.presets["p"] = list(PRESET)
     session.presets_changed.emit()
     session.apply_grid_velocity("G2", VelocityModel.constant(0.09), None)
-    session.apply_line_velocity(session.keys_on_grid("G2")[0], VelocityModel.constant(0.12), None)
+    session.line_velocity.apply_line_velocity(
+        session.keys_on_grid("G2")[0], VelocityModel.constant(0.12), None
+    )
     dock = SlicesDock(session)
     try:
         _ready(dock)

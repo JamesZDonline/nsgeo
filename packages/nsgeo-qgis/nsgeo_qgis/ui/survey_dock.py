@@ -1161,7 +1161,7 @@ class SurveyDock(QgsDockWidget):
                     text += "\n\n" + CLEAR_VELOCITY_FITS_TEXT.format(n=n_src)
                 if not self._ask(CLEAR_VELOCITY_TITLE, text):
                     return []
-            changed = self.session.set_lines_velocity(having, None)
+            changed = self.session.line_velocity.set_lines_velocity(having, None)
             self.report.emit(CLEAR_VELOCITY_REPORT.format(lines=self._lines_phrase(len(changed))))
             return changed
         except Exception as exc:  # noqa: BLE001 -- see the module docstring

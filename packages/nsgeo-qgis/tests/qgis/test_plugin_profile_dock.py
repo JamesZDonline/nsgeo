@@ -224,7 +224,7 @@ def test_velocity_label_names_its_source(opened):
     session, dock, key, line = opened
     assert velocity_source(session, key) == "Grid A"
     assert "0.080" in dock.velocity_label.text() and "Grid A" in dock.velocity_label.text()
-    session.apply_line_velocity(key, VelocityModel.constant(0.095), None)
+    session.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.095), None)
     assert velocity_source(session, key) == "line override"
     assert "0.095" in dock.velocity_label.text()
 
@@ -2766,7 +2766,7 @@ def test_choosing_rdp_rewrites_the_toolbar_and_is_remembered(opened):
 def test_rdp_follows_a_new_velocity(opened):
     session, dock, key, line = opened
     dock._set_velocity_quantity("rdp")
-    session.apply_line_velocity(key, VelocityModel.constant(0.1), None)
+    session.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.1), None)
     assert dock.velocity_label.text() == "RDP = 9.0 (line override)"
 
 

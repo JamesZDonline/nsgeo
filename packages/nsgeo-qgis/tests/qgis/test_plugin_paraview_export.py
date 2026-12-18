@@ -1046,7 +1046,7 @@ def test_depths_follow_the_grids_velocity_not_a_lines_override(synth_site):
     choice = _choice(session)
     base = export.summary("Grid A", choice)
     # A line override on the first line must move nothing ...
-    session.apply_line_velocity(keys[0], VelocityModel([(0.0, 0.2)]), None)
+    session.line_velocity.apply_line_velocity(keys[0], VelocityModel([(0.0, 0.2)]), None)
     assert export.summary("Grid A", choice).max_depth_m == pytest.approx(base.max_depth_m)
     # ... while the grid's own velocity moves the volume's depth.
     session.apply_grid_velocity("Grid A", VelocityModel([(0.0, 0.05)]), None)
