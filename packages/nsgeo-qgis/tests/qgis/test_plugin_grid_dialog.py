@@ -67,11 +67,11 @@ def session(qgis_app, tmp_path):
 def _flush_deferred_deletes(qgis_app):
     """Process every dialog's queued deleteLater() at the end of each test.
 
-    Round 5, Finding 6 connects dialog.destroyed to a plugin.py closure so
-    self._grid_dialog can never point at a dead C++ object -- but nothing
+    Round 5, Finding 6 connects dialog.destroyed to a grid_dialog_flow.py closure so
+    self.grid_dialog can never point at a dead C++ object -- but nothing
     in this file ever previously ran the Qt event loop, so 44 tests'
     worth of deleteLater()'d dialogs (each now destroyed()-connected back
-    into plugin.py) piled up unflushed for qgis_app's own session-scoped
+    into grid_dialog_flow.py) piled up unflushed for qgis_app's own session-scoped
     exitQgis() to reap all at once at process teardown. Probed directly:
     that bulk, simultaneous destruction -- not any single dialog's --
     segfaults inside exitQgis() (crash while running a destroyed()
@@ -123,7 +123,7 @@ def _select_sole_feature(qgis_app: object, dialog: GridDialog, layer: QgsVectorL
 def _open(plugin: Any, grid_id: str | None = None) -> GridDialog:
     """Call open_grid_dialog() and return the GridDialog it just showed.
 
-    Fix round 4, Finding 1: GridDialog is modeless (plugin.py's
+    Fix round 4, Finding 1: GridDialog is modeless (grid_dialog_flow.py's
     open_grid_dialog() calls show(), not exec()) precisely so a map pick
     can reach the canvas at all -- exec()'s application-modal event loop
     terminates the instant the dialog is hidden, so CornerPicks.start_pick()'s
@@ -133,13 +133,13 @@ def _open(plugin: Any, grid_id: str | None = None) -> GridDialog:
     (unlike `drive_dialog` in conftest.py, which no test in this file
     uses any more but which is kept for a future genuinely-modal dialog):
     open_grid_dialog() returns immediately with a real, already-shown
-    dialog tracked on the plugin as `_grid_dialog`, and driving it --
+    dialog tracked on the plugin's grid_dialog_flow as `grid_dialog`, and driving it --
     typing into fields, clicking a Pick button, sending real map-tool
     events, calling accept()/reject() -- exercises the exact same code
     path a live QGIS session would.
     """
-    plugin.open_grid_dialog(grid_id)
-    dialog = plugin._grid_dialog
+    plugin.grid_dialog_flow.open_grid_dialog(grid_id)
+    dialog = plugin.grid_dialog_flow.grid_dialog
     assert dialog is not None
     return dialog
 
@@ -535,7 +535,7 @@ def test_open_grid_dialog_accepts_and_adds_a_new_grid(fake_iface, tmp_path, answ
     assert grid.origin == (10.0, 20.0)
     assert grid.velocity == VelocityModel.constant(0.08)
     assert grid.crs == "EPSG:32616"
-    assert plugin._grid_dialog is None  # finished() cleared it
+    assert plugin.grid_dialog_flow.grid_dialog is None  # finished() cleared it
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
     plugin.unload()
 
@@ -765,7 +765,7 @@ def test_open_grid_dialog_reports_a_stale_grid_id_without_crashing(fake_iface, t
     plugin.initGui()
     plugin.session.new_site(tmp_path)
 
-    plugin.open_grid_dialog("does-not-exist")  # must not raise
+    plugin.grid_dialog_flow.open_grid_dialog("does-not-exist")  # must not raise
     item = fake_iface.messageBar().currentItem()
     assert item is not None and "does-not-exist" in item.text()
     plugin.unload()
@@ -786,8 +786,8 @@ def test_open_grid_dialog_does_not_open_a_second_dialog_while_one_is_open(fake_i
     plugin.session.new_site(tmp_path)
 
     first = _open(plugin)
-    plugin.open_grid_dialog(None)
-    assert plugin._grid_dialog is first  # no second dialog created
+    plugin.grid_dialog_flow.open_grid_dialog(None)
+    assert plugin.grid_dialog_flow.grid_dialog is first  # no second dialog created
 
     first.reject()
     plugin.unload()
@@ -795,7 +795,7 @@ def test_open_grid_dialog_does_not_open_a_second_dialog_while_one_is_open(fake_i
 
 def test_open_grid_dialog_recovers_from_a_dialog_destroyed_outside_finished(fake_iface, tmp_path):
     # Fix round 5, Finding 6: finished() is the only path that is
-    # *expected* to clear self._grid_dialog. Probed directly: destroying
+    # *expected* to clear self.grid_dialog. Probed directly: destroying
     # the dialog some other way (setParent(None) + deleteLater(), which
     # bypasses finished() entirely) used to leave the tracker stale --
     # the next unload() would call reject() on an already-deleted C++
@@ -824,11 +824,14 @@ def test_open_grid_dialog_recovers_from_a_dialog_destroyed_outside_finished(fake
     # this test is testing.
     QApplication.sendPostedEvents(dialog, QEvent.Type.DeferredDelete)
 
-    assert plugin._grid_dialog is None  # cleared by destroyed(), not finished()
+    assert plugin.grid_dialog_flow.grid_dialog is None  # cleared by destroyed(), not finished()
 
     # And a later open/unload must not raise or wedge.
-    plugin.open_grid_dialog(None)
-    assert plugin._grid_dialog is not None and plugin._grid_dialog is not dialog
+    plugin.grid_dialog_flow.open_grid_dialog(None)
+    assert (
+        plugin.grid_dialog_flow.grid_dialog is not None
+        and plugin.grid_dialog_flow.grid_dialog is not dialog
+    )
     plugin.unload()  # must not raise
 
 
@@ -869,7 +872,7 @@ def test_unload_closes_a_visible_grid_dialog(fake_iface, tmp_path):
     dialog = _open(plugin)
     assert dialog.isVisible()
     plugin.unload()
-    assert plugin._grid_dialog is None
+    assert plugin.grid_dialog_flow.grid_dialog is None
 
 
 def test_finished_reports_when_the_site_closed_under_the_dialog(fake_iface, tmp_path):
@@ -1336,8 +1339,8 @@ def test_open_grid_dialog_shows_the_existing_dialog_even_if_hidden_mid_pick(fake
     dialog.pick_buttons[0].click()  # hides the dialog, arms the tool
     assert dialog.isHidden()
 
-    plugin.open_grid_dialog(None)  # "Add grid" clicked again
-    assert plugin._grid_dialog is dialog  # still the same dialog...
+    plugin.grid_dialog_flow.open_grid_dialog(None)  # "Add grid" clicked again
+    assert plugin.grid_dialog_flow.grid_dialog is dialog  # still the same dialog...
     assert dialog.isVisible()  # ...but now actually visible again
 
     dialog.reject()
@@ -1352,7 +1355,7 @@ def test_a_pick_started_while_one_runs_replaces_it(real_iface, tmp_path, qgis_ap
     t = _pick_site(real_iface, tmp_path)
     t.dialog.pick_buttons[0].click()
     first = t.canvas.mapTool()
-    t.plugin.open_grid_dialog(None)
+    t.plugin.grid_dialog_flow.open_grid_dialog(None)
     assert t.dialog.isVisible()
 
     t.dialog.pick_buttons[2].click()
@@ -1402,7 +1405,7 @@ def test_unload_closes_a_dialog_hidden_mid_pick(fake_iface, tmp_path):
 
     plugin.unload()
 
-    assert plugin._grid_dialog is None
+    assert plugin.grid_dialog_flow.grid_dialog is None
     assert canvas.mapTool() is None
     assert _bar(fake_iface.messageBar()) == []
 
@@ -2862,8 +2865,8 @@ def test_overlay_leaves_nothing_behind(real_iface, tmp_path, qgis_app, answer_mo
     plugin.session.new_site(tmp_path)
     canvas = iface.mapCanvas()
     baseline = _scene_count(qgis_app, canvas)
-    plugin.open_grid_dialog(None)
-    dialog = plugin._grid_dialog
+    plugin.grid_dialog_flow.open_grid_dialog(None)
+    dialog = plugin.grid_dialog_flow.grid_dialog
     dialog.corners_crs.setCrs(UTM16)
     overlay = dialog.overlay
     item = overlay.item
@@ -3026,8 +3029,8 @@ def test_fit_to_these_tracks_opens_the_grid_dialog_and_ok_moves_the_lines(
     before = [plugin.session.line_for_key(k).trace_coords({}) for k in keys]
     shown: list[str] = []
     plugin.message = lambda text, level=None, title="nsgeo": shown.append(text)
-    plugin.fit_tracks(keys)
-    dialog = plugin._grid_dialog
+    plugin.grid_dialog_flow.fit_tracks(keys)
+    dialog = plugin.grid_dialog_flow.grid_dialog
     assert dialog is not None
     assert dialog.id_edit.text() == "" and dialog.spacing.value() == pytest.approx(0.5, abs=0.02)
     assert dialog.size_x.value() == pytest.approx(1.5, abs=0.05)  # 3 lines, 0.5 m apart
@@ -3044,8 +3047,8 @@ def test_fit_to_these_tracks_opens_the_grid_dialog_and_ok_moves_the_lines(
 
 def test_cancelling_fit_to_these_tracks_adds_and_moves_nothing(fake_iface, tmp_path, answer_modal):
     plugin, keys = _fit_plugin(fake_iface, tmp_path)
-    plugin.fit_tracks(keys)
-    plugin._grid_dialog.reject()
+    plugin.grid_dialog_flow.fit_tracks(keys)
+    plugin.grid_dialog_flow.grid_dialog.reject()
     assert plugin.session.site.grids == []
     assert {plugin.session.line_for_key(k).placement.grid_id for k in keys} == {None}
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
@@ -3056,8 +3059,8 @@ def test_fitting_one_track_proposes_the_default_spacing_and_one_spacing_of_width
     fake_iface, tmp_path, answer_modal
 ):
     plugin, keys = _fit_plugin(fake_iface, tmp_path, n=1)
-    plugin.fit_tracks(keys)
-    dialog = plugin._grid_dialog
+    plugin.grid_dialog_flow.fit_tracks(keys)
+    dialog = plugin.grid_dialog_flow.grid_dialog
     assert dialog.spacing.value() == 0.5
     assert dialog.size_x.value() == pytest.approx(0.5, abs=0.02)
     dialog.reject()
@@ -3071,10 +3074,10 @@ def test_fit_to_these_tracks_with_a_grid_dialog_open_refuses_and_keeps_the_open_
     plugin, keys = _fit_plugin(fake_iface, tmp_path)
     shown: list[str] = []
     plugin.message = lambda text, level=None, title="nsgeo": shown.append(text)
-    plugin.open_grid_dialog(None)
-    first = plugin._grid_dialog
-    plugin.fit_tracks(keys)
-    assert plugin._grid_dialog is first
+    plugin.grid_dialog_flow.open_grid_dialog(None)
+    first = plugin.grid_dialog_flow.grid_dialog
+    plugin.grid_dialog_flow.fit_tracks(keys)
+    assert plugin.grid_dialog_flow.grid_dialog is first
     assert shown == ["Close the open grid dialog first."]
     first.id_edit.setText("X")
     first.crs_widget.setCrs(QgsCoordinateReferenceSystem("EPSG:32632"))
@@ -3088,8 +3091,8 @@ def test_fit_to_no_tracks_says_nothing(fake_iface, tmp_path, answer_modal):
     plugin, _ = _fit_plugin(fake_iface, tmp_path)
     shown: list[str] = []
     plugin.message = lambda text, level=None, title="nsgeo": shown.append(text)
-    plugin.fit_tracks([])
-    assert shown == [] and plugin._grid_dialog is None
+    plugin.grid_dialog_flow.fit_tracks([])
+    assert shown == [] and plugin.grid_dialog_flow.grid_dialog is None
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
     plugin.unload()
 

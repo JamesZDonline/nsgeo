@@ -344,9 +344,9 @@ def test_new_mag_grid_opens_the_grid_dialog_as_magnetometer(plugin, mag_site):
     _open(plugin, root)
     plugin.open_mag_import_dialog(None)
     plugin._mag_import_dialog.new_grid_requested.emit()
-    assert plugin._grid_dialog is not None
-    assert plugin._grid_dialog.instrument_combo.currentText() == "Magnetometer"
-    plugin._grid_dialog.reject()
+    assert plugin.grid_dialog_flow.grid_dialog is not None
+    assert plugin.grid_dialog_flow.grid_dialog.instrument_combo.currentText() == "Magnetometer"
+    plugin.grid_dialog_flow.grid_dialog.reject()
 
 
 def test_the_survey_panels_import_request_opens_the_dialog_on_that_grid(plugin, mag_site):
@@ -399,7 +399,7 @@ def test_a_slot_failure_on_new_mag_grid_is_reported_not_raised(plugin, mag_site,
     def boom(*_a, **_k):
         raise RuntimeError("no grid dialog")
 
-    monkeypatch.setattr(plugin, "open_grid_dialog", boom)
+    monkeypatch.setattr(plugin.grid_dialog_flow, "open_grid_dialog", boom)
     plugin._mag_import_dialog.new_grid_requested.emit()
     assert any("no grid dialog" in m for m in plugin.messages)
 

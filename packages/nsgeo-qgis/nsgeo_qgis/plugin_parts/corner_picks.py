@@ -2,18 +2,18 @@
 
 Holds `CornerPicks`, which `NsgeoPlugin.initGui` builds before the toolbar,
 beside `MapInstruction`, and `finish_with_pick_tool`. The grid dialog's Pick
-buttons reach it: plugin.py's `open_grid_dialog()` connects each dialog's
+buttons reach it: grid_dialog_flow.py's `open_grid_dialog()` connects each dialog's
 `pick_requested`, `pick_all_requested` and `pick_polygon_requested` to
 `start_pick` and `start_pick_polygon`. A pick hides the dialog, hands the
 canvas a fresh `PickPointTool` (maptools/pick_tool.py), names what to click
 through map_instruction.py, fills the dialog from each click
 (ui/grid_dialog.py's `set_corner` and `set_polygon_feature`), and shows the
-dialog again when it ends. The dialog's own `finished`, back in plugin.py,
+dialog again when it ends. The dialog's own `finished`, back in grid_dialog_flow.py,
 releases a pick still running with `finish_with_pick_tool`.
 
 Its slots guard their bodies, and the grid dialog is modeless, as plugin.py's
 module docstring explains; "the module docstring" in the comments below means
-that one, and open_grid_dialog() is plugin.py's.
+that one, and open_grid_dialog() is grid_dialog_flow.py's.
 """
 
 from __future__ import annotations

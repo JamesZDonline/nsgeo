@@ -317,9 +317,9 @@ class PickPointTool(QgsMapTool):
         Deliberately NOT called from `deactivate()`: that fires on every
         map-tool switch, after which the same tool can legitimately be set
         on the canvas again. Disposal means "this tool is finished", which
-        only the finalisers in `plugin_parts/corner_picks.py` and `plugin.py`
-        know. Idempotent, because more than one finaliser can reach the same
-        tool.
+        only the finalisers in `plugin_parts/corner_picks.py` and
+        `plugin_parts/grid_dialog_flow.py` know. Idempotent, because more than
+        one finaliser can reach the same tool.
         """
         indicator, self._indicator = self._indicator, None
         self._hide_label()

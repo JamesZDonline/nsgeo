@@ -62,7 +62,6 @@ lean on exec() to make them unreachable.
 from __future__ import annotations
 
 import contextlib
-import dataclasses
 import os
 import sys
 from collections.abc import Callable, Sequence
@@ -71,7 +70,6 @@ from pathlib import Path
 from typing import Any
 
 import nsgeo
-from nsgeo.geometry import Grid, fit_frame, measure_spacing
 from nsgeo.model import is_cut_key
 from nsgeo.processing import time_base_of
 from nsgeo.project import ProjectError, line_key
@@ -114,10 +112,8 @@ from nsgeo_qgis.instruments import LABELS
 from nsgeo_qgis.layers import SiteLayers
 from nsgeo_qgis.loader import LineLoader
 from nsgeo_qgis.log import log as _log
-from nsgeo_qgis.lookup import CORNER_TABLE_ORDER, SizeSuggestion
 from nsgeo_qgis.mag_export import is_mag_export, write_mag_geotiff
 from nsgeo_qgis.map_link import MapLink
-from nsgeo_qgis.maptools.pick_tool import PickPointTool
 from nsgeo_qgis.paraview_export import ParaViewExport, ParaViewExportCancelled
 from nsgeo_qgis.paraview_scene import (
     CANCELLED_MESSAGE,
@@ -125,9 +121,10 @@ from nsgeo_qgis.paraview_scene import (
     how_to_open_message,
     launch_failed_message,
 )
-from nsgeo_qgis.plugin_parts.corner_picks import CornerPicks, finish_with_pick_tool
+from nsgeo_qgis.plugin_parts.corner_picks import CornerPicks
 from nsgeo_qgis.plugin_parts.cut_drawing import CutDrawing
 from nsgeo_qgis.plugin_parts.gain_curve_link import GainCurveLink
+from nsgeo_qgis.plugin_parts.grid_dialog_flow import GridDialogFlow
 from nsgeo_qgis.plugin_parts.map_drawing import MapDrawing
 from nsgeo_qgis.plugin_parts.map_instruction import MapInstruction
 from nsgeo_qgis.plugin_parts.panel_layout import PanelLayout
@@ -179,7 +176,6 @@ from nsgeo_qgis.ui.busy import busy_cursor
 from nsgeo_qgis.ui.edit_lines_dialog import EditLinesDialog
 from nsgeo_qgis.ui.export_dialog import ExportDialog
 from nsgeo_qgis.ui.fit_review import FitReview
-from nsgeo_qgis.ui.grid_dialog import DEFAULT_SPACING, GridDialog
 from nsgeo_qgis.ui.input_gate import InputGate
 from nsgeo_qgis.ui.line_choice_dialog import LineChoiceDialog
 from nsgeo_qgis.ui.mag_dock import MagDock
@@ -342,16 +338,15 @@ class NsgeoPlugin:
         #: The menu the Panels button drops down, its layouts, and tabbing Map
         #: and Surfaces onto Processing once (plugin_parts/panel_layout.py).
         self.panel_layout: PanelLayout | None = None
-        self._grid_dialog: GridDialog | None = None
-        # The Add data dialog whose New GPR grid… opened self._grid_dialog, so a
-        # second click raises it instead of refusing. Cleared with _grid_dialog.
-        self._grid_dialog_owner: AddDataDialog | None = None
         #: The one instruction on the message bar while a map pick or the Cut
         #: tool runs (plugin_parts/map_instruction.py).
         self.map_instruction: MapInstruction | None = None
         #: Picking a grid dialog's corners or polygon on the map
         #: (plugin_parts/corner_picks.py).
         self.corner_picks: CornerPicks | None = None
+        #: Add grid…, Edit grid… and Fit a grid to tracks: the one grid dialog
+        #: (plugin_parts/grid_dialog_flow.py).
+        self.grid_dialog_flow: GridDialogFlow | None = None
         self._add_data_dialog: AddDataDialog | None = None
         self._mag_import_dialog: MagImportDialog | None = None
         self._edit_lines_dialogs: dict[str, EditLinesDialog] = {}
@@ -414,13 +409,19 @@ class NsgeoPlugin:
         )
         # Picking a grid dialog's corners or polygon on the map.
         self.corner_picks = CornerPicks(self.iface, self.map_instruction, self)
+        # Add grid…, Edit grid… and Fit a grid to tracks.
+        self.grid_dialog_flow = GridDialogFlow(
+            self.session, self.iface, self.corner_picks, self.map_instruction, self
+        )
         self.toolbar = self.iface.addToolBar("nsgeo")
         self.toolbar.setObjectName("nsgeoToolBar")
         self.act_new = self._toolbar_action("New site…", self.site_files.new_site)
         self.act_open = self._toolbar_action("Open site…", self.site_files.open_site)
         self.act_save = self._toolbar_action("Save site", self.site_files.save_with_prompt)
         self.toolbar.addSeparator()
-        self.act_add_grid = self._toolbar_action("Add grid…", lambda: self.open_grid_dialog(None))
+        self.act_add_grid = self._toolbar_action(
+            "Add grid…", lambda: self.grid_dialog_flow.open_grid_dialog(None)
+        )
         self._build_add_data_button()
         self.toolbar.addSeparator()
         self.act_pick = self._toolbar_action("Pick", self._toggle_pick_mode)
@@ -442,8 +443,10 @@ class NsgeoPlugin:
         self.menu_actions.append(about)
 
         self.survey_dock = SurveyDock(self.session, main)
-        self.survey_dock.add_grid_requested.connect(lambda: self.open_grid_dialog(None))
-        self.survey_dock.edit_grid_requested.connect(self.open_grid_dialog)
+        self.survey_dock.add_grid_requested.connect(
+            lambda: self.grid_dialog_flow.open_grid_dialog(None)
+        )
+        self.survey_dock.edit_grid_requested.connect(self.grid_dialog_flow.open_grid_dialog)
         self.survey_dock.import_requested.connect(self._add_data_from_survey)
         self.survey_dock.grid_velocity_requested.connect(self.open_grid_velocity_dialog)
         self.survey_dock.mag_import_requested.connect(self.open_mag_import_dialog)
@@ -452,7 +455,7 @@ class NsgeoPlugin:
         self.survey_dock.edit_lines_requested.connect(self.open_edit_lines_dialog)
         self.survey_dock.move_lines_requested.connect(self.move_lines)
         self.survey_dock.destagger_requested.connect(self.open_destagger_dialog)
-        self.survey_dock.fit_tracks_requested.connect(self.fit_tracks)
+        self.survey_dock.fit_tracks_requested.connect(self.grid_dialog_flow.fit_tracks)
         self.survey_dock.bulk_velocity_requested.connect(self.open_bulk_velocity_dialog)
         self.survey_dock.report.connect(self.message)
         # One line selection, both ways (#57); the map link exists already (above).
@@ -738,7 +741,7 @@ class NsgeoPlugin:
         with contextlib.suppress(Exception):
             self.cut_drawing.drop_cut_tool()
         # Fix round 4, Finding 1: GridDialog is modeless (see
-        # open_grid_dialog()), so -- unlike the old application-modal
+        # GridDialogFlow.open_grid_dialog()), so -- unlike the old application-modal
         # exec() it replaced -- unload() can now run while one is still
         # open. reject() runs finished()'s own cleanup (releasing a
         # still-active pick tool and its message, deleteLater()) via the
@@ -754,8 +757,8 @@ class NsgeoPlugin:
         # the dialog deliberately, so "hidden mid-pick" is this
         # feature's ordinary state, not an edge case -- unload() must
         # work in exactly the state its own feature creates.
-        if self._grid_dialog is not None:
-            self._grid_dialog.reject()
+        if self.grid_dialog_flow is not None and self.grid_dialog_flow.grid_dialog is not None:
+            self.grid_dialog_flow.grid_dialog.reject()
         # Same reasoning as GridDialog just above: Add data is modeless
         # too, so it can still be open here, and reject() (not close(), for
         # the same hidden-dialog reason) is what runs its finished-signal
@@ -944,6 +947,8 @@ class NsgeoPlugin:
         self.session = None
         if self.site_files is not None:
             self.site_files.dispose()
+        if self.grid_dialog_flow is not None:
+            self.grid_dialog_flow.dispose()
 
     # ---- helpers ----------------------------------------------------------
     def _toolbar_action(self, text: str, slot: Any) -> QAction:
@@ -2289,281 +2294,6 @@ class NsgeoPlugin:
         self.message(text)
 
     # ---- dialogs (provided by later tasks) --------------------------------
-    def open_grid_dialog(
-        self,
-        grid_id: str | None,
-        *,
-        instrument: str = "gpr",
-        proposed: Grid | None = None,
-        move_keys: Sequence[str] = (),
-        suggested: SizeSuggestion | None = None,
-        lock_instrument: bool = False,
-        on_added: Callable[[str], None] | None = None,
-        on_closed: Callable[[], None] | None = None,
-    ) -> None:
-        # A slot of the toolbar's Add grid and the Survey panel's add and edit
-        # grid requests: guarded, so a failure reaches the message bar and
-        # never the swallowing signal (#15).
-        try:
-            self._open_grid_dialog(
-                grid_id,
-                instrument=instrument,
-                proposed=proposed,
-                move_keys=move_keys,
-                suggested=suggested,
-                lock_instrument=lock_instrument,
-                on_added=on_added,
-                on_closed=on_closed,
-            )
-        except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            self.message(f"could not open the grid dialog: {exc}", Qgis.MessageLevel.Critical)
-
-    def _open_grid_dialog(
-        self,
-        grid_id: str | None,
-        *,
-        instrument: str,
-        proposed: Grid | None,
-        move_keys: Sequence[str],
-        suggested: SizeSuggestion | None,
-        lock_instrument: bool,
-        on_added: Callable[[str], None] | None,
-        on_closed: Callable[[], None] | None,
-    ) -> None:
-        # Fix round 4, Finding 1 (critical): GridDialog must be
-        # modeless. QDialog.exec()'s application-modal event loop
-        # terminates the instant the dialog is hidden -- verified
-        # directly: a bare QDialog.exec() with a QTimer calling hide()
-        # returns 0 in the same turn. CornerPicks.start_pick()'s dialog.hide()
-        # (called from a slot that only fires *while* exec() would be
-        # running) would therefore end the modal loop before the user
-        # could click the canvas even once -- a map pick could never
-        # actually work under a real event loop. show() instead of
-        # exec() means the rest of this method's old post-exec() logic
-        # (commit the result, release a still-active pick tool, dispose
-        # the dialog) can no longer run synchronously
-        # after a blocking call; it lives in finished() below instead,
-        # which fires exactly once for accept, reject, or the window
-        # closed any other way.
-        assert self.session is not None
-        if not self.session.is_open:
-            return
-        if self._grid_dialog is not None and (
-            proposed is not None or move_keys or on_added is not None
-        ):
-            # Fit to these tracks while another grid dialog is open: showing the
-            # open one would drop this request, and its OK could then move the
-            # wrong lines. Refuse, and leave the open dialog's own request alone.
-            # Show the open one too, so the user can see what to close.
-            self.message("Close the open grid dialog first.", Qgis.MessageLevel.Warning)
-            self._grid_dialog.show()
-            self._grid_dialog.raise_()
-            self._grid_dialog.activateWindow()
-            return
-        if self._grid_dialog is not None:
-            # Modeless means the toolbar and dock stay clickable while
-            # one is already open, unlike the old exec()'s
-            # application-modal block. Only one at a time: a second
-            # would fight the first over the canvas's one map tool
-            # during a map pick.
-            #
-            # Fix round 5, Finding 5: show() too, not just raise_()/
-            # activateWindow() -- CornerPicks.start_pick() hides the dialog
-            # deliberately while a pick is in progress, and raising a
-            # hidden window activates nothing visible. Without this,
-            # re-triggering "Add grid" mid-pick was a silent no-op: no
-            # window, no message.
-            self._grid_dialog.show()
-            self._grid_dialog.raise_()
-            self._grid_dialog.activateWindow()
-            return
-        try:
-            grid = self.session.grid(grid_id) if grid_id else None
-        except KeyError as exc:
-            # edit_grid_requested carries a grid id captured when a context
-            # menu was built; it is stale if the grid was removed by then.
-            # This is a QAction.triggered-style
-            # slot (see the module docstring), so this must not raise.
-            self.message(str(exc), Qgis.MessageLevel.Critical)
-            return
-        dialog = GridDialog(
-            self.session,
-            grid=grid,
-            parent=self.iface.mainWindow(),
-            canvas=self.iface.mapCanvas(),
-            instrument=instrument,
-            proposed=proposed,
-            suggested=suggested,
-            lock_instrument=lock_instrument,
-        )
-        # Fix round 5, Finding 2: modeless means the toolbar stays
-        # clickable while the dialog is open, so the site it was opened
-        # against can close or be replaced by a different one before OK
-        # is clicked -- impossible under the old modal exec(), which
-        # blocked the toolbar entirely. json_path identifies which site
-        # session.site.grids/add_grid/replace_grid would actually act on.
-        opened_against = self.session.json_path
-
-        def finished(result: int) -> None:
-            # `finished` is a slot on dialog.finished (a pyqtSignal): an
-            # uncaught exception here would be swallowed by Qt (see the
-            # module docstring), same hazard as everywhere else in this
-            # file.
-            try:
-                if result == QDialog.DialogCode.Accepted:
-                    if not self.session.is_open:
-                        # session.add_grid/replace_grid would raise
-                        # ProjectError ("no site is open") here, which
-                        # is not in the except below and has no outer
-                        # handler -- it would escape this slot to
-                        # stderr with an empty message bar, and the
-                        # dialog would still close as if the grid had
-                        # been saved.
-                        self.message(
-                            f"no site is open; grid {dialog.id_edit.text().strip()!r} "
-                            "was not saved",
-                            Qgis.MessageLevel.Critical,
-                        )
-                    elif self.session.json_path != opened_against:
-                        # A *different* site opened under the dialog --
-                        # not caught by the ValueError/KeyError below at
-                        # all, since it is session.grids that changed
-                        # meaning, not this grid's id: it could define
-                        # its own grid with the same id as the one this
-                        # dialog was editing, which would otherwise be
-                        # silently overwritten with this dialog's
-                        # geometry with no error whatsoever.
-                        self.message(
-                            "a different site was opened while the grid dialog was "
-                            f"open; grid {dialog.id_edit.text().strip()!r} was not saved",
-                            Qgis.MessageLevel.Critical,
-                        )
-                    else:
-                        new_grid = dialog.result_grid()
-                        try:
-                            if grid is None:
-                                self.session.add_grid(new_grid)
-                                if move_keys:
-                                    self._moved_into(move_keys, new_grid.id)
-                                if on_added is not None:
-                                    on_added(new_grid.id)
-                            else:
-                                new_grid = self._edited_grid_velocity(dialog, new_grid)
-                                report = self.session.replace_grid(new_grid)
-                                if report.message():
-                                    self.message(
-                                        report.message(),
-                                        Qgis.MessageLevel.Warning
-                                        if report.outside
-                                        else Qgis.MessageLevel.Info,
-                                    )
-                        except (ValueError, KeyError) as exc:
-                            self.message(str(exc), Qgis.MessageLevel.Critical)
-            except Exception as exc:  # noqa: BLE001 -- see the module docstring
-                self.message(f"could not save the grid: {exc}", Qgis.MessageLevel.Critical)
-            finally:
-                try:
-                    # Fix round 2, Finding 4 (still applies to a modeless
-                    # dialog): finished() can fire while a map pick is still
-                    # in progress -- the map tool active, with neither a
-                    # click nor the tool's cancelled signal ever having fired
-                    # to release it. Left alone, that tool would later call
-                    # back into the pick's ending (a click, a switch to
-                    # another tool) against a `dialog` about to be deleted,
-                    # raising RuntimeError out of a signal-connected slot.
-                    canvas = self.iface.mapCanvas()
-                    tool = canvas.mapTool()
-                    if isinstance(tool, PickPointTool):
-                        # unsetMapTool() -> deactivate() -> cancelled -> the
-                        # pick's end() would otherwise re-show `dialog` --
-                        # already finished here, and about to be
-                        # deleteLater()'d below regardless -- for one
-                        # event-loop turn before its own deletion actually
-                        # runs (round 3, Finding 3). blockSignals() lets
-                        # deactivate()'s own cleanup (clearing the snap
-                        # marker) run without re-triggering that.
-                        tool.blockSignals(True)
-                        canvas.unsetMapTool(tool)
-                        # blockSignals() above is exactly why this cannot
-                        # lean on the pick's own ending for the disposal or
-                        # the message: those are suppressed here on purpose.
-                        finish_with_pick_tool(tool)
-                    self.map_instruction.pop_pick_message()
-                except Exception as exc:  # noqa: BLE001 -- see the module docstring
-                    self.message(
-                        f"could not close the grid dialog cleanly: {exc}",
-                        Qgis.MessageLevel.Warning,
-                    )
-                finally:
-                    # Fix round 1, Finding 3: `dialog` is parented to the
-                    # main window and nothing else ever deleted it, so
-                    # every grid dialog opened stayed alive (with its full
-                    # widget tree) for the life of the QGIS session --
-                    # harmless for one dialog, but a segfault at
-                    # interpreter shutdown once enough of them pile up
-                    # alongside a QgsMapCanvas and the canvas items a map
-                    # tool left in its scene (verified with gdb).
-                    dialog.deleteLater()
-                    self._grid_dialog = None
-                    self._grid_dialog_owner = None
-                    run_on_closed()
-
-        def run_on_closed() -> None:
-            # Whoever asked for this dialog hears it is gone, after on_added.
-            if on_closed is None:
-                return
-            try:
-                on_closed()
-            except Exception as exc:  # noqa: BLE001 -- see the module docstring
-                self.message(f"could not restore the window: {exc}", Qgis.MessageLevel.Warning)
-
-        def clear_if_current() -> None:
-            # Fix round 5, Finding 6: `finished` above is the only path
-            # that is *expected* to clear self._grid_dialog, but if the
-            # dialog were ever destroyed some other way (probed
-            # directly: setParent(None) + deleteLater() bypasses
-            # finished() entirely), the tracker would stay stale --
-            # unload() would then call reject() on an already-deleted
-            # C++ object (RuntimeError), and every later "Add grid"
-            # would wedge forever calling show()/raise_() on it (Finding
-            # 5's fix above). destroyed() fires from the QObject
-            # destructor itself, after the C++ side is gone, so this
-            # must not touch `dialog` at all -- only compare Python
-            # object identity. The `is` check matters: by the time this
-            # object is actually destroyed, self._grid_dialog may
-            # already point to a newer dialog opened in between (this
-            # one's own deleteLater() above is itself deferred), and
-            # clearing unconditionally would wedge *that* one instead.
-            if self._grid_dialog is dialog:
-                self._grid_dialog = None
-                self._grid_dialog_owner = None
-                run_on_closed()
-            # The overlay's canvas item belongs to the canvas, not the
-            # dialog, so a dialog destroyed without finished() must still
-            # give it back (dispose() is idempotent). Held by a local
-            # reference: `dialog` is already gone here.
-            if overlay is not None:
-                try:
-                    overlay.dispose()
-                except Exception as exc:  # noqa: BLE001 -- a slot on destroyed
-                    self.message(
-                        f"could not take the grid outline off the map: {exc}",
-                        Qgis.MessageLevel.Warning,
-                    )
-
-        overlay = dialog.overlay
-        dialog.finished.connect(finished)
-        dialog.destroyed.connect(clear_if_current)
-        dialog.pick_requested.connect(lambda row: self.corner_picks.start_pick(dialog, [row]))
-        dialog.pick_all_requested.connect(
-            lambda: self.corner_picks.start_pick(dialog, list(CORNER_TABLE_ORDER))
-        )
-        dialog.pick_polygon_requested.connect(lambda: self.corner_picks.start_pick_polygon(dialog))
-        self._grid_dialog = dialog
-        dialog.show()
-        dialog.raise_()
-        dialog.activateWindow()
-
     def _add_exported_layer(self, layer: Any) -> None:
         """Show an exported GeoTIFF in the site's group: a GPR export directly above
         the Mag layer, a mag export directly below it (the Mag panel's changes stay
@@ -2665,7 +2395,7 @@ class NsgeoPlugin:
     def _new_mag_grid(self) -> None:
         """The import dialog's New mag grid…: the grid dialog as a magnetometer. A slot."""
         try:
-            self.open_grid_dialog(None, instrument="mag")
+            self.grid_dialog_flow.open_grid_dialog(None, instrument="mag")
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             self.message(f"could not open the grid dialog: {exc}", Qgis.MessageLevel.Warning)
 
@@ -2676,15 +2406,15 @@ class NsgeoPlugin:
             d = self._add_data_dialog
             if d is None:
                 return
-            open_one = self._grid_dialog
-            if open_one is not None and self._grid_dialog_owner is d:
+            open_one = self.grid_dialog_flow.grid_dialog
+            if open_one is not None and self.grid_dialog_flow.owner is d:
                 # Its own grid dialog is already open (perhaps hidden for a
                 # corner pick or behind Add data): bring it forward, quietly.
                 open_one.show()
                 open_one.raise_()
                 open_one.activateWindow()
                 return
-            self.open_grid_dialog(
+            self.grid_dialog_flow.open_grid_dialog(
                 None,
                 instrument="gpr",
                 suggested=d.size_suggestion(),
@@ -2692,8 +2422,8 @@ class NsgeoPlugin:
                 on_added=lambda gid, d=d: self._adopt_new_grid(d, gid),
                 on_closed=lambda d=d: self._reshow_add_data(d),
             )
-            if open_one is None and self._grid_dialog is not None:
-                self._grid_dialog_owner = d
+            if open_one is None and self.grid_dialog_flow.grid_dialog is not None:
+                self.grid_dialog_flow.owner = d
                 # Owner's decision: Add data steps aside while its grid dialog
                 # is open (hide, not close: it keeps its files and preview).
                 d.hide()
@@ -2751,12 +2481,12 @@ class NsgeoPlugin:
     def open_add_data_dialog(
         self, grid_id: str | None = None, mode: str | None = None, *, gps_on_grid: bool = True
     ) -> None:
-        """Add data ▸ GPR…: modeless and single-instance, open_grid_dialog()'s
+        """Add data ▸ GPR…: modeless and single-instance, GridDialogFlow.open_grid_dialog()'s
         shape. An open dialog is raised, retargeted (only while its page has no
         files) and switched to `mode` when one is asked for. `gps_on_grid`
         False keeps `grid_id` off the GPS page; the toolbar no longer uses it
         (it opens with no grid at all: AddDataDialog's docstring)."""
-        # Modeless -- see the module docstring and open_grid_dialog() above:
+        # Modeless -- see the module docstring and GridDialogFlow.open_grid_dialog():
         # single-instance tracking on self._add_data_dialog, lifecycle on
         # dialog.finished rather than after a blocking exec(), deleteLater()
         # plus a destroyed() guard against a dialog torn down some other way.
@@ -2808,7 +2538,7 @@ class NsgeoPlugin:
                 self._add_data_dialog = None
 
         def clear_if_current() -> None:
-            # Same reasoning as open_grid_dialog()'s clear_if_current: only
+            # Same reasoning as GridDialogFlow.open_grid_dialog()'s clear_if_current: only
             # compare identity, never touch `dialog` (already gone by the
             # time destroyed() fires), and only clear the tracker if it
             # still points at *this* dialog.
@@ -2913,45 +2643,6 @@ class NsgeoPlugin:
         dialog.raise_()
         dialog.activateWindow()
 
-    def fit_tracks(self, keys: list[str]) -> None:
-        """Fit a grid to GPS tracks, from the Survey panel: Add grid… filled in
-        with the fitted rectangle, and OK adds the grid and moves the lines
-        into it. A slot: it never raises."""
-        try:
-            assert self.session is not None
-            crs = self.session.site_crs()
-            if not keys:
-                return
-            # Site order, so the first file leads whatever order they were picked in.
-            order = {id(ln): i for i, ln in enumerate(self.session.site.lines)}
-            lines = sorted(
-                (self.session.line_for_key(k) for k in keys), key=lambda ln: order[id(ln)]
-            )
-            tracks = [ln.trace_coords({}) for ln in lines]
-            if crs is None:
-                self.message("Fit a grid: the site has no CRS yet", Qgis.MessageLevel.Critical)
-                return
-            spacing = measure_spacing(tracks) or DEFAULT_SPACING
-            proposed = fit_frame(tracks, spacing).as_grid("_", crs, spacing)
-            self.open_grid_dialog(None, proposed=proposed, move_keys=keys)
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise into Qt
-            self.message(f"could not fit a grid to the tracks: {exc}", Qgis.MessageLevel.Critical)
-
-    def _moved_into(self, keys: Sequence[str], grid_id: str) -> None:
-        """Move GPS lines into a grid just added and say so (Fit to these tracks)."""
-        try:
-            outcome = self.session.move_lines(keys, grid_id)
-        except Exception as exc:  # noqa: BLE001 -- finished() is a slot: never raise
-            self.message(
-                f"grid {grid_id} was added, but the lines could not be moved into it: {exc}",
-                Qgis.MessageLevel.Critical,
-            )
-            return
-        text = f"moved {len(outcome.changed)} GPS line(s) into {grid_id}"
-        for s in outcome.skipped:
-            text += f"; {s.label} {s.reason}, so it was left as it is"
-        self.message(text, Qgis.MessageLevel.Warning if outcome.skipped else Qgis.MessageLevel.Info)
-
     def move_lines(self, keys: list[str], grid_id: str) -> None:
         """Move lines to another grid, from the Survey panel's Move to grid.
 
@@ -2972,20 +2663,6 @@ class NsgeoPlugin:
             f"Move to {grid_id}: {outcome.message()}",
             Qgis.MessageLevel.Warning if outcome.skipped else Qgis.MessageLevel.Info,
         )
-
-    def _edited_grid_velocity(self, dialog: GridDialog, edited: Grid) -> Grid:
-        """Edit grid's velocity at OK (grid velocity spec §7.2). The dialog is
-        modeless and holds the grid as it opened, so its box is compared with
-        the value it opened with. Unchanged: the grid's velocity and record as
-        they are NOW, so a velocity set meanwhile (the grid velocity dialog,
-        the strip's Apply to grid) is neither put back nor paired with the
-        wrong record. Changed: the box's number, with no record."""
-        if dialog.velocity_unchanged():
-            now = self.session.grid(edited.id)
-            return dataclasses.replace(
-                edited, velocity=now.velocity, velocity_source=now.velocity_source
-            )
-        return dataclasses.replace(edited, velocity_source=None)
 
     def open_destagger_dialog(self, keys: list[str]) -> None:
         """Ask for one destagger and set it on every GPS line in `keys`
@@ -3206,7 +2883,7 @@ class NsgeoPlugin:
         (a dialog destroyed some other way then leaves
         `self._line_choice_dialog` pointing at a dead wrapper, wedging the
         re-open branch below and making `unload()`'s own `reject()` raise
-        mid-teardown -- see `open_grid_dialog`'s `clear_if_current` for the
+        mid-teardown -- see `GridDialogFlow.open_grid_dialog`'s `clear_if_current` for the
         same reasoning) and the `show()`/`raise_()`/`activateWindow()` set
         both other dialogs here use on every path, not just some of them.
 
@@ -3272,7 +2949,7 @@ class NsgeoPlugin:
                     self._line_choice_dialog = None
 
             def clear_if_current() -> None:
-                # Same reasoning as open_grid_dialog()/open_add_data_dialog()'s
+                # Same reasoning as GridDialogFlow.open_grid_dialog()/open_add_data_dialog()'s
                 # own clear_if_current: only compare identity, never touch
                 # `dialog` (already gone by the time destroyed() fires), and
                 # only clear the tracker if it still points at THIS dialog.

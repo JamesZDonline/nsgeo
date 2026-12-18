@@ -68,7 +68,7 @@ SHADOWED = {
     # one connect again would mean one of them had been orphaned.
     #
     # Grid-dialog rework: GridDialog.pick_requested(int) is a third
-    # declaration, and its consumer the third connect: plugin.py's
+    # declaration, and its consumer the third connect: grid_dialog_flow.py's
     # open_grid_dialog wires it to `CornerPicks.start_pick` (#63, Task 5). All three
     # declarations are consumed.
     "pick_requested": {"declared": 3, "connects": 3},

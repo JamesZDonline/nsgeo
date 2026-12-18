@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: steps 1–8 of 19 done (3,289) |
+| 1 | plugin.py | 4,668 | splitting: steps 1–9 of 19 done (2,966) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -559,7 +559,7 @@ test files to run besides the smoke set and the real-data tests.
   1m40s), real_data (70 passed, 2 skipped). Only `test_pick_tool.py` and
   `test_plugin_grid_dialog.py` trigger a map pick.
 
-- [ ] **Step 9. `GridDialogFlow`** (~330 lines). Move `open_grid_dialog`,
+- [x] **Step 9. `GridDialogFlow`** (~330 lines). Move `open_grid_dialog`,
   `_open_grid_dialog`, `_edited_grid_velocity`, `fit_tracks`,
   `_moved_into`, `_grid_dialog` (→ `grid_dialog`) and
   `_grid_dialog_owner` (→ `owner`) to `plugin_parts/grid_dialog_flow.py`,
@@ -584,7 +584,55 @@ test files to run besides the smoke set and the real-data tests.
   `maptools/pick_tool.py`'s `dispose()` docstring ("the finalisers in
   `plugin_parts/corner_picks.py` and `plugin.py`") and
   `tests/pure/test_no_orphan_signals.py`'s note on `pick_requested`
-  ("plugin.py's open_grid_dialog"). Lines after: —
+  ("plugin.py's open_grid_dialog"). Lines after: **2,966**
+  (grid_dialog_flow.py 401). Done 2026-12-18: the plugin's attribute is
+  `grid_dialog_flow`. Moved in source order (`open_grid_dialog`,
+  `_open_grid_dialog`, `fit_tracks`, `_moved_into`, `_edited_grid_velocity`),
+  word for word apart from `self._grid_dialog` → `self.grid_dialog` and
+  `self._grid_dialog_owner` → `self.owner` (also in two `clear_if_current`
+  comments) and `self.message` → `self._reporter.message` (fifteen places);
+  checked by diffing against HEAD, which shows only ruff's rewrapping of six
+  calls. Only `open_grid_dialog` and `fit_tracks` are reached from outside,
+  and they had no underscore; the other three kept their names. The
+  plugin's `__init__` comment on the owner moved into the part's
+  constructor, renamed the same way. The "dialogs (provided by later
+  tasks)" section comment stays in plugin.py, over the Add data code. The
+  part is built on the line after `CornerPicks`, before the toolbar, under
+  one new comment line; it creates no QObject. Add grid… and Survey's
+  `add_grid_requested`, `edit_grid_requested` and `fit_tracks_requested`
+  stay on their lines and in their order (the two lambdas look the part up
+  at each emit, as they looked up `self.open_grid_dialog`). `_new_mag_grid`
+  and `_new_gpr_grid` reach the dialog, its `owner` and `open_grid_dialog`
+  through `self.grid_dialog_flow`. `unload` rejects
+  `grid_dialog_flow.grid_dialog` where it rejected `_grid_dialog`, comment
+  kept, and calls `grid_dialog_flow.dispose()` right after
+  `site_files.dispose()`, which drops the part's session where the plugin's
+  is dropped (call 24). Imports plugin.py no longer uses were dropped
+  (`dataclasses`, `Grid`, `fit_frame`, `measure_spacing`,
+  `CORNER_TABLE_ORDER`, `SizeSuggestion`, `PickPointTool`,
+  `finish_with_pick_tool`, `DEFAULT_SPACING`, `GridDialog`). Tests
+  repointed (how they reach the code only): `plugin._grid_dialog`,
+  `plugin.open_grid_dialog(…)` and `plugin.fit_tracks(…)` →
+  `plugin.grid_dialog_flow.…` in the five files above (ruff rewrapped two
+  asserts); `monkeypatch.setattr(plugin, "open_grid_dialog", …)` → on
+  `plugin.grid_dialog_flow`; `test_plugin_slot_guards.py`'s `GridDialog`
+  patch now targets `nsgeo_qgis.plugin_parts.grid_dialog_flow`. Pointer
+  comments renamed (call 16): the planned three (corner_picks.py's module
+  docstring, three places; `maptools/pick_tool.py`'s `dispose()` docstring,
+  rewrapped; `test_no_orphan_signals.py`'s note), plus `ui/import_dialog.py`'s
+  module docstring, six plugin.py comments on code that stays (`unload`'s
+  "see open_grid_dialog()", and five in the Add data and Choose… lines code)
+  and four test comments in `test_plugin_grid_dialog.py` (call 24). Not
+  renamed: plugin.py's module docstring (step 19 now covers it, call 24).
+  Greps, bare, across `packages/` and `docs/` outside `docs/superpowers/`
+  for `_grid_dialog`, `_grid_dialog_owner`, `open_grid_dialog`,
+  `fit_tracks`, `_moved_into`, `_edited_grid_velocity`, and for every
+  dropped import on the plugin module, found nothing else left at the old
+  home; no test replaces `plugin.session`, `plugin.iface`,
+  `plugin.corner_picks` or `plugin.map_instruction` after `initGui`. Run:
+  the five files above, `test_pick_tool.py`, `test_plugin_import_dialog.py`
+  and the smoke set (611 passed, about 3m30s); real_data (70 passed,
+  2 skipped).
 
 - [ ] **Step 10. `AddDataFlow`** (~270 lines). Move the twelve Add data
   and mag-import methods listed above, `show_mag_panel`,
@@ -604,7 +652,12 @@ test files to run besides the smoke set and the real-data tests.
   (`_mag_import_dialog`, `open_mag_import_dialog`),
   `test_plugin_mag_setup_dialog.py` (`open_mag_setup_dialog`),
   `test_plugin_panels_menu.py` (`show_mag_panel`),
-  `test_plugin_slot_guards.py`. Run: those eight. Lines after: —
+  `test_plugin_slot_guards.py`. Run: those eight. Added at step 9: the
+  Add data code reaches the grid dialog through `self.grid_dialog_flow`
+  (`grid_dialog`, `owner`, `open_grid_dialog`), so the moved
+  `_new_gpr_grid` and `_new_mag_grid` use `self.grid_dialog_flow.…`; the
+  plugin.py comments that now say `GridDialogFlow.open_grid_dialog()` move
+  with the Add data code as they are. Lines after: —
 
 - [ ] **Step 11. `LineEditsFlow`** (~135 lines). Move
   `open_edit_lines_dialog`, `_open_edit_lines_dialog`, `move_lines`,
@@ -737,7 +790,11 @@ test files to run besides the smoke set and the real-data tests.
   and the `__init__` attributes that moved. Rewrite only the first
   paragraph of the module docstring ("Holds no survey state…") to say
   what plugin.py holds now and to point at `plugin_parts/`; the two
-  hazard notes stay word for word. Run: the smoke set. Lines after: —
+  hazard notes stay word for word, apart from their pointers to code
+  that has moved: "open_grid_dialog() below" and "`self._grid_dialog`"
+  (grid_dialog_flow.py since step 9) and "`self._add_data_dialog`"
+  (add_data_flow.py after step 10) name the new homes (call 24). Run: the
+  smoke set. Lines after: —
 
 Then, as the rules say: the whole QGIS tier (`qgis_tests.sh full`), the
 plugin's section of `docs/code-map.md` (one line per `plugin_parts`
@@ -959,3 +1016,23 @@ the old home) was added after the review.
     that meant the code that moved (who builds the tool, who turns `failed`
     into a message, `_finish_with_pick_tool`) now name corner_picks.py; the
     one that means plugin.py's module docstring (the slot hazard) stays.
+
+24. **Step 9's small choices.** (a) `GridDialogFlow.dispose()` drops the
+    part's session right after `self.session = None`, at the very end of
+    `unload`, so `open_grid_dialog` and `fit_tracks` after `unload` fail
+    their `assert` and report as they did on the plugin. (b) Six plugin.py
+    comments on code that stays named `open_grid_dialog()` as plugin.py's
+    (`unload`'s "see open_grid_dialog()", Add data's "open_grid_dialog()'s
+    shape" and "open_grid_dialog() above", and three `clear_if_current`
+    notes); they now say `GridDialogFlow.open_grid_dialog()`, and "above"
+    was dropped from the one that said it (call 16). Four
+    `test_plugin_grid_dialog.py` comments said the closures were plugin.py's
+    and the tracker `_grid_dialog`; they now name grid_dialog_flow.py and
+    `grid_dialog`. (c) plugin.py's module docstring was left alone, though
+    its Modal-dialog hazard note says "open_grid_dialog() below" and "a
+    single `self._grid_dialog` tracking slot", which no longer live in
+    plugin.py. The plan says the hazard notes stay word for word, and
+    step 19 already rewrites that docstring's first paragraph, so step 19
+    now also renames those pointers (and `self._add_data_dialog`, which
+    step 10 moves) and nothing else in the notes. If you would rather keep
+    the notes exactly as they were, step 19 can skip that part.

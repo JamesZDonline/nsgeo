@@ -785,7 +785,7 @@ def test_set_velocity_on_a_grid_row_opens_the_grid_velocity_dialog(
     (dialog,) = calls
     assert isinstance(dialog, VelocityDialog)
     assert dialog.grid_id == "A" and dialog.key is None
-    assert plugin._grid_dialog is None  # not Edit grid
+    assert plugin.grid_dialog_flow.grid_dialog is None  # not Edit grid
     assert message_log == []
 
 

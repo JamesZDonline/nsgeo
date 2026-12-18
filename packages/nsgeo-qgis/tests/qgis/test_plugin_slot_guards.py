@@ -43,10 +43,10 @@ def _reported(message_log: list[str]) -> bool:
 
 @pytest.mark.parametrize("trigger", ["toolbar", "survey_add", "survey_edit"])
 def test_opening_the_grid_dialog_reports_a_failure(plugin, monkeypatch, message_log, trigger):
-    import nsgeo_qgis.plugin as plugin_module
+    import nsgeo_qgis.plugin_parts.grid_dialog_flow as grid_dialog_flow_module
 
     plugin.session.add_grid(Grid("A", (0.0, 0.0), 0.0, 10.0, 10.0, "EPSG:32616", 0.5))
-    monkeypatch.setattr(plugin_module, "GridDialog", _boom)
+    monkeypatch.setattr(grid_dialog_flow_module, "GridDialog", _boom)
     if trigger == "toolbar":
         plugin.act_add_grid.trigger()
     elif trigger == "survey_add":
@@ -54,25 +54,25 @@ def test_opening_the_grid_dialog_reports_a_failure(plugin, monkeypatch, message_
     else:
         plugin.survey_dock.edit_grid_requested.emit("A")
     assert _reported(message_log)
-    assert plugin._grid_dialog is None
+    assert plugin.grid_dialog_flow.grid_dialog is None
 
 
 def test_the_grid_dialogs_ok_reports_an_unexpected_failure(plugin, monkeypatch, message_log):
-    plugin.open_grid_dialog(None)
-    dialog = plugin._grid_dialog
+    plugin.grid_dialog_flow.open_grid_dialog(None)
+    dialog = plugin.grid_dialog_flow.grid_dialog
     dialog.id_edit.setText("A")
     dialog.crs_widget.setCrs(QgsCoordinateReferenceSystem("EPSG:32616"))
     monkeypatch.setattr(dialog, "result_grid", _boom)
     dialog.accept()
     assert _reported(message_log)
-    assert plugin._grid_dialog is None  # the dialog's own clean-up still ran
+    assert plugin.grid_dialog_flow.grid_dialog is None  # the dialog's own clean-up still ran
 
 
 def test_a_grid_dialog_destroyed_outside_finished_reports_a_failing_overlay(
     plugin, monkeypatch, message_log
 ):
-    plugin.open_grid_dialog(None)
-    dialog = plugin._grid_dialog
+    plugin.grid_dialog_flow.open_grid_dialog(None)
+    dialog = plugin.grid_dialog_flow.grid_dialog
     assert dialog.overlay is not None
     monkeypatch.setattr(dialog.overlay, "dispose", _boom)
     dialog.setParent(None)
@@ -81,7 +81,7 @@ def test_a_grid_dialog_destroyed_outside_finished_reports_a_failing_overlay(
     # test_open_grid_dialog_recovers_from_a_dialog_destroyed_outside_finished).
     QApplication.sendPostedEvents(dialog, QEvent.Type.DeferredDelete)
     assert _reported(message_log)
-    assert plugin._grid_dialog is None
+    assert plugin.grid_dialog_flow.grid_dialog is None
 
 
 def test_the_add_data_dialogs_close_reports_an_unexpected_failure(plugin, monkeypatch, message_log):
@@ -162,12 +162,12 @@ def test_about_reports_a_failure(plugin, monkeypatch, message_log):
 def test_the_grid_dialogs_clean_up_reports_a_failure_and_still_lets_go(
     plugin, monkeypatch, message_log
 ):
-    plugin.open_grid_dialog(None)
-    dialog = plugin._grid_dialog
+    plugin.grid_dialog_flow.open_grid_dialog(None)
+    dialog = plugin.grid_dialog_flow.grid_dialog
     monkeypatch.setattr(plugin.map_instruction, "pop_pick_message", _boom)
     dialog.reject()
     assert _reported(message_log)
-    assert plugin._grid_dialog is None  # a later Add grid is not wedged on it
+    assert plugin.grid_dialog_flow.grid_dialog is None  # a later Add grid is not wedged on it
 
 
 def test_deleting_a_pick_from_the_profile_reports_a_failure(plugin, monkeypatch, message_log):
