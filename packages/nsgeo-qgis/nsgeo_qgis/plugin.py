@@ -1,8 +1,14 @@
 """The QGIS plugin object: builds the toolbar and docks, tears them down.
 
-Holds no survey state; that is SiteSession. Owns the file dialogs and the
-save-with-prompt flow, and hands dialog requests from the docks to the
-dialog classes.
+Holds no survey state; that is SiteSession. Keeps the toolbar (which of its
+actions are enabled, and the Pick and Velocity modes, kept apart from the
+Profile panel's Trim traces and Spectrum view), the connections between the
+panels, and `message()`. Every other job is a part in `plugin_parts/`, one
+module per job (site_files.py for New, Open and Save site,
+grid_dialog_flow.py for Add grid…, and so on), which `initGui` builds and
+connects and `unload` takes down. Read `initGui` to see which part a button
+or a panel's request reaches; `plugin_parts/__init__.py` says how the parts
+are built.
 
 Signal/slot hazard: an exception raised inside a slot connected via
 `connect()` never reaches whatever emitted the signal -- PyQt prints the
@@ -38,14 +44,14 @@ at all: hiding it to reach the canvas would silently end the exec() call
 in the same turn (Task 10 fix round 4, Finding 1 -- this shipped
 undetected through three earlier review rounds because the test double for
 exec(), used everywhere, does not run a real event loop and so cannot
-observe this). open_grid_dialog() below is the pattern for a dialog like
+observe this). GridDialogFlow.open_grid_dialog() is the pattern for a dialog like
 that: show() instead of exec(), lifecycle (committing the result, tearing
 down any state the dialog armed, deleteLater()) moved onto dialog.finished
-rather than living after a blocking call, and a single `self._grid_dialog`
+rather than living after a blocking call, and a single `GridDialogFlow.grid_dialog`
 tracking slot so a second one isn't opened on top of the first.
 
 Task 11's import dialog (now Add data's pages) copies the same show()/finished pattern
-(`self._add_data_dialog`) even though nothing in its own flow needs the
+(`AddDataFlow.add_data_dialog`) even though nothing in its own flow needs the
 canvas or anything else mid-dialog: an application-modal exec() would have
 blocked the toolbar and dock for as long as it was open, which would have
 been a real (if accidental) way to avoid the races below rather than one
@@ -66,23 +72,13 @@ from typing import Any
 
 import nsgeo
 from nsgeo.model import is_cut_key
-from qgis.core import (
-    Qgis,
-    QgsMessageLog,
-    QgsProject,
-)
+from qgis.core import Qgis, QgsMessageLog, QgsProject
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtWidgets import (
-    QAction,
-    QMenu,
-    QToolButton,
-)
+from qgis.PyQt.QtWidgets import QAction, QMenu, QToolButton
 
 from nsgeo_qgis import build_label, plugin_version
 from nsgeo_qgis.cut_sections import CutSections
-from nsgeo_qgis.export_task import (
-    running_export,
-)
+from nsgeo_qgis.export_task import running_export
 from nsgeo_qgis.instruments import LABELS
 from nsgeo_qgis.layers import SiteLayers
 from nsgeo_qgis.loader import LineLoader
@@ -1022,6 +1018,7 @@ class NsgeoPlugin:
             raise RuntimeError("surfaces cannot be built here: no site is open")
         return ParaViewExport(self.session, self.slices_dock, self.surfaces)
 
+    # ---- the Pick / Velocity / Trim / Spectrum modes ----------------------
     def _toggle_pick_mode(self, checked: bool) -> None:
         """The Pick toolbar toggle. Drives the dock, never the view
         directly: `ProfileDock` owns `ProfileView`."""
@@ -1092,6 +1089,7 @@ class NsgeoPlugin:
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not change the velocity mode: {exc}", Qgis.MessageLevel.Warning)
 
+    # ---- the message bar and About ----------------------------------------
     def message(
         self, text: str, level: Any = None, title: str = "nsgeo", duration: int = 6
     ) -> None:

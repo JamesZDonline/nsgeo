@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: steps 1–18 of 19 done (1,117) |
+| 1 | plugin.py | 4,668 | splitting: steps 1–19 of 19 done (1,115); whole QGIS tier and code map next |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -1219,7 +1219,7 @@ test files to run besides the smoke set and the real-data tests.
   unloads twice) and the smoke set, in one run (548 passed, 2 skipped for
   want of the walk site, about 10m35s); real_data (70 passed, 2 skipped).
 
-- [ ] **Step 19. Tidy plugin.py.** Drop imports nothing uses any more,
+- [x] **Step 19. Tidy plugin.py.** Drop imports nothing uses any more,
   and the `__init__` attributes that moved. Rewrite only the first
   paragraph of the module docstring ("Holds no survey state…") to say
   what plugin.py holds now and to point at `plugin_parts/`; the two
@@ -1227,12 +1227,32 @@ test files to run besides the smoke set and the real-data tests.
   that has moved: "open_grid_dialog() below" and "`self._grid_dialog`"
   (grid_dialog_flow.py since step 9) and "`self._add_data_dialog`"
   (add_data_flow.py after step 10) name the new homes (call 24). Run: the
-  smoke set. Lines after: —
+  smoke set. Lines after: **1,115**.
   Since step 18, three import statements keep a one-name-per-line layout
   from before the moves (`qgis.core`, `QtWidgets`, `export_task`); the
   `# ---- surfaces from picks (M16 B)` section comment now heads
   `_surface_export` and then the mode slots, `message` and `show_about`,
   which were already below it.
+  Done 2026-12-18. No import was unused (ruff's F401 had already caught
+  each one as its code moved), and no `__init__` attribute had stayed
+  behind: each one left is still set in `initGui` and read again in
+  plugin.py (by `initGui` itself, `unload` or the toolbar code). The module docstring's first paragraph now says
+  plugin.py keeps the toolbar (which actions are enabled, the Pick and
+  Velocity modes kept apart from Trim traces and Spectrum), the
+  connections between the panels and `message()`, that every other job is
+  a part in `plugin_parts/`, built and connected in `initGui` and taken
+  down in `unload`, and to read `initGui` to find which part a button
+  reaches. The hazard notes are word for word apart from three pointers:
+  "open_grid_dialog() below" → "GridDialogFlow.open_grid_dialog()",
+  "`self._grid_dialog`" → "`GridDialogFlow.grid_dialog`" and
+  "`self._add_data_dialog`" → "`AddDataFlow.add_data_dialog`" (the lines
+  holding them were not rewrapped). The three import statements were
+  joined onto one line each, and two section comments were added, so the
+  class's sections name what is under them: `# ---- the Pick / Velocity /
+  Trim / Spectrum modes` over `_toggle_pick_mode` … `_toggle_velocity_fit_mode`,
+  and `# ---- the message bar and About` over `message` and `show_about`
+  (call 34). No code moved and no test changed. Run: the smoke set and
+  real_data.
 
 Then, as the rules say: the whole QGIS tier (`qgis_tests.sh full`), the
 plugin's section of `docs/code-map.md` (one line per `plugin_parts`
@@ -1758,3 +1778,32 @@ the old home) was added after the review.
     looseness stays (compare call 28). (h) The moved `#:` comment over
     `_PARAVIEW_KEY` keeps its words; "like the tabbing keys in
     plugin_parts/panel_layout.py" is still true from its new home.
+34. **Step 19's small choices.** (a) Two section comments were added to
+    `NsgeoPlugin`, the only new lines in the class: `# ---- the Pick /
+    Velocity / Trim / Spectrum modes` over the six mode slots and
+    `# ---- the message bar and About` over `message` and `show_about`.
+    After the moves, `# ---- surfaces from picks (M16 B)` headed
+    `_surface_export` and then all eight, which have nothing to do with
+    surfaces. They never had a heading of their own: at the start of the
+    run the mode slots already sat under that same heading, about 850
+    lines below it after the export and band-times code, and `message` and
+    `show_about` under `# ---- the current layer (plan call 10)`, after
+    the profile pick slots. No method moved. The rule against reformatting code
+    you did not move is about rewording; these add a heading and change
+    nothing else. If you would rather not, delete the two lines. (b) The
+    three import statements that the moves had cut down to one name per
+    line (`qgis.core`, `QtWidgets`, `export_task`) were joined onto one
+    line each, the way ruff writes an import without a trailing comma. (c)
+    The first paragraph of the module docstring names two parts as
+    examples (site_files.py, grid_dialog_flow.py) rather than listing all
+    nineteen; the list belongs in `docs/code-map.md`, and `initGui` is the
+    real table of contents. It says plugin.py keeps "the connections
+    between the panels" because `initGui` wires the panels to each other
+    (the slice band, Spectrum's Back to time view, cut sections) besides
+    building the parts. (d) The hazard notes' pointers name the class and
+    attribute (`GridDialogFlow.open_grid_dialog()`,
+    `GridDialogFlow.grid_dialog`, `AddDataFlow.add_data_dialog`) rather
+    than a path; the class names match their modules. "Every slot below"
+    and "Modeless is the one pattern this plugin uses for every dialog"
+    stay word for word (calls 24 and 33(g)): "below" still holds for
+    plugin.py's own slots, and the parts' docstrings point back here.
