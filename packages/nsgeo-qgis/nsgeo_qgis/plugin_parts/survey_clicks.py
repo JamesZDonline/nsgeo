@@ -15,23 +15,23 @@ Its slots guard their bodies, as plugin.py's module docstring explains.
 
 from __future__ import annotations
 
-from typing import Any
-
 from qgis.core import Qgis
 
 from nsgeo_qgis.plugin_parts import Reporter
 from nsgeo_qgis.session import SiteSession
+from nsgeo_qgis.ui.mag_dock import MagDock
+from nsgeo_qgis.ui.map_dock import MapDock
 
 
 class SurveyClicks:
     """Turns the Map and Processing panels to what was clicked in Survey."""
 
     def __init__(
-        self, session: SiteSession, map_dock: Any, mag_dock: Any, reporter: Reporter
+        self, session: SiteSession, map_dock: MapDock, mag_dock: MagDock, reporter: Reporter
     ) -> None:
         self.session: SiteSession | None = session
-        self.map_dock = map_dock
-        self.mag_dock = mag_dock
+        self.map_dock: MapDock | None = map_dock
+        self.mag_dock: MagDock | None = mag_dock
         self._reporter = reporter
 
     def dispose(self) -> None:

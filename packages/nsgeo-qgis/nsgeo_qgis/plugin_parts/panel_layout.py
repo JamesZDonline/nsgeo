@@ -23,6 +23,11 @@ from qgis.PyQt.QtCore import Qt, QTimer
 from qgis.PyQt.QtWidgets import QAction, QMenu
 
 from nsgeo_qgis.plugin_parts import Reporter
+from nsgeo_qgis.ui.map_dock import MapDock
+from nsgeo_qgis.ui.processing_dock import ProcessingDock
+from nsgeo_qgis.ui.profile_dock import ProfileDock
+from nsgeo_qgis.ui.surfaces_dock import SurfacesDock
+from nsgeo_qgis.ui.survey_dock import SurveyDock
 
 #: Where the one-shot "Slices has been tabbed onto Processing once" flag
 #: lives, in the QGIS profile's own settings. See `tabify_slices_dock`.
@@ -39,22 +44,22 @@ class PanelLayout:
         self,
         iface: Any,
         docks: list[Any],
-        survey_dock: Any,
-        profile_dock: Any,
-        processing_dock: Any,
-        map_dock: Any,
-        surfaces_dock: Any,
+        survey_dock: SurveyDock,
+        profile_dock: ProfileDock,
+        processing_dock: ProcessingDock,
+        map_dock: MapDock,
+        surfaces_dock: SurfacesDock,
         reporter: Reporter,
     ) -> None:
         self.iface = iface
         #: The plugin's own list of its panels, in the order it added them
         #: (Show all's front tab falls out of that order); `unload` empties it.
         self.docks = docks
-        self.survey_dock = survey_dock
-        self.profile_dock = profile_dock
-        self.processing_dock = processing_dock
-        self.map_dock = map_dock
-        self.surfaces_dock = surfaces_dock
+        self.survey_dock: SurveyDock | None = survey_dock
+        self.profile_dock: ProfileDock | None = profile_dock
+        self.processing_dock: ProcessingDock | None = processing_dock
+        self.map_dock: MapDock | None = map_dock
+        self.surfaces_dock: SurfacesDock | None = surfaces_dock
         self._reporter = reporter
         #: Whether this session should still tab the Map panel onto Processing.
         #: Read from settings in `schedule_tabbing`; see `tabify_slices_dock`.

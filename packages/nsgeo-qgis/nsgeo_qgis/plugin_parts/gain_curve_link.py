@@ -26,7 +26,8 @@ from nsgeo_qgis import step_inputs
 from nsgeo_qgis.lookup import identity_curve
 from nsgeo_qgis.plugin_parts import Reporter
 from nsgeo_qgis.session import SiteSession
-from nsgeo_qgis.ui.profile_dock import curve_param_name
+from nsgeo_qgis.ui.processing_dock import ProcessingDock
+from nsgeo_qgis.ui.profile_dock import ProfileDock, curve_param_name
 
 RESET_TITLE = "Reset gain curve"
 RESET_QUESTION = "Reset the gain curve to a flat 0 dB? Its {n} points will be lost."
@@ -39,14 +40,14 @@ class GainCurveLink:
         self,
         session: SiteSession,
         iface: Any,
-        processing_dock: Any,
-        profile_dock: Any,
+        processing_dock: ProcessingDock,
+        profile_dock: ProfileDock,
         reporter: Reporter,
     ) -> None:
         self.session: SiteSession | None = session
         self.iface = iface
-        self.processing_dock = processing_dock
-        self.profile_dock = profile_dock
+        self.processing_dock: ProcessingDock | None = processing_dock
+        self.profile_dock: ProfileDock | None = profile_dock
         self._reporter = reporter
         # What the gain strip was last given, kept in lockstep with what it
         # actually displays -- the same shape ProcessingDock keeps

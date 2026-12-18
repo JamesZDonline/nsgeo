@@ -30,7 +30,9 @@ from nsgeo_qgis.map_link import crs_transform
 from nsgeo_qgis.plugin_parts import Reporter
 from nsgeo_qgis.slice_layer import SITE_LAYER_NAME, SliceLayer
 from nsgeo_qgis.ui.live_ramp import LiveRamp
-from nsgeo_qgis.ui.mag_dock import draw_mag_layer
+from nsgeo_qgis.ui.mag_dock import MagDock, draw_mag_layer
+from nsgeo_qgis.ui.processing_dock import ProcessingDock
+from nsgeo_qgis.ui.slices_dock import SlicesDock
 
 
 class MapDrawing:
@@ -40,18 +42,18 @@ class MapDrawing:
         self,
         iface: Any,
         layers: SiteLayers,
-        slices_dock: Any,
-        mag_dock: Any,
-        processing_dock: Any,
+        slices_dock: SlicesDock,
+        mag_dock: MagDock,
+        processing_dock: ProcessingDock,
         slice_layer: SliceLayer,
         mag_layer: SliceLayer,
         reporter: Reporter,
     ) -> None:
         self.iface = iface
         self.layers: SiteLayers | None = layers
-        self.slices_dock = slices_dock
-        self.mag_dock = mag_dock
-        self.processing_dock = processing_dock
+        self.slices_dock: SlicesDock | None = slices_dock
+        self.mag_dock: MagDock | None = mag_dock
+        self.processing_dock: ProcessingDock | None = processing_dock
         #: The plugin's two map layers: it creates them and disposes them in `unload`.
         self.slice_layer: SliceLayer | None = slice_layer
         self.mag_layer: SliceLayer | None = mag_layer

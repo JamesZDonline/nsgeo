@@ -17,14 +17,13 @@ Its slots guard their bodies, as plugin.py's module docstring explains;
 
 from __future__ import annotations
 
-from typing import Any
-
 from nsgeo.model import is_cut_key
 from qgis.core import Qgis
 
 from nsgeo_qgis.cut_sections import CutSections
 from nsgeo_qgis.plugin_parts import Reporter
 from nsgeo_qgis.session import SiteSession
+from nsgeo_qgis.ui.profile_dock import ProfileDock
 
 
 class ProfilePicks:
@@ -33,12 +32,12 @@ class ProfilePicks:
     def __init__(
         self,
         session: SiteSession,
-        profile_dock: Any,
+        profile_dock: ProfileDock,
         cut_sections: CutSections,
         reporter: Reporter,
     ) -> None:
         self.session: SiteSession | None = session
-        self.profile_dock = profile_dock
+        self.profile_dock: ProfileDock | None = profile_dock
         self.cut_sections: CutSections | None = cut_sections
         self._reporter = reporter
 
