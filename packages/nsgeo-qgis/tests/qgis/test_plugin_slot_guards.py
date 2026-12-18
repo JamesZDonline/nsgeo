@@ -109,8 +109,8 @@ def test_the_add_data_dialog_destroyed_outside_finished_reports_a_failing_overla
 
 def test_edit_lines_ok_reports_an_unexpected_failure(plugin, message_log):
     plugin.session.add_grid(Grid("A", (0.0, 0.0), 0.0, 10.0, 10.0, "EPSG:32616", 0.5))
-    plugin.open_edit_lines_dialog("A")
-    dialog = plugin._edit_lines_dialogs["A"]
+    plugin.line_edits_flow.open_edit_lines_dialog("A")
+    dialog = plugin.line_edits_flow.edit_lines_dialogs["A"]
 
     class Outcome:
         skipped = False
@@ -119,7 +119,7 @@ def test_edit_lines_ok_reports_an_unexpected_failure(plugin, message_log):
     dialog.outcome = Outcome()
     dialog.done(QDialog.DialogCode.Accepted)
     assert _reported(message_log)
-    assert "A" not in plugin._edit_lines_dialogs
+    assert "A" not in plugin.line_edits_flow.edit_lines_dialogs
 
 
 class _VelocityDialogStub(QDialog):

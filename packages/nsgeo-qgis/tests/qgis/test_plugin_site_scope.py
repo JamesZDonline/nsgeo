@@ -3810,7 +3810,7 @@ def test_a_line_moved_while_the_site_view_is_prepared_and_idle_ends_on_its_new_g
     errors = _capture_site_errors(dock)
     assert dock.site_engine.ready_grids == ("A", "B", "C")
     moved = site3.keys("B")[0]
-    plugin.move_lines([moved], "C")
+    plugin.line_edits_flow.move_lines([moved], "C")
     settle(dock)
     assert plugin.session.line_for_key(moved).placement.grid_id == "C"
     assert not [e for e in errors if "now on grid" in e], errors
@@ -3827,7 +3827,7 @@ def test_a_line_moved_while_the_site_is_still_preparing_ends_on_its_new_grid(plu
     b = site3.keys("B")
     session.edit_lines([LineEdit(b[0], session.line_for_key(b[0]).placement, offset=1.75)])
     assert dock.site_engine.grid_state("B") != "ready"  # the preparation has not finished
-    plugin.move_lines([b[1]], "A")
+    plugin.line_edits_flow.move_lines([b[1]], "A")
     settle(dock)
     assert session.line_for_key(b[1]).placement.grid_id == "A"
     assert not [e for e in errors if "now on grid" in e], errors

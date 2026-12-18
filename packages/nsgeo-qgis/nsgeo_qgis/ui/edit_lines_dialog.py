@@ -13,7 +13,7 @@ holds each row's edit as a `LineEdit` against the placement it saw, so a typed
 Start sticks (and a flip or a move still keeps the line's inset from its edge,
 by the same rule, because they all go through `line_edit.py`).
 
-Modeless, like ImportDialog (plugin.py's open_edit_lines_dialog is the
+Modeless, like ImportDialog (plugin_parts/line_edits_flow.py's open_edit_lines_dialog is the
 pattern): show() plus the finished signal, never exec(). The toolbar and the
 Survey dock stay clickable while it is open, so the site can close or be
 replaced, the grid can be removed, and a line can be edited elsewhere. The

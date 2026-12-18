@@ -126,6 +126,7 @@ from nsgeo_qgis.plugin_parts.corner_picks import CornerPicks
 from nsgeo_qgis.plugin_parts.cut_drawing import CutDrawing
 from nsgeo_qgis.plugin_parts.gain_curve_link import GainCurveLink
 from nsgeo_qgis.plugin_parts.grid_dialog_flow import GridDialogFlow
+from nsgeo_qgis.plugin_parts.line_edits_flow import LineEditsFlow
 from nsgeo_qgis.plugin_parts.map_drawing import MapDrawing
 from nsgeo_qgis.plugin_parts.map_instruction import MapInstruction
 from nsgeo_qgis.plugin_parts.panel_layout import PanelLayout
@@ -173,7 +174,6 @@ from nsgeo_qgis.surface_plan import (
 )
 from nsgeo_qgis.surfaces import Surfaces
 from nsgeo_qgis.ui.busy import busy_cursor
-from nsgeo_qgis.ui.edit_lines_dialog import EditLinesDialog
 from nsgeo_qgis.ui.export_dialog import ExportDialog
 from nsgeo_qgis.ui.fit_review import FitReview
 from nsgeo_qgis.ui.input_gate import InputGate
@@ -348,7 +348,9 @@ class NsgeoPlugin:
         #: Add data ▸ GPR… and Magnetometer…, and mag Change setup…
         #: (plugin_parts/add_data_flow.py).
         self.add_data_flow: AddDataFlow | None = None
-        self._edit_lines_dialogs: dict[str, EditLinesDialog] = {}
+        #: Survey's Edit lines…, Move to grid and Set destagger…
+        #: (plugin_parts/line_edits_flow.py).
+        self.line_edits_flow: LineEditsFlow | None = None
         self._line_choice_dialog: LineChoiceDialog | None = None
         #: The open Set velocity… / Set velocity override… dialog (#185).
         self._velocity_dialog: VelocityDialog | None = None
@@ -441,6 +443,8 @@ class NsgeoPlugin:
         self.iface.addPluginToMenu(MENU, about)
         self.menu_actions.append(about)
 
+        # Survey's Edit lines…, Move to grid and Set destagger….
+        self.line_edits_flow = LineEditsFlow(self.session, self.iface, self)
         self.survey_dock = SurveyDock(self.session, main)
         self.survey_dock.add_grid_requested.connect(
             lambda: self.grid_dialog_flow.open_grid_dialog(None)
@@ -448,9 +452,9 @@ class NsgeoPlugin:
         self.survey_dock.edit_grid_requested.connect(self.grid_dialog_flow.open_grid_dialog)
         self.survey_dock.grid_velocity_requested.connect(self.open_grid_velocity_dialog)
         self.survey_dock.line_velocity_requested.connect(self.open_velocity_dialog)
-        self.survey_dock.edit_lines_requested.connect(self.open_edit_lines_dialog)
-        self.survey_dock.move_lines_requested.connect(self.move_lines)
-        self.survey_dock.destagger_requested.connect(self.open_destagger_dialog)
+        self.survey_dock.edit_lines_requested.connect(self.line_edits_flow.open_edit_lines_dialog)
+        self.survey_dock.move_lines_requested.connect(self.line_edits_flow.move_lines)
+        self.survey_dock.destagger_requested.connect(self.line_edits_flow.open_destagger_dialog)
         self.survey_dock.fit_tracks_requested.connect(self.grid_dialog_flow.fit_tracks)
         self.survey_dock.bulk_velocity_requested.connect(self.open_bulk_velocity_dialog)
         self.survey_dock.report.connect(self.message)
@@ -785,8 +789,9 @@ class NsgeoPlugin:
         # grid, and reject() (not close()) runs each one's finished-signal
         # cleanup instead of leaving it dangling with a reference to a
         # session this method is about to tear down.
-        for edit_dialog in list(self._edit_lines_dialogs.values()):
-            edit_dialog.close_keeping()
+        if self.line_edits_flow is not None:
+            for edit_dialog in list(self.line_edits_flow.edit_lines_dialogs.values()):
+                edit_dialog.close_keeping()
         # Same reasoning again: LineChoiceDialog is modeless too, so it
         # can still be open here, and reject() (not close()) is what runs
         # its finished-signal cleanup instead of leaving it dangling with
@@ -960,6 +965,8 @@ class NsgeoPlugin:
             self.site_files.dispose()
         if self.grid_dialog_flow is not None:
             self.grid_dialog_flow.dispose()
+        if self.line_edits_flow is not None:
+            self.line_edits_flow.dispose()
 
     # ---- helpers ----------------------------------------------------------
     def _toolbar_action(self, text: str, slot: Any) -> QAction:
@@ -2307,141 +2314,6 @@ class NsgeoPlugin:
             place(group, layer, anchor)
         else:
             self.layers.project.layerTreeRoot().insertLayer(0, layer)
-
-    def open_edit_lines_dialog(self, grid_id: str, keys: Sequence[str] = ()) -> None:
-        # A slot of the Survey panel's edit_lines_requested: guarded, so a
-        # failure reaches the message bar and never the swallowing signal.
-        try:
-            self._open_edit_lines_dialog(grid_id, keys)
-        except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            self.message(f"could not open Edit lines: {exc}", Qgis.MessageLevel.Critical)
-
-    def _open_edit_lines_dialog(self, grid_id: str, keys: Sequence[str] = ()) -> None:
-        # Modeless, one table per grid -- AddDataFlow.open_add_data_dialog()'s shape: a
-        # second request for the same grid raises the open table and selects
-        # the lines asked for (line editing spec §4.1).
-        assert self.session is not None
-        if not self.session.is_open:
-            return
-        existing = self._edit_lines_dialogs.get(grid_id)
-        if existing is not None and existing.opened_against != self.session.json_path:
-            # Tables are keyed by grid id, and "A" or "Grid1" recur from site
-            # to site: a table opened against the old site would only be
-            # refused at OK and lose its edits (line editing spec §3 call 14).
-            # reject() runs `finished`, which drops it from the dict.
-            existing.reject()
-            existing = self._edit_lines_dialogs.get(grid_id)
-        if existing is not None:
-            existing.select_keys(keys)
-            existing.show()
-            existing.raise_()
-            existing.activateWindow()
-            return
-        dialog = EditLinesDialog(self.session, grid_id, select=keys, parent=self.iface.mainWindow())
-
-        def finished(result: int) -> None:
-            # A pyqtSignal slot: must not raise (module docstring). The write
-            # was done, and re-checked, by EditLinesDialog.accept().
-            try:
-                if result == QDialog.DialogCode.Accepted and dialog.outcome is not None:
-                    self.message(
-                        f"Edit lines · {grid_id}: {dialog.outcome.message()}",
-                        Qgis.MessageLevel.Warning
-                        if dialog.outcome.skipped
-                        else Qgis.MessageLevel.Info,
-                    )
-                elif dialog.put_back_error:
-                    self.message(
-                        f"Edit lines · {grid_id}: could not put the lines back "
-                        f"({dialog.put_back_error}); what Apply wrote stays.",
-                        Qgis.MessageLevel.Warning,
-                    )
-                elif dialog.put_back_outcome is not None:
-                    self.message(
-                        f"Edit lines · {grid_id}: {dialog.put_back_outcome.put_back_message()}",
-                        Qgis.MessageLevel.Warning
-                        if dialog.put_back_outcome.skipped
-                        else Qgis.MessageLevel.Info,
-                    )
-            except Exception as exc:  # noqa: BLE001 -- see the module docstring
-                self.message(
-                    f"Edit lines · {grid_id}: could not report the edit: {exc}",
-                    Qgis.MessageLevel.Warning,
-                )
-            finally:
-                dialog.deleteLater()
-                if self._edit_lines_dialogs.get(grid_id) is dialog:
-                    del self._edit_lines_dialogs[grid_id]
-
-        def clear_if_current() -> None:
-            # Identity only, never touching `dialog` (already gone).
-            if self._edit_lines_dialogs.get(grid_id) is dialog:
-                del self._edit_lines_dialogs[grid_id]
-
-        dialog.finished.connect(finished)
-        dialog.destroyed.connect(clear_if_current)
-        self._edit_lines_dialogs[grid_id] = dialog
-        dialog.show()
-        dialog.raise_()
-        dialog.activateWindow()
-
-    def move_lines(self, keys: list[str], grid_id: str) -> None:
-        """Move lines to another grid, from the Survey panel's Move to grid.
-
-        A slot: it never raises, and reports on the message bar (line editing
-        spec §3 call 7). Lines already on the grid are left alone."""
-        try:
-            assert self.session is not None
-            outcome = self.session.move_lines(keys, grid_id)
-        except (KeyError, ProjectError) as exc:
-            # str(KeyError) is repr(arg): quotes inside the bar's own quotes.
-            what = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
-            self.message(f"Move to {grid_id}: {what}", Qgis.MessageLevel.Critical)
-            return
-        except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            self.message(f"could not move the lines: {exc}", Qgis.MessageLevel.Critical)
-            return
-        self.message(
-            f"Move to {grid_id}: {outcome.message()}",
-            Qgis.MessageLevel.Warning if outcome.skipped else Qgis.MessageLevel.Info,
-        )
-
-    def open_destagger_dialog(self, keys: list[str]) -> None:
-        """Ask for one destagger and set it on every GPS line in `keys`
-        (Survey panel, Set destagger…). A slot: it never raises, and reports on
-        the message bar. The box starts at the lines' shared value, or at 0 when
-        they differ."""
-        try:
-            assert self.session is not None
-            shifts = {
-                self.session.line_for_key(k).placement.travel_shift  # type: ignore[union-attr]
-                for k in keys
-                if self.session.is_gps_line(k)
-            }
-            start = shifts.pop() if len(shifts) == 1 else 0.0
-            value, accepted = QInputDialog.getDouble(
-                self.iface.mainWindow(),
-                "Destagger",
-                "Move every trace forward along the way its line was walked, "
-                f"for {len(keys)} GPS line(s), by (m):",
-                start,
-                -2.0,
-                2.0,
-                2,
-                Qt.WindowType(0),  # no flags: the step comes after them in the overload
-                0.01,  # a wheel notch is 0.01 m, as in the import dialog's Destagger box
-            )
-            if not accepted:
-                return
-            self.session.set_travel_shift(keys, value)
-        except (KeyError, ValueError) as exc:
-            what = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
-            self.message(f"could not set the destagger: {what}", Qgis.MessageLevel.Critical)
-            return
-        except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            self.message(f"could not set the destagger: {exc}", Qgis.MessageLevel.Critical)
-            return
-        self.message(f"destagger set to {value:+.2f} m on {len(keys)} GPS line(s)")
 
     def open_bulk_velocity_dialog(self, keys: list[str]) -> None:
         """Ask for one velocity and set it as the override of every line in `keys`

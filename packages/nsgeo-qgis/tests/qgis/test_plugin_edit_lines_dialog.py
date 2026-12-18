@@ -436,18 +436,20 @@ def test_open_edit_lines_dialog_opens_one_table_per_grid_and_reports_on_ok(
     plugin.session.add_grid(Grid("A", (500.0, 700.0), 0.0, 15.0, 15.0, "EPSG:32616", 0.5))
     plugin.session.add_lines(_lines(tmp_path, "A"))
     k = plugin.session.keys_on_grid("A")
-    plugin.open_edit_lines_dialog("A", [k[0]])
-    dialog = plugin._edit_lines_dialogs["A"]
+    plugin.line_edits_flow.open_edit_lines_dialog("A", [k[0]])
+    dialog = plugin.line_edits_flow.edit_lines_dialogs["A"]
     assert dialog.selected_keys() == [k[0]]
-    plugin.open_edit_lines_dialog("A", [k[1]])
-    assert plugin._edit_lines_dialogs["A"] is dialog and dialog.selected_keys() == [k[1]]
+    plugin.line_edits_flow.open_edit_lines_dialog("A", [k[1]])
+    assert plugin.line_edits_flow.edit_lines_dialogs["A"] is dialog and dialog.selected_keys() == [
+        k[1]
+    ]
     dialog.snap_to_edge()
     dialog.accept()
     assert any("Edit lines · A: changed" in m for m in message_log)
-    assert plugin._edit_lines_dialogs == {}
+    assert plugin.line_edits_flow.edit_lines_dialogs == {}
 
-    plugin.open_edit_lines_dialog("A", [k[0]])
-    left_open = plugin._edit_lines_dialogs["A"]
+    plugin.line_edits_flow.open_edit_lines_dialog("A", [k[0]])
+    left_open = plugin.line_edits_flow.edit_lines_dialogs["A"]
     left_open.snap_to_edge()
     left_open.apply()
     session = plugin.session
@@ -456,7 +458,7 @@ def test_open_edit_lines_dialog_opens_one_table_per_grid_and_reports_on_ok(
     plugin.unload()
     assert left_open.result() != left_open.DialogCode.Accepted
     assert left_open.put_back_outcome is None
-    assert plugin._edit_lines_dialogs == {}
+    assert plugin.line_edits_flow.edit_lines_dialogs == {}
     assert applied == 0.0 and session.line_for_key(k[0]).placement.start_along == applied
 
 
@@ -471,8 +473,8 @@ def test_cancel_after_apply_reports_what_was_put_back(
     plugin.session.add_grid(Grid("A", (500.0, 700.0), 0.0, 15.0, 15.0, "EPSG:32616", 0.5))
     plugin.session.add_lines(_lines(tmp_path, "A"))
     k = plugin.session.keys_on_grid("A")
-    plugin.open_edit_lines_dialog("A", [k[1]])
-    dialog = plugin._edit_lines_dialogs["A"]
+    plugin.line_edits_flow.open_edit_lines_dialog("A", [k[1]])
+    dialog = plugin.line_edits_flow.edit_lines_dialogs["A"]
     dialog.snap_to_edge()
     dialog.apply()
     assert plugin.session.line_for_key(k[1]).placement.start_along == 15.0
@@ -481,7 +483,7 @@ def test_cancel_after_apply_reports_what_was_put_back(
     assert any(
         "Edit lines · A: put 1 line back as it was when Edit lines opened" in m for m in message_log
     )
-    assert plugin._edit_lines_dialogs == {}
+    assert plugin.line_edits_flow.edit_lines_dialogs == {}
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
     plugin.unload()
 
@@ -586,10 +588,10 @@ def test_move_lines_moves_them_and_reports_on_the_bar(
     plugin.session.add_lines(_lines(tmp_path, "A"))
     k = plugin.session.keys_on_grid("A")[0]
     try:
-        plugin.move_lines([k], "B")
+        plugin.line_edits_flow.move_lines([k], "B")
         assert k in plugin.session.keys_on_grid("B")
         assert "Move to B: changed 1 line(s)" in message_log
-        plugin.move_lines([k], "nowhere")
+        plugin.line_edits_flow.move_lines([k], "nowhere")
         assert any("nowhere" in m for m in message_log[1:])
         # A KeyError's str() is its repr: the bar must not show it quoted.
         assert "Move to nowhere: no grid with id 'nowhere'" in "\n".join(message_log)
@@ -614,8 +616,8 @@ def test_a_table_opened_on_another_site_is_replaced_not_raised(
         plugin.session.new_site(tmp_path / "one")
         plugin.session.add_grid(Grid("A", (500.0, 700.0), 0.0, 15.0, 15.0, "EPSG:32616", 0.5))
         plugin.session.add_lines(_lines(tmp_path / "one", "A"))
-        plugin.open_edit_lines_dialog("A", [])
-        old = plugin._edit_lines_dialogs["A"]
+        plugin.line_edits_flow.open_edit_lines_dialog("A", [])
+        old = plugin.line_edits_flow.edit_lines_dialogs["A"]
         assert old.table.rowCount() == len(SHAPE)
 
         answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
@@ -623,9 +625,9 @@ def test_a_table_opened_on_another_site_is_replaced_not_raised(
         plugin.session.add_grid(Grid("A", (800.0, 700.0), 0.0, 15.0, 15.0, "EPSG:32616", 0.5))
         p = synthetic_dzt(tmp_path / "two" / "raw", "FILE__500.DZT", n_traces=60)
         plugin.session.add_lines([Line.open(p, GridPlacement("A", "y", 1.0, 0.0, 1, "only"))])
-        plugin.open_edit_lines_dialog("A", [])
+        plugin.line_edits_flow.open_edit_lines_dialog("A", [])
 
-        fresh = plugin._edit_lines_dialogs["A"]
+        fresh = plugin.line_edits_flow.edit_lines_dialogs["A"]
         assert fresh is not old
         assert old.result() != old.DialogCode.Accepted
         assert fresh.table.rowCount() == 1

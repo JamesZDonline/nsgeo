@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: steps 1–10 of 19 done (2,709) |
+| 1 | plugin.py | 4,668 | splitting: steps 1–11 of 19 done (2,581) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -708,7 +708,7 @@ test files to run besides the smoke set and the real-data tests.
   `test_plugin_grid_dialog.py` and the smoke set (679 passed, about 3m40s);
   real_data (70 passed, 2 skipped).
 
-- [ ] **Step 11. `LineEditsFlow`** (~135 lines). Move
+- [x] **Step 11. `LineEditsFlow`** (~135 lines). Move
   `open_edit_lines_dialog`, `_open_edit_lines_dialog`, `move_lines`,
   `open_destagger_dialog` and `_edit_lines_dialogs`
   (→ `edit_lines_dialogs`) to `plugin_parts/line_edits_flow.py`, class
@@ -719,7 +719,46 @@ test files to run besides the smoke set and the real-data tests.
   `test_plugin_edit_lines_dialog.py` (`_edit_lines_dialogs`,
   `open_edit_lines_dialog`, `move_lines`), `test_plugin_site_scope.py`
   (`move_lines`), `test_plugin_slot_guards.py`. Run: those four and the
-  other `test_plugin_edit_lines_*.py`. Lines after: —
+  other `test_plugin_edit_lines_*.py`. Lines after: **2,581**
+  (line_edits_flow.py 183). Done 2026-12-18: the plugin's attribute is
+  `line_edits_flow`. The four methods moved in source order, word for word
+  apart from `self._edit_lines_dialogs` → `self.edit_lines_dialogs` (seven
+  places) and `self.message` → `self._reporter.message` (eleven places); a
+  diff against HEAD shows only those and ruff's rewrapping of two calls.
+  `open_edit_lines_dialog`, `move_lines` and `open_destagger_dialog` had no
+  underscore; `_open_edit_lines_dialog` is called only inside the class and
+  kept its name. Its comment "AddDataFlow.open_add_data_dialog()'s shape"
+  moved with it as it was. The part is built on the line before
+  `SurveyDock`, under one new comment line; it creates no QObject. Survey's
+  `edit_lines_requested`, `move_lines_requested` and `destagger_requested`
+  stay on their lines, in their order, pointed at the part; nothing moved
+  down. `unload` closes `line_edits_flow.edit_lines_dialogs` where it
+  closed the plugin's, comment kept, now behind `self.line_edits_flow is
+  not None` (before initGui the dict was empty, so the loop did nothing
+  either way), and calls `line_edits_flow.dispose()` right after
+  `grid_dialog_flow.dispose()`, after `self.session = None` (call 26).
+  One import plugin.py no longer uses was dropped (`EditLinesDialog`); no
+  test patched it on the plugin module. Tests repointed (how they reach
+  the code only): `plugin._edit_lines_dialogs`,
+  `plugin.open_edit_lines_dialog` and `plugin.move_lines` →
+  `plugin.line_edits_flow.…` (24 places in
+  `test_plugin_edit_lines_dialog.py`, `_edit_lines_apply`, `_slot_guards`
+  and `_site_scope`; ruff rewrapped one assert in the first). Pointer
+  comment renamed (call 16): `ui/edit_lines_dialog.py`'s module docstring
+  ("plugin.py's open_edit_lines_dialog is the pattern" →
+  "plugin_parts/line_edits_flow.py's …", one line, not rewrapped). Greps,
+  bare, across `packages/` and `docs/` outside `docs/superpowers/` for
+  `_edit_lines_dialogs`, `open_edit_lines_dialog`,
+  `_open_edit_lines_dialog`, `move_lines`, `open_destagger_dialog` and
+  `EditLinesDialog` found nothing else left at the old home (the other
+  `move_lines` hits are `SiteSession.move_lines`); the Set destagger tests
+  in `test_plugin_survey_dock.py` reach the part through
+  `destagger_requested.emit`, and patch `QInputDialog` on the Qt class.
+  No test replaces `plugin.session` or `plugin.iface` after `initGui`.
+  Run: the seven `test_plugin_edit_lines_*.py`, `test_plugin_slot_guards.py`
+  and the rest of the smoke set (414 passed, about 1m45s);
+  `test_plugin_site_scope.py` (203 passed, about 10m30s); real_data
+  (70 passed, 2 skipped).
 
 - [ ] **Step 12. `VelocityFlow`** (~170 lines). Move
   `open_velocity_dialog`, `open_grid_velocity_dialog`,
@@ -1113,3 +1152,24 @@ the old home) was added after the review.
     A test helper's docstring in `test_plugin_import_dialog.py` says "Call
     open_add_data_dialog()" by its bare name; still the method's name, so
     left alone.
+26. **Step 11's small choices.** (a) `LineEditsFlow.dispose()` drops the
+    part's session right after `grid_dialog_flow.dispose()`, the last lines
+    of `unload`, after `self.session = None`. The moved code's `assert
+    self.session is not None` read the plugin's session, which `unload`
+    drops there too, so a late Survey request still fails that assert and
+    reports, as before. (b) `unload`'s loop over the open Edit lines tables
+    now sits behind `if self.line_edits_flow is not None`, one indent
+    deeper. Before `initGui` the plugin's dict was empty, so the loop did
+    nothing then either. (c) The part is built on the line before
+    `SurveyDock`, not with the other parts before the toolbar: nothing on
+    the toolbar connects to it, and convention 4 builds a part just before
+    its first connection. (d) The comment above that loop says "reject()
+    (not close())", but the loop calls `close_keeping()`, which calls
+    `QDialog.reject()` itself without putting the lines back. That is loose
+    wording on code that stays, so it was left word for word (as in call
+    23). (e) ruff rewrapped one assert in `test_plugin_edit_lines_dialog.py`
+    onto three lines because the longer path took it past 100 characters;
+    what it asserts is unchanged. (f) The renamed line in
+    `ui/edit_lines_dialog.py`'s docstring is now 92 characters. It was not
+    rewrapped, so the diff is one line; the docstring already has lines of
+    that length.
