@@ -88,7 +88,6 @@ from qgis.PyQt.QtWidgets import (
     QDialog,
     QFileDialog,
     QMenu,
-    QMessageBox,
     QProgressDialog,
     QToolButton,
 )
@@ -107,7 +106,6 @@ from nsgeo_qgis.instruments import LABELS
 from nsgeo_qgis.layers import SiteLayers
 from nsgeo_qgis.loader import LineLoader
 from nsgeo_qgis.log import log as _log
-from nsgeo_qgis.mag_export import write_mag_geotiff
 from nsgeo_qgis.map_link import MapLink
 from nsgeo_qgis.paraview_export import ParaViewExport, ParaViewExportCancelled
 from nsgeo_qgis.paraview_scene import (
@@ -124,6 +122,7 @@ from nsgeo_qgis.plugin_parts.gain_curve_link import GainCurveLink
 from nsgeo_qgis.plugin_parts.grid_dialog_flow import GridDialogFlow
 from nsgeo_qgis.plugin_parts.line_choice_flow import LineChoiceFlow
 from nsgeo_qgis.plugin_parts.line_edits_flow import LineEditsFlow
+from nsgeo_qgis.plugin_parts.mag_export_flow import MagExportFlow
 from nsgeo_qgis.plugin_parts.map_drawing import MapDrawing
 from nsgeo_qgis.plugin_parts.map_instruction import MapInstruction
 from nsgeo_qgis.plugin_parts.panel_layout import PanelLayout
@@ -350,6 +349,8 @@ class NsgeoPlugin:
         #: An export's file added to the map with its style
         #: (plugin_parts/exported_layers.py).
         self.exported_layers: ExportedLayers | None = None
+        #: The Mag panel's Export GeoTIFF… (plugin_parts/mag_export_flow.py).
+        self.mag_export_flow: MagExportFlow | None = None
         #: Moves when the site closes or the plugin unloads, so an export that
         #: started on an earlier site knows it ended on another (`_finish_export`).
         self._export_epoch = 0
@@ -583,6 +584,16 @@ class NsgeoPlugin:
         )
         # An export's file added to the map with its style, beside the Mag layer.
         self.exported_layers = ExportedLayers(self.layers, self.mag_layer, self.band_times)
+        # The Mag panel's Export GeoTIFF…: the map as a GeoTIFF, added beside the Mag layer.
+        self.mag_export_flow = MagExportFlow(
+            self.session,
+            self.iface,
+            self.layers,
+            self.mag_dock,
+            self.mag_layer,
+            self.exported_layers,
+            self,
+        )
         # #180: the user's own colours, their edits remembered by the dock,
         # their "Current canvas" min/max read from this map view.
         self.slice_layer.own_style_changed.connect(self.map_drawing.on_own_style_changed)
@@ -594,7 +605,7 @@ class NsgeoPlugin:
         self.slice_layer.above = self.mag_layer
         self.mag_dock.symbology_requested.connect(self.map_drawing.open_mag_symbology)
         self.mag_dock.setup_requested.connect(self.add_data_flow.open_mag_setup_dialog)
-        self.mag_dock.export_requested.connect(self._export_mag)
+        self.mag_dock.export_requested.connect(self.mag_export_flow.export_mag)
         self.mag_dock.map_changed.connect(self.map_drawing.on_mag_map_changed)
         self.session.site_closed.connect(self.map_drawing.clear_mag_layer)
         # Difference on the mag map (M19b): the page's toggle draws it; a switch,
@@ -890,6 +901,8 @@ class NsgeoPlugin:
         if self.line_choice_flow is not None:
             self.line_choice_flow.dispose()
         self.mag_dock = None
+        if self.mag_export_flow is not None:
+            self.mag_export_flow.dispose()
         if self.map_drawing is not None:
             self.map_drawing.dispose()
         self.map_dock = None
@@ -1613,93 +1626,6 @@ class NsgeoPlugin:
             dock=dock,
             coverage=coverage,
         )
-
-    def _export_mag(self) -> None:
-        """`MagDock.export_requested`: write the map the panel shows as a GeoTIFF and
-        add it above the Mag layer, styled as the panel is. On the GUI thread under
-        the busy cursor: one band. A slot: never raises."""
-        try:
-            assert self.session is not None
-            dock = self.mag_dock
-            if not self.session.is_open or dock is None:
-                return
-            try:
-                mosaic = dock.export_map()
-            except ValueError as exc:
-                self.message(str(exc), Qgis.MessageLevel.Warning)
-                return
-            if mosaic is None:
-                return
-            name = (
-                f"mag-{dock.grid_combo.currentData()}.tif"
-                if dock.scope() == "grid"
-                else "mag-site.tif"
-            )
-            chosen, _ = QFileDialog.getSaveFileName(
-                self.iface.mainWindow(),
-                "Export the mag map",
-                str(self.session.root / name),
-                "GeoTIFF (*.tif)",
-            )
-            if not chosen:
-                return
-            path = Path(chosen)
-            if path.suffix.lower() not in (".tif", ".tiff"):
-                path = path.with_suffix(".tif")
-            project = self.layers.project
-            shown = [
-                layer
-                for layer in project.mapLayers().values()
-                if norm_path(layer.source().split("|")[0]) == norm_path(path)
-            ]
-            if shown:
-                answer = QMessageBox.question(
-                    self.iface.mainWindow(),
-                    "Replace export",
-                    f"{path.name} is shown in the project. Replace it and its layer?",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No,
-                )
-                if answer != QMessageBox.StandardButton.Yes:
-                    return
-            own = None
-            if dock.own_colours_on():
-                own = self.mag_layer.own_style_now() if self.mag_layer is not None else None
-                own = own if own is not None else dock.own_style()
-            spacings = []
-            for grid_id in mosaic.grids:
-                mag = self.session.mag_file_on(grid_id)
-                if mag is None:
-                    raise ValueError(f"grid {grid_id} no longer has a magnetometer file")
-                spacings.append(mag.setup.spacing_m)
-            # Nothing below can fail before the write; the old layer goes right
-            # before it (Windows refuses to overwrite a file a layer holds open).
-            for layer in shown:
-                project.removeMapLayer(layer.id())
-            try:
-                with busy_cursor():
-                    write_mag_geotiff(path, mosaic, dock.settings(), spacings=spacings)
-            except Exception as exc:  # noqa: BLE001 -- reported below, the file is partial
-                path.unlink(missing_ok=True)
-                self.message(f"Could not export the mag map: {exc}", Qgis.MessageLevel.Critical)
-                return
-            notes: list[str] = []
-            problem = self.exported_layers.add_export_layer(
-                path,
-                limit=mosaic.limit(),
-                palette=dock.palette(),
-                unipolar=False,
-                temporal=None,
-                notes=notes,
-                own_style=own,
-                centre=mosaic.centre(),
-            )
-            if problem is not None:
-                self.message(f"Could not export the mag map: {problem}", Qgis.MessageLevel.Warning)
-                return
-            self.message(" ".join([f"Exported {path.name}.", *notes]))
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(f"Could not export the mag map: {exc}", Qgis.MessageLevel.Critical)
 
     def _export_own_style(self, dock: SlicesDock) -> str | None:
         """The user's own colours for an export's style file (#180), or None

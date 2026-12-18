@@ -271,7 +271,7 @@ def test_a_failed_write_after_replace_leaves_no_partial_file(shown, answer_modal
         target.write_bytes(b"partial")
         raise OSError("disk full")
 
-    monkeypatch.setattr("nsgeo_qgis.plugin.write_mag_geotiff", boom)
+    monkeypatch.setattr("nsgeo_qgis.plugin_parts.mag_export_flow.write_mag_geotiff", boom)
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Yes)
     dock.export_requested.emit()
     assert plugin.messages == ["Could not export the mag map: disk full"]

@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: steps 1–14 of 19 done (2,182) |
+| 1 | plugin.py | 4,668 | splitting: steps 1–15 of 19 done (2,108) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -939,13 +939,41 @@ test files to run besides the smoke set and the real-data tests.
   `test_plugin_site_scope.py` (203 passed, about 10m25s, in the background
   with a 30-minute limit); real_data (70 passed, 2 skipped).
 
-- [ ] **Step 15. `MagExportFlow`** (~90 lines). Move `_export_mag` to
+- [x] **Step 15. `MagExportFlow`** (~90 lines). Move `_export_mag` to
   `plugin_parts/mag_export_flow.py`, class `MagExportFlow(session, iface,
   layers, mag_dock, mag_layer, exported_layers, reporter)`, built before
   `mag_dock.export_requested` is connected. Tests that reach in:
   `test_plugin_mag_export.py` (patches
   `"nsgeo_qgis.plugin.write_mag_geotiff"`). Run: it,
-  `test_plugin_mag_dock.py`. Lines after: —
+  `test_plugin_mag_dock.py`. Lines after: **2,108**
+  (mag_export_flow.py 154). Done 2026-12-18: the plugin's attribute is
+  `mag_export_flow`, its slot `export_mag` (underscore dropped: the plugin
+  connects it). The code moved word for word apart from that and
+  `self.message` → `self._reporter.message` (5 places); a diff against
+  HEAD shows only those and ruff's rewrapping of three calls. The part is
+  built on the line after `ExportedLayers(...)` under one new comment
+  line, so `mag_dock.export_requested` stays on its line, pointed at it,
+  and no connection moved (call 30). Its `dispose()` drops the Mag panel,
+  the mag layer, the site's layers and the session on the line after
+  `self.mag_dock = None` (call 30). Two imports plugin.py no longer uses
+  were dropped (`write_mag_geotiff`, `QMessageBox`); `norm_path`,
+  `QFileDialog`, `busy_cursor` and `Path` stay for the Slices export and
+  the 3D code. Test repointed (how it reaches the code only):
+  `test_plugin_mag_export.py`'s patch of
+  `"nsgeo_qgis.plugin.write_mag_geotiff"` now targets
+  `"nsgeo_qgis.plugin_parts.mag_export_flow.write_mag_geotiff"`; every other
+  test reaches the slot through `plugin.mag_dock.export_requested.emit()`
+  and needed nothing. Greps across `packages/` and `docs/` outside
+  `docs/superpowers/` for `_export_mag`, `plugin.export_mag`,
+  `write_mag_geotiff` and `QMessageBox` as `plugin_module.<name>`,
+  `setattr(plugin_module, "<name>"`, `"nsgeo_qgis.plugin.<name>"`,
+  `plugin.<name>` and `plugin._<name>`, and for tests patching the moved
+  code's other names (`QFileDialog`, `busy_cursor`, `norm_path`) on the
+  plugin module, found nothing left at the old home.
+  `test_no_orphan_signals.py`'s `export_requested` note ("each connected
+  in plugin.py to its own export") is still true. Run: those two and the
+  smoke set (268 passed, about 2 minutes); real_data (70 passed, 2
+  skipped).
 
 - [ ] **Step 16. `ExportFinish`** (~270 lines). Move `_finish_export`,
   `_finish_half_written`, `_restore_layers`, `_restore_note`,
@@ -1389,3 +1417,29 @@ the old home) was added after the review.
     module all three already import. (f) `BandTimes._timed_layer_ids`
     gained a two-line `#:` comment saying what the list is for; the old
     line in `initGui` had none.
+30. **Step 15's small choices.** (a) `MagExportFlow` is built on the
+    line after `ExportedLayers(...)`, ahead of the `#180` own-colours
+    block, not between the Mag panel's `setup_requested` and
+    `export_requested` connections: that keeps the Mag panel's block of
+    connections whole, and the part is still built before its only
+    connection (convention 4), so nothing moved. (b)
+    `MagExportFlow.dispose()` runs on the line after `self.mag_dock = None`
+    and drops the Mag panel, the mag layer, the site's layers and the
+    session there. Before, `unload` dropped the plugin's `mag_layer` and
+    `layers` about seventy lines later and its session at the end. The
+    moved code's first line is `assert self.session is not None`, before
+    it looks at the panel, so a request arriving in between would now fail
+    that assert and say "Could not export the mag map: " where it used to
+    return quietly. Only the Mag panel's Export… button (user input) emits
+    `export_requested`, and `unload` runs no event loop that takes user
+    input (call 22), so I judged it unobservable, as calls 25(b) and
+    27(b). (c) The part keeps `exported_layers` and never clears it:
+    `unload` never clears the plugin's either, and `ExportedLayers.dispose()`
+    drops what it holds. (d) The new module docstring and the plugin's two
+    new comments name the button by the text the Mag panel shows, "Export
+    GeoTIFF…", where this plan's table says "the Mag page's Export…"; the
+    moved method's own docstring is unchanged. (e) That docstring says
+    the export is added "above the Mag layer", but
+    `ExportedLayers.add_exported_layer` puts a mag export directly below
+    it (`test_plugin_mag_export.py` asserts so). The moved docstring stays
+    word for word; the new module docstring says "directly below".
