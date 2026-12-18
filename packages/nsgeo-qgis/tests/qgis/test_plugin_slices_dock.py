@@ -442,7 +442,7 @@ def test_a_trim_re_prepares_and_the_buttons_wait_for_it(docked):
     assert dock.engine.wait_for_preparation(20_000)
     assert dock.save_button.isEnabled()
     key = session.keys()[0]
-    session.trim(key, Trim(20, 29))
+    session.line_corrections.trim(key, Trim(20, 29))
     assert dock.engine.is_running
     assert not dock.save_button.isEnabled()
     assert dock.engine.wait_for_preparation(20_000)

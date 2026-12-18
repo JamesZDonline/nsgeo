@@ -2358,7 +2358,7 @@ def test_set_travel_shift_is_one_change(qgis_app, tmp_path, monkeypatch):
     original = s._set_dirty
     monkeypatch.setattr(s, "_set_dirty", lambda flag: (marks.append(flag), original(flag))[1])
 
-    s.set_travel_shift(keys, 0.24)
+    s.line_corrections.set_travel_shift(keys, 0.24)
 
     assert [s.line_for_key(k).placement.travel_shift for k in keys] == [0.24, 0.24]
     assert len(changed.calls) == 1
@@ -2372,7 +2372,7 @@ def test_set_travel_shift_to_the_same_value_changes_nothing(qgis_app, tmp_path):
     s, keys = _gps_session(tmp_path, shift=0.24)
     s.save()
     changed = Spy(s.lines_changed)
-    s.set_travel_shift(keys, 0.24)
+    s.line_corrections.set_travel_shift(keys, 0.24)
     assert changed.calls == []
     assert not s.dirty
 
@@ -2385,7 +2385,7 @@ def test_set_travel_shift_refuses_a_tape_line_and_changes_nothing(qgis_app, tmp_
     changed = Spy(s.lines_changed)
 
     with pytest.raises(ValueError, match="FILE__002 is not a GPS line"):
-        s.set_travel_shift([keys[0], "raw/FILE__002.DZT"], 0.5)
+        s.line_corrections.set_travel_shift([keys[0], "raw/FILE__002.DZT"], 0.5)
 
     assert s.line_for_key(keys[0]).placement.travel_shift == 0.0
     assert changed.calls == [] and not s.dirty
@@ -2394,11 +2394,11 @@ def test_set_travel_shift_refuses_a_tape_line_and_changes_nothing(qgis_app, tmp_
 def test_set_travel_shift_refuses_an_unknown_key_and_a_non_finite_value(qgis_app, tmp_path):
     s, keys = _gps_session(tmp_path)
     with pytest.raises(KeyError):
-        s.set_travel_shift([keys[0], "raw/NOPE.DZT"], 0.5)
+        s.line_corrections.set_travel_shift([keys[0], "raw/NOPE.DZT"], 0.5)
     assert s.line_for_key(keys[0]).placement.travel_shift == 0.0
     for bad in (float("nan"), float("inf")):
         with pytest.raises(ValueError, match="finite"):
-            s.set_travel_shift(keys, bad)
+            s.line_corrections.set_travel_shift(keys, bad)
     assert all(s.line_for_key(k).placement.travel_shift == 0.0 for k in keys)
 
 
@@ -2421,7 +2421,7 @@ def test_a_pick_on_a_gps_line_follows_its_destagger(qgis_app, tmp_path):
         s.picks.add_pick(keys[0], 80, 20.0)
         before = next(layers.layers["picks"].getFeatures()).geometry().asPoint()
 
-        s.set_travel_shift(keys, 0.5)
+        s.line_corrections.set_travel_shift(keys, 0.5)
 
         line = s.line_for_key(keys[0])
         after = next(layers.layers["picks"].getFeatures()).geometry().asPoint()

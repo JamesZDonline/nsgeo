@@ -1591,7 +1591,7 @@ def test_the_remeasured_saved_fits_follow_a_new_fit_and_a_trim(plugin, monkeypat
     calls = _counting_fit_at_zero(monkeypatch)
     dock._update_velocity_fit()
     assert calls == []  # unchanged: nothing measured
-    s.trim(key, Trim(0, 6))  # leaves trace 5 out of the first fit
+    s.line_corrections.trim(key, Trim(0, 6))  # leaves trace 5 out of the first fit
     dock._update_velocity_fit()
     assert len(calls) == 2  # both fits measured again, once, for the new trimmed traces
     calls.clear()

@@ -21,7 +21,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 | # | File | Lines | Status |
 |---|------|------:|--------|
 | 1 | plugin.py | 4,668 | **done** (1,151 after the review commits); CI's whole QGIS tier is the check (call 35) |
-| 2 | session.py | 2,625 | split plan written (7 steps); steps 1–3 done (1,751) |
+| 2 | session.py | 2,625 | split plan written (7 steps); steps 1–4 done (1,581) |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
 | 5 | layers.py | 3,202 | not started |
@@ -1628,7 +1628,7 @@ Considered and not planned (call 37 has the details):
   way at ee1173ed, the commit before this step. `-m real_data` (70
   passed, 2 skipped).
 
-- [ ] **Step 4. `LineCorrections`** (~175 lines). Move
+- [x] **Step 4. `LineCorrections`** (~175 lines). Move
   `set_travel_shift`, `_carry_row_windows`, `set_not_a_carry`,
   `set_real_carry`, `trim`, `keep`, `undo_trim`, `undo_keep`, `move_trim`
   and `_edit_trims` to `session_parts/line_corrections.py`, class
@@ -1650,6 +1650,28 @@ Considered and not planned (call 37 has the details):
   test_plugin_surface_layers, test_plugin_survey_dock,
   test_plugin_velocity_fit. Check every `.trim(` and `.keep(` hit is a
   session. Run: those and the session files. Lines after: about 1,600.
+
+  **Done 2026-12-18: session.py 1,751 → 1,581 lines**;
+  `line_corrections.py` is 226. `SiteSession.__init__` builds
+  `self.line_corrections` right after `self.slice_choices`, lending it
+  `require_site`, `mark_dirty`, `replace_line` and `reattach_gps_sources`
+  (convention 3); `_reattach_gps_sources` stays on the session for
+  `edit_lines`. The moved code differs from the original only in four
+  `self.line_for_key` calls and the eight signal emits, which now go
+  through `self._session`, and four `self._set_dirty(True)`, now
+  `self._mark_dirty()`; the order of the dirty mark, the re-attach and
+  the signals is unchanged. Checked by undoing the renames and comparing
+  with the original block. session.py no longer imports `Callable`,
+  `Trim`, `add_trim_pieces`, `move_trim` or `remove_trim`. Every
+  `.trim(` and `.keep(` hit was a session, and no fake or other class
+  defines a moved name: 11 source calls in 2 files
+  (ui/profile_dock.py, plugin_parts/line_edits_flow.py) and 124 test
+  calls in 14 files now go through `session.line_corrections`. No test
+  reached in by a name string. Pointers: call 47. Checks: ruff; the pure
+  tier (681 passed, 4 skipped); 48 QGIS test files (the session files,
+  every file that names a moved name, the files for ui/profile_dock.py
+  and plugin_parts/line_edits_flow.py, and the smoke set: 2,298 passed);
+  `-m real_data` (70 passed, 2 skipped).
 
 - [ ] **Step 5. `LineVelocity`** (~130 lines). Move
   `set_lines_velocity`, `apply_line_velocity`, `add_velocity_fit`,
@@ -2321,7 +2343,7 @@ the old home) was added after the review.
       - "The big pieces" and `###` headings in `docs/code-map.md`, which
         settles (c).
 
-### session.py (calls 36–46)
+### session.py (calls 36–47)
 
 36. **Parts held as attributes, and callers changed to reach them.**
     `session.add_pick(…)` becomes `session.picks.add_pick(…)`,
@@ -2475,3 +2497,26 @@ the old home) was added after the review.
     read and write most of these choices. The import dialogs, the mag
     panel, the 3-D view, the surfaces and the ParaView export also call
     it.
+47. **Step 4's small choices.** (a) Pointers that named the old home now
+    name the new one, and nothing else in them changed: `edit_lines`'
+    comment "re-attach before the signal (see `set_travel_shift`)" now
+    says `LineCorrections.set_travel_shift`; plugin_parts/line_edits_flow.py's
+    module docstring now says `set_travel_shift` is in
+    session_parts/line_corrections.py (its sentence re-wrapped); and two
+    test docstrings that began "`SiteSession.trim`" (test_plugin_trim_products,
+    test_plugin_surface_layers) now begin "`LineCorrections.trim`".
+    test_plugin_trim_session.py's module docstring, "the session's trim
+    edits", names no home and stays. (b) `is_gps_line` stays on the
+    session: it answers a question about a line and changes nothing, so
+    it is a lookup, not a correction. (c) The new
+    class has no `# ----` section comment. The moved methods sat inside
+    `# ---- lines`, which still heads the adding and removing that stay;
+    a class that holds one job needs no heading. (d) `ruff format`
+    re-wrapped the two test calls in test_plugin_trim_session.py that the
+    longer `session.line_corrections.…` path took past 100 columns. In
+    one the trailing comment "# nothing saved: silent" now follows the
+    closing parenthesis. Layout only. (e) The part holds
+    `require_site`, `replace_line` and `reattach_gps_sources` as bound
+    methods. No test patches any of them (grep, 2026-12-18). The one
+    patched method, `_set_dirty` in `test_set_travel_shift_is_one_change`,
+    is reached through the `mark_dirty` lambda, and that test passes.

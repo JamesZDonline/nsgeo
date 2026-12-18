@@ -117,7 +117,7 @@ def test_a_track_edit_after_the_destagger_changed_elsewhere_is_skipped_the_tape_
     s = site
     seen = s.line_for_key(IN_A).placement
     tape_seen = s.line_for_key(TAPE).placement
-    s.set_travel_shift([IN_A], 0.3)
+    s.line_corrections.set_travel_shift([IN_A], 0.3)
     outcome = s.edit_lines(
         [
             TrackEdit(IN_A, seen, grid_id="B"),
@@ -242,7 +242,7 @@ def test_the_bulk_destagger_reattaches_a_gps_lines_source(site):
     spy = Spy(s.stack_changed)
     dirty_at_emit = []
     s.stack_changed.connect(lambda _k: dirty_at_emit.append(s.dirty))
-    s.set_travel_shift([IN_A], 0.2)
+    s.line_corrections.set_travel_shift([IN_A], 0.2)
     after = s.stack_for(IN_A).source.trace_x_m
     np.testing.assert_allclose(after - before, 0.2)
     assert spy.calls == [(IN_A,)]
@@ -271,7 +271,7 @@ def test_a_destagger_edit_reattaches_and_a_stack_with_no_source_is_not_touched(s
     s.edit_lines([TrackEdit(IN_A, s.line_for_key(IN_A).placement, travel_shift=0.7)])
     assert spy.calls == [(IN_A,)]
     s.edit_lines([TrackEdit(LOOSE, s.line_for_key(LOOSE).placement, travel_shift=0.3)])
-    s.set_travel_shift([LOOSE], 0.4)
+    s.line_corrections.set_travel_shift([LOOSE], 0.4)
     assert spy.calls == [(IN_A,)]
     assert s.stack_for(LOOSE) is stack and stack.source is None
 
@@ -286,6 +286,6 @@ def test_the_source_is_reattached_before_lines_changed(site):
     first = s.line_for_key(IN_A).distance_along()[0]
     assert log == [("lines", first), ("stack", IN_A)]
     log.clear()
-    s.set_travel_shift([IN_A], 0.2)
+    s.line_corrections.set_travel_shift([IN_A], 0.2)
     first = s.line_for_key(IN_A).distance_along()[0]
     assert log == [("lines", first), ("stack", IN_A)]

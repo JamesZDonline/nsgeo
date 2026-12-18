@@ -302,7 +302,7 @@ def test_the_strip_follows_its_rows_and_the_view(bare):
     QCoreApplication.processEvents()
     strip, view = dock.trim_strip, dock.view
     one = strip.height()
-    session.trim(key, Trim(45, 45, "yours"))
+    session.line_corrections.trim(key, Trim(45, 45, "yours"))
     QCoreApplication.processEvents()
     assert strip.height() > one  # a second row
     dock.resize(800, 520)
@@ -594,7 +594,7 @@ def test_a_drag_across_a_carry_trims_only_real_traces(bare):
     centres = _centres_px(t)
     _drag(view, centres[37], centres[42])
     assert [(x.first, x.last) for x in session.line_for_key(key).trims] == [(37, 42)]
-    session.undo_trim(key, 0)
+    session.line_corrections.undo_trim(key, 0)
     # From inside the gap: the traces start at the first one past it.
     lo, hi = view.transform.axis.drawn()
     t = view.transform
@@ -672,8 +672,8 @@ def test_scrolling_to_a_row_keeps_the_zoom_in_metres_on_a_carried_line(bare, mon
 def test_dragging_an_edge_into_a_carry_stops_at_its_boundary(bare):
     session, dock, tmp_path = bare
     key = _open(session, _carried(tmp_path))
-    session.trim(key, Trim(30, 35, "yours"))
-    session.trim(key, Trim(45, 50, "yours"))
+    session.line_corrections.trim(key, Trim(30, 35, "yours"))
+    session.line_corrections.trim(key, Trim(45, 50, "yours"))
     _trim_on(dock, key)
     view = dock.view
     t = view.transform
@@ -687,7 +687,7 @@ def test_dragging_an_edge_into_a_carry_stops_at_its_boundary(bare):
     for f in (0.1, 0.5, 0.9):  # anywhere in the gap
         _drag(view, t.x_of_walk(float(hi[35])), gap[0] + f * (gap[1] - gap[0]))
         assert session.line_for_key(key).trims[0] == Trim(30, 39, "yours"), f
-        session.move_trim(key, 0, 30, 35)
+        session.line_corrections.move_trim(key, 0, 30, 35)
         select(32)
     select(47)
     _drag(view, t.x_of_walk(float(lo[45])), (gap[0] + gap[1]) / 2)
@@ -748,7 +748,7 @@ def test_outlines_show_only_while_on(bare):
 def test_an_outline_is_at_least_eight_pixels_wide(bare):
     session, dock, tmp_path = bare
     key = _open(session, _tape(tmp_path))
-    session.trim(key, Trim(40, 40, "yours"))
+    session.line_corrections.trim(key, Trim(40, 40, "yours"))
     _trim_on(dock, key)
     rows = dock.view.trim_rows
     index = rows.index(TrimRow(40, 40, "trimmed"))
@@ -768,7 +768,7 @@ def test_carry_rows_count_in_the_strip_before_suggestions_are_measured(bare, mon
     QCoreApplication.processEvents()
     assert [w.row.state for w in dock.trim_strip.rows()] == ["carry"]
     assert dock.trim_strip.count_label.text() == "1 to check"
-    session.set_real_carry(key, 39, 40, True)
+    session.line_corrections.set_real_carry(key, 39, 40, True)
     assert dock.trim_strip.count_label.text() == ""
 
 
@@ -795,7 +795,7 @@ def test_strip_rows_and_copy(bare):
     assert row.state_label.text() == "Trimmed · Spin filler"
     assert [b.text() for b in row.buttons()] == ["Undo"]
     assert strip.count_label.text() == "all decided"
-    session.trim(key, Trim(45, 45, "yours"))
+    session.line_corrections.trim(key, Trim(45, 45, "yours"))
     rows = strip.rows()
     assert [r.state_label.text() for r in rows] == ["Trimmed · Spin filler", "Trimmed · Yours"]
     assert rows[1].range_label.text() == "trace 45"
@@ -898,7 +898,7 @@ def test_a_click_on_an_outline_selects_it(bare):
 def test_edge_drag_snaps_to_whole_traces_and_stops_at_a_neighbour(bare):
     session, dock, tmp_path = bare
     key = _open(session, _tape(tmp_path))
-    session.trim(key, Trim(40, 49, "yours"))
+    session.line_corrections.trim(key, Trim(40, 49, "yours"))
     _trim_on(dock, key)
     view = dock.view
     assert view.trim_rows == [TrimRow(20, 29, "suggested"), TrimRow(40, 49, "trimmed")]
@@ -932,7 +932,7 @@ def test_a_trims_edge_passes_kept_and_suggested_rows(bare):
     anything, and a suggestion is not a trim."""
     session, dock, tmp_path = bare
     key = _open(session, _tape(tmp_path))
-    session.trim(key, Trim(40, 49, "yours"))
+    session.line_corrections.trim(key, Trim(40, 49, "yours"))
     _trim_on(dock, key)
     view = dock.view
     dock.trim_strip.rows()[0].button("Not filler").click()
@@ -942,8 +942,8 @@ def test_a_trims_edge_passes_kept_and_suggested_rows(bare):
     _drag(view, _x(view, 40), _x(view, 10.2))
     assert session.line_for_key(key).trims == (Trim(10, 49, "yours"),)
 
-    session.move_trim(key, 0, 40, 49)
-    session.undo_keep(key, 0)
+    session.line_corrections.move_trim(key, 0, 40, 49)
+    session.line_corrections.undo_keep(key, 0)
     assert view.trim_rows == [TrimRow(20, 29, "suggested"), TrimRow(40, 49, "trimmed")]
     QTest.mouseClick(view, LEFT, NO_MOD, _pos(view, _x(view, 45.5), 100))
     assert view.trim_selected == 1
@@ -1091,14 +1091,14 @@ def test_a_rejected_carry_is_drawn_with_no_gap(bare):
     key = _open(session, _carried(tmp_path))
     view = dock.view
     assert np.flatnonzero(view.transform.axis.gaps).tolist() == [39]
-    session.set_not_a_carry(key, 39, 40, True)
+    session.line_corrections.set_not_a_carry(key, 39, 40, True)
     QCoreApplication.processEvents()
     assert not view.transform.axis.gaps.any()
     _trim_on(dock, key)
     QCoreApplication.processEvents()
     assert not view.transform.axis.gaps.any()
     np.testing.assert_allclose(np.abs(np.diff(view.transform.axis.distance)), 1.0 / TPM)
-    session.set_not_a_carry(key, 39, 40, False)
+    session.line_corrections.set_not_a_carry(key, 39, 40, False)
     QCoreApplication.processEvents()
     assert np.flatnonzero(view.transform.axis.gaps).tolist() == [39]
     dock.trim_button.click()
@@ -1121,13 +1121,13 @@ def test_a_rejected_carry_on_a_grid_ruler_is_drawn_with_no_gap(bare):
     _trim_on(dock, key)
     QCoreApplication.processEvents()
     assert view.ruler is not None and gaps() == [39]
-    session.set_not_a_carry(key, 39, 40, True)
+    session.line_corrections.set_not_a_carry(key, 39, 40, True)
     QCoreApplication.processEvents()
     assert view.ruler is not None and gaps() == []
     dock.trim_button.click()
     QCoreApplication.processEvents()
     assert view.ruler is not None and gaps() == []
-    session.set_not_a_carry(key, 39, 40, False)
+    session.line_corrections.set_not_a_carry(key, 39, 40, False)
     QCoreApplication.processEvents()
     assert gaps() == [39]
     _trim_on(dock, key)
@@ -1208,8 +1208,8 @@ def test_selecting_a_carry_row_scrolls_to_it_and_outlines_its_range(bare, monkey
 def test_outline_clicks_and_drags_reach_the_right_trim_past_a_carry_row(bare):
     session, dock, tmp_path = bare
     key = _open(session, _carried(tmp_path))
-    session.trim(key, Trim(41, 45, "yours"))
-    session.trim(key, Trim(50, 55, "yours"))
+    session.line_corrections.trim(key, Trim(41, 45, "yours"))
+    session.line_corrections.trim(key, Trim(50, 55, "yours"))
     _trim_on(dock, key)
     view = dock.view
     states = [(w.row.first, w.row.state) for w in dock.trim_strip.rows()]
@@ -1279,7 +1279,7 @@ def test_the_strip_follows_a_real_carry_made_on_the_session(bare):
     session, dock, tmp_path = bare
     key = _open(session, _carried(tmp_path))
     _trim_on(dock, key)
-    session.set_real_carry(key, 39, 40, True)
+    session.line_corrections.set_real_carry(key, 39, 40, True)
     (widget,) = _carry_rows(dock)
     assert widget.row.state == "real_carry"
     assert dock.trim_strip.count_label.text() == "1 to check"
@@ -1303,8 +1303,8 @@ def test_a_two_window_row_is_one_row_and_not_a_carry_closes_it(bare):
 def test_a_carry_outline_leaves_the_trim_outlines_to_their_clicks_and_drags(bare):
     session, dock, tmp_path = bare
     key = _open(session, _carried(tmp_path))
-    session.trim(key, Trim(41, 45, "yours"))
-    session.trim(key, Trim(50, 55, "yours"))
+    session.line_corrections.trim(key, Trim(41, 45, "yours"))
+    session.line_corrections.trim(key, Trim(50, 55, "yours"))
     _trim_on(dock, key)
     view = dock.view
     rows = dock.trim_strip.rows()

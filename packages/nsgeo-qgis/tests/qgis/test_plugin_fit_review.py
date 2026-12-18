@@ -159,7 +159,7 @@ def test_review_of_an_unmeasurable_fit_frames_its_points_with_no_curve(plugin, m
     # them on a trimmed trace (measured again, nothing is left to fit).
     s = plugin.session
     k2 = s.keys()[1]
-    s.trim(k2, Trim(190, 215))
+    s.line_corrections.trim(k2, Trim(190, 215))
     _preview(plugin, k2)
     dock, view = plugin.profile_dock, plugin.profile_dock.view
 
@@ -470,7 +470,7 @@ def test_a_review_begun_over_a_hover_preview_does_not_put_that_view_on_the_worki
 def test_an_unmeasurable_fit_is_framed_one_to_one_at_the_lines_velocity(plugin, message_log):
     s = plugin.session
     k2 = s.keys()[1]
-    s.trim(k2, Trim(190, 215))
+    s.line_corrections.trim(k2, Trim(190, 215))
     _preview(plugin, k2)
     view = plugin.profile_dock.view
 

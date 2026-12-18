@@ -2370,7 +2370,7 @@ class ProfileDock(QgsDockWidget):
                 return
             self._trim_selected = (row.first, row.last)
             self._suggestion_edges.pop((key, *entry.origin), None)
-            self.session.trim(key, Trim(row.first, row.last, "spin", row.reason))
+            self.session.line_corrections.trim(key, Trim(row.first, row.last, "spin", row.reason))
 
         self._trim_edit("trim the traces", edit, index)
 
@@ -2384,20 +2384,20 @@ class ProfileDock(QgsDockWidget):
             first, last = entry.origin
             self._trim_selected = (first, last)
             self._suggestion_edges.pop((key, first, last), None)
-            self.session.keep(key, Trim(first, last, "spin", entry.row.reason))
+            self.session.line_corrections.keep(key, Trim(first, last, "spin", entry.row.reason))
 
         self._trim_edit("keep the traces", edit, index)
 
     def _on_undo_requested(self, index: int) -> None:
         def edit(key: str, entry: _TrimEntry) -> None:
             if entry.row.state == "trimmed":
-                self.session.undo_trim(key, entry.index)
+                self.session.line_corrections.undo_trim(key, entry.index)
             elif entry.row.state == "kept":
-                self.session.undo_keep(key, entry.index)
+                self.session.line_corrections.undo_keep(key, entry.index)
             elif entry.row.state == "not_carry" and entry.origin is not None:
-                self.session.set_not_a_carry(key, *entry.origin, False)
+                self.session.line_corrections.set_not_a_carry(key, *entry.origin, False)
             elif entry.row.state == "real_carry" and entry.origin is not None:
-                self.session.set_real_carry(key, *entry.origin, False)
+                self.session.line_corrections.set_real_carry(key, *entry.origin, False)
 
         self._trim_edit("undo it", edit, index)
 
@@ -2406,7 +2406,7 @@ class ProfileDock(QgsDockWidget):
 
         def edit(key: str, entry: _TrimEntry) -> None:
             if entry.row.state == "carry" and entry.origin is not None:
-                self.session.set_not_a_carry(key, *entry.origin, True)
+                self.session.line_corrections.set_not_a_carry(key, *entry.origin, True)
 
         self._trim_edit("reject the carry", edit, index)
 
@@ -2416,7 +2416,7 @@ class ProfileDock(QgsDockWidget):
 
         def edit(key: str, entry: _TrimEntry) -> None:
             if entry.row.state == "carry" and entry.origin is not None:
-                self.session.set_real_carry(key, *entry.origin, True)
+                self.session.line_corrections.set_real_carry(key, *entry.origin, True)
 
         self._trim_edit("mark the carry", edit, index)
 
@@ -2435,7 +2435,7 @@ class ProfileDock(QgsDockWidget):
         if not self._trim_mode or self._preview_key is not None or key is None:
             return
         try:
-            self.session.trim(key, Trim(first, last, "yours"))
+            self.session.line_corrections.trim(key, Trim(first, last, "yours"))
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             _log(f"could not trim the traces: {exc}", Qgis.MessageLevel.Critical)
             self.error.emit(f"could not trim the traces: {exc}")
@@ -2452,7 +2452,7 @@ class ProfileDock(QgsDockWidget):
                 line = self.session.line_for_key(key)
                 moved = move_trim(line.trims, entry.index, first, last)[entry.index]
                 self._trim_selected = (moved.first, moved.last)
-                self.session.move_trim(key, entry.index, first, last)
+                self.session.line_corrections.move_trim(key, entry.index, first, last)
             elif entry.row.state == "suggested" and entry.origin is not None:
                 self._suggestion_edges[(key, *entry.origin)] = (first, last)
                 self._trim_selected = (first, last)

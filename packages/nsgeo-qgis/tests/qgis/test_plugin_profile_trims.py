@@ -221,7 +221,7 @@ def test_every_trace_trimmed_shows_the_message(bare):
     dock.gain_strip.show()
     dock._push_headroom()
     assert dock.gain_strip.headroom is not None
-    session.trim(key, Trim(0, N - 1))
+    session.line_corrections.trim(key, Trim(0, N - 1))
     assert dock.view._message == "Every trace on this line is trimmed"
     assert dock.view._image is None
     assert dock.image is None
@@ -232,7 +232,7 @@ def test_every_trace_trimmed_shows_the_message(bare):
     assert dock.view._image is None
     assert dock.view._message == "Every trace on this line is trimmed"
     assert dock.gain_strip.headroom is None
-    session.undo_trim(key, 0)  # Undo: the line comes back
+    session.line_corrections.undo_trim(key, 0)  # Undo: the line comes back
     assert dock.view._image is not None
     assert dock.gain_strip.headroom is not None
 

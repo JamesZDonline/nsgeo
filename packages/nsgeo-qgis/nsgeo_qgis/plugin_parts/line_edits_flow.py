@@ -5,9 +5,9 @@ Survey panel and connects the Survey panel's `edit_lines_requested`,
 `move_lines_requested` and `destagger_requested` to. Edit lines… opens the
 modeless `EditLinesDialog` (ui/edit_lines_dialog.py), one table per grid, and
 says on the message bar what its OK wrote or its Cancel put back. Move to grid
-and Set destagger… write through the session (session.py's `move_lines` and
-`set_travel_shift`) and say what happened. The menus that ask for all three
-are in ui/survey_dock.py.
+and Set destagger… write through the session (session.py's `move_lines`, and
+`set_travel_shift` in session_parts/line_corrections.py) and say what
+happened. The menus that ask for all three are in ui/survey_dock.py.
 
 Its slots guard their bodies, and its Edit lines tables are modeless, as
 plugin.py's module docstring explains; "the module docstring" in the comments
@@ -168,7 +168,7 @@ class LineEditsFlow:
             )
             if not accepted:
                 return
-            self.session.set_travel_shift(keys, value)
+            self.session.line_corrections.set_travel_shift(keys, value)
         except (KeyError, ValueError) as exc:
             what = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
             self._reporter.message(

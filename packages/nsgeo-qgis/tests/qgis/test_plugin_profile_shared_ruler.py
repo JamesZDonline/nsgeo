@@ -255,7 +255,7 @@ def test_a_destagger_redraws_on_the_same_ruler(shown):
     (key,) = _add(session, _down(raw))
     _show(session, key)
     before, ruler_key = _drawn(dock), dock.view.ruler.key
-    session.set_travel_shift([key], 0.3)
+    session.line_corrections.set_travel_shift([key], 0.3)
     QCoreApplication.processEvents()
     assert dock.view.ruler is not None and dock.view.ruler.key == ruler_key
     after = _drawn(dock)
@@ -320,7 +320,7 @@ def test_a_placement_change_recomputes_that_line_only(shown, counted):
     keys = _four(session, raw)
     _show(session, keys[0])
     counted.clear()
-    session.set_travel_shift([keys[1]], 0.3)
+    session.line_corrections.set_travel_shift([keys[1]], 0.3)
     QCoreApplication.processEvents()
     assert counted == ["FILE__002.DZT"]
     np.testing.assert_allclose(
@@ -391,6 +391,6 @@ def test_the_cache_does_not_grow_with_every_edit(shown):
     session, dock, raw = shown
     (key,) = _add(session, _down(raw))
     for i in range(40):
-        session.set_travel_shift([key], 0.01 * (i + 1))
+        session.line_corrections.set_travel_shift([key], 0.01 * (i + 1))
         assert session.ruled_for(session.line_for_key(key)) is not None
     assert len(session._ruled) <= 2 * len(session.keys()) + 8

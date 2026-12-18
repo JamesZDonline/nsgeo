@@ -1915,7 +1915,7 @@ def test_a_gps_line_row_reads_gps_length_and_gaps(gps_dock):
 def test_a_destaggered_gps_line_row_names_it(gps_dock):
     session, dock = gps_dock
     assert dock.item_for_key(KEYS[1]).text(0) == "FILE__002 · GPS · 29.8 m · destagger +0.24 m"
-    session.set_travel_shift([KEYS[0]], -0.1)
+    session.line_corrections.set_travel_shift([KEYS[0]], -0.1)
     assert (
         dock.item_for_key(KEYS[0]).text(0)
         == "FILE__001 · GPS · 29.8 m · 1.8 m without RTK · destagger -0.10 m"
