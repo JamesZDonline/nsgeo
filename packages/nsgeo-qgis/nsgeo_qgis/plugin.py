@@ -305,17 +305,28 @@ class NsgeoPlugin:
         self.surface_layers = SurfaceLayers(self.session, self.layers, self.surfaces)
         main = self.iface.mainWindow()
 
-        self.site_files = SiteFiles(self.session, self.iface, self)
+        self.site_files = SiteFiles(session=self.session, iface=self.iface, reporter=self)
         # The message bar's one instruction during a map pick or Cut, and the Cut tool.
         self.map_instruction = MapInstruction(self.iface)
         self.cut_drawing = CutDrawing(
-            self.iface, self.session, self.layers, self.map_link, self.map_instruction, self
+            iface=self.iface,
+            session=self.session,
+            layers=self.layers,
+            map_link=self.map_link,
+            map_instruction=self.map_instruction,
+            reporter=self,
         )
         # Picking a grid dialog's corners or polygon on the map.
-        self.corner_picks = CornerPicks(self.iface, self.map_instruction, self)
+        self.corner_picks = CornerPicks(
+            iface=self.iface, map_instruction=self.map_instruction, reporter=self
+        )
         # Add grid…, Edit grid… and Fit a grid to tracks.
         self.grid_dialog_flow = GridDialogFlow(
-            self.session, self.iface, self.corner_picks, self.map_instruction, self
+            session=self.session,
+            iface=self.iface,
+            corner_picks=self.corner_picks,
+            map_instruction=self.map_instruction,
+            reporter=self,
         )
         self.toolbar = self.iface.addToolBar("nsgeo")
         self.toolbar.setObjectName("nsgeoToolBar")
@@ -347,7 +358,7 @@ class NsgeoPlugin:
         self.menu_actions.append(about)
 
         # Survey's Edit lines…, Move to grid and Set destagger….
-        self.line_edits_flow = LineEditsFlow(self.session, self.iface, self)
+        self.line_edits_flow = LineEditsFlow(session=self.session, iface=self.iface, reporter=self)
         self.survey_dock = SurveyDock(self.session, main)
         self.survey_dock.add_grid_requested.connect(
             lambda: self.grid_dialog_flow.open_grid_dialog(None)
@@ -375,7 +386,9 @@ class NsgeoPlugin:
         self.iface.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.profile_dock)
         self.docks.append(self.profile_dock)
         # Survey's Set velocity… for a grid or a line, and Set velocity for N lines….
-        self.velocity_flow = VelocityFlow(self.session, self.iface, self.profile_dock, self)
+        self.velocity_flow = VelocityFlow(
+            session=self.session, iface=self.iface, profile_dock=self.profile_dock, reporter=self
+        )
         self.survey_dock.grid_velocity_requested.connect(
             self.velocity_flow.open_grid_velocity_dialog
         )
@@ -391,7 +404,9 @@ class NsgeoPlugin:
         self.slices_dock = SlicesDock(self.session, main)
         self.slices_dock.error.connect(lambda msg: self.message(msg, Qgis.MessageLevel.Warning))
         # The Slices page's Choose… lines dialog.
-        self.line_choice_flow = LineChoiceFlow(self.session, self.iface, self.slices_dock, self)
+        self.line_choice_flow = LineChoiceFlow(
+            session=self.session, iface=self.iface, slices_dock=self.slices_dock, reporter=self
+        )
         self.slices_dock.choose_lines_requested.connect(
             self.line_choice_flow.open_line_choice_dialog
         )
@@ -406,15 +421,15 @@ class NsgeoPlugin:
         )
         # The 3D Analysis menu: Surface from picks…, the 3D view and Export for ParaView….
         self.analysis3d_flow = Analysis3DFlow(
-            self.session,
-            self.iface,
-            self.layers,
-            self.slices_dock,
-            self.surfaces,
-            self.surface_layers,
-            self.scene3d,
-            self._surface_export,
-            self,
+            session=self.session,
+            iface=self.iface,
+            layers=self.layers,
+            slices_dock=self.slices_dock,
+            surfaces=self.surfaces,
+            surface_layers=self.surface_layers,
+            scene3d=self.scene3d,
+            export_for=self._surface_export,
+            reporter=self,
         )
         self.act_surface.triggered.connect(self.analysis3d_flow.new_surface)
         self.act_view3d.triggered.connect(self.analysis3d_flow.open_view3d)
@@ -449,7 +464,9 @@ class NsgeoPlugin:
         self.docks.append(self.map_dock)
         self.docks.append(self.surfaces_dock)
         # What a click in Survey turns the Map and Processing panels to.
-        self.survey_clicks = SurveyClicks(self.session, self.map_dock, self.mag_dock, self)
+        self.survey_clicks = SurveyClicks(
+            session=self.session, map_dock=self.map_dock, mag_dock=self.mag_dock, reporter=self
+        )
         self.survey_dock.mag_grid_selected.connect(self.survey_clicks.mag_grid_clicked)
         self.survey_dock.gpr_item_clicked.connect(self.survey_clicks.gpr_item_clicked)
         self.survey_dock.section_clicked.connect(self.survey_clicks.section_clicked)
@@ -458,13 +475,13 @@ class NsgeoPlugin:
         self.mag_dock.grid_chosen.connect(self.survey_clicks.open_mag_grid)
         # Add data ▸ GPR… and Magnetometer…, and Survey's import, mag import and mag setup.
         self.add_data_flow = AddDataFlow(
-            self.session,
-            self.iface,
-            self.grid_dialog_flow,
-            self.survey_dock,
-            self.map_dock,
-            self.mag_dock,
-            self,
+            session=self.session,
+            iface=self.iface,
+            grid_dialog_flow=self.grid_dialog_flow,
+            survey_dock=self.survey_dock,
+            map_dock=self.map_dock,
+            mag_dock=self.mag_dock,
+            reporter=self,
         )
         self.act_add_gpr.triggered.connect(self.add_data_flow.add_data_from_toolbar)
         self.act_add_mag.triggered.connect(self.add_data_flow.add_mag_from_toolbar)
@@ -473,14 +490,14 @@ class NsgeoPlugin:
         self.survey_dock.mag_setup_requested.connect(self.add_data_flow.open_mag_setup_dialog)
         # The Panels menu and its layouts (#84); Map and Surfaces tabbed onto Processing once.
         self.panel_layout = PanelLayout(
-            self.iface,
-            self.docks,
-            self.survey_dock,
-            self.profile_dock,
-            self.processing_dock,
-            self.map_dock,
-            self.surfaces_dock,
-            self,
+            iface=self.iface,
+            docks=self.docks,
+            survey_dock=self.survey_dock,
+            profile_dock=self.profile_dock,
+            processing_dock=self.processing_dock,
+            map_dock=self.map_dock,
+            surfaces_dock=self.surfaces_dock,
+            reporter=self,
         )
         self.panel_layout.schedule_tabbing()
         self.toolbar.addSeparator()
@@ -496,40 +513,46 @@ class NsgeoPlugin:
         self.mag_layer = SliceLayer(self.layers)
         # What the two layers show, their own colours and the live Ramp.
         self.map_drawing = MapDrawing(
-            self.iface,
-            self.layers,
-            self.slices_dock,
-            self.mag_dock,
-            self.processing_dock,
-            self.slice_layer,
-            self.mag_layer,
-            self,
+            iface=self.iface,
+            layers=self.layers,
+            slices_dock=self.slices_dock,
+            mag_dock=self.mag_dock,
+            processing_dock=self.processing_dock,
+            slice_layer=self.slice_layer,
+            mag_layer=self.mag_layer,
+            reporter=self,
         )
         # An export's file added to the map with its style, beside the Mag layer.
-        self.exported_layers = ExportedLayers(self.layers, self.mag_layer, self.band_times)
+        self.exported_layers = ExportedLayers(
+            layers=self.layers, mag_layer=self.mag_layer, band_times=self.band_times
+        )
         # The Mag panel's Export GeoTIFF…: the map as a GeoTIFF, added beside the Mag layer.
         self.mag_export_flow = MagExportFlow(
-            self.session,
-            self.iface,
-            self.layers,
-            self.mag_dock,
-            self.mag_layer,
-            self.exported_layers,
-            self,
+            session=self.session,
+            iface=self.iface,
+            layers=self.layers,
+            mag_dock=self.mag_dock,
+            mag_layer=self.mag_layer,
+            exported_layers=self.exported_layers,
+            reporter=self,
         )
         # When a Slices export ends: its layers added, the ones it replaced put back.
         self.export_finish = ExportFinish(
-            self.session, self.slices_dock, self.exported_layers, self.band_times, self
+            session=self.session,
+            slices_dock=self.slices_dock,
+            exported_layers=self.exported_layers,
+            band_times=self.band_times,
+            reporter=self,
         )
         # The Slices page's Save cube… and Export GeoTIFF…, the export run in the background.
         self.slice_export_flow = SliceExportFlow(
-            self.session,
-            self.iface,
-            self.layers,
-            self.slices_dock,
-            self.slice_layer,
-            self.export_finish,
-            self,
+            session=self.session,
+            iface=self.iface,
+            layers=self.layers,
+            slices_dock=self.slices_dock,
+            slice_layer=self.slice_layer,
+            export_finish=self.export_finish,
+            reporter=self,
         )
         self.slices_dock.save_cube_requested.connect(self.slice_export_flow.save_cube)
         self.slices_dock.export_requested.connect(self.slice_export_flow.export_geotiff)
@@ -559,7 +582,12 @@ class NsgeoPlugin:
         self.profile_dock.set_cut_sections(self.cut_sections)
         self.map_link.set_sections(self.cut_sections)
         # The picks the Profile panel asks to add, delete or undo.
-        self.profile_picks = ProfilePicks(self.session, self.profile_dock, self.cut_sections, self)
+        self.profile_picks = ProfilePicks(
+            session=self.session,
+            profile_dock=self.profile_dock,
+            cut_sections=self.cut_sections,
+            reporter=self,
+        )
         self.profile_dock.pick_requested.connect(self.profile_picks.on_pick_requested)
         self.profile_dock.pick_delete_requested.connect(self.profile_picks.on_pick_delete_requested)
         self.profile_dock.pick_undo_requested.connect(self.profile_picks.on_pick_undo_requested)
@@ -570,7 +598,11 @@ class NsgeoPlugin:
         self.depth_scroll = CanvasDepthScroll(self.iface.mapCanvas(), self.slices_dock)
 
         self.gain_curve_link = GainCurveLink(
-            self.session, self.iface, self.processing_dock, self.profile_dock, self
+            session=self.session,
+            iface=self.iface,
+            processing_dock=self.processing_dock,
+            profile_dock=self.profile_dock,
+            reporter=self,
         )
         self.processing_dock.step_selected.connect(self.gain_curve_link.sync_gain_strip)
         self.processing_dock.step_selected.connect(self.profile_dock.set_selected_step)
