@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | steps 1–19 of 19 done (1,115); code map written; whole QGIS tier 1 failed (call 35), so not yet done |
+| 1 | plugin.py | 4,668 | **done** (1,151 after the review commits); CI's whole QGIS tier is the check (call 35) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -56,6 +56,12 @@ No other source file is over 1,000 lines.
   `test_plugin_slot_guards.py`, `test_plugin_panels_menu.py`,
   `test_plugin_survey_dock.py` (all under `packages/nsgeo-qgis/tests/qgis/`),
   then `qgis_tests.sh packages/nsgeo-qgis/tests/qgis -m real_data`.
+- One known failure on this laptop (call 35):
+  `test_plugin_cut_sections.py::test_an_open_cut_shows_the_message_when_its_engine_goes_away`
+  depends on the machine's speed, and fails here on main as well.
+  - A whole-tier run where this is the only failure counts as passing.
+    Say so in the summary, and mark the file done.
+  - Any other failure still means the file is not done.
 
 ---
 
@@ -1877,3 +1883,16 @@ the old home) was added after the review.
     laptop lists no battery, which may be what holds it back (not
     checked). The slowness also touches everything else you run on this
     laptop, not just this test.
+
+    **Settled 2026-12-18.**
+    - The maintainer counts CI's whole QGIS tier (3.44 and 4.2) as the
+      check for this test, and plugin.py is marked done. PR #324 merges
+      only if CI passes.
+    - For later files, a local whole-tier run where this test is the only
+      failure counts as passing ("Running the checks" above).
+    - In review, the PR got four more commits:
+      - keyword arguments for the part constructors in `initGui`;
+      - the real panel classes instead of `Any` in five parts;
+      - a comment in `unload`;
+      - "The big pieces" and `###` headings in `docs/code-map.md`, which
+        settles (c).
