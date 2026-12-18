@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: steps 1–4 of 19 done (3,780) |
+| 1 | plugin.py | 4,668 | splitting: steps 1–5 of 19 done (3,735) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -379,7 +379,7 @@ test files to run besides the smoke set and the real-data tests.
   real_data (70 passed, 2 skipped). `ui/slices_dock.py` changed only in
   one comment, so its own QGIS tests were not run.
 
-- [ ] **Step 5. `SurveyClicks`** (~55 lines). Move `_open_mag_grid`,
+- [x] **Step 5. `SurveyClicks`** (~55 lines). Move `_open_mag_grid`,
   `_mag_grid_clicked`, `_gpr_item_clicked`, `_section_clicked` to
   `plugin_parts/survey_clicks.py`, class `SurveyClicks(session,
   map_dock, mag_dock, reporter)`, built right after the Map panel and
@@ -387,7 +387,24 @@ test files to run besides the smoke set and the real-data tests.
   order (`mag_grid_clicked` first, then `open_mag_grid`). `dispose()`
   with the docks. Tests that reach in: none by name. Run:
   `test_plugin_mag_steps_page.py`, `test_plugin_map_dock.py`,
-  `test_plugin_mag_grids_apart.py`. Lines after: —
+  `test_plugin_mag_grids_apart.py`. Lines after: **3,735**
+  (survey_clicks.py 104). Done 2026-12-17: the plugin's attribute is
+  `survey_clicks`. All four methods lost their underscore
+  (`open_mag_grid`, `mag_grid_clicked`, `gpr_item_clicked`,
+  `section_clicked`), since the plugin connects each one; they moved word
+  for word apart from `self.message` → `self._reporter.message`. The part
+  is built on the line after the Map and Surfaces panels join `docks`, just
+  before the five connections, which stay on their lines and in their
+  order, pointed at it; one new comment line names it. `unload` calls
+  `survey_clicks.dispose()` right after `self.map_dock = None`; it drops
+  both panels and the session (call 20). No test names the moved methods,
+  emits these signals into anything but the panels, or replaces
+  `plugin.session`, `plugin.map_dock` or `plugin.mag_dock` after
+  `initGui`; greps for each old name in every form found no test or source
+  reference outside `docs/superpowers/` (history, not touched). Run: the
+  three files above, `test_plugin_mag_dock.py` (its `grid_chosen` reaches
+  `open_mag_grid`) and the smoke set (306 passed, about 2 minutes),
+  real_data (70 passed, 2 skipped).
 
 - [ ] **Step 6. `MapInstruction` and `CutDrawing`** (~195 lines). Move
   `_say_pick`, `_pop_pick_message` and `_pick_message` to
@@ -744,3 +761,14 @@ the old home) was added after the review.
     beside the #180 comment that explains it. (c) One moved comment
     says "drawn in the plugin's colours": it means nsgeo's colours as
     against the user's own, so it stays word for word.
+
+20. **Step 5's small choice.** `SurveyClicks.dispose()` runs right after
+    `self.map_dock = None` and drops the session there too, where before
+    the plugin's session went at the end of `unload`. `open_mag_grid` reads
+    only the session, so in between it is the one slot whose behaviour
+    could differ. It is reached only by Survey's `mag_grid_selected` (a
+    click on a tree row) and the Mag page's `grid_chosen` (its grid combo
+    changing), and nothing in the rest of `unload` clicks the tree or
+    changes the combo; the panels are deleted only once the event loop
+    runs, after `unload` has dropped the plugin's session as well. So I
+    judged the earlier drop unobservable, as calls 18 and 19.

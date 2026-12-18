@@ -137,6 +137,7 @@ from nsgeo_qgis.plugin_parts.gain_curve_link import GainCurveLink
 from nsgeo_qgis.plugin_parts.map_drawing import MapDrawing
 from nsgeo_qgis.plugin_parts.panel_layout import PanelLayout
 from nsgeo_qgis.plugin_parts.site_files import SiteFiles
+from nsgeo_qgis.plugin_parts.survey_clicks import SurveyClicks
 from nsgeo_qgis.scene3d import Scene3D
 from nsgeo_qgis.scene3d_plan import BUTTON_TIP, VIEW_FAILED
 from nsgeo_qgis.session import SiteSession
@@ -347,6 +348,9 @@ class NsgeoPlugin:
         #: The slice and the mag map drawn on those two layers, their own colours and the
         #: live Ramp (plugin_parts/map_drawing.py).
         self.map_drawing: MapDrawing | None = None
+        #: What a click in Survey turns the Map and Processing panels to
+        #: (plugin_parts/survey_clicks.py).
+        self.survey_clicks: SurveyClicks | None = None
         self.depth_scroll: CanvasDepthScroll | None = None
         #: New site…, Open site…, Save site and the save prompt (plugin_parts/site_files.py).
         self.site_files: SiteFiles | None = None
@@ -549,12 +553,14 @@ class NsgeoPlugin:
         self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.map_dock)
         self.docks.append(self.map_dock)
         self.docks.append(self.surfaces_dock)
-        self.survey_dock.mag_grid_selected.connect(self._mag_grid_clicked)
-        self.survey_dock.gpr_item_clicked.connect(self._gpr_item_clicked)
-        self.survey_dock.section_clicked.connect(self._section_clicked)
+        # What a click in Survey turns the Map and Processing panels to.
+        self.survey_clicks = SurveyClicks(self.session, self.map_dock, self.mag_dock, self)
+        self.survey_dock.mag_grid_selected.connect(self.survey_clicks.mag_grid_clicked)
+        self.survey_dock.gpr_item_clicked.connect(self.survey_clicks.gpr_item_clicked)
+        self.survey_dock.section_clicked.connect(self.survey_clicks.section_clicked)
         # M19b: choosing a mag grid (in Survey, or This grid) points the Processing panel at it.
-        self.survey_dock.mag_grid_selected.connect(self._open_mag_grid)
-        self.mag_dock.grid_chosen.connect(self._open_mag_grid)
+        self.survey_dock.mag_grid_selected.connect(self.survey_clicks.open_mag_grid)
+        self.mag_dock.grid_chosen.connect(self.survey_clicks.open_mag_grid)
         # The Panels menu and its layouts (#84); Map and Surfaces tabbed onto Processing once.
         self.panel_layout = PanelLayout(
             self.iface,
@@ -885,6 +891,8 @@ class NsgeoPlugin:
         if self.map_drawing is not None:
             self.map_drawing.dispose()
         self.map_dock = None
+        if self.survey_clicks is not None:
+            self.survey_clicks.dispose()
         self.surfaces_dock = None
         for action in self.menu_actions:
             self.iface.removePluginMenu(MENU, action)
@@ -1052,59 +1060,6 @@ class NsgeoPlugin:
             self.slices_dock.reannounce_window()
         except Exception as exc:  # noqa: BLE001 -- a slot on a pyqtSignal
             self.message(f"could not redraw the slice band: {exc}", Qgis.MessageLevel.Warning)
-
-    def _open_mag_grid(self, grid_id: str) -> None:
-        """`mag_grid_selected` / `MagDock.grid_chosen`: the Processing panel shows the
-        grid's steps. A slot: never raises."""
-        try:
-            if self.session is not None:
-                self.session.open_mag_grid(grid_id)
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(f"could not show the grid's steps: {exc}", Qgis.MessageLevel.Warning)
-
-    def _mag_grid_clicked(self, grid_id: str) -> None:
-        """`mag_grid_selected`: the Map panel turns to the Magnetometer page and
-        takes the grid, open or closed, and is never opened or raised: a panel
-        you closed stays closed until you bring it back (M22 walk C1). The click
-        also shows the grid's steps in Processing (M19b walkthrough S2). A slot:
-        never raises."""
-        try:
-            panel = self.map_dock
-            if panel is None or self.mag_dock is None:
-                return
-            panel.set_instrument("mag")
-            self.mag_dock.show_grid(grid_id)
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(f"could not show the Map panel: {exc}", Qgis.MessageLevel.Warning)
-
-    def _gpr_item_clicked(self) -> None:
-        """`gpr_item_clicked`: Processing goes back to the line open in Profile (or
-        to nothing) rather than keep a mag grid's steps beside a GPR grid, and the
-        Map panel turns to the GPR page, open or closed, never opened or raised, so
-        it opens on what was clicked last (M22 walk C1). The two fail apart, each
-        with its own message. A slot: never raises."""
-        try:
-            if self.session is not None:
-                self.session.leave_mag_grid()
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(f"could not show the line's steps: {exc}", Qgis.MessageLevel.Warning)
-        try:
-            panel = self.map_dock
-            if panel is not None:
-                panel.set_instrument("gpr")
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(f"could not show the Map panel: {exc}", Qgis.MessageLevel.Warning)
-
-    def _section_clicked(self, instrument: str) -> None:
-        """`section_clicked`: a Survey section row turns the Map panel to its
-        instrument's page, open or closed, never opened or raised, as a grid click
-        does (M22 PR 3 walk S2). Processing is left as it is. A slot: never raises."""
-        try:
-            panel = self.map_dock
-            if panel is not None:
-                panel.set_instrument(instrument)
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(f"could not show the Map panel: {exc}", Qgis.MessageLevel.Warning)
 
     def show_mag_panel(self, grid_id: str) -> None:
         """Open the Map panel, in front, on the Magnetometer page at `grid_id` (an
