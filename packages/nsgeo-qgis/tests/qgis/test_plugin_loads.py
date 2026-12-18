@@ -376,7 +376,7 @@ def test_a_source_change_clears_the_stale_slice_from_the_map(
     called `refresh_slice()` again until the NEXT successful preparation
     -- `refresh_slice()`'s own early return (not prepared) set `_values =
     None` without emitting `slice_changed`, the only signal
-    `plugin._on_slice_changed` uses to `clear()` the map layer. From the
+    `MapDrawing.on_slice_changed` uses to `clear()` the map layer. From the
     moment a combo changed, the map kept showing the PREVIOUS source's
     slice -- indefinitely if the new source never prepares, as here: grid
     B has no lines, so `_lines` stays empty even once "preparation"

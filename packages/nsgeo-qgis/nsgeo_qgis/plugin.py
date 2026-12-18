@@ -106,7 +106,7 @@ from qgis.PyQt.QtWidgets import (
     QToolButton,
 )
 
-from nsgeo_qgis import build_label, own_colours, plugin_version
+from nsgeo_qgis import build_label, plugin_version
 from nsgeo_qgis.cut_sections import CutSections
 from nsgeo_qgis.export_flow import CountsClip, grid_preview, plain_export_error, site_preview
 from nsgeo_qgis.export_style import write_style
@@ -134,6 +134,7 @@ from nsgeo_qgis.paraview_scene import (
     launch_failed_message,
 )
 from nsgeo_qgis.plugin_parts.gain_curve_link import GainCurveLink
+from nsgeo_qgis.plugin_parts.map_drawing import MapDrawing
 from nsgeo_qgis.plugin_parts.panel_layout import PanelLayout
 from nsgeo_qgis.plugin_parts.site_files import SiteFiles
 from nsgeo_qgis.scene3d import Scene3D
@@ -157,7 +158,6 @@ from nsgeo_qgis.slice_export import (
     window_ns,
 )
 from nsgeo_qgis.slice_layer import (
-    SITE_LAYER_NAME,
     SliceLayer,
     apply_smooth_resampling,
     insert_above,
@@ -185,8 +185,7 @@ from nsgeo_qgis.ui.fit_review import FitReview
 from nsgeo_qgis.ui.grid_dialog import DEFAULT_SPACING, GridDialog
 from nsgeo_qgis.ui.input_gate import InputGate
 from nsgeo_qgis.ui.line_choice_dialog import LineChoiceDialog
-from nsgeo_qgis.ui.live_ramp import LiveRamp
-from nsgeo_qgis.ui.mag_dock import MagDock, draw_mag_layer
+from nsgeo_qgis.ui.mag_dock import MagDock
 from nsgeo_qgis.ui.mag_import_dialog import MagImportDialog
 from nsgeo_qgis.ui.mag_setup_dialog import MagSetupDialog
 from nsgeo_qgis.ui.map_dock import MapDock
@@ -345,10 +344,9 @@ class NsgeoPlugin:
         self.slice_layer: SliceLayer | None = None
         #: M19a: the magnetometer map, a second layer beside the slice.
         self.mag_layer: SliceLayer | None = None
-        #: #183: QGIS's Select Color Ramp kept open and live on the slice.
-        self._live_ramp: LiveRamp | None = None
-        #: The scope the live ramp was opened in: it edits that scope's style.
-        self._live_ramp_scope: str | None = None
+        #: The slice and the mag map drawn on those two layers, their own colours and the
+        #: live Ramp (plugin_parts/map_drawing.py).
+        self.map_drawing: MapDrawing | None = None
         self.depth_scroll: CanvasDepthScroll | None = None
         #: New site…, Open site…, Save site and the save prompt (plugin_parts/site_files.py).
         self.site_files: SiteFiles | None = None
@@ -579,39 +577,44 @@ class NsgeoPlugin:
         # concern that outlives any one dock widget and is torn down
         # outside-in in `unload()`, before `self.layers.detach()`.
         self.slice_layer = SliceLayer(self.layers)
+        self.mag_layer = SliceLayer(self.layers)
+        # What the two layers show, their own colours and the live Ramp.
+        self.map_drawing = MapDrawing(
+            self.iface,
+            self.layers,
+            self.slices_dock,
+            self.mag_dock,
+            self.processing_dock,
+            self.slice_layer,
+            self.mag_layer,
+            self,
+        )
         # #180: the user's own colours, their edits remembered by the dock,
         # their "Current canvas" min/max read from this map view.
-        self.slice_layer.own_style_changed.connect(self._on_own_style_changed)
-        self.slice_layer.extent_in = self._canvas_extent_in
-        self.slices_dock.symbology_requested.connect(self._open_slice_symbology)
-        self.mag_layer = SliceLayer(self.layers)
-        self.mag_layer.own_style_changed.connect(self._on_mag_own_style_changed)
-        self.mag_layer.extent_in = self._canvas_extent_in
+        self.slice_layer.own_style_changed.connect(self.map_drawing.on_own_style_changed)
+        self.slice_layer.extent_in = self.map_drawing.canvas_extent_in
+        self.slices_dock.symbology_requested.connect(self.map_drawing.open_slice_symbology)
+        self.mag_layer.own_style_changed.connect(self.map_drawing.on_mag_own_style_changed)
+        self.mag_layer.extent_in = self.map_drawing.canvas_extent_in
         # The mag raster is opaque: the GPR slice always draws directly over it.
         self.slice_layer.above = self.mag_layer
-        self.mag_dock.symbology_requested.connect(self._open_mag_symbology)
+        self.mag_dock.symbology_requested.connect(self.map_drawing.open_mag_symbology)
         self.mag_dock.setup_requested.connect(self.open_mag_setup_dialog)
         self.mag_dock.export_requested.connect(self._export_mag)
-        self.mag_dock.map_changed.connect(self._on_mag_map_changed)
-        self.session.site_closed.connect(self._clear_mag_layer)
+        self.mag_dock.map_changed.connect(self.map_drawing.on_mag_map_changed)
+        self.session.site_closed.connect(self.map_drawing.clear_mag_layer)
         # Difference on the mag map (M19b): the page's toggle draws it; a switch,
         # a close or an added, removed or moved step ends it, and the page's button follows.
         self.processing_dock.mag_page.difference_toggled.connect(self.mag_dock.follow_difference)
-        self.session.processing_target_changed.connect(self._untick_mag_difference)
-        self.session.mag_steps_changed.connect(self._untick_mag_difference)
-        self.session.mag_changed.connect(self._untick_mag_difference)
-        self.session.site_closed.connect(self._untick_mag_difference)
-        self._live_ramp = LiveRamp(
-            self._own_slice_layer,
-            self.iface.mainWindow(),
-            values=self._shown_slice,
-            refit=self._refit_own_slice,
-        )
-        self.slices_dock.ramp_requested.connect(self._open_live_ramp)
+        self.session.processing_target_changed.connect(self.map_drawing.untick_mag_difference)
+        self.session.mag_steps_changed.connect(self.map_drawing.untick_mag_difference)
+        self.session.mag_changed.connect(self.map_drawing.untick_mag_difference)
+        self.session.site_closed.connect(self.map_drawing.untick_mag_difference)
+        self.slices_dock.ramp_requested.connect(self.map_drawing.open_live_ramp)
         self.cut_sections = CutSections(self.session, self.slices_dock)
         self.profile_dock.set_cut_sections(self.cut_sections)
         self.map_link.set_sections(self.cut_sections)
-        self.slices_dock.slice_changed.connect(self._on_slice_changed)
+        self.slices_dock.slice_changed.connect(self.map_drawing.on_slice_changed)
         self.slices_dock.window_changed.connect(self.profile_dock.set_slice_band)
         self.slices_dock.window_cleared.connect(self.profile_dock.clear_slice_band)
         self.profile_dock.set_cube_zero_lookup(self.slices_dock.line_zero_in_cube)
@@ -807,9 +810,8 @@ class NsgeoPlugin:
         if self._velocity_dialog is not None:
             self._velocity_dialog.reject()
         # #183: the live ramp too, while the slice layer it edits still exists.
-        if self._live_ramp is not None:
-            self._live_ramp.cancel()
-            self._live_ramp = None
+        if self.map_drawing is not None:
+            self.map_drawing.cancel_live_ramp()
         # QGIS cannot be told "no" here -- the plugin is unloading
         # regardless of what save_with_prompt() returns -- so there is no
         # Cancel option: offering one would be a button that cannot do
@@ -880,6 +882,8 @@ class NsgeoPlugin:
         self.processing_dock = None
         self.slices_dock = None
         self.mag_dock = None
+        if self.map_drawing is not None:
+            self.map_drawing.dispose()
         self.map_dock = None
         self.surfaces_dock = None
         for action in self.menu_actions:
@@ -1049,147 +1053,6 @@ class NsgeoPlugin:
         except Exception as exc:  # noqa: BLE001 -- a slot on a pyqtSignal
             self.message(f"could not redraw the slice band: {exc}", Qgis.MessageLevel.Warning)
 
-    def _on_slice_changed(self) -> None:
-        try:
-            dock, layer = self.slices_dock, self.slice_layer
-            if dock is None or layer is None:
-                return
-            # #180: counts are always drawn in the plugin's colours. The limit
-            # goes as a callable: under the user's own colours it is read only
-            # to start their style from what was shown, since measuring it is a
-            # pass over the cube.
-            own = dock.own_colours_on() and not dock.coverage_check.isChecked()
-            own_style = dock.own_style() if own else None
-            limit = dock.display_limit
-            if dock.scope() == "site":
-                # M12 spec 4.5: one layer over every included grid, already
-                # north-up on the site lattice.
-                shown = dock.current_site_slice()
-                if shown is None:
-                    layer.clear()
-                    return
-                layer.update_north_up(
-                    shown.array,
-                    shown.lattice.geotransform,
-                    shown.lattice.crs,
-                    limit=limit,
-                    colormap_name=dock.palette_combo.currentText(),
-                    unipolar=dock.display_unipolar(),
-                    subtitle=dock.readout.text(),
-                    name=SITE_LAYER_NAME,
-                    own=own,
-                    own_style=own_style,
-                )
-            else:
-                values, frame = dock.current_values(), dock.current_frame()
-                if values is None or frame is None:
-                    layer.clear()
-                    return
-                layer.update(
-                    values,
-                    frame,
-                    limit=limit,
-                    colormap_name=dock.palette_combo.currentText(),
-                    unipolar=dock.display_unipolar(),
-                    subtitle=dock.readout.text(),
-                    counts=dock.coverage_check.isChecked(),
-                    own=own,
-                    own_style=own_style,
-                )
-            if own:
-                dock.show_own_legend(own_colours.legend_text(layer.layer))
-        except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            self.message(f"could not draw the slice: {exc}", Qgis.MessageLevel.Warning)
-        finally:
-            self._follow_live_ramp()
-
-    def _on_own_style_changed(self, text: str) -> None:
-        """`SliceLayer.own_style_changed`: remember the style for the scope on
-        screen, and say its range on the Legend line at once, since an edit in
-        Layer Properties redraws nothing in the panel (#180). A slot."""
-        try:
-            dock, layer = self.slices_dock, self.slice_layer
-            if dock is None or layer is None:
-                return
-            dock.set_own_style(text)
-            dock.show_own_legend(own_colours.legend_text(layer.layer))
-            self._follow_live_ramp()
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(f"could not remember the slice colours: {exc}", Qgis.MessageLevel.Warning)
-
-    def _open_slice_symbology(self) -> None:
-        """`SlicesDock.symbology_requested`: the slice layer's Symbology page
-        (#180). A slot: never raises."""
-        try:
-            layer = self.slice_layer.layer if self.slice_layer is not None else None
-            if layer is None or sip.isdeleted(layer):
-                self.message(
-                    "show a slice first: the Symbology page belongs to the slice layer.",
-                    Qgis.MessageLevel.Warning,
-                )
-                return
-            self.iface.showLayerProperties(layer, own_colours.SYMBOLOGY_PAGE)
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(
-                f"could not open the slice's Symbology page: {exc}", Qgis.MessageLevel.Warning
-            )
-
-    def _on_mag_map_changed(self) -> None:
-        """`MagDock.map_changed`: draw the dock's map on the Mag layer, or clear
-        the layer when there is none (M19a). A slot: never raises."""
-        try:
-            dock, layer = self.mag_dock, self.mag_layer
-            if dock is None or layer is None:
-                return
-            draw_mag_layer(dock, layer)
-        except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            self.message(f"could not draw the mag map: {exc}", Qgis.MessageLevel.Warning)
-
-    def _untick_mag_difference(self, *_: object) -> None:
-        """The mag map no longer shows a difference: untick the page's button so
-        the page and the map agree. A slot: never raises."""
-        try:
-            # The Mag panel (connected first) has already ended Difference, or kept it.
-            if self.processing_dock is not None and (
-                self.mag_dock is None or not self.mag_dock.difference_on()
-            ):
-                self.processing_dock.mag_page.diff_action.setChecked(False)
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(f"could not untick Difference: {exc}", Qgis.MessageLevel.Warning)
-
-    def _clear_mag_layer(self) -> None:
-        """`site_closed`: no mag map is left on the canvas. A slot."""
-        try:
-            if self.mag_layer is not None:
-                self.mag_layer.clear()
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(f"could not clear the mag map: {exc}", Qgis.MessageLevel.Warning)
-
-    def _on_mag_own_style_changed(self, text: str) -> None:
-        """`SliceLayer.own_style_changed` on the Mag layer: remember the style
-        (one choice for both mag scopes). A slot."""
-        try:
-            if self.mag_dock is not None:
-                self.mag_dock.set_own_style(text)
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(f"could not remember the mag colours: {exc}", Qgis.MessageLevel.Warning)
-
-    def _open_mag_symbology(self) -> None:
-        """`MagDock.symbology_requested`: the Mag layer's Symbology page. A slot."""
-        try:
-            layer = self.mag_layer.layer if self.mag_layer is not None else None
-            if layer is None or sip.isdeleted(layer):
-                self.message(
-                    "show a mag map first: the Symbology page belongs to the Mag layer.",
-                    Qgis.MessageLevel.Warning,
-                )
-                return
-            self.iface.showLayerProperties(layer, own_colours.SYMBOLOGY_PAGE)
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(
-                f"could not open the Mag layer's Symbology page: {exc}", Qgis.MessageLevel.Warning
-            )
-
     def _open_mag_grid(self, grid_id: str) -> None:
         """`mag_grid_selected` / `MagDock.grid_chosen`: the Processing panel shows the
         grid's steps. A slot: never raises."""
@@ -1256,82 +1119,6 @@ class NsgeoPlugin:
             panel.raise_()
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             self.message(f"could not show the Map panel: {exc}", Qgis.MessageLevel.Warning)
-
-    def _own_slice_layer(self) -> QgsRasterLayer | None:
-        """The slice layer while it wears the user's own colours, else None:
-        what the live ramp edits (#183)."""
-        layer = self.slice_layer
-        if layer is None or not layer.shows_own_colours():
-            return None
-        return layer.layer
-
-    def _shown_slice(self) -> np.ndarray | None:
-        """The slice the slice layer shows, for the live ramp's histogram (#239)."""
-        layer = self.slice_layer
-        return layer.shown_array() if layer is not None else None
-
-    def _refit_own_slice(self) -> bool:
-        """Work the slice style's computed range out again (#240)."""
-        layer = self.slice_layer
-        return layer.refit_own() if layer is not None else False
-
-    def _open_live_ramp(self) -> None:
-        """`SlicesDock.ramp_requested`: QGIS's Select Color Ramp, kept open
-        and live on the slice (#183). A slot: never raises."""
-        try:
-            dock = self.slices_dock
-            if self._live_ramp is None or dock is None:
-                return
-            if self._own_slice_layer() is None:
-                self.message(
-                    "show a slice in your own colours first: the ramp belongs to the slice layer.",
-                    Qgis.MessageLevel.Warning,
-                )
-                return
-            # Before open() builds a dialog: a dense ramp is cut down as it
-            # opens (#294), and the recolour that follows must find the dialog
-            # in this scope. One already open keeps the scope it was made for.
-            if self._live_ramp.dialog is None:
-                self._live_ramp_scope = dock.scope()
-            if not self._live_ramp.open():
-                self.message(
-                    "Ramp… edits a gradient colour ramp. On the Symbology page, choose "
-                    "Singleband pseudocolor with a gradient ramp first.",
-                    Qgis.MessageLevel.Warning,
-                )
-                return
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(f"could not open the colour ramp: {exc}", Qgis.MessageLevel.Warning)
-
-    def _follow_live_ramp(self) -> None:
-        """Keep an open live ramp in step with the slice on screen (#183):
-        retitled for the slice's range, or closed keeping its edits once the
-        slice no longer wears this scope's own colours. Never raises."""
-        try:
-            ramp, dock = self._live_ramp, self.slices_dock
-            if ramp is None or ramp.dialog is None or dock is None:
-                return
-            if (
-                not dock.own_colours_on()
-                or dock.coverage_check.isChecked()
-                or dock.scope() != self._live_ramp_scope
-                or self._own_slice_layer() is None
-            ):
-                ramp.keep_and_close()
-            else:
-                ramp.follow()
-        except Exception as exc:  # noqa: BLE001 -- reached from slots
-            self.message(f"could not update the colour ramp: {exc}", Qgis.MessageLevel.Warning)
-
-    def _canvas_extent_in(self, crs: QgsCoordinateReferenceSystem) -> tuple[float, ...] | None:
-        """The map view as (xmin, ymin, xmax, ymax) in `crs`, for a slice style
-        whose min/max is computed over the current canvas (#180)."""
-        canvas = self.iface.mapCanvas()
-        extent = canvas.extent()
-        transform = crs_transform(canvas.mapSettings().destinationCrs(), crs, self.layers.project)
-        if transform is not None:
-            extent = transform.transformBoundingBox(extent)
-        return (extent.xMinimum(), extent.yMinimum(), extent.xMaximum(), extent.yMaximum())
 
     # ---- Task 6: what leaves the plugin -----------------------------------
     def save_cube(self) -> None:

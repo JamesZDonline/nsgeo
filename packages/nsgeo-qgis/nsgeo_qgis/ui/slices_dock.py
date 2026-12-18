@@ -3054,7 +3054,7 @@ class SlicesDock(QWidget):
                 # Fix round 1, Important 4: emitted here too. `set_source`
                 # empties the engine's lines SYNCHRONOUSLY, before any
                 # re-preparation even starts, so this is the only path
-                # that can tell `plugin._on_slice_changed` to `clear()`
+                # that can tell `MapDrawing.on_slice_changed` to `clear()`
                 # the map for a source that just stopped being prepared --
                 # without it the map kept showing the PREVIOUS source's
                 # slice, indefinitely if the new one never prepares.

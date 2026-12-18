@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: steps 1–3 of 19 done (3,993) |
+| 1 | plugin.py | 4,668 | splitting: steps 1–4 of 19 done (3,780) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -326,7 +326,7 @@ test files to run besides the smoke set and the real-data tests.
   real_data (70 passed, 2 skipped). The two ui/ files changed only in
   comments, so their own QGIS tests were not run.
 
-- [ ] **Step 4. `MapDrawing`** (~220 lines). Move `_on_slice_changed`,
+- [x] **Step 4. `MapDrawing`** (~220 lines). Move `_on_slice_changed`,
   `_on_own_style_changed`, `_open_slice_symbology`, `_own_slice_layer`,
   `_shown_slice`, `_refit_own_slice`, `_open_live_ramp`,
   `_follow_live_ramp`, `_canvas_extent_in`, `_on_mag_map_changed`,
@@ -347,7 +347,37 @@ test files to run besides the smoke set and the real-data tests.
   `test_plugin_own_colours.py`, `test_plugin_slice_layer.py`,
   `test_plugin_mag_dock.py`, `test_plugin_mag_steps_page.py`,
   `test_plugin_ramp_histogram.py`, `test_plugin_fill_flow.py`. Lines
-  after: —
+  after: **3,780** (map_drawing.py 308). Done 2026-12-17: the plugin's
+  attribute is `map_drawing`. The ten methods the plugin connects or
+  hands across lost their underscore (`on_slice_changed`,
+  `on_own_style_changed`, `open_slice_symbology`, `on_mag_map_changed`,
+  `untick_mag_difference`, `clear_mag_layer`, `on_mag_own_style_changed`,
+  `open_mag_symbology`, `open_live_ramp`, and `canvas_extent_in`, which
+  `initGui` still sets as each layer's `extent_in`); `_own_slice_layer`,
+  `_shown_slice`, `_refit_own_slice`, `_follow_live_ramp`, `_live_ramp` and
+  `_live_ramp_scope` kept their names, the last two with their `#:`
+  comments moved into the constructor. `MapDrawing` takes no session:
+  nothing it does reads one. `initGui` now builds `slice_layer`, then
+  `mag_layer`, then the part (which builds the `LiveRamp`), and every
+  connection after that is on its old line, in its old order, pointed at
+  the part; one new comment line names it. No QObject is created between
+  the old and new places of the `LiveRamp`, so it keeps its place among
+  the main window's children (call 6). `unload` cancels the ramp through
+  `map_drawing.cancel_live_ramp()` where it did, comment kept, and calls
+  `map_drawing.dispose()` right after `self.mag_dock = None`; `dispose()`
+  drops the three panels, both layers and `layers` (call 19). Tests
+  repointed: `plugin._live_ramp`/`_live_ramp_scope` →
+  `plugin.map_drawing.…` (`test_plugin_site_scope.py`, 23 places). Pointer
+  comments renamed (call 16): `test_plugin_loads.py`'s docstring and
+  `ui/slices_dock.py` (one comment) now say `MapDrawing.on_slice_changed`.
+  Greps for every moved name in each form found no other test or source
+  reference, and no test replaces a layer or panel the part holds after
+  `initGui`; no test patches `crs_transform` on the plugin module, which
+  plugin.py still imports for the Cut tool. Run: the eight files above,
+  `test_plugin_mag_export.py` (it reads `mag_layer`) and the smoke set
+  (666 passed, about 17 minutes, most of it `test_plugin_site_scope.py`),
+  real_data (70 passed, 2 skipped). `ui/slices_dock.py` changed only in
+  one comment, so its own QGIS tests were not run.
 
 - [ ] **Step 5. `SurveyClicks`** (~55 lines). Move `_open_mag_grid`,
   `_mag_grid_clicked`, `_gpr_item_clicked`, `_section_clicked` to
@@ -699,3 +729,18 @@ the old home) was added after the review.
     which. (c) The moved comments still name `_update_enabled` and
     `initGui`, which stay on `NsgeoPlugin`; left word for word, since the
     module docstring says the plugin builds and connects the link.
+
+19. **Step 4's small choices.** (a) `MapDrawing.dispose()` runs right
+    after `self.mag_dock = None`, and drops the two layers and `layers`
+    there too, where before the plugin's `slice_layer` and `mag_layer`
+    went about thirty lines later (after the toolbar and the map link).
+    In between, only `slice_layer.dispose()` could reach the part, and the
+    slots it could reach return early once their panel is gone, as before;
+    `clear_mag_layer` and `canvas_extent_in`, which read no panel, are
+    reached only by `site_closed` and a layer update, and neither happens
+    in `unload`. So I judged the earlier drop unobservable. (b) The plugin
+    still creates, owns and disposes both layers, and still sets each
+    one's `extent_in` (to `map_drawing.canvas_extent_in`) in `initGui`,
+    beside the #180 comment that explains it. (c) One moved comment
+    says "drawn in the plugin's colours": it means nsgeo's colours as
+    against the user's own, so it stays word for word.

@@ -4244,7 +4244,7 @@ def _open_ramp(plugin):
     dock = plugin.slices_dock
     _own(dock)
     dock.ramp_button.click()
-    dialog = plugin._live_ramp.dialog
+    dialog = plugin.map_drawing._live_ramp.dialog
     assert dialog is not None and dialog.isVisible()
     assert not dialog.isModal(), "the map has to keep drawing while the dialog is open"
     return dialog
@@ -4255,7 +4255,7 @@ def test_fewer_stops_refits_the_ramp_on_the_slice_and_cancel_still_undoes_it(plu
 
     dialog = _open_ramp(plugin)
     before = _stops(plugin)
-    live = plugin._live_ramp
+    live = plugin.map_drawing._live_ramp
     assert live.stops_spin.value() == 7 and live.fewer_button.isVisible()
     dialog.setRamp(QgsStyle.defaultStyle().colorRamp("Turbo"))
     assert len(_stops(plugin)) > 200
@@ -4283,7 +4283,7 @@ def test_ramp_opens_a_dense_ramp_with_fewer_stops_and_says_so(plugin):
     total = len(turbo.stops()) + 2
     _ramp_on_slice(plugin, turbo)
     dialog = _open_ramp(plugin)
-    live = plugin._live_ramp
+    live = plugin.map_drawing._live_ramp
     assert len(dialog.ramp().stops()) == 5, "seven stops, the two ends included"
     assert len(_stops(plugin)) == 5, "on the slice at once"
     assert live.fewer_note.isVisible()
@@ -4299,16 +4299,16 @@ def test_ramp_clicked_again_raises_the_open_dialog_as_it_is(plugin, monkeypatch)
 
     _ramp_on_slice(plugin, QgsStyle.defaultStyle().colorRamp("Turbo"))
     dialog = _open_ramp(plugin)
-    live = plugin._live_ramp
+    live = plugin.map_drawing._live_ramp
     note = live.fewer_note.text()
-    scope = plugin._live_ramp_scope
+    scope = plugin.map_drawing._live_ramp_scope
     _with_white_at(dialog, 0.5)
     monkeypatch.setattr(plugin.slices_dock, "scope", lambda: "elsewhere")
     plugin.slices_dock.ramp_button.click()
     assert live.dialog is dialog
     assert _stops(plugin) == [0.5], "not cut again"
     assert live.fewer_note.text() == note
-    assert plugin._live_ramp_scope == scope
+    assert plugin.map_drawing._live_ramp_scope == scope
 
 
 def test_cancel_puts_back_the_dense_ramp_ramp_opened_with(plugin):
@@ -4342,7 +4342,7 @@ def test_ramp_leaves_a_ramp_of_twenty_stops_or_a_discrete_one_as_it_is(plugin):
         dialog = _open_ramp(plugin)
         assert len(dialog.ramp().stops()) == total - 2
         assert _stops(plugin) == before
-        assert not plugin._live_ramp.fewer_note.isVisible()
+        assert not plugin.map_drawing._live_ramp.fewer_note.isVisible()
         dialog.accept()
         _events()
 
@@ -4359,7 +4359,7 @@ def test_moving_a_stop_recolours_the_slice_at_once_and_is_remembered(plugin):
     assert plugin.session.slice_colours("grid")["style"] == style_text(plugin.slice_layer.layer)
     dialog.accept()
     _events()
-    assert plugin._live_ramp.dialog is None
+    assert plugin.map_drawing._live_ramp.dialog is None
     assert _stops(plugin) == [0.8]
 
 
@@ -4371,7 +4371,7 @@ def test_cancel_puts_the_ramp_back(plugin):
     _with_white_at(dialog, 0.2)
     dialog.reject()
     _events()
-    assert plugin._live_ramp.dialog is None
+    assert plugin.map_drawing._live_ramp.dialog is None
     assert _stops(plugin) == before
     assert plugin.session.slice_colours("grid")["style"] == style_text(plugin.slice_layer.layer)
 
@@ -4416,7 +4416,7 @@ def test_leaving_the_users_colours_closes_the_ramp_keeping_its_edits(plugin, lea
     else:
         dock.colours_combo.setCurrentIndex(0)
     _events()
-    assert plugin._live_ramp.dialog is None
+    assert plugin.map_drawing._live_ramp.dialog is None
     if leave == "coverage":
         dock.coverage_check.setChecked(False)
     else:
@@ -4436,7 +4436,7 @@ def test_switching_scope_closes_the_ramp_so_it_cannot_edit_the_other_scopes_styl
     _with_white_at(dialog, 0.7)
     whole_site(plugin)
     assert dock.own_colours_on()
-    assert plugin._live_ramp.dialog is None
+    assert plugin.map_drawing._live_ramp.dialog is None
     assert _stops(plugin) != [0.7], "Whole site's style was not edited"
     dock.grid_scope_button.click()
     assert dock.engine.wait_for_preparation(20_000)
@@ -4454,7 +4454,7 @@ def test_a_style_with_no_gradient_ramp_says_where_to_choose_one(plugin, monkeypa
     layer = plugin.slice_layer.layer
     layer.setRenderer(QgsSingleBandGrayRenderer(layer.dataProvider(), 1))
     dock.ramp_button.click()
-    assert plugin._live_ramp.dialog is None
+    assert plugin.map_drawing._live_ramp.dialog is None
     assert len(said) == 1 and "Singleband pseudocolor" in said[0]
 
 
@@ -4497,7 +4497,7 @@ def test_the_ramp_shows_the_slices_histogram_over_its_range(plugin):
 
     dialog = _open_ramp(plugin)
     _events()
-    live = plugin._live_ramp
+    live = plugin.map_drawing._live_ramp
     lo, hi = _range(plugin)
     span = hi - lo
     assert live.min_box.value() == pytest.approx(lo, abs=span * 1e-3)
@@ -4521,7 +4521,7 @@ def test_changing_max_recolours_at_once_and_switches_to_typed_numbers(plugin):
     _own(dock)
     _rule(plugin, "CumulativeCut", lower=0.02, upper=0.98)
     _open_ramp(plugin)
-    live = plugin._live_ramp
+    live = plugin.map_drawing._live_ramp
     assert live.rule_label.text() == "Range: cumulative cut 2–98 %, worked out again for each depth"
     assert not live.follow_button.isVisible()
     lo, hi = _range(plugin)
@@ -4538,7 +4538,7 @@ def test_changing_max_recolours_at_once_and_switches_to_typed_numbers(plugin):
 
 def test_a_reversed_range_is_refused(plugin):
     _open_ramp(plugin)
-    live = plugin._live_ramp
+    live = plugin.map_drawing._live_ramp
     before = _range(plugin)
     live.min_box.setValue(before[1] + 1.0)
     assert _range(plugin) == before
@@ -4554,7 +4554,7 @@ def test_follow_each_depth_again_puts_the_rule_back(plugin):
     _own(dock)
     _rule(plugin, "CumulativeCut", lower=0.02, upper=0.98)
     _open_ramp(plugin)
-    live = plugin._live_ramp
+    live = plugin.map_drawing._live_ramp
     live.max_box.setValue(_range(plugin)[1] / 2)
     live.follow_button.click()
     _events()
@@ -4571,7 +4571,7 @@ def test_the_histogram_and_boxes_follow_the_depth_under_a_computed_rule(plugin):
     _own(dock)
     _rule(plugin, "MinimumMaximum")
     _open_ramp(plugin)
-    live = plugin._live_ramp
+    live = plugin.map_drawing._live_ramp
     counts = []
     for step in (3, 9):
         dock.slice_slider.setValue(step)
@@ -4593,12 +4593,12 @@ def test_cancel_puts_back_the_ramp_the_range_and_its_rule(plugin):
     dialog = _open_ramp(plugin)
     stops = _stops(plugin)
     _with_white_at(dialog, 0.2)
-    plugin._live_ramp.max_box.setValue(_range(plugin)[1] / 2)
+    plugin.map_drawing._live_ramp.max_box.setValue(_range(plugin)[1] / 2)
     dock.slice_slider.setValue(9)
     _events()
     dialog.reject()
     _events()
-    assert plugin._live_ramp.dialog is None
+    assert plugin.map_drawing._live_ramp.dialog is None
     assert _stops(plugin) == stops
     assert _limits(plugin) == LIMIT_CUT
     assert _range(plugin) == pytest.approx(_cut_of_what_is_shown(plugin), rel=1e-6), "this depth's"
@@ -4609,7 +4609,7 @@ def test_cancel_puts_back_a_typed_range(plugin):
 
     dialog = _open_ramp(plugin)
     before = _range(plugin)
-    plugin._live_ramp.min_box.setValue(before[0] + (before[1] - before[0]) / 4)
+    plugin.map_drawing._live_ramp.min_box.setValue(before[0] + (before[1] - before[0]) / 4)
     assert _range(plugin) != before
     dialog.reject()
     _events()
@@ -4646,13 +4646,13 @@ def test_the_slice_is_counted_only_when_the_histogram_changes(plugin, monkeypatc
 
 def test_log_counts_is_kept_for_the_session(plugin):
     dialog = _open_ramp(plugin)
-    live = plugin._live_ramp
+    live = plugin.map_drawing._live_ramp
     live.log_check.setChecked(False)
     dialog.accept()
     _events()
     plugin.slices_dock.ramp_button.click()
-    assert not plugin._live_ramp.log_check.isChecked()
-    plugin._live_ramp.dialog.accept()
+    assert not plugin.map_drawing._live_ramp.log_check.isChecked()
+    plugin.map_drawing._live_ramp.dialog.accept()
     _events()
 
 
