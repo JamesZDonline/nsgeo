@@ -145,9 +145,9 @@ def test_a_cut_pick_outlier_with_no_distance_asks_for_nothing(surface_plugin, mo
 
 def test_the_panels_menu_lists_surfaces(surface_plugin):
     plugin = surface_plugin
-    entries = [a.text() for a in plugin.panels_menu.actions() if a.text()]
+    entries = [a.text() for a in plugin.panel_layout.menu.actions() if a.text()]
     assert "Surfaces" in entries
-    entry = next(a for a in plugin.panels_menu.actions() if a.text() == "Surfaces")
+    entry = next(a for a in plugin.panel_layout.menu.actions() if a.text() == "Surfaces")
     assert entry.isCheckable() and plugin.surfaces_dock in plugin.docks
     assert plugin.surfaces_dock.windowTitle() == "nsgeo Surfaces"
 

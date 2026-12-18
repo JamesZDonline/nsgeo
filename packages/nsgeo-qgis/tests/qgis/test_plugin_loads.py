@@ -5,7 +5,8 @@ import pytest
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
-from nsgeo_qgis.plugin import _TABIFIED_KEY, NsgeoPlugin
+from nsgeo_qgis.plugin import NsgeoPlugin
+from nsgeo_qgis.plugin_parts.panel_layout import _TABIFIED_KEY
 from plugin_testing import synthetic_dzt
 from qgis.core import QgsSettings
 from qgis.PyQt.QtCore import QCoreApplication, Qt

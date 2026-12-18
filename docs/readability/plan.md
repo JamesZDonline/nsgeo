@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: step 1 of 19 done (4,439) |
+| 1 | plugin.py | 4,668 | splitting: steps 1–2 of 19 done (4,228) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -239,7 +239,7 @@ test files to run besides the smoke set and the real-data tests.
   quietly. Greps for every moved name in each form found no other test.
   See call 16 for the one source comment changed.
 
-- [ ] **Step 2. `PanelLayout`** (~225 lines). Move `_tabify_slices_dock`,
+- [x] **Step 2. `PanelLayout`** (~225 lines). Move `_tabify_slices_dock`,
   `_build_panels_menu`'s menu, `_set_panel_open`, `_apply_layout`,
   `_show_all_panels`, `_right_tab_docks`, `_default_layout`,
   `_want_tabify`, `_want_tabify_surfaces`, `_TABIFIED_KEY`,
@@ -259,7 +259,30 @@ test files to run besides the smoke set and the real-data tests.
   `panels_menu`), `test_plugin_loads.py` (`_TABIFIED_KEY`),
   `test_plugin_surfaces_dock.py` (`panels_menu`). `act_panels` stays on
   the plugin. Run: those three, `test_plugin_analysis3d_menu.py`,
-  `test_plugin_map_dock.py`. Lines after: —
+  `test_plugin_map_dock.py`. Lines after: **4,228** (panel_layout.py
+  296). Done 2026-12-17: `_tabify_slices_dock` became public
+  (`tabify_slices_dock`), since `unload` disconnects it; the other
+  methods and both settings keys kept their names. The constructor
+  builds the menu (`panel_layout.menu`); the reading of the two settings,
+  the `initializationCompleted` connection and the zero timer, with their
+  comments, are a new method, `schedule_tabbing()`, which `initGui` calls
+  next, so the tabbing is visible in `initGui`. That builds the menu
+  just before scheduling the tabbing, the other way round from before
+  (see call 17). `PanelLayout` holds the plugin's own `docks` list, not a
+  copy (call 17). `unload` disconnects
+  `panel_layout.tabify_slices_dock` behind `self.panel_layout is not
+  None`, and calls `panel_layout.dispose()` where it deleted the menu;
+  the menu's "Parented to the main window" comment moved into `dispose()`
+  with the `deleteLater()` it describes. One new comment line in
+  `initGui` names the part. Tests repointed: `plugin.panels_menu` →
+  `plugin.panel_layout.menu` (`test_plugin_panels_menu.py`,
+  `test_plugin_surfaces_dock.py`), `_TABIFIED_KEY` imported from
+  `nsgeo_qgis.plugin_parts.panel_layout` (`test_plugin_panels_menu.py`,
+  `test_plugin_loads.py`). Comments updated as pointers (call 16):
+  `conftest.py`'s `FakeIface` (`_tabify_slices_dock`), plugin.py's
+  `_PARAVIEW_KEY` ("like the key above", which had moved) and `unload`'s
+  "(see `_want_tabify`)". Greps for every moved name in each form found
+  no other test or source reference.
 
 - [ ] **Step 3. `GainCurveLink`** (~225 lines). Move `_curve_param_name`,
   `_sync_gain_strip`, `_refusal_above`, `_resync_gain_strip`,
@@ -623,3 +646,16 @@ the old home) was added after the review.
     to a method that is no longer there defeats the point of the run, and
     call 13 already treats such names in tests as pointers. Later steps do
     the same for any comment that names a moved method by its old home.
+17. **Step 2's small choices.** (a) The tabbing code that sat inline in
+    `initGui` is now `PanelLayout.schedule_tabbing()`, which `initGui`
+    calls just after building the part. The part's constructor builds the
+    menu, so the menu is now built just before the tabbing is scheduled,
+    where before it came about twenty statements after. Both run after
+    every panel exists and before `initGui` returns, with no event loop in
+    between, so I judged the swap unobservable (as call 5). (b) The part
+    holds the plugin's own `docks` list, the same object, not a copy, so
+    Show all and the two layouts see exactly the panels they saw before;
+    `dispose()` swaps in an empty list. (c) `unload`'s comment on deleting
+    the menu moved into `dispose()` with the `deleteLater()` it explains.
+    Convention 5 says `unload` keeps every comment, but the rule to move a
+    comment with the code it describes seemed the stronger one here.
