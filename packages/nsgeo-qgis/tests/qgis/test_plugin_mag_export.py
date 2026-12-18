@@ -214,7 +214,7 @@ def test_a_restored_mag_export_goes_back_under_the_mag_layer(shown, answer_modal
     plugin.mag_dock.export_requested.emit()
     (exported,) = _layers_reading(target)
     plugin.layers.project.removeMapLayer(exported.id())
-    back, lost, _ = plugin._restore_layers([("mag-M1", target)])
+    back, lost, _ = plugin.export_finish.restore_layers([("mag-M1", target)])
     assert back == ["mag-M1"] and lost == []
     (restored,) = _layers_reading(target)
     assert _index(group, restored) == _index(group, plugin.mag_layer.layer) + 1

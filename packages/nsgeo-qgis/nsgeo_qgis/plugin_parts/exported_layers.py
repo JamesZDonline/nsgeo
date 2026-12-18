@@ -63,8 +63,8 @@ class BandTimes:
         Only `gdal` layers on an existing local `.tif`/`.tiff` are read (one GDAL metadata
         read each); a file with no recorded band windows, or a counts file, is left alone.
         An export or restore also wires and fits directly after adding
-        (`ExportedLayers.add_export_layer`, `_restore_layers`): the second pass gives the
-        same result, so it is harmless.
+        (`ExportedLayers.add_export_layer`, `ExportFinish.restore_layers`): the second pass
+        gives the same result, so it is harmless.
         """
         for layer in layers:
             try:

@@ -1001,7 +1001,8 @@ def test_an_export_that_finishes_after_the_site_closed_adds_nothing(
     before = set(plugin.layers.project.mapLayers())
     plugin.slices_dock.export_button.click()
     gate.wait_entered()
-    plugin._export_epoch += 1  # the site closed (and the cancel was too late to stop the write)
+    # the site closed (and the cancel was too late to stop the write)
+    plugin.export_finish.export_epoch += 1
     gate.release.set()
     wait_for_export()
     assert target.exists()

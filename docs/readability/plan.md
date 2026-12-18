@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: steps 1–15 of 19 done (2,108) |
+| 1 | plugin.py | 4,668 | splitting: steps 1–16 of 19 done (1,853) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -975,7 +975,7 @@ test files to run besides the smoke set and the real-data tests.
   smoke set (268 passed, about 2 minutes); real_data (70 passed, 2
   skipped).
 
-- [ ] **Step 16. `ExportFinish`** (~270 lines). Move `_finish_export`,
+- [x] **Step 16. `ExportFinish`** (~270 lines). Move `_finish_export`,
   `_finish_half_written`, `_restore_layers`, `_restore_note`,
   `_cancel_export`, `_on_site_closed_for_export`, `_export_epoch`
   (→ `epoch`) and `_ExportJob` (→ `ExportJob`) to
@@ -992,7 +992,57 @@ test files to run besides the smoke set and the real-data tests.
   `self.band_times.fit_temporal_controller`, and is the last user of
   plugin.py's `restore_band_times` and `QgsRasterLayer` imports; also
   rename the `_restore_layers` pointer in `BandTimes.on_layers_added`'s
-  docstring to its new home (call 29). Lines after: —
+  docstring to its new home (call 29). Lines after: **1,853**
+  (export_finish.py 322). Done 2026-12-18: the plugin's attribute is
+  `export_finish`. Names that cross the class boundary lost their
+  underscore: `finish_export`, `restore_layers`, `restore_note`,
+  `cancel_export`, `on_site_closed_for_export` (kept whole, not the
+  `on_site_closed` this entry named: call 31), `export_epoch` (not
+  `epoch`: call 31) and `ExportJob`; `_finish_half_written` stays private.
+  The code moved word for word apart from those renames and
+  `self.message` → `self._reporter.message` (10 places); a line-by-line
+  diff against HEAD shows only those, the `#:` comment over the epoch
+  moved from the plugin's `__init__` with its pointer renamed
+  (`_finish_export` → `finish_export`), and one docstring pointer
+  (`_cancel_export` → `cancel_export`). The part is built on the line
+  after `MagExportFlow(...)` under one new comment line, so
+  `site_closed` stays on its line, pointed at
+  `export_finish.on_site_closed_for_export`, and no connection moved.
+  `unload` calls `export_finish.cancel_export()` where it called
+  `_cancel_export()`, behind a `None` guard (call 31); its `dispose()`
+  drops the Slices panel and the session on the line after
+  `line_choice_flow.dispose()` (call 31). The Export code still in the
+  plugin builds `ExportJob`s and calls `self.export_finish.finish_export`,
+  `restore_note`, `restore_layers` and reads `export_epoch`; the two
+  docstring pointers to `_finish_export` in `export_geotiff` and
+  `_export_dialog` now say `ExportFinish.finish_export`, and
+  `BandTimes.on_layers_added`'s says `ExportFinish.restore_layers`
+  (rewrapped over two lines). Six imports plugin.py no longer uses were
+  dropped (`Sequence`, `dataclass`, `QgsRasterLayer`, `plain_export_error`,
+  `restore_band_times`, `name_list`). Tests repointed (how they reach the
+  code only): `plugin._restore_layers` → `plugin.export_finish.restore_layers`
+  in `test_plugin_mag_export.py`; `plugin._export_epoch` →
+  `plugin.export_finish.export_epoch` in
+  `test_plugin_slice_export_dialogs.py`, its trailing comment moved word
+  for word onto the line above (call 27(d)). Greps across `packages/` and
+  `docs/` outside `docs/superpowers/` for each moved name and each
+  dropped import as `plugin_module.<name>`, `setattr(plugin_module,
+  "<name>"` (also split over two lines), `"nsgeo_qgis.plugin.<name>"`,
+  `plugin.<name>` and `plugin._<name>` found nothing left at the old
+  home. `running_export`, which `cancel_export` now looks up in
+  export_finish.py, is still patched on the plugin module by
+  `test_plugin_surfaces_dock.py` and `test_plugin_paraview_dialog.py`;
+  both patch it only around `build_surfaces` and `export_paraview`, which
+  stay in plugin.py until step 18, and undo it before `unload`, so they
+  never reached the moved code and need nothing.
+  `test_plugin_slices_dock.py`'s `test_a_restore_note_goes_…` is about the
+  Slices panel's own cube note, not this code. Run:
+  `test_plugin_mag_export.py`, `test_plugin_slice_export_dialogs.py`,
+  `test_plugin_export_task.py`, `test_plugin_site_export.py`,
+  `test_plugin_band_times_on_add.py` (it unloads twice),
+  `test_plugin_export_dialog.py` and the smoke set (370 passed, about
+  2m30s); `test_plugin_site_scope.py` (203 passed, about 10m25s, in the
+  background with a 30-minute limit); real_data (70 passed, 2 skipped).
 
 - [ ] **Step 17. `SliceExportFlow`** (~400 lines). Move `save_cube`,
   `export_geotiff`, `_export_grid`, `_export_site`, `_export_dialog`,
@@ -1005,6 +1055,12 @@ test files to run besides the smoke set and the real-data tests.
   (`export_geotiff`, `save_cube`), `test_plugin_site_scope.py`
   (`_export_site`); `test_plugin_session.py:177` and
   `test_plugin_slices_dock.py:4568` name `plugin.save_cube` in comments.
+  Since step 16, `_export_dialog` reaches `self.export_finish`
+  (`finish_export`, `restore_layers`, `restore_note`, `export_epoch`), the
+  `build` closures return export_finish.py's `ExportJob`, and the
+  docstrings of `export_geotiff` and `_export_dialog` point at
+  `ExportFinish.finish_export`. `_offer_export` moves here (the
+  `on_done` closure calls it after `finish_export`).
   Run: those four, `test_plugin_export_dialog.py`,
   `test_plugin_export_style.py`, `test_plugin_site_export.py`. Lines
   after: —
@@ -1443,3 +1499,38 @@ the old home) was added after the review.
     `ExportedLayers.add_exported_layer` puts a mag export directly below
     it (`test_plugin_mag_export.py` asserts so). The moved docstring stays
     word for word; the new module docstring says "directly below".
+31. **Step 16's small choices.** (a) Two names differ from this plan's
+    step entry. The site-closed slot kept its name, less the underscore
+    (`on_site_closed_for_export`), rather than becoming `on_site_closed`:
+    convention 7 renames nothing else, and the longer name still says
+    which of the many `site_closed` slots it is. The epoch is
+    `export_epoch`, not `epoch`: `finish_export` and
+    `_finish_half_written` take a parameter called `epoch` and compare it
+    with this one (`epoch != self.export_epoch`), which would have read
+    `epoch != self.epoch`. (b) `unload`'s `cancel_export()` sits behind
+    `self.export_finish is not None`. Before `initGui`, the old
+    `_cancel_export()` still moved the plugin's own epoch and cancelled
+    `running_export()`; now it does neither. QGIS never unloads a plugin it
+    has not started, and the only task `running_export()` can hold is one
+    an initialised plugin started, so only a test calling `unload` on a
+    fresh plugin could tell. A second `unload` still finds the part (it is
+    never set back to `None`) and cancels again, as before. (c)
+    `ExportFinish.dispose()` runs on the line after
+    `line_choice_flow.dispose()`, right after `self.slices_dock = None`,
+    and drops the session there too, where the plugin dropped its session
+    at the end of `unload`. Only a task's `on_done` reaches
+    `finish_export` without user input, and `unload` moved the epoch in
+    its first lines: every path through `finish_export` and
+    `_finish_half_written` then checks the epoch before it reads the
+    session or the panel, and `restore_layers` given a stale epoch
+    returns at once whatever the session is. `restore_layers` without an
+    epoch is called only from `_export_dialog`, inside the user's Export
+    request. So the earlier drop changes nothing that can be seen. (d)
+    The part is built on the line after `MagExportFlow(...)`, with the
+    other export parts, rather than just before its only connection
+    (`site_closed`, about eighty lines later among the toolbar's
+    `site_closed` connections), so that connection keeps its line and its
+    place among `site_closed`'s connections. (e) The moved `#:` comment over
+    `export_epoch` keeps its words; only its pointer changed
+    (`_finish_export` → `finish_export`). The plugin's `__init__` has a new
+    two-line `#:` comment for the `export_finish` attribute in its place.
