@@ -317,7 +317,7 @@ class ParaViewExport:
         else the Slices panel's values, filling gaps.
         The cell is as the dialog shows it, to three decimals (#204)."""
         grid = self.session.grid(grid_id)
-        resolution = self.session.slice_resolution(grid_id)
+        resolution = self.session.slice_choices.slice_resolution(grid_id)
         cell = resolution.get("cell")
         if not isinstance(cell, float) or not cell > 0.0:
             floor = max(0.01, smallest_safe_cell(grid.size_x, grid.size_y))
@@ -329,7 +329,7 @@ class ParaViewExport:
                 raise ValueError(f"grid {grid_id!r} has no lines to export")
             dz = float(self.session.line_for_key(keys[0]).header.dt_ns)
         t1 = resolution.get("t1_ns")
-        record = self.session.volume_record(grid_id)
+        record = self.session.slice_choices.volume_record(grid_id)
         if not record and self.surfaces is not None:
             # A reopen without Save site: the newest built surface's choice (#203).
             record = self.surfaces.built_choice(grid_id) or {}
@@ -384,7 +384,7 @@ class ParaViewExport:
         """`(the Slices panel's cell for this grid or None, the files' own depth step in ns,
         where the record ends in ns or None)`: what the dialog's hints show beside the 3-D
         cell and depth step, and the reach of "Down to"."""
-        cell = self.session.slice_resolution(grid_id).get("cell")
+        cell = self.session.slice_choices.slice_resolution(grid_id).get("cell")
         keys = source_keys(self.session, grid_id)
         if not keys:
             raise ValueError(f"grid {grid_id!r} has no lines to export")
@@ -491,7 +491,7 @@ class ParaViewExport:
         grid = self.session.grid(grid_id)
         return (
             SliceFinish()
-            .updated(self.session.slice_resolution(grid_id))
+            .updated(self.session.slice_choices.slice_resolution(grid_id))
             .in_metres(grid.default_spacing)
         )
 

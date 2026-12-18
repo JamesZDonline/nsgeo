@@ -183,7 +183,7 @@ def _metadata(path) -> dict:
 
 def _uniform_source(session, preset: str) -> None:
     for grid_id in "ABC":
-        session.remember_slice_source(grid_id, preset=preset, lines=None)
+        session.slice_choices.remember_slice_source(grid_id, preset=preset, lines=None)
 
 
 # ---- the switch ----------------------------------------------------------------
@@ -246,12 +246,12 @@ def test_each_scope_shows_its_own_interpolation_panel(plugin):
 def test_a_site_finish_edit_is_remembered_for_the_site_not_the_grid(plugin):
     dock = whole_site(plugin)
     session = plugin.session
-    grid_before = session.slice_resolution("A")
+    grid_before = session.slice_choices.slice_resolution("A")
     dock.site_finish.smooth_x_spin.setValue(0.4)
     dock.site_finish.method_combo.setCurrentIndex(dock.site_finish.method_combo.findData("idw"))
     settle(dock)
-    assert session.site_resolution() == {"smooth_x_m": 0.4, "method": "idw"}
-    assert session.slice_resolution("A") == grid_before
+    assert session.slice_choices.site_resolution() == {"smooth_x_m": 0.4, "method": "idw"}
+    assert session.slice_choices.slice_resolution("A") == grid_before
     assert dock.grid_finish.value() == SliceFinish()  # This grid's panel is untouched
     assert session.dirty
 
@@ -311,7 +311,7 @@ def test_quick_site_finish_edits_redraw_once(plugin, monkeypatch):
     spin.setValue(1.25)
     _events()
     assert drawn == []
-    assert plugin.session.site_resolution()["max_distance_spacings"] == 1.25
+    assert plugin.session.slice_choices.site_resolution()["max_distance_spacings"] == 1.25
     assert "A 1.88 m" in spin.toolTip()  # 1.25 x A's 1.5 m
     assert spin_until(lambda: drawn, 5_000)
     # Whichever way the fills ran (inside the budget, or on the worker), wait
@@ -444,7 +444,7 @@ def test_unticking_a_grid_removes_it_from_the_map(plugin):
     assert "B" not in shown.windows
     assert np.isnan(shown.array[:, columns(shown, "B")]).all()
     assert np.isfinite(shown.array[:, columns(shown, "A")]).any()
-    assert plugin.session.site_view()["grids"] == ["A", "C"]
+    assert plugin.session.slice_choices.site_view()["grids"] == ["A", "C"]
     assert dock.site_panel.table.item(1, 4).text() == "not included"
 
 
@@ -506,8 +506,8 @@ def test_choose_lines_acts_on_the_selected_grid_only(plugin, monkeypatch):
 
     assert counter.calls == 3, "only B re-prepares, with its three lines"
     assert dock.included_keys() == this_grid, "This grid's own lines are not touched"
-    assert session.slice_source("B")["lines"] == list(b_keys[1:])
-    assert session.slice_source("A") is None
+    assert session.slice_choices.slice_source("B")["lines"] == list(b_keys[1:])
+    assert session.slice_choices.slice_source("A") is None
     assert dock.site_panel.table.item(1, 3).text() == "3 / 4"
     assert dock.site_engine.engine_for("B").line_count == 3
 
@@ -527,8 +527,8 @@ def test_a_line_choice_goes_to_its_grid_when_the_selection_moved_meanwhile(plugi
     dialog.set_included(b_keys[0], False)
     dialog.accept()
     settle(dock)
-    assert plugin.session.slice_source("B")["lines"] == list(b_keys[1:])
-    assert plugin.session.slice_source("C") is None
+    assert plugin.session.slice_choices.slice_source("B")["lines"] == list(b_keys[1:])
+    assert plugin.session.slice_choices.slice_source("C") is None
     assert dock.site_engine.engine_for("B").line_count == 3
     item = fake_iface.messageBar().currentItem()
     assert item is None or "grid changed" not in item.text()
@@ -541,7 +541,7 @@ def test_a_stale_transform_on_disk_falls_back_to_the_dock_s(plugin):
     dock = plugin.slices_dock
     dock.transform_combo.set_value("amp_envelope")
     assert dock.engine.wait_for_preparation(20_000)
-    plugin.session.set_site_view(transform="amp_gone_since")
+    plugin.session.slice_choices.set_site_view(transform="amp_gone_since")
     whole_site(plugin)
     assert dock.site_panel.transform() == "amp_envelope"
     assert dock.site_engine.engine_for("A").choice.transform == "amp_envelope"
@@ -559,7 +559,7 @@ def test_the_site_starts_from_square_and_a_0_1_m_cell(plugin):
 
 def test_a_remembered_none_transform_is_kept_over_the_default(plugin):
     """#81: a default only fills a gap. A site that remembers "none" keeps it."""
-    plugin.session.set_site_view(transform="none")
+    plugin.session.slice_choices.set_site_view(transform="none")
     dock = whole_site(plugin)
     assert dock.site_panel.transform() == "none"
     assert dock.site_engine.engine_for("A").choice.transform == NO_TRANSFORM
@@ -612,7 +612,7 @@ def test_both_scopes_read_a_line_choice_that_left_the_grid_as_every_line(plugin,
 
     dock = plugin.slices_dock
     dock.grid_combo.setCurrentText("B")
-    plugin.session.remember_slice_source("A", preset="p", lines=("raw/gone/X.DZT",))
+    plugin.session.slice_choices.remember_slice_source("A", preset="p", lines=("raw/gone/X.DZT",))
     dock = whole_site(plugin)
     assert site_scope.source_keys(plugin.session, "A") == site3.keys("A")
     assert dock.site_engine.engine_for("A").line_count == 4
@@ -632,7 +632,7 @@ def test_removing_every_remembered_line_reads_as_every_line_in_both_scopes(plugi
     gone = site3.keys("A")[:2]
     rest = site3.keys("A")[2:]
     dock.grid_combo.setCurrentText("B")
-    plugin.session.remember_slice_source("A", preset="p", lines=gone)
+    plugin.session.slice_choices.remember_slice_source("A", preset="p", lines=gone)
     plugin.session.remove_lines(gone)
     dock = whole_site(plugin)
     assert site_scope.source_keys(plugin.session, "A") == rest
@@ -654,9 +654,9 @@ def test_a_live_choice_emptied_by_removal_reads_as_every_line_in_both_scopes(plu
     rest = site3.keys("A")[2:]
     assert dock.grid_combo.currentText() == "A"
     dock.set_included(chosen)
-    record = session.slice_source("A")
+    record = session.slice_choices.slice_source("A")
     session.remove_lines(chosen)
-    assert session.slice_source("A") == record  # the fall-back writes nothing
+    assert session.slice_choices.slice_source("A") == record  # the fall-back writes nothing
     assert site_scope.source_keys(session, "A") == rest
     assert dock.included_keys() == rest
     assert dock.line_choice_keys("A") == rest
@@ -665,7 +665,7 @@ def test_a_live_choice_emptied_by_removal_reads_as_every_line_in_both_scopes(plu
 def test_a_source_edit_after_emptying_does_not_change_what_the_site_prepares(plugin):
     dock = plugin.slices_dock
     dock.grid_combo.setCurrentText("B")
-    plugin.session.remember_slice_source("A", preset="p", lines=("raw/gone/X.DZT",))
+    plugin.session.slice_choices.remember_slice_source("A", preset="p", lines=("raw/gone/X.DZT",))
     dock = whole_site(plugin)
     before = dock.site_engine.engine_for("A").line_count
     dock.grid_scope_button.click()
@@ -741,10 +741,10 @@ def test_accepting_the_chooser_unchanged_after_a_reimport_writes_nothing(plugin,
     session.remove_lines((first,))
     _reimport(session, gone)
     session.save()
-    record = session.slice_source("A")
+    record = session.slice_choices.slice_source("A")
     plugin.line_choice_flow.open_line_choice_dialog()
     plugin.line_choice_flow.line_choice_dialog.accept()
-    assert session.slice_source("A") == record
+    assert session.slice_choices.slice_source("A") == record
     assert not session.dirty
 
 
@@ -759,8 +759,8 @@ def test_a_choice_made_before_any_preset_survives_a_record_that_names_no_lines(p
     session.presets_changed.emit()
     first, second = site3.keys("A")[:2]
     dock.set_included_for("A", (first, second))
-    assert session.slice_source("A") is None, "nothing could be remembered"
-    session.remember_slice_resolution("A", cell=0.1)
+    assert session.slice_choices.slice_source("A") is None, "nothing could be remembered"
+    session.slice_choices.remember_slice_resolution("A", cell=0.1)
     session.site.presets.update(saved)
     session.presets_changed.emit()
     assert dock.included_keys() == (first, second)
@@ -803,7 +803,7 @@ def test_a_reimported_line_brings_back_an_emptied_choice_on_a_grid_opened_from_t
     session = plugin.session
     first, second = site3.keys("A")[:2]
     dock.grid_combo.setCurrentText("B")
-    session.remember_slice_source("A", preset="p", lines=(first, second))
+    session.slice_choices.remember_slice_source("A", preset="p", lines=(first, second))
     gone = _lines_for(session, (first,))
     session.remove_lines((first, second))
     whole_site(plugin)
@@ -855,7 +855,7 @@ def test_ticking_every_line_in_the_site_takes_in_lines_imported_later(plugin, si
 
     session = plugin.session
     every = site3.keys("B")
-    session.remember_slice_source("B", preset="p", lines=every[:2])
+    session.slice_choices.remember_slice_source("B", preset="p", lines=every[:2])
     dock = whole_site(plugin)
     last = _lines_for(session, every[-1:])
     session.remove_lines(every[-1:])
@@ -877,7 +877,7 @@ def test_accepting_every_line_rewrites_an_old_full_list_as_every_line(plugin, si
     session = plugin.session
     every = site3.keys("A")
     dock.grid_combo.setCurrentText("B")
-    session.remember_slice_source("A", preset="p", lines=every)
+    session.slice_choices.remember_slice_source("A", preset="p", lines=every)
     dock.grid_combo.setCurrentText("A")
     dock.set_included_for("A", every)
     last = _lines_for(session, every[-1:])
@@ -898,7 +898,7 @@ def test_this_grid_opens_an_unremembered_grid_on_the_preset_the_site_drew_it_wit
     session = plugin.session
     dock.preset_combo.setCurrentText("raw")
     assert dock.engine.wait_for_preparation(20_000)
-    assert session.slice_source("B") is None
+    assert session.slice_choices.slice_source("B") is None
     whole_site(plugin)
     assert dock.site_engine.engine_for("B").choice.preset == "p"
     dock.site_panel.select_grid("B")
@@ -907,7 +907,7 @@ def test_this_grid_opens_an_unremembered_grid_on_the_preset_the_site_drew_it_wit
     assert dock.preset_combo.currentText() == "p"
     assert dock.engine.wait_for_preparation(20_000)
     assert dock.engine.choice.preset == "p"
-    assert session.slice_source("B") is None
+    assert session.slice_choices.slice_source("B") is None
 
 
 def _add_refused_preset(session) -> None:
@@ -924,7 +924,7 @@ def test_a_refused_preparation_on_the_switch_takes_the_site_picture_off_the_map(
     dock = plugin.slices_dock
     session = plugin.session
     _add_refused_preset(session)
-    session.remember_slice_source("B", preset="zz_bad", lines=None)
+    session.slice_choices.remember_slice_source("B", preset="zz_bad", lines=None)
     whole_site(plugin)
     layer = plugin.slice_layer.layer
     assert layer is not None and layer.name() == SITE_LAYER_NAME
@@ -969,7 +969,7 @@ def test_the_method_combo_changes_the_drawn_values(site3_factory, open_plugin):
     _events()
     evened = dock.current_site_slice()
     assert dock.normalisation_panel.method() == "background"
-    assert plugin.session.site_view()["normalisation"] == "background"
+    assert plugin.session.slice_choices.site_view()["normalisation"] == "background"
     assert evened.factors["B"][0] < 0.5 < evened.factors["A"][0]
     region = columns(plain, "B")
     assert not np.array_equal(plain.array[:, region], evened.array[:, region], equal_nan=True)
@@ -991,8 +991,12 @@ def test_the_gain_spin_scales_only_the_selected_grid(plugin):
         assert np.array_equal(after.array[:, region], before[:, region], equal_nan=True), grid_id
     region = columns(after, "B")
     np.testing.assert_allclose(after.array[:, region], 2.0 * before[:, region], rtol=1e-6)
-    assert plugin.session.grid_gain("B") == 2.0
-    assert plugin.session.grid_gain("A") == plugin.session.grid_gain("C") == 1.0
+    assert plugin.session.slice_choices.grid_gain("B") == 2.0
+    assert (
+        plugin.session.slice_choices.grid_gain("A")
+        == plugin.session.slice_choices.grid_gain("C")
+        == 1.0
+    )
     assert after.factors["B"] == (2.0, 0.0)
 
     panel.reset_button.click()
@@ -1013,7 +1017,7 @@ def test_the_gain_spin_steps_by_a_useful_increment(plugin):
     dock.site_panel.select_grid("C")
     spin.stepUp()
     assert spin.value() == pytest.approx(1.05)
-    assert plugin.session.grid_gain("C") == pytest.approx(1.05)
+    assert plugin.session.slice_choices.grid_gain("C") == pytest.approx(1.05)
 
 
 # ---- the readout -------------------------------------------------------------------
@@ -1187,7 +1191,7 @@ def test_the_site_includes_every_grid_with_lines_by_default(site3_factory, open_
     site.session.save()
     plugin = open_plugin(site)
     dock = whole_site(plugin)
-    assert "grids" not in plugin.session.site_view()
+    assert "grids" not in plugin.session.slice_choices.site_view()
     assert dock._site.included() == ("A", "B")
 
 
@@ -1244,8 +1248,8 @@ def test_a_remembered_site_cell_below_the_floor_is_clamped_up_to_it(site3_factor
     site = site3_factory()
     grid = site.session.grid("A")
     site.session.replace_grid(dataclasses.replace(grid, size_x=40.0, size_y=40.0))
-    site.session.set_site_view(grids=("A",))
-    site.session.remember_site_resolution(cell=0.012)
+    site.session.slice_choices.set_site_view(grids=("A",))
+    site.session.slice_choices.remember_site_resolution(cell=0.012)
     site.session.save()
     plugin = open_plugin(site)
     dock = plugin.slices_dock
@@ -1254,7 +1258,7 @@ def test_a_remembered_site_cell_below_the_floor_is_clamped_up_to_it(site3_factor
         floor = dock.cell_spin.minimum()
         assert floor > 0.012
         assert dock.cell_spin.value() == pytest.approx(floor)
-        assert plugin.session.site_resolution() == {"cell": 0.012}
+        assert plugin.session.slice_choices.site_resolution() == {"cell": 0.012}
         assert not plugin.session.dirty
     finally:
         dock.grid_scope_button.click()
@@ -1282,7 +1286,7 @@ def _short_a_site(site3_factory, open_plugin, **remembered):
     sees is A's alone (Ruling 14)."""
     site = site3_factory(samples={"A": 128})
     if remembered:
-        site.session.remember_site_resolution(**remembered)
+        site.session.slice_choices.remember_site_resolution(**remembered)
     site.session.save()
     return open_plugin(site)
 
@@ -1309,7 +1313,7 @@ def test_a_z_bound_never_chosen_follows_every_ready_grid(site3_factory, open_plu
     assert dock.dz_spin.value() == dz  # the box holds 4 decimals
     applied = dock._site.res_applied
     assert (applied.dz_ns, applied.t1_ns) == (dz, dock.z1_spin.value())
-    assert plugin.session.site_resolution() == remembered
+    assert plugin.session.slice_choices.site_resolution() == remembered
     assert not plugin.session.dirty
 
 
@@ -1321,7 +1325,7 @@ def test_a_remembered_z1_comes_back_once_every_grid_is_ready(site3_factory, open
     low, _high = _snapped_ready_bounds(dock)
     assert (dock.z0_spin.value(), dock.z1_spin.value()) == (low, pytest.approx(60.0))
     assert dock._site.res_applied.t1_ns == pytest.approx(60.0)
-    assert plugin.session.site_resolution() == {"t1_ns": 60.0}
+    assert plugin.session.slice_choices.site_resolution() == {"t1_ns": 60.0}
     assert not plugin.session.dirty
 
 
@@ -1332,7 +1336,7 @@ def test_a_remembered_range_wider_than_the_union_is_clamped_to_all_of_it(
     plugin = _short_a_site(site3_factory, open_plugin, **remembered)
     dock = _every_grid_shown(plugin)
     assert (dock.z0_spin.value(), dock.z1_spin.value()) == _snapped_ready_bounds(dock)
-    assert plugin.session.site_resolution() == remembered
+    assert plugin.session.slice_choices.site_resolution() == remembered
     assert not plugin.session.dirty
 
 
@@ -1345,7 +1349,7 @@ def test_a_remembered_range_past_the_first_ready_grid_comes_back_with_the_rest(
     plugin = _short_a_site(site3_factory, open_plugin, **remembered)
     dock = _every_grid_shown(plugin)
     assert (dock.z0_spin.value(), dock.z1_spin.value()) == (30.0, 60.0)
-    assert plugin.session.site_resolution() == remembered
+    assert plugin.session.slice_choices.site_resolution() == remembered
     assert not plugin.session.dirty
 
 
@@ -1354,8 +1358,8 @@ def test_a_site_resolution_edit_is_remembered_in_the_site_view(plugin):
     dock = whole_site(plugin)
     dock.cell_spin.setValue(0.35)
     dock.flush_debounce()
-    assert plugin.session.site_resolution() == {"cell": 0.35}
-    assert plugin.session.slice_resolution("A") == {}
+    assert plugin.session.slice_choices.site_resolution() == {"cell": 0.35}
+    assert plugin.session.slice_choices.slice_resolution("A") == {}
     assert plugin.session.dirty
 
 
@@ -1363,7 +1367,7 @@ def test_entering_the_site_never_remembers_its_seeded_resolution(plugin):
     dock = whole_site(plugin)
     dock.grid_scope_button.click()
     whole_site(plugin)
-    assert plugin.session.site_resolution() == {}
+    assert plugin.session.slice_choices.site_resolution() == {}
     assert not plugin.session.dirty
 
 
@@ -1379,7 +1383,7 @@ def test_the_site_resolution_survives_save_and_reopen(fake_iface, site3, answer_
         dock.site_finish.max_distance_spin.setValue(1.25)
         dock.flush_debounce()
         settle(dock)
-        assert first.session.site_resolution() == {
+        assert first.session.slice_choices.site_resolution() == {
             "cell": 0.35,
             "t0_ns": t0,
             "max_distance_spacings": 1.25,
@@ -1411,7 +1415,7 @@ def test_a_remembered_site_z_range_is_clamped_not_reseeded(plugin):
         "t0_ns": round(low + 5.0, 3),
         "t1_ns": round(high + 5.0, 3),
     }
-    session.remember_site_resolution(**remembered)
+    session.slice_choices.remember_site_resolution(**remembered)
     session.save()
     dock = whole_site(plugin)
     assert dock.dz_spin.value() == pytest.approx(remembered["dz_ns"])
@@ -1419,7 +1423,7 @@ def test_a_remembered_site_z_range_is_clamped_not_reseeded(plugin):
     assert dock.z1_spin.value() == _snapped_ready_bounds(dock)[1]
     assert dock.site_engine.site_z.dz_ns == pytest.approx(remembered["dz_ns"])
     assert dock.current_site_slice() is not None
-    assert session.site_resolution() == remembered
+    assert session.slice_choices.site_resolution() == remembered
     assert not session.dirty
 
 
@@ -1439,7 +1443,7 @@ def test_a_remembered_site_z_range_wholly_outside_the_data_falls_back_to_the_rea
     assert errors == []
     assert dock.current_site_slice() is not None
     # The remembered values stand, for a later crop that frees the range.
-    assert session.site_resolution() == beyond
+    assert session.slice_choices.site_resolution() == beyond
     assert not session.dirty
 
 
@@ -1450,7 +1454,7 @@ def test_a_bound_set_after_the_empty_range_fallback_keeps_the_range_shown_in_the
     used to leave the remembered t0 past it, so the next ready-set change
     snapped z1 back to the data's end, and a reopen dropped the pair."""
     site = site3_factory()
-    site.session.remember_site_resolution(t0_ns=200.0)  # past every grid's data
+    site.session.slice_choices.remember_site_resolution(t0_ns=200.0)  # past every grid's data
     site.session.save()
     first = _open(fake_iface, site, answer_modal)
     try:
@@ -1466,14 +1470,14 @@ def test_a_bound_set_after_the_empty_range_fallback_keeps_the_range_shown_in_the
         c_row.setCheckState(Qt.CheckState.Checked)
         settle(dock)
         assert (dock.z0_spin.value(), dock.z1_spin.value()) == (shown_z0, 60.0)
-        assert first.session.site_resolution() == {"t0_ns": shown_z0, "t1_ns": 60.0}
+        assert first.session.slice_choices.site_resolution() == {"t0_ns": shown_z0, "t1_ns": 60.0}
         first.session.save()
     finally:
         _close(first, answer_modal)
 
     plugin = open_plugin(site)
     dock = whole_site(plugin)
-    assert plugin.session.site_resolution() == {"t0_ns": shown_z0, "t1_ns": 60.0}
+    assert plugin.session.slice_choices.site_resolution() == {"t0_ns": shown_z0, "t1_ns": 60.0}
     assert (dock.z0_spin.value(), dock.z1_spin.value()) == (shown_z0, 60.0)
     assert dock._site.res_applied.t1_ns == pytest.approx(60.0)
     assert dock.current_site_slice() is not None
@@ -1486,14 +1490,14 @@ def test_a_different_survey_starts_the_site_finish_from_the_default(plugin, site
     dock.site_finish.max_distance_spin.setValue(1.25)
     dock.site_finish.method_combo.setCurrentIndex(dock.site_finish.method_combo.findData("idw"))
     _events()
-    assert plugin.session.site_resolution()["method"] == "idw"
+    assert plugin.session.slice_choices.site_resolution()["method"] == "idw"
     plugin.session.save()
     other = site3_factory()
     plugin.session.open_site(other.json_path)
     assert dock.engine.wait_for_preparation(20_000)
     dock = whole_site(plugin)
     assert dock.site_finish.value() == SliceFinish()
-    assert plugin.session.site_resolution() == {}
+    assert plugin.session.slice_choices.site_resolution() == {}
     assert not plugin.session.dirty
 
 
@@ -1517,7 +1521,7 @@ def test_a_hand_z_edit_in_the_site_is_clamped_from_then_on(site3_factory, open_p
     assert dock.z0_spin.value() == pytest.approx(z0)
     assert dock.z1_spin.value() == _snapped_ready_bounds(dock)[1]
     assert dock.site_engine.site_z.dz_ns == pytest.approx(dz)
-    assert dock.session.site_resolution() == {"dz_ns": dz, "t0_ns": z0}
+    assert dock.session.slice_choices.site_resolution() == {"dz_ns": dz, "t0_ns": z0}
 
 
 # ---- Ruling 12: This grid's seeds stay off the site's spins (#71) ------------------------
@@ -1531,18 +1535,18 @@ def test_removing_this_grids_grid_while_the_site_shows_leaves_the_site_resolutio
     re-seeds the site's z range over what landed."""
     session = plugin.session
     b_res = {"cell": 0.3, "dz_ns": 0.5, "t0_ns": 2.0, "t1_ns": 30.0, "max_distance_spacings": 1.5}
-    session.remember_slice_resolution("B", **b_res)
-    session.set_site_view(grids=("B", "C"))
+    session.slice_choices.remember_slice_resolution("B", **b_res)
+    session.slice_choices.set_site_view(grids=("B", "C"))
     session.save()
     dock = whole_site(plugin)
     site_spins = _resolution_spins(dock)
-    view = session.site_view()
+    view = session.slice_choices.site_view()
     session.remove_grid("A", with_lines=True)
     settle(dock)
     assert dock.grid_combo.currentText() == "B"
     assert _resolution_spins(dock) == site_spins
-    assert session.site_view() == view, "nothing is remembered for the site"
-    assert session.slice_resolution("B") == b_res
+    assert session.slice_choices.site_view() == view, "nothing is remembered for the site"
+    assert session.slice_choices.slice_resolution("B") == b_res
 
     dock.site_panel.select_grid(None)  # This grid comes back on its own grid
     dock.grid_scope_button.click()
@@ -1556,7 +1560,7 @@ def test_removing_this_grids_grid_while_the_site_shows_leaves_the_site_resolutio
     assert dock.engine.frame.cell == pytest.approx(0.3)
     assert dock.engine.z.dz_ns == pytest.approx(0.5)
     assert dock.current_values() is not None
-    assert session.slice_resolution("B") == b_res
+    assert session.slice_choices.slice_resolution("B") == b_res
 
 
 def test_the_grid_this_grid_fell_back_to_under_the_site_comes_back_seeded(
@@ -1567,7 +1571,7 @@ def test_the_grid_this_grid_fell_back_to_under_the_site_comes_back_seeded(
     the values A had before the site."""
     site = site3_factory()
     site.session.replace_grid(dataclasses.replace(site.session.grid("B"), default_spacing=0.1))
-    site.session.set_site_view(grids=("B", "C"))
+    site.session.slice_choices.set_site_view(grids=("B", "C"))
     site.session.save()
     plugin = open_plugin(site)
     dock = plugin.slices_dock
@@ -1588,7 +1592,7 @@ def test_the_grid_this_grid_fell_back_to_under_the_site_comes_back_seeded(
     assert dock.engine.choice.grid_id == "B"
     assert dock.engine.frame.cell == pytest.approx(0.05)
     assert dock.current_values() is not None
-    assert plugin.session.slice_resolution("B") == {}
+    assert plugin.session.slice_choices.slice_resolution("B") == {}
 
 
 def test_importing_lines_under_this_grids_grid_while_the_site_shows_leaves_the_site_resolution(
@@ -1601,7 +1605,7 @@ def test_importing_lines_under_this_grids_grid_while_the_site_shows_leaves_the_s
     c_keys = site.keys("C")
     c_lines = [site.session.line_for_key(k) for k in c_keys]
     site.session.remove_lines(c_keys)
-    site.session.set_site_view(grids=("A", "B"))
+    site.session.slice_choices.set_site_view(grids=("A", "B"))
     site.session.save()
     plugin = open_plugin(site)
     session = plugin.session
@@ -1611,12 +1615,12 @@ def test_importing_lines_under_this_grids_grid_while_the_site_shows_leaves_the_s
     session.save()
     dock = whole_site(plugin)
     site_spins = _resolution_spins(dock)
-    record = session.slice_source("C")
+    record = session.slice_choices.slice_source("C")
     session.add_lines(c_lines)
     settle(dock)
     assert _resolution_spins(dock) == site_spins
-    assert session.site_resolution() == {}
-    assert session.slice_source("C") == record, "nothing is remembered for C"
+    assert session.slice_choices.site_resolution() == {}
+    assert session.slice_choices.slice_source("C") == record, "nothing is remembered for C"
 
     dock.grid_scope_button.click()
     assert dock.grid_combo.currentText() == "C"
@@ -1628,7 +1632,7 @@ def test_importing_lines_under_this_grids_grid_while_the_site_shows_leaves_the_s
     assert dock.engine.wait_for_preparation(20_000)
     assert spin_until(lambda: dock.engine.choice is not None and dock.engine.is_prepared)
     assert dock.engine.choice.grid_id == "C"
-    assert session.slice_source("C") == record
+    assert session.slice_choices.slice_source("C") == record
 
 
 # ---- persistence -----------------------------------------------------------------------
@@ -1943,7 +1947,7 @@ def test_the_export_message_names_a_grid_left_out(
     dock = whole_site(plugin)
     # A grid with no lines at all: an emptied line choice is every line (#74).
     # Ticked outright, since a grid with no lines is otherwise not offered.
-    session.set_site_view(grids=("A", "B", "C"))
+    session.slice_choices.set_site_view(grids=("A", "B", "C"))
     session.remove_lines(site3.keys("C"))
     session.lines_changed.emit()  # the survey changed: the site follows
     settle(dock)
@@ -1963,7 +1967,7 @@ def test_the_site_file_records_an_included_grid_it_left_out(plugin, site3, drive
     whole = tmp_path / "whole.tif"
     export_via_dialog(plugin, drive_dialog, whole)
     assert "NSGEO_SITE_LEFT_OUT" not in _metadata(whole)
-    session.set_site_view(grids=("A", "B", "C"))
+    session.slice_choices.set_site_view(grids=("A", "B", "C"))
     session.remove_lines(site3.keys("C"))  # no lines at all (#74)
     session.lines_changed.emit()
     settle(dock)
@@ -2109,7 +2113,7 @@ def test_this_grid_opens_the_grid_selected_in_the_site_list(plugin):
 
 
 def test_this_grid_opens_the_selected_grid_with_its_remembered_source(plugin, site3):
-    plugin.session.remember_slice_source("B", preset="raw", lines=site3.keys("B")[:2])
+    plugin.session.slice_choices.remember_slice_source("B", preset="raw", lines=site3.keys("B")[:2])
     dock = whole_site(plugin)
     dock.site_panel.select_grid("B")
     dock.grid_scope_button.click()
@@ -2183,9 +2187,11 @@ def test_the_opened_grid_brings_its_remembered_resolution_to_the_engine(plugin):
     switch is no choice, so nothing is written and the survey stays clean."""
     dock = plugin.slices_dock
     session = plugin.session
-    session.remember_slice_resolution("B", cell=0.3, dz_ns=0.5, max_distance_spacings=1.5)
+    session.slice_choices.remember_slice_resolution(
+        "B", cell=0.3, dz_ns=0.5, max_distance_spacings=1.5
+    )
     session.save()
-    stored = session.slice_source("B")
+    stored = session.slice_choices.slice_source("B")
     whole_site(plugin)
     dock.site_panel.select_grid("B")
     dock.grid_scope_button.click()
@@ -2199,7 +2205,7 @@ def test_the_opened_grid_brings_its_remembered_resolution_to_the_engine(plugin):
     assert dock.engine.frame.cell == pytest.approx(0.3)
     assert dock.engine.z.dz_ns == pytest.approx(0.5)
     assert dock.current_values() is not None
-    assert session.slice_source("B") == stored
+    assert session.slice_choices.slice_source("B") == stored
     assert not session.dirty
 
 
@@ -2450,7 +2456,7 @@ def test_landing_on_the_grid_the_engine_holds_falls_back_from_a_range_past_its_d
     assert dock.engine.choice.grid_id == "A"
     _low, high = dock.engine.prepared_z_bounds()
     beyond = {"t0_ns": high + 10.0, "t1_ns": high + 50.0}
-    plugin.session.remember_slice_resolution("A", **beyond)
+    plugin.session.slice_choices.remember_slice_resolution("A", **beyond)
     dock.site_scope_button.click()
     _events()
     assert spin_until(lambda: not dock.site_engine.has_live_task, 20_000)
@@ -2460,7 +2466,7 @@ def test_landing_on_the_grid_the_engine_holds_falls_back_from_a_range_past_its_d
     low, high = dock.engine.prepared_z_bounds()
     assert dock.z0_spin.value() == snap_inside(low, dock.z0_spin.decimals(), upper=False)
     assert dock.z1_spin.value() == snap_inside(high, dock.z1_spin.decimals(), upper=True)
-    assert plugin.session.slice_resolution("A") == beyond
+    assert plugin.session.slice_choices.slice_resolution("A") == beyond
     _assert_a_slice_is_drawn_on_a(dock, errors)
 
 
@@ -3601,8 +3607,8 @@ def test_a_real_site_export_touches_no_live_engine_or_session_off_the_gui_thread
             spy(engine, name)
     for name in ("slice_at", "lattice_at", "engine_for", "_gather", "_site_seams"):
         spy(site, name)
-    for name in ("grid", "grid_gain"):
-        spy(session, name)
+    for owner, name in ((session, "grid"), (session.slice_choices, "grid_gain")):
+        spy(owner, name)
     gate = ExportGate(monkeypatch)
     target = tmp_path / "spied.tif"
     drive_export_dialog(drive_dialog, path=target)
@@ -3980,7 +3986,9 @@ def test_a_line_zero_is_read_from_the_scope_on_screen(plugin):
 
 def _preset_per_grid(session, **presets) -> None:
     for grid_id in "ABC":
-        session.remember_slice_source(grid_id, preset=presets.get(grid_id, "p"), lines=None)
+        session.slice_choices.remember_slice_source(
+            grid_id, preset=presets.get(grid_id, "p"), lines=None
+        )
 
 
 def test_the_warnings_warn_when_grids_are_on_different_clocks(plugin):
@@ -4019,7 +4027,7 @@ def test_a_grid_with_no_lines_has_no_clock(plugin):
     session = plugin.session
     session.add_grid(dataclasses.replace(session.site.grids[0], id="Z"))
     _preset_per_grid(session)
-    session.remember_slice_source("Z", preset="p", lines=None)
+    session.slice_choices.remember_slice_source("Z", preset="p", lines=None)
     dock = whole_site(plugin)
     source = site_scope_module.site_source(session, "ABCZ", "amp_square")
     assert [c.grid_id for c in source.grids] == ["A", "B", "C", "Z"]
@@ -4143,8 +4151,8 @@ def test_the_display_section_offers_the_users_own_colours(plugin):
     _own(dock)
     assert not dock.stretch_combo.isEnabled() and dock.symbology_button.isEnabled()
     assert dock.palette_combo.isEnabled(), "the palette still colours cuts and coverage"
-    assert plugin.session.slice_colours("grid")["own"] is True
-    assert plugin.session.slice_colours("site") == {}
+    assert plugin.session.slice_choices.slice_colours("grid")["own"] is True
+    assert plugin.session.slice_choices.slice_colours("site") == {}
 
 
 def test_own_colours_start_from_what_was_shown_and_the_style_is_remembered(plugin):
@@ -4157,7 +4165,7 @@ def test_own_colours_start_from_what_was_shown_and_the_style_is_remembered(plugi
     layer = plugin.slice_layer.layer
     assert _range(plugin) == pytest.approx(before)
     assert layer.renderer().minMaxOrigin().limits() == QgsRasterMinMaxOrigin.Limits.NotSet
-    assert plugin.session.slice_colours("grid")["style"] == style_text(layer)
+    assert plugin.session.slice_choices.slice_colours("grid")["style"] == style_text(layer)
     assert dock.legend_label.text().startswith("your own colours · ")
 
 
@@ -4356,7 +4364,9 @@ def test_moving_a_stop_recolours_the_slice_at_once_and_is_remembered(plugin):
     _with_white_at(dialog, 0.8)
     assert _stops(plugin) == [0.8], "on the slice before OK"
     assert style_range(plugin.slice_layer.layer) == pytest.approx((lo, hi))
-    assert plugin.session.slice_colours("grid")["style"] == style_text(plugin.slice_layer.layer)
+    assert plugin.session.slice_choices.slice_colours("grid")["style"] == style_text(
+        plugin.slice_layer.layer
+    )
     dialog.accept()
     _events()
     assert plugin.map_drawing._live_ramp.dialog is None
@@ -4373,7 +4383,9 @@ def test_cancel_puts_the_ramp_back(plugin):
     _events()
     assert plugin.map_drawing._live_ramp.dialog is None
     assert _stops(plugin) == before
-    assert plugin.session.slice_colours("grid")["style"] == style_text(plugin.slice_layer.layer)
+    assert plugin.session.slice_choices.slice_colours("grid")["style"] == style_text(
+        plugin.slice_layer.layer
+    )
 
 
 def test_the_moved_stops_stay_as_the_depth_slider_moves_and_the_title_follows(plugin):
@@ -4533,7 +4545,9 @@ def test_changing_max_recolours_at_once_and_switches_to_typed_numbers(plugin):
     assert live.rule_label.text() == "Range: typed, the same at every depth"
     assert live.follow_button.isVisible()
     assert live.histogram.histogram() is not None
-    assert plugin.session.slice_colours("grid")["style"] == style_text(plugin.slice_layer.layer)
+    assert plugin.session.slice_choices.slice_colours("grid")["style"] == style_text(
+        plugin.slice_layer.layer
+    )
 
 
 def test_a_reversed_range_is_refused(plugin):
@@ -4615,7 +4629,9 @@ def test_cancel_puts_back_a_typed_range(plugin):
     _events()
     assert _range(plugin) == pytest.approx(before)
     assert _limits(plugin) == LIMIT_TYPED
-    assert plugin.session.slice_colours("grid")["style"] == style_text(plugin.slice_layer.layer)
+    assert plugin.session.slice_choices.slice_colours("grid")["style"] == style_text(
+        plugin.slice_layer.layer
+    )
 
 
 def test_the_slice_is_counted_only_when_the_histogram_changes(plugin, monkeypatch):
@@ -4668,7 +4684,7 @@ def test_each_scope_keeps_its_own_colours(plugin):
     assert _range(plugin) != pytest.approx((-2.0, 5.0))
     _own(dock)
     set_range(plugin.slice_layer.layer, 0.0, 9.0)
-    assert plugin.session.slice_colours("site")["own"] is True
+    assert plugin.session.slice_choices.slice_colours("site")["own"] is True
     dock.grid_scope_button.click()
     assert dock.engine.wait_for_preparation(20_000)
     _events()
@@ -4749,7 +4765,9 @@ def test_a_half_typed_value_survives_a_whole_site_ready_tick(plugin):
     dock.dz_spin.selectAll()
     QTest.keyClicks(dock.dz_spin, "0.")
     typed = dock.dz_spin.cleanText()
-    plugin.session.remember_site_resolution(dz_ns=0.433)  # the tick now wants another dz
+    plugin.session.slice_choices.remember_site_resolution(
+        dz_ns=0.433
+    )  # the tick now wants another dz
     scope.ready_handled = None
     scope._run_tick()
     assert dock.dz_spin.cleanText() == typed
@@ -4783,14 +4801,14 @@ def test_dz_cannot_go_below_the_finest_interval_in_whole_site(plugin):
 
 
 def test_a_site_dz_below_the_floor_comes_back_at_the_floor(plugin):
-    plugin.session.remember_site_resolution(dz_ns=0.001)
+    plugin.session.slice_choices.remember_site_resolution(dz_ns=0.001)
     dock = whole_site(plugin)
     dock.flush_debounce()
     settle(dock)
     assert dock.dz_spin.value() == dock.dz_spin.minimum()
     assert dock.dz_spin.value() > 0.2
     assert all(dock.site_engine.engine_for(g).z.nz <= 1024 for g in dock.site_engine.ready_grids)
-    assert plugin.session.site_resolution()["dz_ns"] == 0.001, "the record stands"
+    assert plugin.session.slice_choices.site_resolution()["dz_ns"] == 0.001, "the record stands"
     assert dock._site.problem is None
 
 

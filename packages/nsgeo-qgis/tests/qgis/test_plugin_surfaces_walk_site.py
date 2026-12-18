@@ -69,7 +69,7 @@ def test_the_walk_site_keeps_a_built_surface_fresh(walk):
 
     session, dock, export, layers, surfaces = walk
     dock.transform_combo = types.SimpleNamespace(value=lambda: "amp_abs")
-    assert session.slice_resolution(GRID)["cell"] == 0.05000000000000002
+    assert session.slice_choices.slice_resolution(GRID)["cell"] == 0.05000000000000002
     keys = source_keys(session, GRID)
     for key, trace in zip((keys[3], keys[10], keys[20], keys[30]), (20, 60, 100, 140)):
         layers.write_pick(_pick(key, trace, 12.0 + trace / 40))
@@ -84,13 +84,13 @@ def test_the_walk_site_keeps_a_built_surface_fresh(walk):
         choice = dialog.choice()
     finally:
         dialog.deleteLater()
-    session.remember_volume(GRID, **choice.to_record())
-    assert session.volume_record(GRID)["cell"] == 0.05
+    session.slice_choices.remember_volume(GRID, **choice.to_record())
+    assert session.slice_choices.volume_record(GRID)["cell"] == 0.05
     assert surfaces.state(record.feature_id).stale == ()
     # A reopen of the saved copy: the round trip's record was never saved, so it is empty.
     with reopened(session, layers) as (again, dock2, _export2, again_surfaces):
         dock2.transform_combo = types.SimpleNamespace(value=lambda: "amp_square")
-        assert again.volume_record(GRID) == {}
+        assert again.slice_choices.volume_record(GRID) == {}
         state = again_surfaces.state(record.feature_id)
         assert state.built and state.stale == ()
 

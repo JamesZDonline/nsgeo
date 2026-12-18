@@ -875,9 +875,12 @@ class GpsImportPage(QWidget):
         # before the lines so they are prepared once.
         sets_slices = False
         try:
-            sets_slices = chosen is not None and self.session.import_sets_slice_preset(target_id)
+            sets_slices = (
+                chosen is not None
+                and self.session.slice_choices.import_sets_slice_preset(target_id)
+            )
             if sets_slices:
-                self.session.set_slice_preset(target_id, chosen)
+                self.session.slice_choices.set_slice_preset(target_id, chosen)
             self.session.add_lines(lines)
         except Exception as exc:  # noqa: BLE001 -- undo what this import did, then say why
             self._undo(target_id, sets_slices, new_grid is not None)
@@ -916,7 +919,7 @@ class GpsImportPage(QWidget):
             if chosen is not None:
                 self.session.apply_preset_to(chosen, new_keys)
             if self.preset_box.is_choice():
-                self.session.remember_import_preset(target_id, chosen)
+                self.session.slice_choices.remember_import_preset(target_id, chosen)
         except Exception as exc:  # noqa: BLE001 -- the import happened; say what did not
             notice = f"the lines were imported, but the preset could not be applied: {exc}"
             self.messages.append((notice, True))
@@ -950,7 +953,7 @@ class GpsImportPage(QWidget):
         """Put back what a failed import wrote: the Slices preset, the new grid."""
         try:
             if sets_slices:
-                self.session.set_slice_preset(gid, None)
+                self.session.slice_choices.set_slice_preset(gid, None)
         finally:
             if grid_added:
                 self.session.remove_grid(gid)

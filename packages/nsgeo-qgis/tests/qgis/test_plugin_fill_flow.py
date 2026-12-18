@@ -301,7 +301,7 @@ def test_a_quick_fill_draws_in_the_same_tick(quick, monkeypatch):
 
 def test_cancel_with_a_picture_puts_everything_back(slow):
     dock, session = slow
-    before = session.slice_resolution("A")
+    before = session.slice_choices.slice_resolution("A")
     assert before["cell"] == QUICK_CELL
     assert "max_distance_spacings" not in before
     pictures = _watch_pictures(dock)
@@ -309,19 +309,19 @@ def test_cancel_with_a_picture_puts_everything_back(slow):
     dock.grid_finish.max_distance_spin.setValue(0.9)  # a fill setting too
     _edit_cell(dock, SLOW_CELL)
     assert spin_until(lambda: _flow(dock) is not None and dock.fill_flow.working, 10_000)
-    assert "max_distance_spacings" in session.slice_resolution("A")
+    assert "max_distance_spacings" in session.slice_choices.slice_resolution("A")
     assert dock.cancel_link.isVisibleTo(dock)
     dock.cancel_link.linkActivated.emit("cancel")
     assert dock.cell_spin.value() == QUICK_CELL
     assert dock.grid_finish.value() == SliceFinish()
-    assert session.slice_resolution("A") == before, "key presence included"
+    assert session.slice_choices.slice_resolution("A") == before, "key presence included"
     assert dock.engine.frame.cell == QUICK_CELL
     assert not dock.fill_flow.latched
     assert not dock.cancel_link.isVisibleTo(dock)
     _wait_idle(dock)
     dock.flush_debounce()
     _wait_idle(dock)
-    assert session.slice_resolution("A") == before
+    assert session.slice_choices.slice_resolution("A") == before
     assert pictures and all(p == (QUICK_CELL, shape) for p in pictures), pictures
     assert dock.grid_finish.value() == SliceFinish()
     assert _notes(dock) == []
@@ -340,11 +340,11 @@ def test_cancel_with_no_picture_latches_until_a_fill_setting_changes(
         )
         assert spin_until(lambda: _flow(dock) is not None and dock.fill_flow.working, 60_000)
         assert dock.current_values() is None
-        before = session.slice_resolution("A")
+        before = session.slice_choices.slice_resolution("A")
         dock.cancel_link.linkActivated.emit("cancel")
         assert dock.fill_flow.latched
         assert FILL_CANCELLED_NOTE in _notes(dock)
-        assert session.slice_resolution("A") == before, "no picture: the record stays"
+        assert session.slice_choices.slice_resolution("A") == before, "no picture: the record stays"
         assert dock.cell_spin.value() == SLOW_CELL
         started = len(jobs)
         dock.slice_slider.setValue(min(dock.slice_slider.maximum(), 3))
@@ -380,7 +380,7 @@ def test_cancel_again_after_going_back_to_a_slow_picture_latches(slow):
     assert not dock.fill_flow.working
     assert FILL_CANCELLED_NOTE in _notes(dock)
     assert dock.cell_spin.value() == SLOW_CELL
-    assert session.slice_resolution("A")["cell"] == SLOW_CELL
+    assert session.slice_choices.slice_resolution("A")["cell"] == SLOW_CELL
     assert pictures == [], "nothing was drawn while it was cancelled"
 
 
@@ -512,14 +512,14 @@ def test_cancel_goes_back_to_a_preview_that_is_on_the_map(slow):
     _set_finish(dock, method="min_curvature")
     _wait_idle(dock)
     assert dock.provisional, "a preview is on the map"
-    before = session.slice_resolution("A")
+    before = session.slice_choices.slice_resolution("A")
     assert before["method"] == "min_curvature"
     _edit_cell(dock, SLOW_CELL)
     assert spin_until(lambda: _flow(dock) is not None and dock.fill_flow.working, 10_000)
     dock.cancel_link.linkActivated.emit("cancel")
     assert dock.grid_finish.value().method == "min_curvature"
     assert dock.cell_spin.value() == QUICK_CELL
-    assert session.slice_resolution("A") == before
+    assert session.slice_choices.slice_resolution("A") == before
     assert not dock.fill_flow.latched
     assert FILL_CANCELLED_NOTE not in _notes(dock)
     _wait_idle(dock)
@@ -548,7 +548,7 @@ def test_cancel_puts_back_only_the_fill_settings(slow):
     """A z or smoothing edit made while the fill ran is not the fill's: it
     survives Cancel, in the panel, the engine and the saved record."""
     dock, session = slow
-    before = session.slice_resolution("A")
+    before = session.slice_choices.slice_resolution("A")
     _edit_cell(dock, SLOW_CELL)
     assert spin_until(lambda: _flow(dock) is not None and dock.fill_flow.working, 10_000)
     dock.z0_spin.setValue(3.0)
@@ -557,7 +557,7 @@ def test_cancel_puts_back_only_the_fill_settings(slow):
     assert dock.cell_spin.value() == QUICK_CELL
     assert dock.z0_spin.value() == 3.0
     assert dock.grid_finish.smooth_x_spin.value() == pytest.approx(0.1)
-    record = session.slice_resolution("A")
+    record = session.slice_choices.slice_resolution("A")
     assert record["cell"] == QUICK_CELL
     assert record["t0_ns"] == 3.0
     assert record["smooth_x_m"] == pytest.approx(0.1)
@@ -573,8 +573,8 @@ def test_cancel_never_writes_back_a_seeded_cell_after_a_draw_in_the_debounce(slo
     120 ms debounce saw the new cell already remembered against the old frame,
     so Cancel wrote the seeded cell back as if it had been chosen."""
     dock, session = slow
-    seeded = {k: v for k, v in session.slice_resolution("A").items() if k != "cell"}
-    session.restore_slice_resolution("A", seeded)  # the cell on the map is seeded
+    seeded = {k: v for k, v in session.slice_choices.slice_resolution("A").items() if k != "cell"}
+    session.slice_choices.restore_slice_resolution("A", seeded)  # the cell on the map is seeded
     dock.refresh_slice()
     _wait_idle(dock)
     dock.cell_spin.setValue(SLOW_CELL)  # remembered at once, applied after the pause
@@ -584,7 +584,9 @@ def test_cancel_never_writes_back_a_seeded_cell_after_a_draw_in_the_debounce(slo
     assert spin_until(lambda: dock.fill_flow.working, 10_000)
     dock.cancel_link.linkActivated.emit("cancel")
     assert dock.cell_spin.value() == QUICK_CELL
-    assert "cell" not in session.slice_resolution("A"), "the seeded cell was written back"
+    assert "cell" not in session.slice_choices.slice_resolution("A"), (
+        "the seeded cell was written back"
+    )
     _wait_idle(dock)
 
 
@@ -1165,7 +1167,7 @@ def test_a_grid_unticked_mid_fill_never_lands_and_the_rest_draws(site_slow, monk
     _wait_idle(dock)
     assert ("B", True) not in lands, lands
     assert _applied_cell(dock) == SITE_SLOW_CELL
-    assert plugin.session.site_view()["grids"] == ["A", "C"]
+    assert plugin.session.slice_choices.site_view()["grids"] == ["A", "C"]
     _a_and_c_are_drawn(dock)
     assert dock.site_engine.fills_missing(*dock._site.drawn_at, dock.site_finish.value()) == []
 
@@ -1187,19 +1189,19 @@ def test_a_grid_removed_mid_fill_never_lands(site_slow, monkeypatch):
 def test_cancel_with_a_picture_puts_the_site_back(site_slow):
     plugin, dock = site_slow
     session = plugin.session
-    before = session.site_resolution()
+    before = session.slice_choices.site_resolution()
     assert before["cell"] == SITE_QUICK_CELL
     assert "max_distance_spacings" not in before
     seen = _watch_site(dock)
     dock.site_finish.max_distance_spin.setValue(0.9)  # a fill setting too
     _site_cell(dock, SITE_SLOW_CELL)
     assert spin_until(lambda: dock.fill_flow.working, 10_000)
-    assert "max_distance_spacings" in session.site_resolution()
+    assert "max_distance_spacings" in session.slice_choices.site_resolution()
     assert dock.cancel_link.isVisibleTo(dock)
     dock.cancel_link.linkActivated.emit("cancel")
     assert dock.cell_spin.value() == SITE_QUICK_CELL
     assert dock.site_finish.value() == SliceFinish()
-    assert session.site_resolution() == before, "key presence included"
+    assert session.slice_choices.site_resolution() == before, "key presence included"
     assert _applied_cell(dock) == SITE_QUICK_CELL
     assert not dock.fill_flow.latched
     assert not dock.cancel_link.isVisibleTo(dock)
@@ -1207,7 +1209,7 @@ def test_cancel_with_a_picture_puts_the_site_back(site_slow):
     dock.flush_debounce()
     assert spin_until(lambda: bool(seen), 30_000), "going back redraws the picture"
     _wait_idle(dock)
-    assert session.site_resolution() == before
+    assert session.slice_choices.site_resolution() == before
     assert dock.cell_spin.value() == SITE_QUICK_CELL
     assert dock.site_finish.value() == SliceFinish()
     assert seen and all(cell == SITE_QUICK_CELL for cell, _ in seen), seen
@@ -1224,15 +1226,15 @@ def test_cancel_with_no_picture_latches_the_site(fake_iface, site3, answer_modal
         jobs: list[int] = []
         real = dock.site_engine.fill_jobs
         dock.site_engine.fill_jobs = lambda *a, **k: jobs.append(1) or real(*a, **k)
-        plugin.session.remember_site_resolution(cell=SITE_SLOW_CELL)
+        plugin.session.slice_choices.remember_site_resolution(cell=SITE_SLOW_CELL)
         dock.set_scope("site")
         assert spin_until(lambda: dock.fill_flow.working, 60_000)
         assert dock.current_site_slice() is None, "nothing was ever drawn for the site"
-        record = plugin.session.site_resolution()
+        record = plugin.session.slice_choices.site_resolution()
         dock.cancel_link.linkActivated.emit("cancel")
         assert dock.fill_flow.latched
         assert FILL_CANCELLED_NOTE in _notes(dock)
-        assert plugin.session.site_resolution() == record
+        assert plugin.session.slice_choices.site_resolution() == record
         assert dock.cell_spin.value() == SITE_SLOW_CELL
         wait_for_site(dock.site_engine, 60_000)
         started = len(jobs)

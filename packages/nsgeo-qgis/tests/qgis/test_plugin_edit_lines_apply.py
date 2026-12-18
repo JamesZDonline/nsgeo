@@ -127,7 +127,7 @@ def test_cancel_puts_back_a_label_the_line_never_had(table, tmp_path):
 def test_cancel_puts_back_the_grids_remembered_slice_lines(table):
     session, dialog = table
     keys = dialog.keys()
-    session.remember_slice_source("Grid5", preset="p", lines=tuple(keys[:3]))
+    session.slice_choices.remember_slice_source("Grid5", preset="p", lines=tuple(keys[:3]))
     dialog2 = EditLinesDialog(session, "Grid5")
     dialog2.select_keys([keys[0]])
     dialog2.move_to("B")
@@ -429,7 +429,7 @@ def test_a_line_moved_away_and_back_keeps_its_tick_in_the_slice_lines(table):
     remembered slice lines, and one that was not ticked stays unticked (#299 walk, Q2)."""
     session, dialog = table
     keys = dialog.keys()
-    session.remember_slice_source("Grid5", preset="p", lines=tuple(keys[:3]))
+    session.slice_choices.remember_slice_source("Grid5", preset="p", lines=tuple(keys[:3]))
     d = EditLinesDialog(session, "Grid5")
     d.select_keys([keys[0], keys[4]])
     d.move_to("B")

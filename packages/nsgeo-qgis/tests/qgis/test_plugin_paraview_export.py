@@ -589,11 +589,11 @@ def test_defaults_take_the_panel_values_then_the_record(site):
     assert first.transform == "amp_square" and first.stretch == 3.0
     assert first.dz_ns == session.line_for_key(session.keys()[0]).header.dt_ns
     assert first.cell == 0.1  # default_cell: DEFAULT_CELL_M, under half the 0.5 m spacing
-    session.remember_slice_resolution("Grid A", cell=0.4)
-    session.remember_volume("Grid A", dz_ns=0.3, stretch=2.0)
+    session.slice_choices.remember_slice_resolution("Grid A", cell=0.4)
+    session.slice_choices.remember_volume("Grid A", dz_ns=0.3, stretch=2.0)
     again = export.defaults("Grid A")
     assert (again.cell, again.dz_ns, again.stretch) == (0.4, 0.3, 2.0)
-    assert session.volume_record("Grid A") == {"dz_ns": 0.3, "stretch": 2.0}
+    assert session.slice_choices.volume_record("Grid A") == {"dz_ns": 0.3, "stretch": 2.0}
 
 
 # ---- the dialog's summary --------------------------------------------------------------------
@@ -832,11 +832,11 @@ def test_a_deepest_time_that_leaves_no_depth_is_refused_in_words(synth_site):
 def test_defaults_start_from_the_panels_deepest_time_and_then_the_record_wins(synth_site):
     session, _dock, export = synth_site
     assert export.defaults("Grid A").t1_ns is None
-    session.remember_slice_resolution("Grid A", t1_ns=40.0)
+    session.slice_choices.remember_slice_resolution("Grid A", t1_ns=40.0)
     first = export.defaults("Grid A")
     assert first.t1_ns == 40.0
-    session.remember_volume("Grid A", **first.to_record())
-    session.remember_slice_resolution("Grid A", t1_ns=30.0)  # browsing slices
+    session.slice_choices.remember_volume("Grid A", **first.to_record())
+    session.slice_choices.remember_slice_resolution("Grid A", t1_ns=30.0)  # browsing slices
     assert export.defaults("Grid A").t1_ns == 40.0
 
 
@@ -863,10 +863,10 @@ def test_a_new_panel_z1_after_the_first_export_does_not_change_the_defaults(synt
     session, _dock, export = synth_site
     first = export.defaults("Grid A")  # the panel has no z1: the whole record
     assert first.t1_ns is None
-    session.remember_volume(
+    session.slice_choices.remember_volume(
         "Grid A", **_choice(session, t1_ns=_full_end_ns(export, session)).to_record()
     )
-    session.remember_slice_resolution("Grid A", t1_ns=30.0)
+    session.slice_choices.remember_slice_resolution("Grid A", t1_ns=30.0)
     assert export.defaults("Grid A").t1_ns == _full_end_ns(export, session)
 
 

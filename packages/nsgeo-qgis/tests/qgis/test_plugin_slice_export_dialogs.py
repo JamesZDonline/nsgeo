@@ -1223,9 +1223,14 @@ def test_a_real_export_touches_no_live_engine_or_session_off_the_gui_thread(
         "set_resolution",
     ):
         spy(dock.engine, name)
-    for name in ("grid", "grid_gain", "keys", "line_key"):
-        if hasattr(s, name):
-            spy(s, name)
+    for owner, name in (
+        (s, "grid"),
+        (s.slice_choices, "grid_gain"),
+        (s, "keys"),
+        (s, "line_key"),
+    ):
+        if hasattr(owner, name):
+            spy(owner, name)
     gate = ExportGate(monkeypatch)
     drive_export_dialog(drive_dialog, path=tmp_path / "slices" / "cube.tif")
     dock.export_button.click()

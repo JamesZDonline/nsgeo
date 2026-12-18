@@ -173,8 +173,8 @@ def test_accepting_remembers_the_grids_volume_record_and_the_paraview_path(
         d.export_button.click()
 
     _open_dialog(plugin_obj, drive_dialog, driver)
-    assert s.volume_record("A")["dz_ns"] == pytest.approx(0.5)
-    assert s.volume_record("A")["stretch"] == pytest.approx(2.0)
+    assert s.slice_choices.volume_record("A")["dz_ns"] == pytest.approx(0.5)
+    assert s.slice_choices.volume_record("A")["stretch"] == pytest.approx(2.0)
     assert QgsSettings().value(analysis3d_flow._PARAVIEW_KEY) == "/no/such/paraview"
     assert paraview_folder(s, "A").is_dir()
     assert any("Exported A for ParaView to" in m for m in message_log)
@@ -183,7 +183,7 @@ def test_accepting_remembers_the_grids_volume_record_and_the_paraview_path(
 def test_a_rejected_dialog_remembers_and_writes_nothing(plugin, drive_dialog):
     plugin_obj, s = plugin
     _open_dialog(plugin_obj, drive_dialog, lambda d: (d.dz_spin.setValue(0.5), d.reject()))
-    assert s.volume_record("A") == {}
+    assert s.slice_choices.volume_record("A") == {}
     assert not paraview_folder(s, "A").exists()
 
 
@@ -366,7 +366,7 @@ def test_none_picked_in_the_dialog_exports(plugin, drive_dialog, message_log):
 
     _open_dialog(plugin_obj, drive_dialog, driver)
     assert paraview_folder(s, "A").is_dir(), message_log
-    assert s.volume_record("A")["transform"] == ""
+    assert s.slice_choices.volume_record("A")["transform"] == ""
 
 
 def test_the_panel_on_none_gives_a_dialog_default_of_none_that_exports(
@@ -388,7 +388,7 @@ def test_the_panel_on_none_gives_a_dialog_default_of_none_that_exports(
 
 def test_a_record_that_kept_none_heals(plugin):
     plugin_obj, s = plugin
-    s.remember_volume("A", transform="none")
+    s.slice_choices.remember_volume("A", transform="none")
     assert _make_dialog(plugin_obj).choice().transform == ""
 
 
@@ -562,7 +562,7 @@ def test_down_to_shows_the_remembered_time_or_the_records_end(plugin):
     assert dialog.t1_spin.value() == pytest.approx(end, abs=1e-3)
     assert dialog.t1_spin.maximum() == pytest.approx(end, abs=1e-3)
     assert "the record ends at" in dialog.t1_hint.text() and " m; " in dialog.t1_hint.text()
-    s.remember_volume("A", t1_ns=end / 2)
+    s.slice_choices.remember_volume("A", t1_ns=end / 2)
     assert _make_dialog(plugin_obj).t1_spin.value() == pytest.approx(end / 2, abs=1e-3)
 
 
@@ -599,20 +599,22 @@ def test_accepting_remembers_the_deepest_time(plugin, drive_dialog, message_log)
         d.export_button.click()
 
     _open_dialog(plugin_obj, drive_dialog, driver)
-    assert s.volume_record("A")["t1_ns"] > 0
+    assert s.slice_choices.volume_record("A")["t1_ns"] > 0
 
 
 def test_the_whole_record_can_be_remembered_over_an_earlier_depth(plugin):
     plugin_obj, s = plugin
     export = ParaViewExport(s, plugin_obj.slices_dock)
     end = export.panel_values("A")[2]
-    s.remember_volume("A", t1_ns=end / 2)
+    s.slice_choices.remember_volume("A", t1_ns=end / 2)
     dialog = _make_dialog(plugin_obj)
     dialog.t1_spin.setValue(dialog.t1_spin.maximum())
-    s.remember_volume("A", **dialog.choice().to_record())  # as export_paraview does
+    s.slice_choices.remember_volume("A", **dialog.choice().to_record())  # as export_paraview does
     again = _make_dialog(plugin_obj)
     assert again.t1_spin.value() == pytest.approx(again.t1_spin.maximum())
-    assert s.volume_record("A")["t1_ns"] == pytest.approx(again.t1_spin.maximum(), abs=1e-3)
+    assert s.slice_choices.volume_record("A")["t1_ns"] == pytest.approx(
+        again.t1_spin.maximum(), abs=1e-3
+    )
 
 
 def test_the_down_to_hint_is_cleared_when_the_size_is_refused(plugin):

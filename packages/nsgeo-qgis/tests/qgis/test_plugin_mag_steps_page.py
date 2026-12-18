@@ -525,15 +525,15 @@ def test_difference_is_grey_and_leaves_the_own_colours_alone(surface_plugin):
     mag.colours_combo.setCurrentIndex(1)
     mag.refresh()
     assert layer.shows_own_colours()
-    saved = dict(session.slice_colours("mag"))
+    saved = dict(session.slice_choices.slice_colours("mag"))
     session.open_mag_grid("M1")
     page.list.setCurrentRow(0)
     page.diff_action.setChecked(True)
     assert not layer.shows_own_colours()
-    assert session.slice_colours("mag") == saved
+    assert session.slice_choices.slice_colours("mag") == saved
     page.diff_action.setChecked(False)
     assert layer.shows_own_colours()
-    assert session.slice_colours("mag") == saved
+    assert session.slice_choices.slice_colours("mag") == saved
 
 
 def test_a_file_gone_from_disk_still_shows_the_grids_own_rows(world, mag_site):

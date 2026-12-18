@@ -731,12 +731,12 @@ class MagDock(QWidget):
         both scopes: it is the same field in nT either way (plan call P9)."""
         if not self.session.is_open:
             return False
-        return bool(self.session.slice_colours("mag").get("own", False))
+        return bool(self.session.slice_choices.slice_colours("mag").get("own", False))
 
     def own_style(self) -> str | None:
         if not self.session.is_open:
             return None
-        style = self.session.slice_colours("mag").get("style")
+        style = self.session.slice_choices.slice_colours("mag").get("style")
         return style if isinstance(style, str) else None
 
     def set_own_style(self, text: str) -> None:
@@ -744,14 +744,14 @@ class MagDock(QWidget):
         style. A slot: never raises."""
         try:
             if self.session.is_open and self.own_colours_on():
-                self.session.set_slice_colours("mag", style=text)
+                self.session.slice_choices.set_slice_colours("mag", style=text)
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             _log(f"could not remember the mag colours: {exc}")
 
     def _on_colours_changed(self, index: int) -> None:
         try:
             if self.session.is_open and self._has_mag():
-                self.session.set_slice_colours("mag", own=index == 1)
+                self.session.slice_choices.set_slice_colours("mag", own=index == 1)
             self._sync_colours()
             if self._map is not None:
                 self.map_changed.emit()

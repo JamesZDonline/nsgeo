@@ -122,7 +122,7 @@ def _docked_with(tmp_path, preset, band_rows=None, record=None):
     session.site.presets["p"] = list(preset)
     session.presets_changed.emit()
     if record is not None:
-        session.remember_slice_resolution("A", **record)
+        session.slice_choices.remember_slice_resolution("A", **record)
     dock = SlicesDock(session)
     try:
         yield dock, session
@@ -1120,8 +1120,8 @@ def test_a_finish_edit_redraws_and_is_remembered_for_the_grid(docked_two_grids):
         dock.current_values(),
         dock.engine.finish(*dock.engine.slice_at(window), SliceFinish(method="idw")),
     )
-    assert session.slice_resolution("A")["method"] == "idw"
-    assert session.slice_resolution("B") == {}
+    assert session.slice_choices.slice_resolution("A")["method"] == "idw"
+    assert session.slice_choices.slice_resolution("B") == {}
     assert session.dirty
 
 
@@ -1149,7 +1149,7 @@ def test_seeding_a_grid_resets_the_panel_and_remembers_nothing(docked_two_grids)
     _switch(dock, "B")
     assert dock.slice_finish() == SliceFinish()
     assert dock.grid_finish.max_distance_metres.text() == "= 0.375 m"  # B's spacing is 0.5 too
-    assert session.slice_resolution("B") == {}
+    assert session.slice_choices.slice_resolution("B") == {}
     assert not session.dirty
 
 
@@ -1182,13 +1182,15 @@ def test_a_0_2_0_remembered_radius_is_ignored(docked_two_grids, radius_spacings)
     _settle_sources(dock, session)
     _set_finish(dock, method="none")
     _switch(dock, "B")
-    session._update_source("A", resolution={"radius_spacings": radius_spacings})
+    session.slice_choices.update_source("A", resolution={"radius_spacings": radius_spacings})
     session.save()
     assert not session.dirty
     _switch(dock, "A")
     assert dock.slice_finish() == SliceFinish()
     assert not session.dirty
-    assert session.slice_resolution("A") == {"radius_spacings": radius_spacings}  # left as found
+    assert session.slice_choices.slice_resolution("A") == {
+        "radius_spacings": radius_spacings
+    }  # left as found
     # No holes: the default fills between the lines.
     window = dock.current_window()
     values, coverage = dock.engine.slice_at(window)
@@ -1241,7 +1243,7 @@ def test_restoring_a_cube_restores_the_finish_and_remembers_it(docked):
     assert dock.engine.wait_for_preparation(20_000)
     assert dock.slice_finish() == wanted
     assert dock.grid_finish.max_distance_metres.text() == "= 0.75 m"
-    remembered = session.slice_resolution("A")
+    remembered = session.slice_choices.slice_resolution("A")
     assert {k: remembered[k] for k in dataclasses.asdict(wanted)} == dataclasses.asdict(wanted)
 
 
@@ -2635,7 +2637,7 @@ def test_an_old_cube_record_without_lines_restores_every_line(docked_two_grids):
     del session.site.cubes["A__old"]["lines"]
     dock.cube_combo.setCurrentText("A__old")
     assert dock.included_keys() == a_keys
-    assert session.slice_source("A")["lines"] is None
+    assert session.slice_choices.slice_source("A")["lines"] is None
     assert dock.engine.wait_for_preparation(20_000)
 
 
@@ -2643,7 +2645,7 @@ def test_opening_a_site_does_not_mark_it_dirty(docked_two_grids):
     dock, session = docked_two_grids
     dock.engine.wait_for_preparation(20_000)
     assert not session.dirty
-    assert session.slice_source("A") is None
+    assert session.slice_choices.slice_source("A") is None
 
 
 def test_switching_grid_away_and_back_restores_that_grids_preset_and_lines(docked_two_grids):
@@ -2666,7 +2668,7 @@ def test_a_default_line_choice_picks_up_a_line_imported_later(docked_two_grids, 
     dock, session = docked_two_grids
     dock.grid_combo.setCurrentText("B")
     dock.grid_combo.setCurrentText("A")
-    assert session.slice_source("A")["lines"] is None
+    assert session.slice_choices.slice_source("A")["lines"] is None
     dock.grid_combo.setCurrentText("B")
     session.add_lines([_line(tmp_path, "A", "FILE__099", 9.0)])
     dock.grid_combo.setCurrentText("A")
@@ -2699,10 +2701,10 @@ def test_a_default_line_choice_picks_up_an_import_after_save_and_reopen(docked_t
     a_keys = _grid_keys(session, "A")
     dock.grid_combo.setCurrentText("B")
     dock.grid_combo.setCurrentText("A")  # the round trip records `lines: None`
-    assert session.slice_source("A")["lines"] is None
+    assert session.slice_choices.slice_source("A")["lines"] is None
     reopened, dock2 = _reopened_with_a_late_import(session, tmp_path)
     try:
-        assert reopened.slice_source("A")["lines"] is None  # loaded as stored null
+        assert reopened.slice_choices.slice_source("A")["lines"] is None  # loaded as stored null
         new_keys = set(_grid_keys(reopened, "A")) - set(a_keys)
         assert len(new_keys) == 1
         assert new_keys <= set(dock2.included_keys())
@@ -2750,8 +2752,8 @@ def test_choosing_lines_remembers_them_for_that_grid_only(docked_two_grids):
     dock, session = docked_two_grids
     a_keys = _grid_keys(session, "A")
     dock.set_included(a_keys[:1])
-    assert session.slice_source("A")["lines"] == list(a_keys[:1])
-    assert session.slice_source("B") is None
+    assert session.slice_choices.slice_source("A")["lines"] == list(a_keys[:1])
+    assert session.slice_choices.slice_source("B") is None
     assert session.dirty
 
 
@@ -2775,7 +2777,7 @@ def test_reopening_a_survey_restores_a_remembered_source_without_dirtying_or_rew
     dock.set_included(a_keys[1:])
     assert dock.engine.wait_for_preparation(20_000)
     session.save()
-    stored = session.slice_source("A")
+    stored = session.slice_choices.slice_source("A")
     assert stored == {"preset": "q", "lines": list(a_keys[1:])}
 
     reopened = SiteSession()
@@ -2787,7 +2789,7 @@ def test_reopening_a_survey_restores_a_remembered_source_without_dirtying_or_rew
         assert dock2.included_keys() == a_keys[1:]
         assert dock2.engine.wait_for_preparation(20_000)
         assert not reopened.dirty
-        assert reopened.slice_source("A") == stored
+        assert reopened.slice_choices.slice_source("A") == stored
     finally:
         dock2.engine.wait_for_preparation(20_000)
         dock2.refiner.shutdown()
@@ -2815,7 +2817,7 @@ def test_picking_a_saved_cube_remembers_its_preset_and_lines_for_that_grid(docke
     dock.preset_combo.setCurrentText("p")
     dock.set_included(a_keys[:1])
     assert dock.engine.wait_for_preparation(20_000)
-    assert session.slice_source("A")["preset"] == "p"
+    assert session.slice_choices.slice_source("A")["preset"] == "p"
 
     dock.cube_combo.setCurrentText("A__c")
     assert dock.engine.wait_for_preparation(20_000)
@@ -2835,7 +2837,7 @@ def test_an_empty_remembered_line_set_is_the_default(docked_two_grids, tmp_path,
     dock, session = docked_two_grids
     a_keys = _grid_keys(session, "A")
     dock.grid_combo.setCurrentText("B")
-    session.remember_slice_source("A", preset="p", lines=remembered)
+    session.slice_choices.remember_slice_source("A", preset="p", lines=remembered)
     dock.grid_combo.setCurrentText("A")
     assert dock.included_keys() == a_keys
     session.add_lines([_line(tmp_path, "A", "FILE__099", 9.0)])
@@ -2855,7 +2857,7 @@ def test_a_cube_record_with_no_lines_key_is_remembered_as_every_line(docked_two_
     dock.cube_combo.setCurrentText("A__old")
     assert dock.engine.wait_for_preparation(20_000)
     assert dock.included_keys() == _grid_keys(session, "A")
-    assert session.slice_source("A")["lines"] is None
+    assert session.slice_choices.slice_source("A")["lines"] is None
 
 
 # ---- #152: the grid the panel falls back to ---------------------------------
@@ -2900,8 +2902,8 @@ def test_a_grid_the_combo_falls_back_to_opens_on_the_preset_whole_site_draws_it_
     assert dock.engine.wait_for_preparation(20_000)
     dock.preset_combo.setCurrentText("q")  # by hand: A remembers q
     assert dock.engine.wait_for_preparation(20_000)
-    assert session.slice_source("A")["preset"] == "q"
-    assert session.slice_source("B") in (None, {})
+    assert session.slice_choices.slice_source("A")["preset"] == "q"
+    assert session.slice_choices.slice_source("B") in (None, {})
 
     session.remove_grid("A", with_lines=True)
     assert dock.engine.wait_for_preparation(20_000)
@@ -2909,7 +2911,7 @@ def test_a_grid_the_combo_falls_back_to_opens_on_the_preset_whole_site_draws_it_
     assert dock.grid_combo.currentText() == "B"
     assert dock.preset_combo.currentText() == site_scope.default_preset(session, "B") == "p"
     assert dock.engine.choice.preset == "p"
-    assert not session.slice_source("B")
+    assert not session.slice_choices.slice_source("B")
 
 
 def test_a_grid_picked_by_hand_still_carries_the_preset_over(docked_two_grids):
@@ -2925,7 +2927,7 @@ def test_a_grid_picked_by_hand_still_carries_the_preset_over(docked_two_grids):
     assert dock.engine.wait_for_preparation(20_000)
 
     assert dock.preset_combo.currentText() == "q"
-    assert session.slice_source("B")["preset"] == "q"
+    assert session.slice_choices.slice_source("B")["preset"] == "q"
 
 
 def test_opening_a_survey_does_not_carry_a_same_named_preset_over(docked_two_grids, tmp_path):
@@ -2945,7 +2947,7 @@ def test_opening_a_survey_does_not_carry_a_same_named_preset_over(docked_two_gri
     session.open_site(_second_survey(tmp_path, presets=("p", "q")))
     assert dock.engine.wait_for_preparation(20_000)
 
-    assert session.slice_source("A") is None
+    assert session.slice_choices.slice_source("A") is None
     assert dock.preset_combo.currentText() == "p"
     assert dock.engine.choice.preset == "p"
 
@@ -3020,8 +3022,8 @@ def test_a_resolution_edit_is_remembered_for_that_grid_only(docked_two_grids):
     dock.cell_spin.setValue(0.15)
     dock.flush_debounce()
     assert dock.engine.wait_for_preparation(20_000)
-    assert session.slice_resolution("A") == {"cell": 0.15}
-    assert session.slice_resolution("B") == {}
+    assert session.slice_choices.slice_resolution("A") == {"cell": 0.15}
+    assert session.slice_choices.slice_resolution("B") == {}
     assert session.dirty
 
 
@@ -3063,8 +3065,8 @@ def test_seeding_never_remembers_a_resolution(docked_two_grids):
     _switch(dock, "B")
     _switch(dock, "A")
     assert len(seen) >= 2
-    assert session.slice_resolution("A") == {}
-    assert session.slice_resolution("B") == {}
+    assert session.slice_choices.slice_resolution("A") == {}
+    assert session.slice_choices.slice_resolution("B") == {}
     assert not session.dirty
 
 
@@ -3081,7 +3083,7 @@ def test_reopening_a_survey_restores_a_remembered_resolution_without_dirtying_it
     dock.flush_debounce()
     assert dock.engine.wait_for_preparation(20_000)
     session.save()
-    stored = session.slice_source("A")
+    stored = session.slice_choices.slice_source("A")
     assert stored["resolution"] == {
         "cell": 0.15,
         "dz_ns": 0.5,
@@ -3110,7 +3112,7 @@ def test_reopening_a_survey_restores_a_remembered_resolution_without_dirtying_it
         assert dock2.engine.z.t_end_ns == pytest.approx(30.0)
         assert dock2.current_values() is not None
         assert not reopened.dirty
-        assert reopened.slice_source("A") == stored
+        assert reopened.slice_choices.slice_source("A") == stored
     finally:
         dock2.engine.wait_for_preparation(20_000)
         dock2.refiner.shutdown()
@@ -3125,7 +3127,7 @@ def test_a_remembered_z_range_is_clamped_to_the_prepared_lines_but_kept(docked_t
     _switch(dock, "B")
     low, high = dock.engine.prepared_z_bounds()
     wide = {"t0_ns": low - 5.0, "t1_ns": high + 5.0}
-    session.remember_slice_resolution("A", **wide)
+    session.slice_choices.remember_slice_resolution("A", **wide)
     session.save()
     dock.grid_combo.setCurrentText("A")
     # Restored first; the clamp waits for A's lines to be prepared.
@@ -3133,7 +3135,7 @@ def test_a_remembered_z_range_is_clamped_to_the_prepared_lines_but_kept(docked_t
     dock.flush_debounce()
     assert dock.engine.wait_for_preparation(20_000)
     assert (dock.z0_spin.value(), dock.z1_spin.value()) == _snapped_bounds(dock)
-    assert session.slice_resolution("A") == wide
+    assert session.slice_choices.slice_resolution("A") == wide
     assert not session.dirty
     _drawn(dock)
     assert dock.current_values() is not None
@@ -3151,7 +3153,7 @@ def test_a_remembered_z_range_wholly_outside_the_data_falls_back_to_the_prepared
     _switch(dock, "B")
     _low, high = dock.engine.prepared_z_bounds()
     beyond = {"t0_ns": high + 10.0, "t1_ns": high + 50.0}
-    session.remember_slice_resolution("A", **beyond)
+    session.slice_choices.remember_slice_resolution("A", **beyond)
     session.save()
     dock.grid_combo.setCurrentText("A")
     assert dock.z0_spin.value() == pytest.approx(beyond["t0_ns"], abs=1e-3)
@@ -3162,7 +3164,7 @@ def test_a_remembered_z_range_wholly_outside_the_data_falls_back_to_the_prepared
     _drawn(dock)
     assert dock.current_values() is not None
     # The remembered values stand, for a later crop that frees the range.
-    assert session.slice_resolution("A") == beyond
+    assert session.slice_choices.slice_resolution("A") == beyond
     assert not session.dirty
 
 
@@ -3191,7 +3193,7 @@ def test_a_bound_set_after_the_empty_range_fallback_keeps_the_range_shown(docked
     _switch(dock, "B")
     _switch(dock, "A")
     assert (dock.z0_spin.value(), dock.z1_spin.value()) == (shown_z0, z1)
-    assert session.slice_resolution("A") == {"t0_ns": shown_z0, "t1_ns": z1}
+    assert session.slice_choices.slice_resolution("A") == {"t0_ns": shown_z0, "t1_ns": z1}
     session.save()
     reopened = SiteSession()
     reopened.open_site(session.json_path)
@@ -3199,7 +3201,7 @@ def test_a_bound_set_after_the_empty_range_fallback_keeps_the_range_shown(docked
     try:
         dock2.flush_debounce()
         assert dock2.engine.wait_for_preparation(20_000)
-        assert reopened.slice_resolution("A") == {"t0_ns": shown_z0, "t1_ns": z1}
+        assert reopened.slice_choices.slice_resolution("A") == {"t0_ns": shown_z0, "t1_ns": z1}
         assert (dock2.z0_spin.value(), dock2.z1_spin.value()) == (shown_z0, z1)
         assert dock2.engine.z.t0_ns == pytest.approx(shown_z0)
         _drawn(dock2)
@@ -3218,12 +3220,12 @@ def test_an_edit_after_a_clamp_that_left_the_range_usable_keeps_the_remembered_e
     _settle_sources(dock, session)
     _switch(dock, "B")
     low, high = dock.engine.prepared_z_bounds()
-    session.remember_slice_resolution("A", t0_ns=low - 5.0)
+    session.slice_choices.remember_slice_resolution("A", t0_ns=low - 5.0)
     _switch(dock, "A")
     assert dock.z0_spin.value() == _snapped_bounds(dock)[0]
     z1 = round(low + 0.5 * (high - low), 3)
     dock.z1_spin.setValue(z1)
-    assert session.slice_resolution("A") == {"t0_ns": low - 5.0, "t1_ns": z1}
+    assert session.slice_choices.slice_resolution("A") == {"t0_ns": low - 5.0, "t1_ns": z1}
 
 
 def test_a_hand_resolution_on_an_empty_grid_survives_its_lines_arriving(qgis_app, tmp_path):
@@ -3242,7 +3244,7 @@ def test_a_hand_resolution_on_an_empty_grid_survives_its_lines_arriving(qgis_app
         dock.dz_spin.setValue(0.5)
         dock.z1_spin.setValue(30.0)
         remembered = {"dz_ns": 0.5, "t1_ns": 30.0}
-        assert session.slice_resolution("A") == remembered
+        assert session.slice_choices.slice_resolution("A") == remembered
         session.add_lines([_line(tmp_path, "A", f"FILE__00{i + 1}", 1.0 + i) for i in range(3)])
         header = session.line_for_key(session.keys()[0]).header
         assert dock.z0_spin.value() == pytest.approx(header.position_ns, abs=1e-3), "seeded"
@@ -3253,7 +3255,7 @@ def test_a_hand_resolution_on_an_empty_grid_survives_its_lines_arriving(qgis_app
         assert dock.engine.z.t_end_ns == pytest.approx(30.0, abs=0.5)
         _drawn(dock)
         assert dock.current_values() is not None
-        assert session.slice_resolution("A") == remembered
+        assert session.slice_choices.slice_resolution("A") == remembered
     finally:
         _dispose(dock)
 
@@ -3262,11 +3264,11 @@ def test_a_remembered_cell_below_the_grids_floor_is_clamped_to_it(docked_two_gri
     dock, session = docked_two_grids
     assert dock.engine.wait_for_preparation(20_000)
     _switch(dock, "B")
-    session.remember_slice_resolution("A", cell=0.001)
+    session.slice_choices.remember_slice_resolution("A", cell=0.001)
     _switch(dock, "A")
     assert dock.cell_spin.value() == dock.cell_spin.minimum()
     assert dock.engine.frame.cell == pytest.approx(dock.cell_spin.minimum())
-    assert session.slice_resolution("A") == {"cell": 0.001}
+    assert session.slice_choices.slice_resolution("A") == {"cell": 0.001}
 
 
 def test_picking_a_saved_cube_remembers_its_resolution(docked_two_grids):
@@ -3279,11 +3281,11 @@ def test_picking_a_saved_cube_remembers_its_resolution(docked_two_grids):
     dock.cell_spin.setValue(0.3)
     dock.flush_debounce()
     assert dock.engine.wait_for_preparation(20_000)
-    assert session.slice_resolution("A")["cell"] == pytest.approx(0.3)
+    assert session.slice_choices.slice_resolution("A")["cell"] == pytest.approx(0.3)
 
     dock.cube_combo.setCurrentText("A__res")
     assert dock.engine.wait_for_preparation(20_000)
-    remembered = session.slice_resolution("A")
+    remembered = session.slice_choices.slice_resolution("A")
     assert set(remembered) == {
         "cell",
         "dz_ns",
@@ -4205,7 +4207,7 @@ def test_a_realistic_old_record_restores_inside_the_bounds_when_the_engine_holds
     # not the clamped one on show: the clamp is no edit (`_clamp_z_to_prepared`),
     # so a later change that frees the data brings the record's end back.
     median = dock.engine.median_zero()
-    remembered = session.slice_resolution("A")
+    remembered = session.slice_choices.slice_resolution("A")
     spin = 5e-4  # the z spins hold three decimals
     for end in ("t0_ns", "t1_ns"):
         shifted = retime_ns(record["z"][end], 0.0, median)
@@ -5115,8 +5117,8 @@ def test_real_grid2_slice_depth_follows_the_grid_with_an_override_on_the_first_l
 def test_view_settings_carry_this_grids_colours(docked):
     dock, session = docked
     assert (dock.view_settings().colours, dock.view_settings().style) == ("nsgeo", None)
-    session.set_slice_colours("grid", own=True, style="<qgis>mine</qgis>")
-    session.set_slice_colours("site", own=False, style="<qgis>site</qgis>")
+    session.slice_choices.set_slice_colours("grid", own=True, style="<qgis>mine</qgis>")
+    session.slice_choices.set_slice_colours("site", own=False, style="<qgis>site</qgis>")
     view = dock.view_settings()
     assert (view.colours, view.style) == ("own", "<qgis>mine</qgis>")
 
@@ -5127,12 +5129,18 @@ def test_apply_view_restores_the_colours_and_an_older_record_leaves_them(docked)
     dock.apply_view(
         dataclasses.replace(view, colours="own", style="<qgis>mine</qgis>"), spacing_m=0.5
     )
-    assert session.slice_colours("grid") == {"own": True, "style": "<qgis>mine</qgis>"}
+    assert session.slice_choices.slice_colours("grid") == {
+        "own": True,
+        "style": "<qgis>mine</qgis>",
+    }
     assert dock.colours_combo.currentIndex() == 1 and not dock.stretch_combo.isEnabled()
     dock.apply_view(dataclasses.replace(view, colours=None, style=None), spacing_m=0.5)
-    assert session.slice_colours("grid")["own"] is True
+    assert session.slice_choices.slice_colours("grid")["own"] is True
     dock.apply_view(dataclasses.replace(view, colours="nsgeo", style=None), spacing_m=0.5)
-    assert session.slice_colours("grid") == {"own": False, "style": "<qgis>mine</qgis>"}
+    assert session.slice_choices.slice_colours("grid") == {
+        "own": False,
+        "style": "<qgis>mine</qgis>",
+    }
     assert dock.colours_combo.currentIndex() == 0 and dock.stretch_combo.isEnabled()
 
 
@@ -5151,11 +5159,14 @@ def test_the_colours_choice_needs_an_open_survey(qgis_app):
 def test_a_cube_saved_under_the_plugin_colours_keeps_no_style(docked):
     """Review finding 6: restoring it must not replace a style refined since."""
     dock, session = docked
-    session.set_slice_colours("grid", own=False, style="<qgis>refined</qgis>")
+    session.slice_choices.set_slice_colours("grid", own=False, style="<qgis>refined</qgis>")
     view = dock.view_settings()
     assert (view.colours, view.style) == ("nsgeo", None)
     dock.apply_view(view, spacing_m=0.5)
-    assert session.slice_colours("grid") == {"own": False, "style": "<qgis>refined</qgis>"}
+    assert session.slice_choices.slice_colours("grid") == {
+        "own": False,
+        "style": "<qgis>refined</qgis>",
+    }
 
 
 def test_the_symbology_button_is_off_while_coverage_shows(docked):
@@ -5377,12 +5388,12 @@ def _assert_at_the_floor_and_built(dock):
 def test_a_remembered_dz_below_the_floor_comes_back_at_the_floor(docked_two_grids):
     dock, session = docked_two_grids
     assert dock.engine.wait_for_preparation(20_000)
-    session.remember_slice_resolution("A", dz_ns=0.001)
+    session.slice_choices.remember_slice_resolution("A", dz_ns=0.001)
     dock.grid_combo.setCurrentText("B")
     assert dock.engine.wait_for_preparation(20_000)
     dock.grid_combo.setCurrentText("A")
     _assert_at_the_floor_and_built(dock)
-    assert session.slice_resolution("A")["dz_ns"] == 0.001, "the record stands"
+    assert session.slice_choices.slice_resolution("A")["dz_ns"] == 0.001, "the record stands"
 
 
 @pytest.fixture
@@ -5429,7 +5440,9 @@ def test_a_saved_cube_with_dz_below_the_floor_restores_at_the_floor(docked_fine_
     assert dock.dz_spin.minimum() == pytest.approx(_first_dt(session, "A"), abs=1e-4)
     _assert_at_the_floor_and_built(dock)
     assert record["z"]["dz_ns"] == 0.001
-    assert session.slice_resolution("A")["dz_ns"] == 0.001, "the record is remembered as saved"
+    assert session.slice_choices.slice_resolution("A")["dz_ns"] == 0.001, (
+        "the record is remembered as saved"
+    )
 
 
 @pytest.mark.parametrize("lines", ["none", "stale_first"])
@@ -5992,7 +6005,7 @@ def _record_set_source(dock, monkeypatch):
 def test_the_panel_follows_a_preset_written_for_the_grid_it_shows(docked_empty_grid):
     dock, session, _ = docked_empty_grid
     assert dock.preset_combo.currentText() == "a"
-    session.set_slice_preset("A", "p")
+    session.slice_choices.set_slice_preset("A", "p")
     assert dock.preset_combo.currentText() == "p"
 
 
@@ -6001,12 +6014,14 @@ def test_the_panel_ignores_its_own_writes_other_grids_and_other_fields(
 ):
     dock, session, _ = docked_empty_grid
     session.add_grid(Grid("B", (0.0, 0.0), 0.0, 6.0, 6.0, "EPSG:32616", 0.5))
-    session.set_slice_preset("A", "p")
+    session.slice_choices.set_slice_preset("A", "p")
     assert dock.engine.wait_for_preparation(20_000)
     choices = _record_set_source(dock, monkeypatch)
-    session.remember_slice_resolution("A", cell=0.4)
-    session.set_slice_preset("B", "a")  # another grid
-    session.remember_slice_source("A", preset="p", lines=None)  # the panel's own kind of write
+    session.slice_choices.remember_slice_resolution("A", cell=0.4)
+    session.slice_choices.set_slice_preset("B", "a")  # another grid
+    session.slice_choices.remember_slice_source(
+        "A", preset="p", lines=None
+    )  # the panel's own kind of write
     assert dock.preset_combo.currentText() == "p"
     assert choices == []
 
@@ -6033,7 +6048,7 @@ def test_an_import_into_the_shown_empty_grid_prepares_with_the_imports_preset_on
     assert dock.engine.line_count == 2
     # a Choose-lines change keeps P in the grid's remembered source
     dock.set_included(tuple(session.keys())[:1])
-    assert session.slice_source("A")["preset"] == "p"
+    assert session.slice_choices.slice_source("A")["preset"] == "p"
 
 
 def test_the_ramp_button_is_live_when_the_symbology_button_is(docked):

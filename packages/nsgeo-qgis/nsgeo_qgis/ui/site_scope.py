@@ -204,7 +204,7 @@ def grid_keys(
 def default_preset(session: Any, grid_id: str) -> str | None:
     """The grid's remembered preset if it still exists, else the first (spec 4.2)."""
     presets = sorted(session.site.presets)
-    remembered = (session.slice_source(grid_id) or {}).get("preset")
+    remembered = (session.slice_choices.slice_source(grid_id) or {}).get("preset")
     if remembered in presets:
         return str(remembered)
     return presets[0] if presets else None
@@ -217,7 +217,7 @@ def source_keys(
     if none is remembered or they have all left the grid (#74, #100: the reading
     `SlicesDock._read_remembered_lines` gives This grid, so both scopes agree)."""
     every = grid_keys(session, grid_id, by_grid)
-    lines = (session.slice_source(grid_id) or {}).get("lines")
+    lines = (session.slice_choices.slice_source(grid_id) or {}).get("lines")
     if lines is None:
         return every
     wanted = set(lines)
@@ -230,7 +230,7 @@ def included_grids(
 ) -> tuple[str, ...]:
     """The remembered included grids, in site order; every grid with lines if none."""
     ids = [grid.id for grid in session.gpr_grids()]
-    stored = session.site_view().get("grids")
+    stored = session.slice_choices.site_view().get("grids")
     if stored is None:
         wanted = set(by_grid if by_grid is not None else keys_by_grid(session))
     else:
@@ -241,13 +241,13 @@ def included_grids(
 def stored_transform(session: Any, offered: Iterable[str], fallback: str) -> str:
     """The remembered transform, or `fallback` when none is stored or it is not
     offered any more (ruling T2-c: `set_site_view` does not validate it)."""
-    stored = session.site_view().get("transform")
+    stored = session.slice_choices.site_view().get("transform")
     return stored if stored in set(offered) else fallback
 
 
 def stored_method(session: Any) -> str:
     """The remembered normalisation; "none" when absent (spec 4.6: off by default)."""
-    return str(session.site_view().get("normalisation") or "none")
+    return str(session.slice_choices.site_view().get("normalisation") or "none")
 
 
 def site_source(session: Any, included: Iterable[str], transform_text: str) -> SiteSource:
@@ -734,7 +734,9 @@ class SiteScope:
         # #71: the finish the user chose for the site, before the rows'
         # tooltip turns the max distance into metres. Quietly: a restore never
         # writes (interpolation spec §8).
-        dock.site_finish.set_value(SliceFinish().updated(self.session.site_resolution()))
+        dock.site_finish.set_value(
+            SliceFinish().updated(self.session.slice_choices.site_resolution())
+        )
         self.refresh_rows()
         if panel.selected_grid() is None:
             panel.select_grid(dock.grid_combo.currentText() or None)
@@ -826,7 +828,7 @@ class SiteScope:
 
     def gains(self) -> dict[str, float]:
         """Each included grid's manual gain (spec 4.6), from the survey."""
-        return {g: self.session.grid_gain(g) for g in self.included()}
+        return {g: self.session.slice_choices.grid_gain(g) for g in self.included()}
 
     def velocities(self) -> dict[str, VelocityModel | None]:
         return site_velocities(self.session, self.engine)
@@ -846,7 +848,7 @@ class SiteScope:
             raise ValueError("the survey has no preset to prepare the grid with")
         every = set(grid_keys(self.session, grid_id))
         lines = None if set(keys) == every else tuple(keys)
-        self.session.remember_slice_source(grid_id, preset=preset, lines=lines)
+        self.session.slice_choices.remember_slice_source(grid_id, preset=preset, lines=lines)
         self.send_source()
 
     def on_session_changed(self) -> None:
@@ -908,7 +910,7 @@ class SiteScope:
             included = tuple(grid_ids)
             if included == self.included():
                 return
-            self.session.set_site_view(grids=included)
+            self.session.slice_choices.set_site_view(grids=included)
             if included != self.cell_seeded_for:
                 self.seed_resolution(included)
             self.send_source()
@@ -918,7 +920,7 @@ class SiteScope:
 
     def _on_transform_changed(self, text: str) -> None:
         try:
-            self.session.set_site_view(transform=text)
+            self.session.slice_choices.set_site_view(transform=text)
             self.refill_palette()
             self.send_source()
             self.schedule_refresh()
@@ -927,21 +929,25 @@ class SiteScope:
 
     def _on_selected_changed(self, grid_id: str) -> None:
         try:
-            gain = self.session.grid_gain(grid_id) if grid_id and self.session.is_open else 1.0
+            gain = (
+                self.session.slice_choices.grid_gain(grid_id)
+                if grid_id and self.session.is_open
+                else 1.0
+            )
             self.dock.normalisation_panel.set_grid(grid_id or None, gain)
         except Exception as exc:  # noqa: BLE001 -- a slot on a panel signal
             _log(f"could not follow the selected grid: {exc}")
 
     def _on_method_changed(self, method: str) -> None:
         try:
-            self.session.set_site_view(normalisation=method)
+            self.session.slice_choices.set_site_view(normalisation=method)
             self.schedule_refresh()
         except Exception as exc:  # noqa: BLE001 -- a slot on a panel signal
             self.dock.error.emit(f"could not change the normalisation: {exc}")
 
     def _on_gain_changed(self, grid_id: str, gain: float) -> None:
         try:
-            self.session.set_grid_gain(grid_id, gain)
+            self.session.slice_choices.set_grid_gain(grid_id, gain)
             self.schedule_refresh()
         except Exception as exc:  # noqa: BLE001 -- a slot on a panel signal
             self.dock.error.emit(f"could not change grid {grid_id!r}'s gain: {exc}")
@@ -958,7 +964,7 @@ class SiteScope:
             if self.showing and self.session.is_open:
                 if field in ("method", "max_distance_spacings"):
                     self.dock.fill_picture.unlatch()
-                self.session.remember_site_resolution(**{field: value})
+                self.session.slice_choices.remember_site_resolution(**{field: value})
                 self.refresh_rows()
                 self.finish_debounce.start()
         except Exception as exc:  # noqa: BLE001 -- a slot on `FinishPanel.edited`
@@ -987,7 +993,7 @@ class SiteScope:
             floor, cell = seed
             set_cell_floor(dock, floor)
             set_spins_quietly(dock, cell=cell)
-        remembered = self.session.site_resolution() if is_open else {}
+        remembered = self.session.slice_choices.site_resolution() if is_open else {}
         if "cell" in remembered:
             set_spins_quietly(dock, cell=remembered["cell"])
         self.cell_seeded_for = included
@@ -1035,7 +1041,7 @@ class SiteScope:
         floor = site_dt_floor(self.session, included if included else self.included())
         if floor is not None:
             set_dz_floor(dock, floor)
-        remembered = self.session.site_resolution()
+        remembered = self.session.slice_choices.site_resolution()
         z0 = max(remembered["t0_ns"], low) if "t0_ns" in remembered else low
         z1 = min(remembered["t1_ns"], high) if "t1_ns" in remembered else high
         if z1 <= z0:
@@ -1466,7 +1472,7 @@ class SiteScope:
         return z.t0_ns + self.dock.slice_slider.value() * z.dz_ns, thickness * z.dz_ns
 
     def fill_record(self) -> dict[str, Any]:
-        return dict(self.session.site_resolution()) if self.session.is_open else {}
+        return dict(self.session.slice_choices.site_resolution()) if self.session.is_open else {}
 
     def warnings(self) -> list[Entry]:
         """What stands in the way of the site, for the Warnings section: the

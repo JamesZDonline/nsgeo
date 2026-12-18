@@ -491,7 +491,7 @@ class SurfacesDock(QgsDockWidget):
             else:
                 self.stretch_spin.setEnabled(True)
                 self.stretch_spin.setToolTip(STRETCH_TIP)
-                self.stretch_spin.setValue(self.session.view_stretch(chosen))
+                self.stretch_spin.setValue(self.session.slice_choices.view_stretch(chosen))
         finally:
             self._loading = was
 
@@ -500,7 +500,7 @@ class SurfacesDock(QgsDockWidget):
         if self._loading or chosen == ALL_GRIDS or not self.session.is_open:
             return
         try:
-            self.session.set_view_stretch(chosen, self.stretch_spin.value())
+            self.session.slice_choices.set_view_stretch(chosen, self.stretch_spin.value())
         except (ValueError, RuntimeError) as exc:
             self.problem.emit(write_failure_text(str(exc)))
 

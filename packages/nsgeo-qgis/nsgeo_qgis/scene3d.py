@@ -299,7 +299,7 @@ class Scene3D:
         return (g.origin, g.azimuth, g.size_x, g.size_y, g.crs)
 
     def _stretch(self, grid: str) -> float:
-        return self.session.view_stretch(grid)
+        return self.session.slice_choices.view_stretch(grid)
 
     def _picks_alive(self) -> bool:
         layer = self.picks_layer

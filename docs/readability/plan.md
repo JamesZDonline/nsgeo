@@ -21,7 +21,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 | # | File | Lines | Status |
 |---|------|------:|--------|
 | 1 | plugin.py | 4,668 | **done** (1,151 after the review commits); CI's whole QGIS tier is the check (call 35) |
-| 2 | session.py | 2,625 | split plan written (7 steps); steps 1–2 done (2,039) |
+| 2 | session.py | 2,625 | split plan written (7 steps); steps 1–3 done (1,751) |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
 | 5 | layers.py | 3,202 | not started |
@@ -1575,7 +1575,7 @@ Considered and not planned (call 37 has the details):
   edited, the surfaces files and the smoke set: 1,714 passed, 2
   skipped); `-m real_data` (70 passed, 2 skipped).
 
-- [ ] **Step 3. `SliceChoices`** (~290 lines). Move `COLOUR_SCOPES`,
+- [x] **Step 3. `SliceChoices`** (~290 lines). Move `COLOUR_SCOPES`,
   `_check_colour_scope`, `_merge_resolution` and the `# ---- slice
   sources and the site view` section (23 methods) to
   `session_parts/slice_choices.py`, class `SliceChoices(session, *,
@@ -1602,6 +1602,31 @@ Considered and not planned (call 37 has the details):
   test_plugin_edit_lines_apply, test_plugin_surface_layers,
   test_plugin_surfaces_dock, test_plugin_surfaces_walk_site. Run: those
   and the session files. Lines after: about 1,770.
+
+  **Done 2026-12-18: session.py 2,039 → 1,751 lines**;
+  `slice_choices.py` is 340. `SiteSession.__init__` builds
+  `self.slice_choices` right after `self.picks`, lending it
+  `require_site` and `mark_dirty` (convention 3). The moved code differs
+  from the original only there: eight `self._set_dirty(True)` became
+  `self._mark_dirty()`, the three `slice_sources_changed` emits and
+  `import_sets_slice_preset`'s `keys_on_grid` go through
+  `self._session`, and `_update_source` became `update_source`. The
+  section comment moved with it. session.py no longer imports `copy`,
+  `NORMALISATION_METHODS` or `scene_stretch`. No `Site` field read
+  needed care: outside session.py nothing reads `site.site_view` or
+  `site.slice_colours`, and no other class has a method of a moved name.
+  64 source calls in 11 files and 436 test calls in 19 files now go
+  through `session.slice_choices`. Two more tests reached in than the
+  list above, by name strings: the thread spies in
+  test_plugin_slice_export_dialogs and test_plugin_site_scope (call 46).
+  Checks: ruff; the pure tier (681 passed, 4 skipped); 50 QGIS test
+  files (the session files, every file that names a moved name, the
+  files for each source module edited and the smoke set: 2,275 passed, 2
+  skipped, 1 failed). The one failure is call 35's
+  `test_an_open_cut_shows_the_message_when_its_engine_goes_away`, with
+  the processor at its 2.2 GHz base speed; run alone, it failed the same
+  way at ee1173ed, the commit before this step. `-m real_data` (70
+  passed, 2 skipped).
 
 - [ ] **Step 4. `LineCorrections`** (~175 lines). Move
   `set_travel_shift`, `_carry_row_windows`, `set_not_a_carry`,
@@ -2296,7 +2321,7 @@ the old home) was added after the review.
       - "The big pieces" and `###` headings in `docs/code-map.md`, which
         settles (c).
 
-### session.py (calls 36–44)
+### session.py (calls 36–46)
 
 36. **Parts held as attributes, and callers changed to reach them.**
     `session.add_pick(…)` becomes `session.picks.add_pick(…)`,
@@ -2421,3 +2446,32 @@ the old home) was added after the review.
     list "keeps numpy out of session.py's imports entirely". It was
     already untrue (session.py imports numpy for the memory budget), and
     it now sits in picks.py. It stays word for word, as call 38 says.
+46. **Step 3's small choices.** (a) Two tests spy on the session's
+    methods by name, to prove that an export reads nothing off the GUI
+    thread:
+    `test_a_real_export_touches_no_live_engine_or_session_off_the_gui_thread`
+    (test_plugin_slice_export_dialogs.py) and
+    `test_a_real_site_export_touches_no_live_engine_or_session_off_the_gui_thread`
+    (test_plugin_site_scope.py). Each looped over names on the session,
+    `grid_gain` among them. The first guards each name with `hasattr`,
+    so after the move it would have skipped `grid_gain` silently and
+    still passed, spying on less than before. Both loops now pair each
+    name with its owner (`s.slice_choices` for `grid_gain`), in the same
+    order and, in the first, with the same guard. What they assert is
+    unchanged. A spy on the part sees every call the spy on the session
+    saw, because every `grid_gain` call now goes through
+    `session.slice_choices`. (b) `ruff format` re-wrapped the lines that
+    the longer `session.slice_choices.…` path took past 100 columns, in
+    13 files, among them ui/slices_dock.py, ui/site_scope.py and the two
+    import dialogs. There a one-line conditional such as `entry = … if …
+    else None` now spans several lines. Layout only. (c) Comments that
+    name a moved method without naming its home stay as written, as in
+    call 45: `set_site_view` in ruling T2-c's notes (ui/site_scope.py and
+    its test), `slice_resolution` / `site_resolution` in
+    ui/fill_picture.py's docstring, and `remember_slice_resolution` in a
+    test docstring. The two that named `SiteSession.` (ui/slices_dock.py)
+    now name `SliceChoices.`. (d) The new module's docstring sends the
+    reader to ui/slices_dock.py and ui/site_scope.py, the two pages that
+    read and write most of these choices. The import dialogs, the mag
+    panel, the 3-D view, the surfaces and the ParaView export also call
+    it.

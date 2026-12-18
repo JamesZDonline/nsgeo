@@ -153,8 +153,8 @@ def test_mag_view_and_setup_merge_and_dirty_only_on_change(mag_site):
 
 def test_mag_colours_are_a_scope(mag_site):
     session, _ = mag_site
-    session.set_slice_colours("mag", own=True)
-    assert session.slice_colours("mag") == {"own": True}
+    session.slice_choices.set_slice_colours("mag", own=True)
+    assert session.slice_choices.slice_colours("mag") == {"own": True}
 
 
 def test_a_saved_mag_site_reopens_with_its_files(mag_site):

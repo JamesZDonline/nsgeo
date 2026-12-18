@@ -81,7 +81,7 @@ class PresetBox(QWidget):
         self._new = new
         self._deleted = None
         try:
-            start = self.session.import_preset(None if new else grid_id)
+            start = self.session.slice_choices.import_preset(None if new else grid_id)
         except Exception:  # noqa: BLE001 -- a closed site: start on None
             start = None
         self._fill(start)
@@ -184,6 +184,6 @@ class PresetBox(QWidget):
 
     def _sets_slices(self, grid_id: str) -> bool:
         try:
-            return bool(self.session.import_sets_slice_preset(grid_id))
+            return bool(self.session.slice_choices.import_sets_slice_preset(grid_id))
         except Exception:  # noqa: BLE001 -- a grid that is gone, a closed site
             return False

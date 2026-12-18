@@ -790,7 +790,7 @@ class Surfaces:
             report(_VOLUME_SHARE + (100 - _VOLUME_SHARE) * (k + 1) / len(records))
         del vol, got
         # Remembered last: a build that is refused or cancelled leaves the grid's choice alone.
-        self.session.remember_volume(grid_id, **choice.to_record())
+        self.session.slice_choices.remember_volume(grid_id, **choice.to_record())
         return choice, out
 
     def line_label(self, key: str) -> str:

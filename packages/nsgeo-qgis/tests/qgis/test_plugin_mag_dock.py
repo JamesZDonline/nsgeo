@@ -115,15 +115,18 @@ def test_own_colours_are_kept_in_the_mag_scope(world):
     assert not dock.own_colours_on()
     dock.colours_combo.setCurrentIndex(1)
     assert dock.own_colours_on()
-    assert session.slice_colours("mag")["own"] is True
-    assert session.slice_colours("grid") == {} and session.slice_colours("site") == {}
+    assert session.slice_choices.slice_colours("mag")["own"] is True
+    assert (
+        session.slice_choices.slice_colours("grid") == {}
+        and session.slice_choices.slice_colours("site") == {}
+    )
     style = dock.own_style()
     assert isinstance(style, str) and style  # seeded from the palette and reported
     assert dock.symbology_button.isEnabled()
     dock.set_scope("site")
     assert dock.own_colours_on()  # one scope serves both buttons (P9)
     dock.set_own_style("<qgis/>")
-    assert session.slice_colours("mag")["style"] == "<qgis/>"
+    assert session.slice_choices.slice_colours("mag")["style"] == "<qgis/>"
     dock.colours_combo.setCurrentIndex(0)
     assert not dock.own_colours_on()
     assert not dock.symbology_button.isEnabled()

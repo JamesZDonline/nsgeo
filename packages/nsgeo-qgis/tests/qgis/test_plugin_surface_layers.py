@@ -164,7 +164,9 @@ def test_a_stale_surface_is_labelled_and_keeps_its_last_build(built_site, shown)
     (layer,) = _by_feature(project, record.feature_id)
     key = layer.customProperty(PROP_BUILD)
     assert layer.name() == "Bowl"
-    session.remember_volume(GRID, period_ns=3.0)  # a volume parameter: the surface is stale
+    session.slice_choices.remember_volume(
+        GRID, period_ns=3.0
+    )  # a volume parameter: the surface is stale
     assert surfaces.state(record.feature_id).stale == ("volume",)
     sl.sync()
     (layer,) = _by_feature(project, record.feature_id)
