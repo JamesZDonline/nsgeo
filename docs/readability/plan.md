@@ -21,7 +21,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 | # | File | Lines | Status |
 |---|------|------:|--------|
 | 1 | plugin.py | 4,668 | **done** (1,151 after the review commits); CI's whole QGIS tier is the check (call 35) |
-| 2 | session.py | 2,625 | split plan written (7 steps); steps 1–6 done (1,456) |
+| 2 | session.py | 2,625 | split plan written (7 steps); all 7 done (1,481); next: the whole QGIS tier, the code map, then done |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
 | 5 | layers.py | 3,202 | not started |
@@ -1804,12 +1804,38 @@ Considered and not planned (call 37 has the details):
   edited, and the smoke set: 1,807 passed); `-m real_data` (70 passed, 2
   skipped).
 
-- [ ] **Step 7. Tidy session.py.** Add a paragraph to the module
+- [x] **Step 7. Tidy session.py.** Add a paragraph to the module
   docstring saying which parts hold which jobs and what stays; the first
   paragraph and the main-thread note stay word for word. Check that each
   `# ----` section comment still names what is under it. Drop any import
   nothing uses (ruff's F401 will have caught each one as its code moved).
   Run: the session files and the smoke set. Lines after: about 1,500.
+
+  **Done 2026-12-18: session.py 1,456 → 1,481 lines.** The module
+  docstring has two new paragraphs after the main-thread note, which stays
+  word for word, as does the first paragraph. The first lists the five
+  parts by the attribute that holds each (`picks`, `slice_choices`,
+  `line_corrections`, `line_velocity`, `mag`), with its module and its
+  job. The second names `geopackage_file.py` and says what stays, in the
+  order of the section comments. session_parts/__init__.py's docstring
+  gains one clause saying that session.py's module docstring lists the
+  parts. Section comments: every `# ----` comment names what is under it
+  but one, and that one did before the split as well. `# ---- the loaded
+  lines' memory (#32)` sat over `channel`, `set_channel`, `set_trace`,
+  `set_selection` and `clear_selection` as well as the four budget
+  methods. The budget block (its heading, `loaded_bytes`, `_line_bytes`,
+  `_shown` and `_keep_to_budget`: 55 lines) now follows
+  `clear_selection`, just before `# ---- preview`, so `# ---- current
+  line, samples, cursor` heads the channel, cursor and selection methods
+  (call 50). No code changed: every method of the class parses to the
+  same syntax tree as before, and only their order moved.
+  `resolved_velocity` (under `# ---- lines`) and `grid_depth_velocity`
+  and `grid_depth_line` (under `# ---- cuts`) are where they stood before
+  the split. No import to drop: ruff's F401 finds none, and session.py's
+  own `_log` is still used by `line_zero` (call 39). Checks: ruff; the
+  pure tier (681 passed, 4 skipped); the six session files and the smoke
+  set (10 files: 459 passed); `-m real_data` (70 passed, 2
+  skipped).
 
 Then, as the rules say: the whole QGIS tier (`qgis_tests.sh full`), the
 session's section of `docs/code-map.md` (session.py and each
@@ -2412,7 +2438,7 @@ the old home) was added after the review.
       - "The big pieces" and `###` headings in `docs/code-map.md`, which
         settles (c).
 
-### session.py (calls 36–49)
+### session.py (calls 36–50)
 
 36. **Parts held as attributes, and callers changed to reach them.**
     `session.add_pick(…)` becomes `session.picks.add_pick(…)`,
@@ -2660,3 +2686,23 @@ the old home) was added after the review.
     patch (test_plugin_session.py) is reached through the `mark_dirty`
     lambda. (g) `session.mag.mag_grids()` and the like stutter, as call
     43 (c) foresaw; the rules keep method names.
+50. **Step 7's small choices.** (a) The memory budget block moved
+    below the cursor methods. It was the one section comment in
+    session.py that misnamed what was under it, and it already did in
+    the session.py the split started from (bcd827ce, lines 2137–2236),
+    so the split did not cause it. I moved the block rather than add a
+    new heading over `channel`, because then the two headings that were
+    already there both say what is under them, with no new words. Only
+    the order changed; to undo it, move the 55 lines back above
+    `channel`. (b) The module docstring lists the parts by attribute,
+    with the module and the job, then says what stays, in section order.
+    The package docstring points at that list rather than repeating it,
+    so there is one list to keep true. (c) Two headings were left as
+    they stood before the split: `# ---- GPR grids` also heads
+    `line_for_key` and `ruled_for`, and `# ---- cuts` also heads
+    `grid_depth_velocity` and `grid_depth_line`, which hand a cut its
+    grid's velocity. Neither is wrong enough to need a move, and the
+    rules say not to rewrite comments on code that is not moving. (d)
+    session.py ends at 1,481 lines, near the plan's 1,500, for call 37's
+    reasons. The parts' own section comments were left as they moved,
+    including `# ---- picks (spec §4)` in `Picks` (call 45 (d)).

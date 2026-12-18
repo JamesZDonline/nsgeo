@@ -6,7 +6,8 @@ that needs only the session's public names lives here instead, in a file
 named for that job. Start in session.py: `SiteSession.__init__` builds
 each part after the session's own fields and keeps it as a public
 attribute named for its job, and a caller reaches the part's methods
-through that attribute. A module here that keeps no state of its own is
+through that attribute; session.py's module docstring lists the parts
+and the job each holds. A module here that keeps no state of its own is
 plain functions the session calls: `geopackage_file.py` is which file is
 the site's GeoPackage, which `SiteSession._install` asks once per open.
 

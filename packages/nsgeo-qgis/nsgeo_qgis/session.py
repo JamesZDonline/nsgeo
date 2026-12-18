@@ -10,6 +10,31 @@ Main-thread only: every method call and every signal handler is expected to
 run on the Qt main thread. A background loader (a QgsTask worker) must marshal
 its result back to the main thread and call into the session from there --
 none of this is protected by a lock.
+
+A job that needs only the session's public names is one of its parts, in
+session_parts/. `__init__` builds each part and keeps it as an attribute,
+and a caller reaches the part's methods through it:
+
+- `picks` (session_parts/picks.py): adding, deleting and undoing picks, and
+  reading a line's picks from the store;
+- `slice_choices` (slice_choices.py): what the Slices page remembers per
+  grid and for Whole site, each scope's colours, and the preset an import
+  starts on;
+- `line_corrections` (line_corrections.py): a line's trims and kept rows,
+  its GPS carry rows, and a GPS line's destagger;
+- `line_velocity` (line_velocity.py): a line's velocity and where it came
+  from, its stored hyperbola fits and its antenna separation;
+- `mag` (mag_grids.py): everything magnetometer, from mag grids and files
+  to their steps and the Processing panel's mag target.
+
+`_install` asks session_parts/geopackage_file.py which file is the site's
+GeoPackage. What stays here is what many jobs share or most of the plugin
+calls: the signals; opening, saving and closing; the lookups and the
+site's CRS; grids, adding and removing lines, Edit lines… and Move to
+grid; cuts, and which velocity a line or a cut uses; the processing
+stacks, presets and cubes; and the working line, with its loaded samples
+and their memory budget (#32), the trace cursor, the selection and the
+preview.
 """
 
 from __future__ import annotations
@@ -1318,6 +1343,50 @@ class SiteSession(QObject):
         self._keep_to_budget()
         self.line_loaded.emit(key)
 
+    def channel(self, key: str) -> int:
+        return self._channel.get(key, 0)
+
+    def set_channel(self, key: str, channel: int) -> None:
+        profiles = self._profiles.get(key)
+        if profiles is None or not 0 <= channel < len(profiles):
+            raise IndexError(f"line {key!r} has no channel {channel}")
+        if channel == self._channel.get(key, 0):
+            return
+        self._channel[key] = channel
+        self._attach_source(key, self.stack_for(key))
+        self.stack_changed.emit(key)
+
+    def set_trace(self, key: str, index: int) -> None:
+        if key != self._current_key:
+            return
+        if is_cut_key(key):
+            # The column count belongs to the section, so only the bottom clamps (plan call 4).
+            index = max(-1, int(index))
+        else:
+            index = max(0, min(int(index), self.line_for_key(key).n_traces - 1))
+        if index != self._current_trace:
+            self._current_trace = index
+            self.trace_changed.emit(key, index)
+
+    def set_selection(self, key: str, start: int, end: int) -> None:
+        if key != self._current_key:
+            return
+        lo, hi = sorted((int(start), int(end)))
+        n = 1 << 62 if is_cut_key(key) else self.line_for_key(key).n_traces
+        # Each end is clamped independently into [0, n - 1]. That means this
+        # can never land on (-1, -1): clearing the selection is exclusively
+        # clear_selection()'s job, and a caller cannot accidentally forge the
+        # "cleared" sentinel by dragging off either edge.
+        sel = (max(0, min(lo, n - 1)), max(0, min(hi, n - 1)))
+        if sel != self._selection:
+            self._selection = sel
+            self.selection_changed.emit(key, sel[0], sel[1])
+
+    def clear_selection(self) -> None:
+        if self._selection != (-1, -1) and self._current_key is not None:
+            self._selection = (-1, -1)
+            self.selection_changed.emit(self._current_key, -1, -1)
+
     # ---- the loaded lines' memory (#32) ------------------------------------
     def loaded_bytes(self) -> int:
         """The memory the loaded lines hold: their samples and what each
@@ -1372,50 +1441,6 @@ class SiteSession(QObject):
             total -= costs[key]
             if total <= budget:
                 return
-
-    def channel(self, key: str) -> int:
-        return self._channel.get(key, 0)
-
-    def set_channel(self, key: str, channel: int) -> None:
-        profiles = self._profiles.get(key)
-        if profiles is None or not 0 <= channel < len(profiles):
-            raise IndexError(f"line {key!r} has no channel {channel}")
-        if channel == self._channel.get(key, 0):
-            return
-        self._channel[key] = channel
-        self._attach_source(key, self.stack_for(key))
-        self.stack_changed.emit(key)
-
-    def set_trace(self, key: str, index: int) -> None:
-        if key != self._current_key:
-            return
-        if is_cut_key(key):
-            # The column count belongs to the section, so only the bottom clamps (plan call 4).
-            index = max(-1, int(index))
-        else:
-            index = max(0, min(int(index), self.line_for_key(key).n_traces - 1))
-        if index != self._current_trace:
-            self._current_trace = index
-            self.trace_changed.emit(key, index)
-
-    def set_selection(self, key: str, start: int, end: int) -> None:
-        if key != self._current_key:
-            return
-        lo, hi = sorted((int(start), int(end)))
-        n = 1 << 62 if is_cut_key(key) else self.line_for_key(key).n_traces
-        # Each end is clamped independently into [0, n - 1]. That means this
-        # can never land on (-1, -1): clearing the selection is exclusively
-        # clear_selection()'s job, and a caller cannot accidentally forge the
-        # "cleared" sentinel by dragging off either edge.
-        sel = (max(0, min(lo, n - 1)), max(0, min(hi, n - 1)))
-        if sel != self._selection:
-            self._selection = sel
-            self.selection_changed.emit(key, sel[0], sel[1])
-
-    def clear_selection(self) -> None:
-        if self._selection != (-1, -1) and self._current_key is not None:
-            self._selection = (-1, -1)
-            self.selection_changed.emit(self._current_key, -1, -1)
 
     # ---- preview (spec §3.3) ----------------------------------------------
     def set_preview(self, key: str | None, trace: int = -1) -> None:
