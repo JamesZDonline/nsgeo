@@ -3,15 +3,16 @@
 Holds `ExportJob`, what the Slices page's Export… hands the background task
 and needs again when the task ends, and `ExportFinish`, which
 `NsgeoPlugin.initGui` builds right after `MagExportFlow`. The Export code in
-plugin.py builds an `ExportJob`, removes the layers on the files it is about
-to write, and starts an `ExportTask` (export_task.py) whose `on_done` calls
-`finish_export` on the GUI thread. That adds the new file and its coverage
-companion through exported_layers.py's `ExportedLayers`, puts back the layers
-a cancel or a failure left out (`restore_layers`, `restore_note`) and says
-what happened. `cancel_export` stops the export in flight when the site
-closes (`on_site_closed_for_export`, connected to `site_closed`) or the
-plugin unloads; `export_epoch` lets an export that started on an earlier
-site know it ended on another.
+slice_export_flow.py (`SliceExportFlow`) builds an `ExportJob`, removes the
+layers on the files it is about to write, and starts an `ExportTask`
+(export_task.py) whose `on_done` calls `finish_export` on the GUI thread.
+That adds the new file and its coverage companion through
+exported_layers.py's `ExportedLayers`, puts back the layers a cancel or a
+failure left out (`restore_layers`, `restore_note`) and says what happened.
+`cancel_export` stops the export in flight when the site closes
+(`on_site_closed_for_export`, connected to `site_closed`) or the plugin
+unloads; `export_epoch` lets an export that started on an earlier site know
+it ended on another.
 
 Its slots guard their bodies, as plugin.py's module docstring explains;
 "the module docstring" in the comments below means that one.

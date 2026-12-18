@@ -1,4 +1,4 @@
-"""`plugin.py`'s two Task 6 dialogs: `save_cube`/`export_geotiff`, driven end to end.
+"""`SliceExportFlow`'s two Task 6 dialogs: `save_cube`/`export_geotiff`, driven end to end.
 
 Task 6 fix round 1, Important 4: nothing previously exercised `save_button`,
 `export_button`, either signal, `plugin.save_cube`, `plugin.export_geotiff`, or
@@ -106,14 +106,14 @@ def test_save_cube_refuses_a_click_before_preparation(plugin, message_log):
     disabled: a direct call (or a stale enabled state mid-race) must not
     reach the engine at all."""
     plugin, s = plugin
-    plugin.save_cube()
+    plugin.slice_export_flow.save_cube()
     assert any("prepare a slice source" in m for m in message_log)
     assert s.site.cubes == {}
 
 
 def test_export_geotiff_refuses_a_click_before_preparation(plugin, message_log, tmp_path):
     plugin, s = plugin
-    plugin.export_geotiff()
+    plugin.slice_export_flow.export_geotiff()
     assert any("prepare a slice source" in m for m in message_log)
     assert not any(tmp_path.glob("**/*.tif"))
 
@@ -892,7 +892,7 @@ def test_a_second_export_while_one_runs_is_refused_plainly(
         QCoreApplication.processEvents()
         assert not dock.export_button.isEnabled()
         before = len(shown)
-        plugin.export_geotiff()  # the entry, reachable without the button
+        plugin.slice_export_flow.export_geotiff()  # the entry, reachable without the button
         assert len(shown) == before, "no second dialog opens"
         assert any("already running" in m for m in message_log)
     finally:

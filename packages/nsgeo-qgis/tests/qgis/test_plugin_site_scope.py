@@ -1886,7 +1886,7 @@ def test_site_export_refuses_while_a_grid_prepares(
         )
         assert spin_until(dock.site_export_busy), "B never started preparing"
         assert site.ready_grids, "the test needs ready grids, or it asks the wrong question"
-        plugin._export_site()
+        plugin.slice_export_flow._export_site()
     finally:
         release.set()
     assert any("wait until the site's grids finish preparing" in m for m in message_log), (
@@ -1927,7 +1927,7 @@ def test_site_export_waits_only_for_the_included_grids(
         dock.site_panel.table.item(2, 0).setCheckState(Qt.CheckState.Unchecked)
         assert spin_until(lambda: dock.export_button.isEnabled())
         assert site.is_running, "C's cancelled read still runs: the case this test is about"
-        plugin._export_site()
+        plugin.slice_export_flow._export_site()
     finally:
         release.set()
     assert not any("wait until the site's grids" in m for m in message_log), message_log

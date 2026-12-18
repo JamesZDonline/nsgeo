@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: steps 1–16 of 19 done (1,853) |
+| 1 | plugin.py | 4,668 | splitting: steps 1–17 of 19 done (1,440) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -1044,7 +1044,7 @@ test files to run besides the smoke set and the real-data tests.
   2m30s); `test_plugin_site_scope.py` (203 passed, about 10m25s, in the
   background with a 30-minute limit); real_data (70 passed, 2 skipped).
 
-- [ ] **Step 17. `SliceExportFlow`** (~400 lines). Move `save_cube`,
+- [x] **Step 17. `SliceExportFlow`** (~400 lines). Move `save_cube`,
   `export_geotiff`, `_export_grid`, `_export_site`, `_export_dialog`,
   `_export_own_style`, `_clip`, `_offer_export` to
   `plugin_parts/slice_export_flow.py`, class `SliceExportFlow(session,
@@ -1063,7 +1063,62 @@ test files to run besides the smoke set and the real-data tests.
   `on_done` closure calls it after `finish_export`).
   Run: those four, `test_plugin_export_dialog.py`,
   `test_plugin_export_style.py`, `test_plugin_site_export.py`. Lines
-  after: —
+  after: **1,440** (slice_export_flow.py 502). Done 2026-12-18: the
+  plugin's attribute is `slice_export_flow`. No name had to lose an
+  underscore: the plugin connects `save_cube` and `export_geotiff`, which
+  were already public, and `_export_grid`, `_export_site`,
+  `_export_dialog`, `_export_own_style`, `_clip` and `_offer_export` are
+  called only from inside the part (and `_export_site` by two tests), so
+  they stay private. The code moved word for word apart from
+  `self.message` → `self._reporter.message` (11 places); a line-by-line
+  diff against HEAD shows only those and ruff's rewrapping of three calls.
+  The part is built on the line after `ExportFinish(...)` under one new
+  comment line, and the Slices panel's `save_cube_requested` and
+  `export_requested` connections moved down to it from just after
+  `choose_lines_requested`, in their old order. Each is its signal's only
+  connection (grep `\.save_cube_requested\.connect` and
+  `\.export_requested\.connect`: the other `export_requested` connection
+  is the Mag panel's own signal), and `SlicesDock` emits them only from its
+  Save cube… and Export GeoTIFF… buttons. `unload` calls
+  `slice_export_flow.dispose()` on the line after
+  `export_finish.dispose()`; it drops the Slices panel, the slice layer,
+  the site's layers and the session there (call 32). Twenty-nine imports
+  plugin.py no longer uses were dropped (`time_base_of`, `line_key`,
+  `PercentileClip`, `UnipolarClip`, `colormap_names`, `plan_windows`,
+  `QFileDialog`, `CountsClip`, `grid_preview`, `site_preview`,
+  `ExportResult`, `ExportTask`, `WriterPlan`, `start_export`, `ExportJob`,
+  `norm_path`, the four site_export.py names, the seven slice_export.py
+  names, `smallest_safe_cell` and `ExportDialog`). Tests repointed (how
+  they reach the code only): `plugin.save_cube` / `plugin.export_geotiff`
+  → `plugin.slice_export_flow.…` in `test_plugin_slice_export_dialogs.py`
+  (3 places); `plugin._export_site` →
+  `plugin.slice_export_flow._export_site` in `test_plugin_site_scope.py`
+  (2). Pointer comments renamed to the new home: the first line of
+  `test_plugin_slice_export_dialogs.py`'s module docstring (`plugin.py`'s
+  → `SliceExportFlow`'s), `test_plugin_slices_dock.py:4568`, three in
+  ui/slices_dock.py (`refresh_cube_combo`'s docstring twice,
+  `view_settings`'s once) and export_finish.py's module docstring ("The
+  Export code in plugin.py" → "in slice_export_flow.py
+  (`SliceExportFlow`)", rewrapped). Five mentions that tell history were
+  left word for word (call 32). Greps across `packages/` and `docs/`
+  outside `docs/superpowers/` for each moved name as
+  `plugin_module.<name>`, `setattr(plugin_module, "<name>"` (also split
+  over two lines), `"nsgeo_qgis.plugin.<name>"`, `plugin.<name>` and
+  `plugin._<name>`, and for every name the moved code looks up in its
+  module, found nothing left at the old home. `running_export`, which
+  `export_geotiff` looks up and plugin.py still imports, is patched on the
+  plugin module only by `test_plugin_surfaces_dock.py` and
+  `test_plugin_paraview_dialog.py`, around `build_surfaces` and
+  `export_paraview` (step 18). No test sets `plugin.slices_dock`,
+  `slice_layer`, `layers`, `session` or `export_finish` after `initGui`.
+  Run: `test_plugin_slice_export_dialogs.py`, `test_plugin_session.py`,
+  `test_plugin_export_dialog.py`, `test_plugin_export_style.py`,
+  `test_plugin_site_export.py`, `test_plugin_export_task.py`,
+  `test_plugin_band_times_on_add.py` (it unloads twice) and the smoke set
+  (524 passed, about 2m45s); `test_plugin_site_scope.py` (203 passed,
+  about 10m25s, in the background);
+  `test_plugin_slices_dock.py` (249 passed, about 80 s); real_data (70
+  passed, 2 skipped).
 
 - [ ] **Step 18. `Analysis3DFlow`** (~315 lines). Move `open_view3d`,
   `_close_view3d`, `export_paraview`, `_export_progress`,
@@ -1092,7 +1147,12 @@ test files to run besides the smoke set and the real-data tests.
   on), `test_plugin_scene3d.py` (`open_view3d`, `_close_view3d`). Run:
   those three, `test_plugin_new_surface_dialog.py`,
   `test_plugin_surface_build.py`, `test_plugin_analysis3d_menu.py`,
-  `test_plugin_paraview_export.py`. Lines after: —
+  `test_plugin_paraview_export.py`. Since step 17, plugin.py's
+  `# ---- Task 6: what leaves the plugin` section comment heads only
+  `_export_progress` and `export_paraview`; once they move it heads
+  nothing (the next line is `# ---- surfaces from picks (M16 B)` over
+  `_surface_export`, which stays), so drop it, as step 14 dropped the
+  empty "dialogs" section comment. Lines after: —
 
 - [ ] **Step 19. Tidy plugin.py.** Drop imports nothing uses any more,
   and the `__init__` attributes that moved. Rewrite only the first
@@ -1534,3 +1594,39 @@ the old home) was added after the review.
     `export_epoch` keeps its words; only its pointer changed
     (`_finish_export` → `finish_export`). The plugin's `__init__` has a new
     two-line `#:` comment for the `export_finish` attribute in its place.
+32. **Step 17's small choices.** (a) `SliceExportFlow.dispose()` runs on
+    the line after `export_finish.dispose()`, right after
+    `self.slices_dock = None`, and drops the slice layer, the site's
+    layers and the session there too. Before, `unload` dropped the
+    plugin's `slice_layer` and `layers` about seventy lines later and its
+    session at the end. Of the moved code, only `_offer_export` runs
+    without user input (an export's `on_done` calls it), and it reads
+    only the Slices panel, which the plugin dropped at that same point.
+    Everything that reads the slice layer, the layers or the session is
+    reached only through the Slices panel's Save cube… and Export
+    GeoTIFF… buttons, and `unload` runs no event loop that takes user
+    input (call 22). So the earlier drop cannot be seen, as calls 25(b)
+    and 30(b). The part keeps `export_finish` and never clears it, as
+    `unload` never clears the plugin's. (b) The part is built on the line
+    after `ExportFinish(...)`, because it needs the slice layer and
+    `ExportFinish`, both built about a hundred lines below the Slices
+    panel. So the Slices panel's `save_cube_requested` and
+    `export_requested` connections moved down to it (convention 4: each
+    is its signal's only connection, and nothing between the two places
+    runs an event loop). (c) Five mentions of the old home tell history
+    and were left word for word: session.py's `record_cube` docstring and
+    `test_plugin_session.py`'s test docstring ("`plugin.save_cube` used
+    to …"), `test_plugin_slice_export_dialogs.py`'s module docstring
+    ("nothing previously exercised … `plugin.save_cube`,
+    `plugin.export_geotiff`") and its "which one plugin.py read the stem
+    from" (about the code before a fix), and conftest.py's "`plugin.py`'s
+    "Save cube..." and "Export GeoTIFF..." handlers" (Task 6's first
+    caller of `QFileDialog.getSaveFileName`). Present-tense pointers were
+    renamed (step 17's entry lists them). (d) The new module docstring and
+    the plugin's two new comments name the button by the text the Slices
+    panel shows, "Export GeoTIFF…", where this plan's table says "the
+    Slices page's Export…"; the moved docstrings are unchanged. (e) The
+    plugin's `# ---- Task 6: what leaves the plugin` section comment stays
+    where it was, now over `_export_progress` and `export_paraview`, which
+    still leave the plugin; step 18's entry says to drop it once they
+    move too.
