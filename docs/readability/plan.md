@@ -21,7 +21,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 | # | File | Lines | Status |
 |---|------|------:|--------|
 | 1 | plugin.py | 4,668 | **done** (1,151 after the review commits); CI's whole QGIS tier is the check (call 35) |
-| 2 | session.py | 2,625 | split plan written (7 steps), none done yet |
+| 2 | session.py | 2,625 | split plan written (7 steps); step 1 done (2,457) |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
 | 5 | layers.py | 3,202 | not started |
@@ -1488,7 +1488,7 @@ Considered and not planned (call 37 has the details):
 
 ### Steps
 
-- [ ] **Step 1. `session_parts/` and `geopackage_file.py`** (~170
+- [x] **Step 1. `session_parts/` and `geopackage_file.py`** (~170
   lines). Create `session_parts/__init__.py` (the docstring only). Move
   `GPKG_FILE`, `_GPKG_SUFFIX` and `_SQLITE_JOURNALS` with their comments,
   `_sqlite_journals` (a staticmethod, which becomes the function
@@ -1507,6 +1507,19 @@ Considered and not planned (call 37 has the details):
   function. Run: the session files, `test_plugin_layers.py`,
   `test_plugin_relocate.py`, `test_plugin_site_zoom.py`. Lines after:
   about 2,460.
+
+  **Done 2026-12-18: session.py 2,625 → 2,457 lines**;
+  `geopackage_file.py` is 187 and the package docstring 27. The
+  `gpkg_path` docstring had one `_resolve_package()`, not two; it now
+  reads `geopackage_file.resolve_package()`. `ruff format` joined one
+  two-piece f-string in the moved code (the "could not rename" message)
+  now that it sits four columns further left; the text is the same. The
+  package docstring names no part yet, only `geopackage_file.py`, so it
+  is true at every step; step 7 can add the parts' names. Checks: ruff;
+  the pure tier (681 passed, 4 skipped); the six session files,
+  `test_plugin_layers.py`, `test_plugin_relocate.py`,
+  `test_plugin_site_zoom.py` and the smoke set (619 passed); `-m
+  real_data` (70 passed, 2 skipped).
 
 - [ ] **Step 2. `Picks`** (~410 lines). Move `Pick`, `_PickAction`,
   `NOTHING_TO_UNDO` and the `# ---- picks (spec §4)` section

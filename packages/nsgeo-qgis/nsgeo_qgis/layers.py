@@ -4,8 +4,8 @@
    refills that table; the file is never deleted, so picks survive and
    Windows file locks never bite. Nor does this module rename, move or copy
    it as a single file: SQLite's `-wal`/`-shm`/`-journal` sidecars would not
-   follow it (#23; `SiteSession._resolve_package` is the one guarded rename,
-   behind `SiteSession._sqlite_journals`).
+   follow it (#23; `session_parts/geopackage_file.py`'s `resolve_package` is the
+   one guarded rename, behind its `sqlite_journals`).
 2. All writes go through the loaded QGIS layer's data provider, never a
    second OGR handle on a package QGIS already has open.
 3. Derived tables (grids, lines, marks) are read-only in QGIS; the survey
@@ -1527,7 +1527,7 @@ class SiteLayers(QObject):
         Every rename and drop here is a table operation inside the
         database, so a hot SQLite journal beside the package is replayed
         as on any open; the package file itself is never renamed or moved,
-        which is what would orphan it (#23, `SiteSession._sqlite_journals`).
+        which is what would orphan it (#23, `geopackage_file.sqlite_journals`).
 
         Rows are read off disk, so anything still in the loaded layer's
         edit buffer is saved first (`_save_picks_edits_before_rebuild`);

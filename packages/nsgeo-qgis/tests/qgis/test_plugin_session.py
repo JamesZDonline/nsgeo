@@ -16,7 +16,8 @@ from nsgeo.velocity_fit import StoredFit
 from nsgeo.velocity_source import SourceFit, VelocitySource
 from nsgeo_qgis import session as session_module
 from nsgeo_qgis.line_edit import CHANGED_ELSEWHERE, REMOVED, LineEdit, put_back
-from nsgeo_qgis.session import GPKG_FILE, SURVEY_FILE, SiteSession
+from nsgeo_qgis.session import SURVEY_FILE, SiteSession
+from nsgeo_qgis.session_parts.geopackage_file import GPKG_FILE
 from plugin_testing import REAL_DZT, connect_message_log, needs_real_data, synthetic_dzt
 from qgis.core import Qgis
 

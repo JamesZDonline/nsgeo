@@ -25,7 +25,8 @@ from nsgeo_qgis.layers import (
 )
 from nsgeo_qgis.line_edit import LineEdit
 from nsgeo_qgis.lookup import ImportOptions, plan_import, rows_to_lines
-from nsgeo_qgis.session import GPKG_FILE, SURVEY_FILE, Pick, SiteSession
+from nsgeo_qgis.session import SURVEY_FILE, Pick, SiteSession
+from nsgeo_qgis.session_parts.geopackage_file import GPKG_FILE
 from nsgeo_qgis.ui.profile_view import PICK_COLOUR
 from plugin_testing import (
     REAL_DZT,
