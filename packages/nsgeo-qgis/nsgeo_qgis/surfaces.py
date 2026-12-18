@@ -23,7 +23,7 @@ import os
 import re
 import traceback
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -39,7 +39,7 @@ from nsgeo.slices import (
     surface_volume,
 )
 
-from nsgeo_qgis.layers import PickRow, SiteLayers
+from nsgeo_qgis.layers import PickRow, SiteLayers, _log
 from nsgeo_qgis.paraview_export import (
     ParaViewExportCancelled,
     _safe,
@@ -169,6 +169,11 @@ class Surfaces:
         session.site_opened.connect(self.forget_built_choices)
         session.site_closed.connect(self.forget_built_choices)
         session.features_changed.connect(self.forget_built_choices)
+        #: old key -> new key of each line relocated on open and not saved since (#317).
+        self._moved: dict[str, str] = {}
+        session.site_opened.connect(self._on_site_opened)
+        session.site_closed.connect(self._on_site_closed)
+        session.saved.connect(self._carry_forward)
 
     # ---- reading ------------------------------------------------------------
     def records(self) -> list[FeatureRecord]:
@@ -381,10 +386,20 @@ class Surfaces:
         return self.folder(record.grid_id) / f"{record.feature_id}.json"
 
     def inputs(
-        self, feature_id: str, members: dict[str, list[PickRow]] | None = None
+        self,
+        feature_id: str,
+        members: dict[str, list[PickRow]] | None = None,
+        as_keys: Mapping[str, str] | None = None,
     ) -> dict[str, str]:
         """What the surface's numbers depend on, one 16-hex hash per `INPUTS` name. Reads the
-        record and the session only; nothing is prepared."""
+        record and the session only; nothing is prepared. `as_keys` hashes a line under
+        another key than its own (new key -> old key): what the hashes were before a
+        relocation (#317)."""
+        rename = as_keys or {}
+
+        def named(key: str) -> str:
+            return rename.get(key, key)
+
         export = self._export()
         record = self._record(feature_id)
         session = self.session
@@ -399,10 +414,10 @@ class Surfaces:
         picks = sorted(
             [r.pick.line_key, round(float(r.pick.distance_m or 0.0), 4), round(r.pick.radar_ns, 6)]
             if is_cut_key(r.pick.line_key)
-            else [r.pick.line_key, r.pick.trace, round(r.pick.radar_ns, 6)]
+            else [named(r.pick.line_key), r.pick.trace, round(r.pick.radar_ns, 6)]
             for r in held
         )
-        keys = sorted(source.line_keys)
+        keys = sorted(source.line_keys, key=named)
         cut_keys = {r.pick.line_key for r in held if is_cut_key(r.pick.line_key)}
         cuts = sorted([k, _vertices_of(session, k)] for k in cut_keys)
         return {
@@ -416,7 +431,7 @@ class Surfaces:
                     "preset": source.preset,
                     "steps": list(session.site.presets.get(source.preset, [])),
                     "transform": source.transform,
-                    "lines": [_line_source(session.line_for_key(k), k) for k in keys],
+                    "lines": [_line_source(session.line_for_key(k), named(k)) for k in keys],
                     "grid": [list(grid.origin), grid.azimuth, grid.size_x, grid.size_y, grid.crs],
                 }
             ),
@@ -445,6 +460,69 @@ class Surfaces:
             ),
             "velocity": input_hash(session.grid_depth_velocity(record.grid_id).to_dict()),
         }
+
+    # ---- a relocated site (#317) ------------------------------------------------
+    def _on_site_opened(self) -> None:
+        site = self.session.site
+        self._moved = dict(site.relocated_keys) if site is not None else {}
+
+    def _on_site_closed(self) -> None:
+        self._moved = {}
+
+    def _carry_forward(self) -> None:
+        """The survey file now records the relocated paths (#317): carry each built surface
+        that was current before the move to the new keys, so it stays current. Its picks and
+        source hashes and its outliers' keys are rewritten, with a build's atomic write. A
+        surface whose stored inputs don't match the old keys was stale before the move, and
+        is left as it is. A slot on `saved`: it never raises."""
+        moved, self._moved = self._moved, {}
+        if not moved:
+            return
+        back = {new: old for old, new in moved.items()}
+        try:
+            members = self.layers.members_by_feature()
+            records = self.records()
+        except Exception as exc:  # noqa: BLE001 -- a slot on `saved` must never raise
+            _log(f"could not carry the built surfaces to the new paths: {exc}")
+            return
+        for record in records:
+            try:
+                self._carry_one(record, members, moved, back)
+            except Exception as exc:  # noqa: BLE001 -- one surface must not stop the rest
+                _log(f"could not carry surface {record.name!r} to the new paths: {exc}")
+
+    def _carry_one(
+        self,
+        record: FeatureRecord,
+        members: dict[str, list[PickRow]],
+        moved: Mapping[str, str],
+        back: Mapping[str, str],
+    ) -> None:
+        report = self._read_report(record)
+        if report is None or not isinstance(report.get("inputs"), dict):
+            return
+        then = report["inputs"]
+        try:
+            before = self.inputs(record.feature_id, members, as_keys=back)
+            now = self.inputs(record.feature_id, members)
+        except (KeyError, IndexError, OSError, ValueError, RuntimeError):
+            return  # unavailable now: `state` says so, and nothing is carried
+        if before == now:
+            return  # none of its lines moved
+        if any(before.get(name) != then.get(name) for name in INPUTS):
+            return  # stale before the move: it stays stale
+        report["inputs"] = {**then, "picks": now["picks"], "source": now["source"]}
+        for outlier in report.get("outliers") or []:
+            if isinstance(outlier, dict) and outlier.get("line_key") in moved:
+                outlier["line_key"] = moved[outlier["line_key"]]
+        final = self._json_path(record)
+        part = final.with_name(final.name + ".part")
+        try:
+            part.write_text(json.dumps(report, indent=2), encoding="utf-8")
+            os.replace(part, final)
+        finally:
+            with contextlib.suppress(OSError):
+                part.unlink()
 
     def _read_report(self, record: FeatureRecord) -> dict[str, Any] | None:
         """The surface's json when it is whole: it parses and the files it names exist."""

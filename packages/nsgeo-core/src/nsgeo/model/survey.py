@@ -415,6 +415,12 @@ class Site:
     #: this load only, so it is never saved.
     load_notes: list[str] = field(default_factory=list)
 
+    #: The line and mag keys `load_site` changed because their files were
+    #: found in a new place (#317): old key -> new key. A fact about this load
+    #: only, like `load_notes`, so it is never saved; a front end uses it to
+    #: move anything else it keeps under the old key (the plugin's picks).
+    relocated_keys: dict[str, str] = field(default_factory=dict)
+
     #: Cuts drawn on the grids, in drawing order. Each is keyed `cut:<id>`
     #: and lives apart from `lines`, so line-only code never sees one.
     cuts: list[Cut] = field(default_factory=list)

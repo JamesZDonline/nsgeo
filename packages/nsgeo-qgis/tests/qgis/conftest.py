@@ -414,6 +414,7 @@ def _no_unhandled_modals(monkeypatch):
         (QMenu, "exec"),
         (QMenu, "exec_"),
         (QInputDialog, "getText"),
+        (QInputDialog, "getItem"),
     ):
         forbid(monkeypatch, cls, name)
     forbid(
