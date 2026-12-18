@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: steps 1–19 of 19 done (1,115); whole QGIS tier and code map next |
+| 1 | plugin.py | 4,668 | steps 1–19 of 19 done (1,115); code map written; whole QGIS tier 1 failed (call 35), so not yet done |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -1258,6 +1258,25 @@ Then, as the rules say: the whole QGIS tier (`qgis_tests.sh full`), the
 plugin's section of `docs/code-map.md` (one line per `plugin_parts`
 module, grouped by area), and plugin.py marked done.
 
+Done 2026-12-18, apart from marking plugin.py done. The plugin's section
+of `docs/code-map.md` is written: plugin.py, `plugin_parts/__init__.py`,
+then the nineteen parts under seven feature headings. The whole QGIS tier
+(`qgis_tests.sh full`, run alone, 57 min) gave 4,626 passed, 2 skipped,
+1 failed: `test_plugin_cut_sections.py::test_an_open_cut_shows_the_message_when_its_engine_goes_away`.
+It is not caused by the split: it fails the same way at 677238d2, the
+commit the run started from (main; CI passed it). The cause is this
+machine's speed. Switching the Slices panel to grid B starts B's fill,
+and `FillFlow.request` waits at most `FILL_BUDGET_S` (0.2 s, wall clock)
+for it to land before it leaves the drawing for later. Here each fill
+took 258–282 ms, so `refresh_slice` returns without `slice_changed`. The
+cut sections are told nothing until the fill lands, after the test has
+already looked. The suite's own slow-fill calibration put this machine at
+1.6 times its reference times during the run. With the budget raised to
+5 s in a throwaway copy of 677238d2, the test passed. The run's rules
+leave no fix to the run: raising the budget changes behaviour, and making
+the test wait for the fill changes how it sets up. So plugin.py is not
+marked done; call 35 asks the maintainer.
+
 ---
 
 ## Calls to check
@@ -1807,3 +1826,26 @@ the old home) was added after the review.
     and "Modeless is the one pattern this plugin uses for every dialog"
     stay word for word (calls 24 and 33(g)): "below" still holds for
     plugin.py's own slots, and the parts' docstrings point back here.
+35. **The whole QGIS tier's one failure, and the code map's shape.** (a)
+    plugin.py is not marked done because `qgis_tests.sh full` had one
+    failure, `test_an_open_cut_shows_the_message_when_its_engine_goes_away`
+    in `test_plugin_cut_sections.py` (the record is under step 19). It
+    fails the same way at 677238d2, the commit the run started from, and
+    CI's `plugin-qgis` jobs (QGIS 3.44 and 4.2) passed that commit. The
+    test switches the Slices panel to grid B and expects the cut sections
+    to hear `slice_changed` straight away. That only happens when B's fill
+    lands within `FILL_BUDGET_S` (0.2 s, slices_plan.py); here it took
+    about 270 ms, on a machine the suite's slow-fill calibration put at
+    1.6 times its reference times. Choices: run the whole tier again when
+    the machine is quicker, or count CI as the whole-tier check, then mark
+    plugin.py done by hand (the table row and this call); or file the test's
+    reliance on a wall-clock budget as its own issue. Fixing it in this
+    run would break its rules: the budget is behaviour, and waiting for the
+    fill in the test changes how it sets up. (b) The code map lists
+    plugin.py and the parts only, not the helpers they hand on to
+    (export_task.py, slice_export.py, site_zoom.py, …); each part's module
+    docstring names those, and their areas get sections when their files
+    are split. (c) The parts are grouped under seven feature headings
+    written as plain lines rather than `###` headings, to keep the section
+    one screen long. Make them headings if you would rather they show in
+    an outline.
