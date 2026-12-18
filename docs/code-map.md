@@ -6,7 +6,8 @@ Where a feature lives, for a person new to the code. Paths are under
 "The big pieces" covers the whole code. The sections after it have one
 line per module, saying what it holds and when you would open it. They
 grow one area at a time, as the readability run (`docs/readability/plan.md`)
-finishes splitting each big file. So far they cover the plugin's area.
+finishes splitting each big file. So far they cover the plugin's area
+and the open site's.
 
 ## The big pieces
 
@@ -21,9 +22,12 @@ while a site is open, and goes out to the panels and the map.
   colours (`render.py`). `project.py` reads and writes the site file,
   `survey.nsgeo.json`, which is the source of truth. The core's README
   lists the names the plugin may use, and a test enforces that.
-- **The open site, `session.py`.** `SiteSession` is the one place survey
-  state lives. Every panel reads from it and follows its signals. Panels
-  never talk to each other directly.
+- **The open site, `session.py` and `session_parts/`.** `SiteSession` is
+  the one place survey state lives. Every panel reads from it and follows
+  its signals. Panels never talk to each other directly. Picks, trims, a
+  line's velocity, the Slices page's choices and everything magnetometer
+  are the session's parts, in `session_parts/`, reached through it
+  (`session.picks`, `session.mag`).
 - **The site's GeoPackage, `layers.py`.** `SiteLayers` keeps the map
   layers that are rebuilt from the site file (grids, lines, marks and
   others). It also keeps the picks, which you make by hand and which are
@@ -123,3 +127,61 @@ connects each button and panel request to the part that handles it.
 
 - `plugin_parts/analysis3d_flow.py`: the 3D Analysis menu: Surface from
   picks… and building surfaces, the 3D view, Export for ParaView….
+
+## The open site: the session and its parts
+
+Start in `session.py`'s module docstring. It lists the parts and says
+what stays on `SiteSession`. `SiteSession.__init__` builds each part and
+keeps it as an attribute, and a caller reaches the part through it
+(`session.picks.add_pick(…)`). The signals all stay on the session, and a
+part emits the session's own.
+
+- `session.py`: `SiteSession` and its 22 signals; opening, saving and
+  closing a site; looking up keys, lines and grids, and the site's CRS;
+  grids, adding and removing lines, Edit lines… and Move to grid; cuts,
+  and which velocity a line or a cut uses; processing stacks, presets and
+  cubes; the working line, its loaded samples and their memory budget
+  (#32), the trace cursor, the selection and the preview. → the core's
+  `project.py` reads and writes the site file; `layers.py` and the panels
+  in `ui/` follow the signals.
+- `session_parts/__init__.py`: what a session part is, and the three
+  conventions every part follows.
+
+### Opening a site
+
+- `session_parts/geopackage_file.py`: which file is the site's
+  GeoPackage, and adopting one named before I5 when that is safe.
+  → `layers.py`'s `SiteLayers` makes the package's tables and writes into
+  it.
+
+### What you do on a profile: picks, trims, velocity
+
+- `session_parts/picks.py` (`session.picks`): the `Pick` record; adding a
+  pick on a line or a cut, deleting one, Ctrl+Z; a line's picks read
+  back. → the picks are stored by `layers.py`'s `SiteLayers`; the
+  requests come from `plugin_parts/profile_picks.py`.
+- `session_parts/line_corrections.py` (`session.line_corrections`): a
+  line's trims and kept rows, its GPS carry rows (Not a carry, Real
+  carry), a GPS line's destagger. → asked for by `ui/profile_dock.py`
+  (Trim mode) and `plugin_parts/line_edits_flow.py` (Set destagger…); the
+  trim arithmetic is the core's `model/trim.py`.
+- `session_parts/line_velocity.py` (`session.line_velocity`): a line's
+  velocity and where it came from, its stored hyperbola fits, its antenna
+  separation; which velocity a line then uses stays on the session
+  (`resolved_velocity`). → `ui/velocity_dialog.py` lists the fits; the
+  fit is the core's `velocity_fit.py`.
+
+### What the Slices page remembers
+
+- `session_parts/slice_choices.py` (`session.slice_choices`): each
+  grid's slice preset, lines, resolution, 3-D settings, depth stretch and
+  gain; Whole site's grids, transform, normalisation and resolution; each
+  scope's colours; the preset an import starts on. → `ui/slices_dock.py`
+  (This grid) and `ui/site_scope.py` (Whole site).
+
+### Magnetometer
+
+- `session_parts/mag_grids.py` (`session.mag`): mag grids and their
+  files, a file's setup and traverses, mag steps and presets, and the
+  Processing panel's mag target. → `ui/mag_dock.py`, then
+  `ui/mag_steps_page.py`; the readings and steps are the core's `mag/`.

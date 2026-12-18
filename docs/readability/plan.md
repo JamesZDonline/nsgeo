@@ -21,7 +21,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 | # | File | Lines | Status |
 |---|------|------:|--------|
 | 1 | plugin.py | 4,668 | **done** (1,151 after the review commits); CI's whole QGIS tier is the check (call 35) |
-| 2 | session.py | 2,625 | split plan written (7 steps); all 7 done (1,481); next: the whole QGIS tier, the code map, then done |
+| 2 | session.py | 2,625 | **done** (1,481, plus six modules in `session_parts/`); whole QGIS tier passed under call 35's rule; code map written |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
 | 5 | layers.py | 3,202 | not started |
@@ -1842,6 +1842,30 @@ session's section of `docs/code-map.md` (session.py and each
 `session_parts` module), "The big pieces"' line for the open site (it
 should then name `session_parts/`), and session.py marked done.
 
+**Done 2026-12-18: session.py is done, at 1,481 lines** (2,625 when the
+split started, plus the 311-line mixin in session_mag.py). The seven
+files in `session_parts/` (six modules and the package's `__init__.py`)
+hold 1,776 lines between them. The whole QGIS tier
+(`qgis_tests.sh full`, run alone, 56 min 46 s) gave 4,626 passed, 2
+skipped, 1 failed.
+The one failure is call 35's known test,
+`test_plugin_cut_sections.py::test_an_open_cut_shows_the_message_when_its_engine_goes_away`,
+and it failed the same way as before: no `slice_changed` reached the cut
+sections before the test looked. The suite's slow-fill calibration put
+the machine at 1.57–1.64 times its reference times, and the processor
+read 2.2 GHz partway through. Under "Running the checks", a whole-tier
+run where this is the only failure counts as passing. The counts are the
+same as plugin.py's whole-tier run (4,626 passed, 2 skipped, 1 failed),
+as they should be when tests change only in how they reach the code. The
+session's section of `docs/code-map.md` is written: session.py and
+`session_parts/__init__.py`, then the six modules under four `###`
+headings. Each line ends with where the work goes next, checked against
+the imports and the callers (call 51). "The big pieces"' line for the
+open site now names `session_parts/`, and the map's intro says it covers
+the plugin's area and the open site's. No other line of the map named
+session.py's moved code, so nothing else needed fixing. Checks: ruff;
+the pure tier; `qgis_tests.sh full`.
+
 ---
 
 ## Calls to check
@@ -2438,7 +2462,7 @@ the old home) was added after the review.
       - "The big pieces" and `###` headings in `docs/code-map.md`, which
         settles (c).
 
-### session.py (calls 36–50)
+### session.py (calls 36–51)
 
 36. **Parts held as attributes, and callers changed to reach them.**
     `session.add_pick(…)` becomes `session.picks.add_pick(…)`,
@@ -2706,3 +2730,31 @@ the old home) was added after the review.
     session.py ends at 1,481 lines, near the plan's 1,500, for call 37's
     reasons. The parts' own section comments were left as they moved,
     including `# ---- picks (spec §4)` in `Picks` (call 45 (d)).
+51. **The session's section of the code map.** (a) It ends each line
+    with "→" and where the work goes next, as the run's rules ask. The
+    plugin's section, written and reviewed before, has no "→" pointers;
+    I left it as it is, because this step finishes session.py, not
+    plugin.py. Say if you want them added there too. (b) Each pointer
+    was checked against the code: session.py imports `load_site` and
+    `save_site` from the core's `project.py`, and `SiteLayers` connects
+    to its signals; `SiteLayers` reads `gpkg_path` and registers itself
+    with `session.picks.set_pick_store`; `plugin_parts/profile_picks.py`
+    calls `session.picks`; `ui/profile_dock.py` and
+    `plugin_parts/line_edits_flow.py` call `session.line_corrections`,
+    which imports its trim arithmetic from the core's `model/trim.py`;
+    `ui/velocity_dialog.py` calls `session.line_velocity`, which imports
+    `StoredFit` from the core's `velocity_fit.py`; `ui/slices_dock.py`
+    and `ui/site_scope.py` call `session.slice_choices`; `ui/mag_dock.py`
+    and `ui/mag_steps_page.py` call `session.mag`, which imports
+    `MagFile`, `MagReadings`, `MagSetup` and `default_mag_stack` from
+    the core's `mag/`. (c) Pointers that point backwards, to the code
+    that asks the part for something ("the requests come from …", "asked
+    for by …"), are used where nothing downstream is more useful to open
+    next. A part like `LineCorrections` mostly answers a panel. (d) The
+    four headings group the parts in the user's terms ("Opening a site",
+    "What you do on a profile", "What the Slices page remembers",
+    "Magnetometer"), with each part's attribute in brackets, so a reader
+    who sees `session.mag` in the code can find it. (e) "The big pieces"
+    gained one sentence for the open site, naming five of the jobs that
+    are now parts and two attributes as examples. The bullet's first
+    three sentences are as they were.
