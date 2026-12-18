@@ -41,7 +41,7 @@ def _made(plugin, name="Bowl", build=True, **settings):
     settings.setdefault("strength", 0.0)
     record = plugin.surfaces.create(name, plugin.pick_fids, SurfaceSettings(**settings))
     if build:
-        plugin.build_surfaces([record.feature_id])
+        plugin.analysis3d_flow.build_surfaces([record.feature_id])
     QCoreApplication.processEvents()
     plugin.surfaces_dock.refresh()
     return record
@@ -70,7 +70,7 @@ def _surface_with_a_cut_pick(plugin, **settings):
     fids = sorted(f.id() for f in plugin.layers.layers["picks"].dataProvider().getFeatures())
     settings.setdefault("strength", 0.0)
     record = plugin.surfaces.create("Mixed", fids, SurfaceSettings(**settings))
-    plugin.build_surfaces([record.feature_id])
+    plugin.analysis3d_flow.build_surfaces([record.feature_id])
     QCoreApplication.processEvents()
     plugin.surfaces_dock.refresh()
     return cut_key, record
@@ -174,7 +174,7 @@ def test_the_panel_lists_surfaces_with_fit_and_state(surface_plugin):
     fresh = _made(plugin, build=False)
     dock.refresh()
     assert _rows(dock) == [["Bowl", "Grid A", "4", "", "not built"]]
-    plugin.build_surfaces([fresh.feature_id])
+    plugin.analysis3d_flow.build_surfaces([fresh.feature_id])
     row = _rows(dock)[0]
     report = plugin.surfaces.state(fresh.feature_id).report
     within = report["fit"]["within_2cm"]
@@ -410,28 +410,28 @@ def test_rename_refuses_a_taken_name(surface_plugin, answer_modal):
 
 
 def test_the_export_includes_surfaces_from_the_plugin(surface_plugin, drive_dialog, monkeypatch):
-    from nsgeo_qgis import plugin as plugin_module
+    from nsgeo_qgis.plugin_parts import analysis3d_flow
     from nsgeo_qgis.ui.paraview_dialog import ParaViewExportDialog
     from qgis.PyQt.QtWidgets import QDialog
 
     plugin = surface_plugin
     record = _made(plugin)
     seen = {}
-    real = plugin_module.ParaViewExport
+    real = analysis3d_flow.ParaViewExport
 
     def spy(session, dock, surfaces=None):
         export = real(session, dock, surfaces)
         seen["export"] = export
         return export
 
-    monkeypatch.setattr(plugin_module, "ParaViewExport", spy)
+    monkeypatch.setattr(analysis3d_flow, "ParaViewExport", spy)
 
     def driver(dialog):
         assert isinstance(dialog, ParaViewExportDialog)
         dialog.accept()
 
     drive_dialog(QDialog, "exec", driver)
-    plugin.export_paraview()
+    plugin.analysis3d_flow.export_paraview()
     export = seen["export"]
     assert export.surfaces is plugin.surfaces and export.skipped_surfaces == []
     message = _shown(plugin)
@@ -443,12 +443,12 @@ def test_the_export_includes_surfaces_from_the_plugin(surface_plugin, drive_dial
 
 
 def test_an_export_names_the_surfaces_it_left_out(surface_plugin, drive_dialog, monkeypatch):
-    from nsgeo_qgis import plugin as plugin_module
+    from nsgeo_qgis.plugin_parts import analysis3d_flow
     from qgis.PyQt.QtWidgets import QDialog
 
     plugin = surface_plugin
     _made(plugin)
-    real = plugin_module.ParaViewExport
+    real = analysis3d_flow.ParaViewExport
 
     def leaving(session, dock, surfaces=None):
         export = real(session, dock, surfaces)
@@ -462,9 +462,9 @@ def test_an_export_names_the_surfaces_it_left_out(surface_plugin, drive_dialog, 
         export.run = run
         return export
 
-    monkeypatch.setattr(plugin_module, "ParaViewExport", leaving)
+    monkeypatch.setattr(analysis3d_flow, "ParaViewExport", leaving)
     drive_dialog(QDialog, "exec", lambda dialog: dialog.accept())
-    plugin.export_paraview()
+    plugin.analysis3d_flow.export_paraview()
     assert "“Bowl” was left out" in _shown(plugin)
 
 
@@ -541,7 +541,7 @@ def test_the_build_message_stays_until_it_is_closed(surface_plugin):
     plugin = surface_plugin
     record = plugin.surfaces.create("Bowl", plugin.pick_fids[:3], SurfaceSettings(strength=0.0))
     plugin.iface.messageBar().clearWidgets()
-    plugin.build_surfaces([record.feature_id])
+    plugin.analysis3d_flow.build_surfaces([record.feature_id])
     item = plugin.iface.messageBar().currentItem()
     assert item is not None and "Bowl" in item.text()
     assert item.duration() == 0
@@ -550,19 +550,19 @@ def test_the_build_message_stays_until_it_is_closed(surface_plugin):
 
 
 def test_build_refuses_while_an_export_runs(surface_plugin, monkeypatch):
-    from nsgeo_qgis import plugin as plugin_module
+    from nsgeo_qgis.plugin_parts import analysis3d_flow
     from nsgeo_qgis.surface_plan import EXPORT_RUNNING
 
     plugin = surface_plugin
     record = _made(plugin, build=False)
-    real = plugin_module.running_export
-    monkeypatch.setattr(plugin_module, "running_export", lambda: object())
+    real = analysis3d_flow.running_export
+    monkeypatch.setattr(analysis3d_flow, "running_export", lambda: object())
     try:
-        plugin.build_surfaces([record.feature_id])
+        plugin.analysis3d_flow.build_surfaces([record.feature_id])
         assert _shown(plugin) == EXPORT_RUNNING
     finally:
         # Put it back by hand: `monkeypatch.undo()` would also lift the modal guards.
-        monkeypatch.setattr(plugin_module, "running_export", real)
+        monkeypatch.setattr(analysis3d_flow, "running_export", real)
     assert not plugin.surfaces.state(record.feature_id).built
 
 
@@ -570,14 +570,14 @@ def test_the_progress_label_names_the_surface(surface_plugin, monkeypatch):
     plugin = surface_plugin
     record = _made(plugin, build=False)
     titles = []
-    real = plugin._export_progress
+    real = plugin.analysis3d_flow._export_progress
 
     def spy(title, total, **kw):
         titles.append(title)
         return real(title, total, **kw)
 
-    monkeypatch.setattr(plugin, "_export_progress", spy)
-    plugin.build_surfaces([record.feature_id])
+    monkeypatch.setattr(plugin.analysis3d_flow, "_export_progress", spy)
+    plugin.analysis3d_flow.build_surfaces([record.feature_id])
     assert titles == ["Building “Bowl”"]
 
 
@@ -621,7 +621,7 @@ def test_an_oserror_on_the_second_grid_still_syncs_and_reports_both(surface_plug
     monkeypatch.setattr(
         plugin, "message", lambda text, level=None, title="nsgeo", duration=6: messages.append(text)
     )
-    plugin.build_surfaces([a.feature_id, b.feature_id])
+    plugin.analysis3d_flow.build_surfaces([a.feature_id, b.feature_id])
     assert plugin.surfaces.state(a.feature_id).built  # A's build stands...
     assert len(_layers_of(a.feature_id)) == 1  # ...and is on the map
     assert any(m.startswith("Built “A”") for m in messages)

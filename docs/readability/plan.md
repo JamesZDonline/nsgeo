@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: steps 1–17 of 19 done (1,440) |
+| 1 | plugin.py | 4,668 | splitting: steps 1–18 of 19 done (1,117) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -1120,7 +1120,7 @@ test files to run besides the smoke set and the real-data tests.
   `test_plugin_slices_dock.py` (249 passed, about 80 s); real_data (70
   passed, 2 skipped).
 
-- [ ] **Step 18. `Analysis3DFlow`** (~315 lines). Move `open_view3d`,
+- [x] **Step 18. `Analysis3DFlow`** (~315 lines). Move `open_view3d`,
   `_close_view3d`, `export_paraview`, `_export_progress`,
   `_select_picks`, `new_surface`, `build_surfaces`,
   `_after_surface_build`, `_report_surface_build`, and the module-level
@@ -1152,7 +1152,72 @@ test files to run besides the smoke set and the real-data tests.
   `_export_progress` and `export_paraview`; once they move it heads
   nothing (the next line is `# ---- surfaces from picks (M16 B)` over
   `_surface_export`, which stays), so drop it, as step 14 dropped the
-  empty "dialogs" section comment. Lines after: —
+  empty "dialogs" section comment. Lines after: **1,117**
+  (analysis3d_flow.py 431). Done 2026-12-18: the plugin's attribute is
+  `analysis3d_flow`, after the module and the other parts' `*_flow`
+  attributes (this entry said `analysis3d`). The part holds the plugin's
+  `_surface_export` as `export_for`, the name `Surfaces` and `Scene3D`
+  give the same factory, so the one line of `new_surface` that called it
+  reads `self.export_for().defaults(...)`. `_close_view3d` and
+  `_select_picks` lost their underscore (the plugin connects them);
+  `_export_progress`, `_after_surface_build` and `_report_surface_build`
+  are called only inside the part (and `_export_progress` by tests), so
+  they stay private, and so does `_PARAVIEW_KEY` (only tests read it from
+  outside). The code moved word for word apart from those, `self.message`
+  → `self._reporter.message` (19 places) and the `export_for` line; a
+  line-by-line diff against HEAD shows only those and ruff's rewrapping of
+  four calls. The part is built on the line after `Scene3D(...)` under one
+  new comment line. The menu's three `triggered` connections moved there
+  from `_build_analysis3d_button` (each its signal's only connection;
+  nothing in `initGui` between the two places triggers an action), made
+  just before `site_closed` connects to `close_view3d`, which keeps its
+  place among `site_closed`'s connections. The plugin sets
+  `analysis3d_flow.surfaces_dock` on the line after the Surfaces panel is
+  built; the panel's three request connections stay on their lines.
+  `unload` disconnects `analysis3d_flow.close_view3d` where it
+  disconnected `_close_view3d`, and calls `analysis3d_flow.dispose()` on
+  the line after the `scene3d` block, behind its own `None` guard (call
+  33). The `# ---- Task 6: what leaves the plugin` section comment was
+  dropped. Twenty-nine imports plugin.py no longer uses were dropped
+  (`os`, `sys`, `Callable`, `Path`, `QgsSettings`, `QCoreApplication`,
+  `QProcess`, `QProcessEnvironment`, `QDialog`, `QProgressDialog`,
+  `ParaViewExportCancelled`, the four paraview_scene.py names,
+  `VIEW_FAILED`, the nine surface_plan.py names, `busy_cursor`,
+  `NewSurfaceDialog`, `ParaViewExportDialog`, `source_keys`); plugin.py
+  still imports `ParaViewExport` (for `_surface_export`), `running_export`
+  (for `unload`), `is_cut_key` and `_log`. Tests repointed (how they
+  reach the code only): `test_plugin_scene3d.py` (`plugin.open_view3d` ×7,
+  `plugin._close_view3d` → `plugin.analysis3d_flow.…`);
+  `test_plugin_surfaces_dock.py` (`build_surfaces` ×7, `export_paraview`
+  ×2, `_export_progress` read and patched on the part; its three local
+  `from nsgeo_qgis import plugin as plugin_module` imports →
+  `from nsgeo_qgis.plugin_parts import analysis3d_flow`, with the
+  `ParaViewExport` and `running_export` patches on that module);
+  `test_plugin_paraview_dialog.py` (its `plugin_module` import →
+  `analysis3d_flow`, for `_PARAVIEW_KEY` ×3, `launch_paraview` ×4 and the
+  `running_export` patch; `_export_progress` read and patched on the part
+  ×3). One of those patches now reaches a different object than before
+  (call 33(f)). Greps across `packages/` and `docs/` outside
+  `docs/superpowers/` for each moved name, and for every name the moved
+  code looks up in its module, as `plugin_module.<name>`,
+  `setattr(plugin_module, "<name>"` (also split over two lines),
+  `"nsgeo_qgis.plugin.<name>"`, `plugin.<name>` and `plugin._<name>`,
+  found nothing left at the old home. No test sets `plugin.scene3d`,
+  `surfaces`, `surface_layers`, `surfaces_dock`, `slices_dock`, `layers`
+  or `session` after `initGui`; tests that replace `plugin.scene3d.open`
+  or `.close` patch the one `Scene3D` the part shares. Mentions of "the
+  plugin" in scene3d_plan.py, surface_plan.py, surfaces.py and
+  ui/surfaces_dock.py describe the boundary, not a place in plugin.py,
+  and were left word for word. Run: `test_plugin_paraview_dialog.py`,
+  `test_plugin_surfaces_dock.py`, `test_plugin_scene3d.py`,
+  `test_plugin_new_surface_dialog.py`, `test_plugin_surface_build.py`,
+  `test_plugin_analysis3d_menu.py`, `test_plugin_paraview_export.py`, the
+  other files that build the plugin over surfaces
+  (`test_plugin_surface_layers.py`, `test_plugin_surfaces_after_move.py`,
+  `test_plugin_surfaces_membership.py`, `test_plugin_surfaces_walk_site.py`,
+  `test_plugin_mag_steps_page.py`), `test_plugin_band_times_on_add.py` (it
+  unloads twice) and the smoke set, in one run (548 passed, 2 skipped for
+  want of the walk site, about 10m35s); real_data (70 passed, 2 skipped).
 
 - [ ] **Step 19. Tidy plugin.py.** Drop imports nothing uses any more,
   and the `__init__` attributes that moved. Rewrite only the first
@@ -1163,6 +1228,11 @@ test files to run besides the smoke set and the real-data tests.
   (grid_dialog_flow.py since step 9) and "`self._add_data_dialog`"
   (add_data_flow.py after step 10) name the new homes (call 24). Run: the
   smoke set. Lines after: —
+  Since step 18, three import statements keep a one-name-per-line layout
+  from before the moves (`qgis.core`, `QtWidgets`, `export_task`); the
+  `# ---- surfaces from picks (M16 B)` section comment now heads
+  `_surface_export` and then the mode slots, `message` and `show_about`,
+  which were already below it.
 
 Then, as the rules say: the whole QGIS tier (`qgis_tests.sh full`), the
 plugin's section of `docs/code-map.md` (one line per `plugin_parts`
@@ -1630,3 +1700,61 @@ the old home) was added after the review.
     where it was, now over `_export_progress` and `export_paraview`, which
     still leave the plugin; step 18's entry says to drop it once they
     move too.
+33. **Step 18's small choices.** (a) The plugin's attribute is
+    `analysis3d_flow`, not this plan's `analysis3d`, to match the module
+    and the other parts. (b) The part keeps the plugin's `_surface_export`
+    as `export_for`, so the one moved line that called
+    `self._surface_export()` now calls `self.export_for()`: the same bound
+    method, under the name `Surfaces` and `Scene3D` already use for it,
+    rather than an attribute named like a method the part does not
+    define. (c) The 3D Analysis menu's three `triggered` connections moved
+    from `_build_analysis3d_button` (about seventy lines earlier, before
+    the Slices panel and `Scene3D` exist) down to the part (convention 4:
+    each is its signal's only connection, and nothing in `initGui`
+    triggers an action), as step 10 did for Add data's entries. They are
+    made before `site_closed.connect(close_view3d)`, which keeps its place
+    among `site_closed`'s connections. (d) The Surfaces panel is built
+    after `Scene3D`, so the plugin sets `analysis3d_flow.surfaces_dock` on
+    the line after it, as it sets `cut_drawing.action`. Building the part
+    after the panel instead would have moved `site_closed`'s connection,
+    which convention 4 forbids. (e) `Analysis3DFlow.dispose()` runs on the
+    line after `unload`'s `scene3d` block and drops the 3-D view, the
+    Slices and Surfaces panels, the surfaces and their layers, the site's
+    layers and the session there. Before, `unload` dropped the Slices
+    panel about fifty lines later, the Surfaces panel about sixty-five,
+    the surfaces, their layers and the site's layers about a hundred and
+    thirty, and the session at the end. Only `close_view3d` runs without
+    user input (on `site_closed`), and `unload` disconnects it on the line
+    before. Everything else is reached only through the 3D Analysis menu
+    or the Surfaces panel's buttons, and `unload` runs no event loop that
+    takes user input (call 22). Should `unload` ever run inside a build's
+    progress dialog, `_after_surface_build` finds the surface layers and
+    the Surfaces panel gone either way. So the earlier drop cannot be
+    seen, as in calls 25(b), 30(b) and 32(a). The call sits outside the
+    `scene3d` block behind its own `None` guard, so a second `unload` runs
+    it again harmlessly. (f) **A test now reads a different object.**
+    `test_plugin_surfaces_dock.py`'s
+    `test_the_export_includes_surfaces_from_the_plugin` spies on
+    `ParaViewExport` and asserts on the last one built. At HEAD, with the
+    spy on plugin.py, it saw three: `export_paraview`'s own, then two that
+    the plugin's `_surface_export` built when `Surfaces.state` checked
+    the built surface's staleness during the run. So its assertions
+    (`export.surfaces is plugin.surfaces`, `skipped_surfaces == []`) read
+    the third, not the export the test names (checked by instrumenting
+    the test at HEAD). With the patch on analysis3d_flow.py (convention
+    10: plugin.py still imports `ParaViewExport`, so the old patch would
+    have kept passing quietly), the spy sees only `export_paraview`'s own
+    export. The assertions and setup are unchanged and both versions
+    pass. Worth a look: the test now checks what its name says, but it
+    did not before. `test_an_export_names_the_surfaces_it_left_out` wraps
+    `run` on every export the spy sees; only `export_paraview`'s is run,
+    so it is unaffected. (g) The new module docstring says that its slots
+    guard their bodies, but not that its dialogs are modeless, because
+    they are not: New surface and the ParaView export dialog are
+    `exec()`'d, as they were in plugin.py (so are the mag Change setup…
+    dialog and the Slices panel's Export GeoTIFF… dialog). plugin.py's hazard
+    note still says "Modeless is the one pattern this plugin uses for
+    every dialog"; step 19 keeps that note word for word, so the
+    looseness stays (compare call 28). (h) The moved `#:` comment over
+    `_PARAVIEW_KEY` keeps its words; "like the tabbing keys in
+    plugin_parts/panel_layout.py" is still true from its new home.
