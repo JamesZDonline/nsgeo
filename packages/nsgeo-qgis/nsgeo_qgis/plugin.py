@@ -859,6 +859,10 @@ class NsgeoPlugin:
             self.iface.removeDockWidget(dock)
             dock.deleteLater()
         self.docks.clear()
+        # Each part that holds a panel drops its own reference (`dispose()`)
+        # right after the plugin drops the panel. A signal that arrives late
+        # then finds None in the part and returns early, as it did when these
+        # references were only on the plugin.
         self.survey_dock = None
         self.profile_dock = None
         if self.profile_picks is not None:
