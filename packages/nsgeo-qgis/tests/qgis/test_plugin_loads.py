@@ -448,7 +448,7 @@ def test_the_profile_band_is_drawn_on_a_line_opened_after_the_window_moved(
     the user opens, until they happen to nudge the slider.
 
     Opening a line is therefore the moment to re-announce, which is the
-    same gap `_resync_gain_strip` already closes for the gain strip:
+    same gap `resync_gain_strip` already closes for the gain strip:
     `line_opened` is the event the other docks never re-sync from.
 
     Note what the existing `test_the_profile_band_follows_the_slice_window`

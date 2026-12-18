@@ -47,7 +47,7 @@ resync, permanently stuck. Worse than merely stuck: `mouseMoveEvent`
 guarded only `_drag is None`, not whether a button was actually held, so
 a plain, buttonless hover across the strip after this -- no click, no
 drag -- silently rewrote the stranded index's point and emitted
-`points_changed`, which `plugin.py` routes straight into
+`points_changed`, which `gain_curve_link.py` routes straight into
 `session.replace_step`. `hideEvent` closes the strand; the `event.
 buttons()` check at the top of `mouseMoveEvent` is a second, independent
 barrier for the same failure, kept even though `hideEvent` alone would
@@ -58,7 +58,7 @@ A fourth invariant, and the whole reason `set_points` takes an `owner` at
 all: the first invariant's refusal is right for an echo of this strip's
 own edit and wrong for a payload belonging to a *different* curve, and
 the strip had no way to tell the two apart. So it kept step A's points
-while `plugin.py`'s `_on_gain_points` resolved its write target from
+while `gain_curve_link.py`'s `on_gain_points` resolved its write target from
 `processing_dock.current_row()` at write time -- a different source --
 and a row change mid-drag (a plain `Key_Down`: this widget sets no focus
 policy, so pressing it never takes the keyboard from the processing
@@ -73,7 +73,7 @@ screen therefore *ends* the gesture instead of refusing the payload --
 that drag belongs to a curve that is no longer displayed, nothing will
 deliver its release either, and refusing would leave it live to write
 somewhere it does not belong. The token is opaque here and compared only
-for equality; `plugin.py` decides what makes two curves the same one,
+for equality; `gain_curve_link.py` decides what makes two curves the same one,
 and re-checks step identity before every write as the matching second
 barrier, the same shape `ProcessingDock._show_form`/`_on_form_committed`
 already use for the parameter form.

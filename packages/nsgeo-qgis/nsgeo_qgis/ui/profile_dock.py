@@ -349,7 +349,7 @@ def handle_spec(step: Any) -> ParamSpec | None:
     """The spec of a step's draggable parameter: the first of kind `time` or
     `row` that is visible for the step's own params (spec §4.11). None when it
     has none, as Time zero has none in `first_break` mode. Decided by the
-    schema's kind, never by the step's name, as `plugin.py`'s
+    schema's kind, never by the step's name, as `gain_curve_link.py`'s
     `_curve_param_name` does for the gain curve."""
     params = step.params
     for spec in type(step).schema():
@@ -3918,7 +3918,7 @@ class ProfileDock(QgsDockWidget):
             if row < 0 or key is None:
                 return
             step = self.session.stack_for(key, insert=False).entries[row][0]
-            # The identity check `plugin.py`'s `_on_gain_points` makes: the
+            # The identity check `gain_curve_link.py`'s `on_gain_points` makes: the
             # line was drawn from `_cutoff_step`, and a drag released over
             # some other step must not write onto it.
             if step is not self._cutoff_step:
@@ -3942,7 +3942,7 @@ class ProfileDock(QgsDockWidget):
             except ValueError as exc:
                 self.error.emit(str(exc))
                 return
-            # Recorded before replace_step, as `_on_gain_points` does: the
+            # Recorded before replace_step, as `on_gain_points` does: the
             # re-render it triggers reads this very object back.
             self._cutoff_step = new
             self.session.replace_step(key, row, new)

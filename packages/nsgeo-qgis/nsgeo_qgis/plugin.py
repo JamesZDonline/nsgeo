@@ -75,7 +75,7 @@ import nsgeo
 import numpy as np
 from nsgeo.geometry import Grid, fit_frame, measure_spacing
 from nsgeo.model import is_cut_key
-from nsgeo.processing import build_step, retime_ns, time_base_of
+from nsgeo.processing import time_base_of
 from nsgeo.project import ProjectError, line_key
 from nsgeo.render import PercentileClip, UnipolarClip, colormap_names
 from nsgeo.slices import plan_windows
@@ -106,7 +106,7 @@ from qgis.PyQt.QtWidgets import (
     QToolButton,
 )
 
-from nsgeo_qgis import build_label, own_colours, plugin_version, step_inputs
+from nsgeo_qgis import build_label, own_colours, plugin_version
 from nsgeo_qgis.cut_sections import CutSections
 from nsgeo_qgis.export_flow import CountsClip, grid_preview, plain_export_error, site_preview
 from nsgeo_qgis.export_style import write_style
@@ -121,7 +121,7 @@ from nsgeo_qgis.instruments import LABELS
 from nsgeo_qgis.layers import SiteLayers
 from nsgeo_qgis.loader import LineLoader
 from nsgeo_qgis.log import log as _log
-from nsgeo_qgis.lookup import CORNER_ROLES, CORNER_TABLE_ORDER, SizeSuggestion, identity_curve
+from nsgeo_qgis.lookup import CORNER_ROLES, CORNER_TABLE_ORDER, SizeSuggestion
 from nsgeo_qgis.mag_export import is_mag_export, write_mag_geotiff
 from nsgeo_qgis.map_link import MapLink, crs_transform
 from nsgeo_qgis.maptools.cut_tool import CutTool
@@ -133,6 +133,7 @@ from nsgeo_qgis.paraview_scene import (
     how_to_open_message,
     launch_failed_message,
 )
+from nsgeo_qgis.plugin_parts.gain_curve_link import GainCurveLink
 from nsgeo_qgis.plugin_parts.panel_layout import PanelLayout
 from nsgeo_qgis.plugin_parts.site_files import SiteFiles
 from nsgeo_qgis.scene3d import Scene3D
@@ -192,7 +193,7 @@ from nsgeo_qgis.ui.map_dock import MapDock
 from nsgeo_qgis.ui.new_surface_dialog import NewSurfaceDialog
 from nsgeo_qgis.ui.paraview_dialog import ParaViewExportDialog
 from nsgeo_qgis.ui.processing_dock import ProcessingDock
-from nsgeo_qgis.ui.profile_dock import ProfileDock, curve_param_name
+from nsgeo_qgis.ui.profile_dock import ProfileDock
 from nsgeo_qgis.ui.site_scope import source_keys
 from nsgeo_qgis.ui.slices_dock import CanvasDepthScroll, SlicesDock
 from nsgeo_qgis.ui.surfaces_dock import SurfacesDock
@@ -312,10 +313,6 @@ def launch_paraview(paraview: str, folder: Path) -> bool:
     return bool(started[0] if isinstance(started, tuple) else started)
 
 
-RESET_TITLE = "Reset gain curve"
-RESET_QUESTION = "Reset the gain curve to a flat 0 dB? Its {n} points will be lost."
-
-
 class NsgeoPlugin:
     def __init__(self, iface: Any) -> None:
         self.iface = iface
@@ -399,16 +396,9 @@ class NsgeoPlugin:
         self._line_choice_dialog: LineChoiceDialog | None = None
         #: The open Set velocity… / Set velocity override… dialog (#185).
         self._velocity_dialog: VelocityDialog | None = None
-        # What the gain strip was last given, kept in lockstep with what it
-        # actually displays -- the same shape ProcessingDock keeps
-        # `_shown`/`_shown_step` in for the parameter form. `_gain_owner`
-        # is the opaque token the strip compares (see `_sync_gain_strip`
-        # for why it is (key, row, generation) and not the step itself);
-        # `_gain_step` is the exact object a write must still find at that
-        # row (see `_on_gain_points`).
-        self._gain_owner: tuple[str, int, int] | None = None
-        self._gain_step: Any = None
-        self._gain_generation = 0
+        #: The Profile panel's gain strip kept on the curve step selected in
+        #: Processing (plugin_parts/gain_curve_link.py).
+        self.gain_curve_link: GainCurveLink | None = None
         #: Moves when the site closes or the plugin unloads, so an export that
         #: started on an earlier site knows it ended on another (`_finish_export`).
         self._export_epoch = 0
@@ -627,7 +617,10 @@ class NsgeoPlugin:
         self.profile_dock.set_cube_zero_lookup(self.slices_dock.line_zero_in_cube)
         self.depth_scroll = CanvasDepthScroll(self.iface.mapCanvas(), self.slices_dock)
 
-        self.processing_dock.step_selected.connect(self._sync_gain_strip)
+        self.gain_curve_link = GainCurveLink(
+            self.session, self.iface, self.processing_dock, self.profile_dock, self
+        )
+        self.processing_dock.step_selected.connect(self.gain_curve_link.sync_gain_strip)
         self.processing_dock.step_selected.connect(self.profile_dock.set_selected_step)
         self.processing_dock.difference_toggled.connect(self.profile_dock.set_difference_index)
         self.profile_dock.difference_cleared.connect(
@@ -637,18 +630,18 @@ class NsgeoPlugin:
         # menu can turn it off too, which clears the item.
         self.processing_dock.spectrum_toggled.connect(self.profile_dock.set_spectrum_mode)
         self.profile_dock.spectrum_off_requested.connect(self._on_spectrum_off_requested)
-        self.profile_dock.gain_points_changed.connect(self._on_gain_points)
-        self.profile_dock.gain_reset_requested.connect(self._on_gain_reset)
+        self.profile_dock.gain_points_changed.connect(self.gain_curve_link.on_gain_points)
+        self.profile_dock.gain_reset_requested.connect(self.gain_curve_link.on_gain_reset)
         # ProfileDock re-renders on line_loaded, but ProcessingDock does not
         # re-check the gain strip on it (it reacts only to re-show a form with
         # a time field and an enabled Time zero above its row, built before
         # the samples loaded: that field has no clock until then). So a curve
         # step selected before this line's profiles arrive would stay exactly
-        # as _sync_gain_strip last left it -- e.g. hidden for want of an axis
+        # as sync_gain_strip last left it -- e.g. hidden for want of an axis
         # -- with nothing to re-check it once ProfileDock's own render gives
-        # it one. Re-running _sync_gain_strip here on the same signal
+        # it one. Re-running sync_gain_strip here on the same signal
         # ProfileDock re-renders from closes that gap.
-        self.session.line_loaded.connect(self._resync_gain_strip)
+        self.session.line_loaded.connect(self.gain_curve_link.resync_gain_strip)
         # Walkthrough round 2, W8: the same shape of gap as the gain strip
         # just above, for the profile band. The band is a property of the
         # SLICE, not of the line, but it lives in `ProfileView` state that
@@ -882,9 +875,8 @@ class NsgeoPlugin:
         self.docks.clear()
         self.survey_dock = None
         self.profile_dock = None
-        # The strip's owner token and step go with the dock they described.
-        self._gain_owner = None
-        self._gain_step = None
+        if self.gain_curve_link is not None:
+            self.gain_curve_link.dispose()
         self.processing_dock = None
         self.slices_dock = None
         self.mag_dock = None
@@ -1044,99 +1036,6 @@ class NsgeoPlugin:
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not update the toolbar: {exc}", Qgis.MessageLevel.Warning)
 
-    @staticmethod
-    def _curve_param_name(step: Any) -> str | None:
-        """The name of a step's curve-kind parameter, if it has one. Decided
-        by the schema's kind, never by the step's name."""
-        return curve_param_name(step)
-
-    def _sync_gain_strip(self, row: int) -> None:
-        # Slots on session/dock signals can still fire after unload() nulls
-        # these -- the docks are only deleteLater()'d, not disconnected, so
-        # a still-queued signal can reach here before the C++ side is
-        # actually gone. An AssertionError here would die silently (see the
-        # module docstring); None-guard the same way _update_enabled does.
-        if self.session is None or self.profile_dock is None:
-            return
-        try:
-            key = self.session.current_key
-            if key is None or row < 0:
-                self.profile_dock.show_gain_strip(None)
-                return
-            entries = self.session.stack_for(key).entries
-            if row >= len(entries):
-                self.profile_dock.show_gain_strip(None)
-                return
-            step = entries[row][0]
-            name = self._curve_param_name(step)
-            if name is None:
-                self.profile_dock.show_gain_strip(None)
-                return
-            stack = self.session.stack_for(key)
-            if self._refusal_above(row):
-                # A step above the curve refuses, so the curve's input clock
-                # is unknown (the zero falls back to 0.0): a strip drawn now
-                # would draw and write on the wrong clock. Shown again once
-                # the refusal is fixed (the rebuild re-selects the row).
-                # Decided from the panel's note, no stack evaluation.
-                self.profile_dock.show_gain_strip(None)
-                return
-            if step_inputs.clock_unknown(stack, row):
-                # The step's clock is not known yet (samples still loading
-                # behind an enabled Time zero): a strip drawn now would sit on
-                # the wrong clock. `_resync_gain_strip` shows it on
-                # `line_loaded`. Decided without evaluating the stack: this
-                # runs on every drag echo, and evaluating a refusing stack
-                # logs a warning each time.
-                self.profile_dock.show_gain_strip(None)
-                return
-            # The owner token the strip compares against the one already on
-            # screen, so it can end a gesture that belongs to a curve no
-            # longer displayed (see the gain strip module docstring's fourth
-            # invariant). It cannot simply be the step object: every move of a
-            # drag replaces the step, so the token has to stay stable across
-            # this strip's *own* edits or the very first move would end its
-            # own gesture. It cannot be (key, row) alone either: a stack
-            # mutation that swaps a different step into the same row leaves
-            # that pair unchanged, and the payload would then be refused
-            # mid-drag while the write target had already moved -- exactly the
-            # failure this fixes, one row along. So: (key, row) plus a
-            # generation bumped whenever a genuinely different step object
-            # arrives. `_on_gain_points` records the object it is about to
-            # write *before* writing it, which is what keeps a drag's own echo
-            # from reading as a different step here.
-            if step is not self._gain_step:
-                self._gain_generation += 1
-            self._gain_owner, self._gain_step = (key, row, self._gain_generation), step
-            self.profile_dock.show_gain_strip(
-                step.params[name], self._gain_owner, self.profile_dock.step_input_zero_ns(row)
-            )
-        except Exception as exc:  # noqa: BLE001 -- a slot on a pyqtSignal
-            self.message(f"could not show the gain curve: {exc}", Qgis.MessageLevel.Warning)
-
-    def _refusal_above(self, row: int) -> bool:
-        """True when the Processing panel notes a refusal at a row above
-        `row` (so the step at `row` has no known input clock)."""
-        refusal = self.processing_dock.refusal() if self.processing_dock is not None else None
-        return refusal is not None and refusal.index < row
-
-    def _resync_gain_strip(self, key: str) -> None:
-        """Re-run `_sync_gain_strip` once `key`'s profiles finish loading.
-        See its own connection in `initGui` for why this is needed at all:
-        `ProcessingDock` reacts to `line_loaded` only to re-show a form with a
-        time field and an enabled Time zero above its row, built before the
-        samples loaded (that field has no clock until then), not to re-check
-        the gain strip, so nothing else re-checks a strip `_sync_gain_strip`
-        last left hidden for want of an axis that has since arrived."""
-        if self.session is None or self.processing_dock is None:
-            return
-        if key != self.session.current_key:
-            return
-        try:
-            self._sync_gain_strip(self.processing_dock.current_row())
-        except Exception as exc:  # noqa: BLE001 -- a slot on a pyqtSignal
-            self.message(f"could not show the gain curve: {exc}", Qgis.MessageLevel.Warning)
-
     def _resync_slice_band(self, key: str) -> None:
         """Re-announce the slice window onto a freshly opened line.
         See the connection in `initGui` for why. A slot on a
@@ -1149,140 +1048,6 @@ class NsgeoPlugin:
             self.slices_dock.reannounce_window()
         except Exception as exc:  # noqa: BLE001 -- a slot on a pyqtSignal
             self.message(f"could not redraw the slice band: {exc}", Qgis.MessageLevel.Warning)
-
-    @staticmethod
-    def _points_on_clock(points: list, from_zero_ns: float, to_zero_ns: float) -> list:
-        """`[time_ns, gain_db]` points with the times moved between clocks."""
-        return [[float(retime_ns(float(t), from_zero_ns, to_zero_ns)), float(g)] for t, g in points]
-
-    def _replace_gain_step(self, key: str, row: int, old: Any, new: Any) -> None:
-        """`session.replace_step`, putting `_gain_step` back to `old` if it
-        raises: otherwise the identity barrier would refuse every later gain
-        write against a step that never reached the stack."""
-        try:
-            self.session.replace_step(key, row, new)
-        except Exception:
-            if self._gain_step is new:
-                self._gain_step = old
-            raise
-
-    def _on_gain_points(self, points: list) -> None:
-        if self.session is None or self.processing_dock is None:
-            return
-        try:
-            key = self.session.current_key
-            row = self.processing_dock.current_row()
-            if key is None or row < 0:
-                return
-            step = self.session.stack_for(key).entries[row][0]
-            # The second barrier against writing one curve onto another. The
-            # first is the strip's own owner check, which ends a gesture whose
-            # curve has left the screen; this one refuses the write itself
-            # unless the selected row still holds the very step object
-            # `_sync_gain_strip` built the strip from. Identity, not name: two
-            # `gain_curve` steps in one stack share a name and are not the
-            # same step. Kept even though the first barrier should make it
-            # unreachable, for the reason the module docstring gives for
-            # `mouseMoveEvent`'s buttons() check -- this failure is silent
-            # (no error, no log, no undo, and the strip goes on displaying the
-            # curve it did not write), and a silent one is worth two barriers.
-            # It is also the only barrier that covers `points_changed` being a
-            # public signal on a public widget: an emit that never came from a
-            # gesture at all never passes through the strip's owner check.
-            if step is not self._gain_step:
-                return
-            name = self._curve_param_name(step)
-            if name is None:
-                return
-            shown, input_zero = (
-                self.profile_dock.shown_zero_ns(),
-                self.profile_dock.step_input_zero_ns(row),
-            )
-            try:
-                # Compared on the shown clock: an unmoved handle writes nothing.
-                if [[float(a), float(b)] for a, b in points] == self._points_on_clock(
-                    step.params[name], input_zero, shown
-                ):
-                    return
-                params = dict(step.params)
-                params[name] = self._points_on_clock(points, shown, input_zero)
-            except (TypeError, ValueError) as exc:
-                self.message(f"bad gain curve points: {exc}", Qgis.MessageLevel.Warning)
-                return
-            if step.params == params:
-                # No actual change -- e.g. a plain click on a handle with no
-                # movement, which GainStrip.mouseReleaseEvent still emits
-                # unconditionally. Matches ProcessingDock._on_form_committed's
-                # own no-op guard: a replace_step here would still dirty the
-                # session and earn the user a save prompt for an edit they
-                # never made.
-                return
-            try:
-                new = build_step(step.name, **params)
-            except ValueError as exc:
-                self.message(str(exc), Qgis.MessageLevel.Warning)
-                # Snap the strip back to the step's own curve: it still shows
-                # the refused one (#49).
-                self.profile_dock.show_gain_strip(
-                    step.params[name], self._gain_owner, self.profile_dock.step_input_zero_ns(row)
-                )
-                return
-            # Recorded before replace_step, exactly as
-            # ProcessingDock._on_form_committed records `_shown_step`: the
-            # stack_changed -> rebuild() -> step_selected echo this triggers
-            # runs synchronously and reports this very object back to
-            # _sync_gain_strip, which must recognise it as the curve already
-            # on screen rather than bump the generation and end the drag that
-            # is still in progress.
-            self._gain_step = new
-            self._replace_gain_step(key, row, step, new)
-        except Exception as exc:  # noqa: BLE001 -- a slot on a pyqtSignal
-            self.message(f"could not change the gain curve: {exc}", Qgis.MessageLevel.Warning)
-
-    def _on_gain_reset(self) -> None:
-        """The strip's Reset: the step's curve becomes a flat 0 dB across its
-        input axis, after asking when that would lose a non-zero point."""
-        if self.session is None or self.processing_dock is None:
-            return
-        try:
-            key = self.session.current_key
-            row = self.processing_dock.current_row()
-            if key is None or row < 0:
-                return
-            if self._refusal_above(row):  # the strip is hidden on a refusal above
-                return
-            step = self.session.stack_for(key).entries[row][0]
-            if step is not self._gain_step:  # same barrier as _on_gain_points
-                return
-            name = self._curve_param_name(step)
-            if name is None:
-                return
-            axis = self.processing_dock.input_axis(row)
-            if axis is None:
-                return
-            flat = identity_curve(*axis)
-            current = step.params[name]
-            if [[float(t), float(g)] for t, g in current] == flat:
-                return
-            if any(float(g) != 0.0 for _t, g in current):
-                answer = QMessageBox.question(
-                    self.iface.mainWindow(),
-                    RESET_TITLE,
-                    RESET_QUESTION.format(n=len(current)),
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No,
-                )
-                if answer != QMessageBox.StandardButton.Yes:
-                    return
-            params = dict(step.params)
-            params[name] = flat
-            new = build_step(step.name, **params)
-            # Recorded before replace_step, as _on_gain_points does: the echo
-            # must read as the curve already on screen.
-            self._gain_step = new
-            self._replace_gain_step(key, row, step, new)
-        except Exception as exc:  # noqa: BLE001 -- a slot on a pyqtSignal
-            self.message(f"could not reset the gain curve: {exc}", Qgis.MessageLevel.Warning)
 
     def _on_slice_changed(self) -> None:
         try:

@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: steps 1–2 of 19 done (4,228) |
+| 1 | plugin.py | 4,668 | splitting: steps 1–3 of 19 done (3,993) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -284,7 +284,7 @@ test files to run besides the smoke set and the real-data tests.
   "(see `_want_tabify`)". Greps for every moved name in each form found
   no other test or source reference.
 
-- [ ] **Step 3. `GainCurveLink`** (~225 lines). Move `_curve_param_name`,
+- [x] **Step 3. `GainCurveLink`** (~225 lines). Move `_curve_param_name`,
   `_sync_gain_strip`, `_refusal_above`, `_resync_gain_strip`,
   `_points_on_clock`, `_replace_gain_step`, `_on_gain_points`,
   `_on_gain_reset`, the `_gain_*` state with its comment, `RESET_TITLE`
@@ -298,7 +298,33 @@ test files to run besides the smoke set and the real-data tests.
   `test_plugin_difference_presets.py:272` names
   `NsgeoPlugin._sync_gain_strip` in a docstring. Run: those two,
   `test_plugin_processing_dock.py`, `test_plugin_time_zero_drag.py`,
-  `test_plugin_time_cutoff.py`. Lines after: —
+  `test_plugin_time_cutoff.py`. Lines after: **3,993** (gain_curve_link.py
+  305). Done 2026-12-17: the plugin's attribute is `gain_curve_link`, not
+  `gain_curve`, so it matches its module as `site_files` and
+  `panel_layout` do. The four slots the plugin connects became public
+  (`sync_gain_strip`, `resync_gain_strip`, `on_gain_points`,
+  `on_gain_reset`); `_curve_param_name`, `_refusal_above`,
+  `_points_on_clock`, `_replace_gain_step` and the `_gain_*` state kept
+  their names, with the state's comment moved into the constructor. The
+  link is built on the line before `step_selected` is first connected;
+  the four connections and their comments stay where they were, with
+  `_sync_gain_strip` in those comments renamed. `unload` calls
+  `gain_curve_link.dispose()` where it set the two `_gain_*` to `None`;
+  that line's comment moved into `dispose()` (as call 17 (c)), which also
+  drops the two panels and the session (call 18). Tests repointed:
+  `plugin._sync_gain_strip`/`_resync_gain_strip`/`_on_gain_points`/
+  `_on_gain_reset`/`_gain_owner`/`_gain_step`/`_points_on_clock` →
+  `plugin.gain_curve_link.…`, and `RESET_TITLE`/`RESET_QUESTION` read from
+  `nsgeo_qgis.plugin_parts.gain_curve_link`, all in
+  `test_plugin_gain_strip.py`. Pointer comments renamed (call 16): that
+  file's docstrings, `test_plugin_difference_presets.py:272`,
+  `test_plugin_loads.py:451`, and in source `ui/gain_strip.py`'s module
+  docstring (three places said `plugin.py`) and `ui/profile_dock.py`
+  (`handle_spec`'s docstring and two comments in the cutoff drag). Greps
+  for every moved name in each form found no other test or source
+  reference. Run: the five files above and the smoke set (416 passed),
+  real_data (70 passed, 2 skipped). The two ui/ files changed only in
+  comments, so their own QGIS tests were not run.
 
 - [ ] **Step 4. `MapDrawing`** (~220 lines). Move `_on_slice_changed`,
   `_on_own_style_changed`, `_open_slice_symbology`, `_own_slice_layer`,
@@ -659,3 +685,17 @@ the old home) was added after the review.
     the menu moved into `dispose()` with the `deleteLater()` it explains.
     Convention 5 says `unload` keeps every comment, but the rule to move a
     comment with the code it describes seemed the stronger one here.
+
+18. **Step 3's small choices.** (a) `GainCurveLink.dispose()` runs where
+    `unload` cleared `_gain_owner` and `_gain_step`, just after the
+    Profile panel is dropped, and drops the link's session there too,
+    where before it was dropped only at the end of `unload`. Every slot of
+    the link returns early once the Profile or Processing panel is gone,
+    and both are gone by the next line with no event loop between, so I
+    judged the earlier drop unobservable. (b) Two moved comments say "the
+    module docstring": one means plugin.py's (the slot hazard), the other
+    (`mouseMoveEvent`'s buttons() check) always meant ui/gain_strip.py's.
+    Both stay word for word; the new module's docstring says which is
+    which. (c) The moved comments still name `_update_enabled` and
+    `initGui`, which stay on `NsgeoPlugin`; left word for word, since the
+    module docstring says the plugin builds and connects the link.
