@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: steps 1–11 of 19 done (2,581) |
+| 1 | plugin.py | 4,668 | splitting: steps 1–12 of 19 done (2,415) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -760,7 +760,7 @@ test files to run besides the smoke set and the real-data tests.
   `test_plugin_site_scope.py` (203 passed, about 10m30s); real_data
   (70 passed, 2 skipped).
 
-- [ ] **Step 12. `VelocityFlow`** (~170 lines). Move
+- [x] **Step 12. `VelocityFlow`** (~170 lines). Move
   `open_velocity_dialog`, `open_grid_velocity_dialog`,
   `_run_velocity_dialog`, `open_bulk_velocity_dialog` and
   `_velocity_dialog` (→ `velocity_dialog`) to
@@ -776,7 +776,48 @@ test files to run besides the smoke set and the real-data tests.
   `open_velocity_dialog`, `open_grid_velocity_dialog`),
   `test_plugin_grid_velocity_dialog.py`, `test_plugin_slot_guards.py`
   (`_run_velocity_dialog`). Run: those five,
-  `test_plugin_velocity_box.py`. Lines after: —
+  `test_plugin_velocity_box.py`. Lines after: **2,415**
+  (velocity_flow.py 243). Done 2026-12-18: the plugin's attribute is
+  `velocity_flow`, like the other flows' (the `velocity.` above was
+  shorthand). The four methods moved in source order
+  (`open_bulk_velocity_dialog`, `open_velocity_dialog`,
+  `open_grid_velocity_dialog`, `_run_velocity_dialog`), word for word
+  apart from `self._velocity_dialog` → `self.velocity_dialog` (nine
+  places) and `self.message` → `self._reporter.message` (eight places); a
+  diff against HEAD shows only those and ruff's rewrapping of six calls.
+  `_run_velocity_dialog` is called only inside the class and kept its
+  name. The tracked dialog's #185 comment moved with it into the part's
+  `__init__`. The part is built right after the Profile panel joins
+  `docks`, under one new comment line; it creates no QObject. Survey's
+  `grid_velocity_requested`, `line_velocity_requested` and
+  `bulk_velocity_requested` connections moved down to it from the Survey
+  block, in their old order; grep `\.<signal>\.connect` across
+  `nsgeo_qgis` finds one each. `unload` rejects
+  `velocity_flow.velocity_dialog` where it rejected the plugin's, comment
+  kept, and calls `velocity_flow.dispose()` right after
+  `gain_curve_link.dispose()`, just after `self.profile_dock = None`
+  (call 27). Eight imports plugin.py no longer uses were dropped
+  (`ProjectError`, `VelocityModel`, `VELOCITY_DECIMALS`,
+  `velocity_number`, `QInputDialog`, `FitReview`, `InputGate`,
+  `VelocityDialog`); no test patched any of them on the plugin module.
+  Tests repointed (how they reach the code only):
+  `plugin.open_velocity_dialog`, `plugin.open_grid_velocity_dialog`,
+  `plugin._velocity_dialog` and `plugin._run_velocity_dialog` →
+  `plugin.velocity_flow.…` (77 places in `test_plugin_fit_review.py`,
+  `_velocity_dialog`, `_grid_velocity_dialog`, `_antsep_dialog` and
+  `_slot_guards`). Two of those calls had a trailing comment that the
+  longer path pushed past 100 characters; the comment now sits word for
+  word on the line above (call 27). No pointer comment needed renaming:
+  the other mentions are bare names that are still the methods' names
+  (`test_plugin_survey_dock.py:421`, `test_plugin_slot_guards.py:126`),
+  and `ui/input_gate.py`'s "plugin.py's modal-dialog note" means the
+  hazard note, which stays. Greps, bare, across `packages/` and `docs/`
+  outside `docs/superpowers/` for the five moved names and the eight
+  dropped imports found nothing else left at the old home. No test
+  replaces `plugin.session`, `iface` or `profile_dock` after `initGui`.
+  Run: the five files above, `test_plugin_velocity_box.py`,
+  `test_plugin_line_selection.py` (a bulk velocity) and the smoke set
+  (459 passed, about 8m); real_data (70 passed, 2 skipped).
 
 - [ ] **Step 13. `LineChoiceFlow`** (~95 lines). Move
   `open_line_choice_dialog` and `_line_choice_dialog`
@@ -787,7 +828,10 @@ test files to run besides the smoke set and the real-data tests.
   docks. Tests that reach in: `test_plugin_loads.py`,
   `test_plugin_site_scope.py` (`_line_choice_dialog`,
   `open_line_choice_dialog`). Run: those two,
-  `test_plugin_line_choice_dialog.py`. Lines after: —
+  `test_plugin_line_choice_dialog.py`. Since step 12, also rename the
+  pointer in `VelocityFlow._run_velocity_dialog`'s `clear_if_current`
+  ("As open_line_choice_dialog's") to the method's new home (call 27).
+  Lines after: —
 
 - [ ] **Step 14. `BandTimes` and `ExportedLayers`** (~150 lines). Move
   `_on_layers_added`, `_forget_timed_layers`, `_on_project_read`,
@@ -1173,3 +1217,32 @@ the old home) was added after the review.
     `ui/edit_lines_dialog.py`'s docstring is now 92 characters. It was not
     rewrapped, so the diff is one line; the docstring already has lines of
     that length.
+27. **Step 12's small choices.** (a) The three Survey velocity
+    connections moved down about twenty lines in `initGui`, from the
+    Survey block to just after the Profile panel joins `docks` (call 4).
+    Each is its signal's only connection, and nothing runs an event loop
+    in between. The part is built after the Profile panel's own
+    connections and docking, not on the line after `ProfileDock(...)`, so
+    that block stays whole. (b) `VelocityFlow.dispose()` runs right after
+    `gain_curve_link.dispose()`, just after `self.profile_dock = None`, and
+    drops the part's session there too. Before, the plugin's session went
+    at the end of `unload`. In between, only a Survey menu (user input)
+    reaches the part's slots, and `unload`'s only event loops exclude user
+    input (call 22). A dialog still open was rejected earlier in
+    `unload`, so its `finished` ran then, with the session still held.
+    After `unload` both versions see no session. So I judged the earlier
+    drop unobservable, as calls 18–22. (c) Two moved comments stay word
+    for word though they now read a little loosely. `clear_if_current`'s
+    "As open_line_choice_dialog's" names a method still in plugin.py;
+    step 13 moves it and now renames that pointer. `_run_velocity_dialog`'s
+    "Modeless, as every dialog here (the module docstring's modal-dialog
+    note)" meant plugin.py by "here"; the part's module docstring says
+    the module docstring means plugin.py's. (d) In
+    `test_plugin_velocity_dialog.py` and `test_plugin_grid_velocity_dialog.py`,
+    two repointed calls had a trailing comment ("the autouse fixture
+    fails on a swallowed error") that ruff would have split over three
+    lines. The comment now sits word for word on the line above its call;
+    nothing the tests do or assert changed. (e) The part's module
+    docstring names the three menu entries by the text Survey shows:
+    "Set velocity…" on a grid, "Set velocity override…" on a line, "Set
+    velocity for N lines…" on several.

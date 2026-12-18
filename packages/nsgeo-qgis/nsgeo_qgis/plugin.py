@@ -72,11 +72,9 @@ from typing import Any
 import nsgeo
 from nsgeo.model import is_cut_key
 from nsgeo.processing import time_base_of
-from nsgeo.project import ProjectError, line_key
+from nsgeo.project import line_key
 from nsgeo.render import PercentileClip, UnipolarClip, colormap_names
 from nsgeo.slices import plan_windows
-from nsgeo.velocity import VelocityModel
-from nsgeo.velocity_display import VELOCITY_DECIMALS, velocity_number
 from qgis.core import (
     Qgis,
     QgsMessageLog,
@@ -90,7 +88,6 @@ from qgis.PyQt.QtWidgets import (
     QAction,
     QDialog,
     QFileDialog,
-    QInputDialog,
     QMenu,
     QMessageBox,
     QProgressDialog,
@@ -133,6 +130,7 @@ from nsgeo_qgis.plugin_parts.panel_layout import PanelLayout
 from nsgeo_qgis.plugin_parts.profile_picks import ProfilePicks
 from nsgeo_qgis.plugin_parts.site_files import SiteFiles
 from nsgeo_qgis.plugin_parts.survey_clicks import SurveyClicks
+from nsgeo_qgis.plugin_parts.velocity_flow import VelocityFlow
 from nsgeo_qgis.scene3d import Scene3D
 from nsgeo_qgis.scene3d_plan import BUTTON_TIP, VIEW_FAILED
 from nsgeo_qgis.session import SiteSession
@@ -175,8 +173,6 @@ from nsgeo_qgis.surface_plan import (
 from nsgeo_qgis.surfaces import Surfaces
 from nsgeo_qgis.ui.busy import busy_cursor
 from nsgeo_qgis.ui.export_dialog import ExportDialog
-from nsgeo_qgis.ui.fit_review import FitReview
-from nsgeo_qgis.ui.input_gate import InputGate
 from nsgeo_qgis.ui.line_choice_dialog import LineChoiceDialog
 from nsgeo_qgis.ui.mag_dock import MagDock
 from nsgeo_qgis.ui.map_dock import MapDock
@@ -188,7 +184,6 @@ from nsgeo_qgis.ui.site_scope import source_keys
 from nsgeo_qgis.ui.slices_dock import CanvasDepthScroll, SlicesDock
 from nsgeo_qgis.ui.surfaces_dock import SurfacesDock
 from nsgeo_qgis.ui.survey_dock import SurveyDock
-from nsgeo_qgis.ui.velocity_dialog import VelocityDialog
 
 MENU = "&nsgeo"
 ADD_DATA_TIP = (
@@ -352,8 +347,9 @@ class NsgeoPlugin:
         #: (plugin_parts/line_edits_flow.py).
         self.line_edits_flow: LineEditsFlow | None = None
         self._line_choice_dialog: LineChoiceDialog | None = None
-        #: The open Set velocity… / Set velocity override… dialog (#185).
-        self._velocity_dialog: VelocityDialog | None = None
+        #: Set velocity… for a grid or a line, and Set velocity for N lines…
+        #: (plugin_parts/velocity_flow.py).
+        self.velocity_flow: VelocityFlow | None = None
         #: The Profile panel's gain strip kept on the curve step selected in
         #: Processing (plugin_parts/gain_curve_link.py).
         self.gain_curve_link: GainCurveLink | None = None
@@ -450,13 +446,10 @@ class NsgeoPlugin:
             lambda: self.grid_dialog_flow.open_grid_dialog(None)
         )
         self.survey_dock.edit_grid_requested.connect(self.grid_dialog_flow.open_grid_dialog)
-        self.survey_dock.grid_velocity_requested.connect(self.open_grid_velocity_dialog)
-        self.survey_dock.line_velocity_requested.connect(self.open_velocity_dialog)
         self.survey_dock.edit_lines_requested.connect(self.line_edits_flow.open_edit_lines_dialog)
         self.survey_dock.move_lines_requested.connect(self.line_edits_flow.move_lines)
         self.survey_dock.destagger_requested.connect(self.line_edits_flow.open_destagger_dialog)
         self.survey_dock.fit_tracks_requested.connect(self.grid_dialog_flow.fit_tracks)
-        self.survey_dock.bulk_velocity_requested.connect(self.open_bulk_velocity_dialog)
         self.survey_dock.report.connect(self.message)
         # One line selection, both ways (#57); the map link exists already (above).
         self.map_link.lines_selected.connect(self.survey_dock.select_lines)
@@ -474,6 +467,15 @@ class NsgeoPlugin:
         self.layers.follow_trim(self.profile_dock)
         self.iface.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.profile_dock)
         self.docks.append(self.profile_dock)
+        # Survey's Set velocity… for a grid or a line, and Set velocity for N lines….
+        self.velocity_flow = VelocityFlow(self.session, self.iface, self.profile_dock, self)
+        self.survey_dock.grid_velocity_requested.connect(
+            self.velocity_flow.open_grid_velocity_dialog
+        )
+        self.survey_dock.line_velocity_requested.connect(self.velocity_flow.open_velocity_dialog)
+        self.survey_dock.bulk_velocity_requested.connect(
+            self.velocity_flow.open_bulk_velocity_dialog
+        )
 
         self.processing_dock = ProcessingDock(self.session, main)
         self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.processing_dock)
@@ -800,8 +802,8 @@ class NsgeoPlugin:
             self._line_choice_dialog.reject()
         # And a velocity dialog: reject() lifts its input gate and ends its
         # fit review while the session and the Profile panel still exist.
-        if self._velocity_dialog is not None:
-            self._velocity_dialog.reject()
+        if self.velocity_flow is not None and self.velocity_flow.velocity_dialog is not None:
+            self.velocity_flow.velocity_dialog.reject()
         # #183: the live ramp too, while the slice layer it edits still exists.
         if self.map_drawing is not None:
             self.map_drawing.cancel_live_ramp()
@@ -874,6 +876,8 @@ class NsgeoPlugin:
             self.profile_picks.dispose()
         if self.gain_curve_link is not None:
             self.gain_curve_link.dispose()
+        if self.velocity_flow is not None:
+            self.velocity_flow.dispose()
         self.processing_dock = None
         self.slices_dock = None
         self.mag_dock = None
@@ -2314,176 +2318,6 @@ class NsgeoPlugin:
             place(group, layer, anchor)
         else:
             self.layers.project.layerTreeRoot().insertLayer(0, layer)
-
-    def open_bulk_velocity_dialog(self, keys: list[str]) -> None:
-        """Ask for one velocity and set it as the override of every line in `keys`
-        (Survey panel, Set velocity for N lines…). OK is the confirmation. A slot:
-        it never raises, and reports on the message bar. The box starts at the lines'
-        shared override, else at the velocity the first line resolves to. A velocity
-        from a line's saved fits is replaced (the fits stay), and the label says so."""
-        try:
-            assert self.session is not None
-            session = self.session
-            models = {session.line_for_key(k).velocity for k in keys}
-            start_model = (
-                models.pop()
-                if len(models) == 1 and None not in models
-                else session.resolved_velocity(keys[0])
-            )
-            n_src = sum(1 for k in keys if session.line_for_key(k).velocity_source is not None)
-            label = [f"Velocity for {len(keys)} line{'s' if len(keys) != 1 else ''} (m/ns):"]
-            if n_src:
-                label.append(
-                    f"{n_src} of these lines "
-                    + ("has" if n_src == 1 else "have")
-                    + " a velocity from "
-                    + ("its" if n_src == 1 else "their")
-                    + " saved fits; it will be replaced. The fits stay saved on the lines."
-                )
-            label.append("Migration steps keep their own velocity.")
-            value, accepted = QInputDialog.getDouble(
-                self.iface.mainWindow(),
-                "Velocity",
-                "\n".join(label),
-                start_model.surface_velocity,
-                0.0,
-                0.3,
-                VELOCITY_DECIMALS,
-                Qt.WindowType(0),  # no flags: the step comes after them in the overload
-                0.001,
-            )
-            if not accepted:
-                return
-            session.set_lines_velocity(keys, VelocityModel.constant(value))
-        except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            what = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
-            self.message(f"could not set the velocity: {what}", Qgis.MessageLevel.Critical)
-            return
-        plural = "s" if len(keys) != 1 else ""
-        self.message(f"velocity {velocity_number(value)} m/ns set on {len(keys)} line{plural}")
-
-    def open_velocity_dialog(self, key: str) -> None:
-        """Set or clear the line's velocity override, from a typed number or a
-        saved fit. The answer is applied the moment it closes; while it is open
-        only the Profile panel's pan and zoom work (`_run_velocity_dialog`).
-
-        The line's velocity source says which fits produced the override, so
-        every route here keeps it true (grid velocity spec §7.2): applying a
-        fit or an average records them, a typed number drops the record, and
-        clearing the override clears both."""
-        try:
-            dialog = VelocityDialog(self.session, key, parent=self.iface.mainWindow())
-        except (KeyError, ProjectError) as exc:
-            # The key was captured when a context menu was built; the line
-            # may be gone by now.
-            self.message(str(exc), Qgis.MessageLevel.Critical)
-            return
-        except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            # e.g. ValueError from a header with a non-positive epsr, which
-            # loads fine and fails when its velocity is resolved.
-            self.message(f"could not open the velocity dialog: {exc}", Qgis.MessageLevel.Critical)
-            return
-        self._run_velocity_dialog(
-            dialog,
-            lambda: self.session.apply_line_velocity(
-                key, dialog.velocity(), dialog.chosen_source()
-            ),
-        )
-
-    def open_grid_velocity_dialog(self, grid_id: str) -> None:
-        """Set or clear a grid's velocity, from a typed number, one fit on its
-        lines, or the average of the fits ticked (grid velocity spec §4). The
-        Survey panel's grid Set velocity... opens this; Edit grid stays on its
-        own menu item. Opened as the line's dialog is (`_run_velocity_dialog`).
-
-        The grid's velocity source records the fits behind the number, as
-        `open_velocity_dialog` does for a line. Line overrides are left alone."""
-        try:
-            dialog = VelocityDialog(self.session, grid_id=grid_id, parent=self.iface.mainWindow())
-        except (KeyError, ProjectError) as exc:
-            # The id was captured when a context menu was built; the grid may
-            # be gone by now.
-            self.message(str(exc), Qgis.MessageLevel.Critical)
-            return
-        except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            self.message(f"could not open the velocity dialog: {exc}", Qgis.MessageLevel.Critical)
-            return
-        self._run_velocity_dialog(
-            dialog,
-            lambda: self.session.apply_grid_velocity(
-                grid_id, dialog.velocity(), dialog.chosen_source()
-            ),
-        )
-
-    def _run_velocity_dialog(self, dialog: VelocityDialog, apply: Callable[[], None]) -> None:
-        """Show a velocity dialog, `apply` its answer if accepted, and dispose
-        of it. While it is open the selected fit is shown on the profile
-        (`FitReview`, #185): its line, as a preview when it is not the working
-        line, with the fit's curve lit and the view framed on it. Closing the
-        dialog, however it closes, puts the working line back as it was.
-
-        Modeless, as every dialog here (the module docstring's modal-dialog
-        note), so that the Profile panel can still pan and zoom: an `exec()`
-        would block its input with the rest of QGIS. The rest of QGIS stays
-        blocked all the same (`InputGate`), and the panel's view takes no
-        gesture but pan and zoom (`ProfileDock.begin_review`), so no line is
-        opened, picked, traced or trimmed until the dialog closes. Only one at
-        a time: another request raises the open one. The site closing cancels
-        it."""
-        if self._velocity_dialog is not None:
-            dialog.deleteLater()
-            self._velocity_dialog.raise_()
-            self._velocity_dialog.activateWindow()
-            return
-        dock = self.profile_dock
-        review = FitReview(self.session, dock)
-        gate = InputGate(
-            dialog, dock.navigation_widgets() if dock is not None else [], self.iface.mainWindow()
-        )
-
-        def finished(result: int) -> None:
-            try:
-                gate.remove()
-                with contextlib.suppress(TypeError, RuntimeError):
-                    self.session.site_closed.disconnect(dialog.reject)
-                if result == QDialog.DialogCode.Accepted:
-                    review.close()  # before the velocity changes what the working line shows
-                    apply()
-            except Exception as exc:  # noqa: BLE001 -- a slot on finished
-                self.message(f"could not set the velocity: {exc}", Qgis.MessageLevel.Critical)
-            finally:
-                review.close()
-                review.deleteLater()
-                dialog.deleteLater()
-                if self._velocity_dialog is dialog:
-                    self._velocity_dialog = None
-
-        def clear_if_current() -> None:
-            # As open_line_choice_dialog's: compare identity only.
-            if self._velocity_dialog is dialog:
-                self._velocity_dialog = None
-
-        try:
-            dialog.fit_highlighted.connect(review.show)
-            dialog.finished.connect(finished)
-            dialog.destroyed.connect(clear_if_current)
-            # The gate blocks every way to close the site from QGIS's own
-            # windows, but not a native menu bar (macOS): a site closed under
-            # the dialog cancels it.
-            self.session.site_closed.connect(dialog.reject)
-            self._velocity_dialog = dialog
-            review.show(dialog.highlighted_ref(), at_once=True)
-            gate.install()
-            dialog.show()
-            dialog.raise_()
-            dialog.activateWindow()
-        except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            self.message(f"could not open the velocity dialog: {exc}", Qgis.MessageLevel.Critical)
-            gate.remove()
-            review.close()
-            review.deleteLater()
-            dialog.deleteLater()
-            self._velocity_dialog = None
 
     def open_line_choice_dialog(self) -> None:
         """Spec 9.1's one dialog. Modeless, like every dialog here.

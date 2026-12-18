@@ -236,7 +236,7 @@ def test_grid_dialog_shows_a_picked_fit_on_another_line_after_the_wait(
         d.reject()
 
     drive_dialog(VelocityDialog, "show", _drive)
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
 
     assert seen["at once"] is None
     assert seen["after"] == (k2, k1, 1)
@@ -263,7 +263,7 @@ def test_a_fit_on_the_shown_line_lights_at_once(plugin, drive_dialog, message_lo
         d.reject()
 
     drive_dialog(VelocityDialog, "show", _drive)
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
 
     k2 = s.keys()[1]
     assert seen == [(None, 0), (k2, 0)]
@@ -288,7 +288,7 @@ def test_stepping_rows_shows_only_the_row_it_settles_on(plugin, drive_dialog, me
         d.reject()
 
     drive_dialog(VelocityDialog, "show", _drive)
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
 
     assert seen == [[], [k4], 0]
     assert emitted == [k4, ""]  # and cleared as the dialog closed
@@ -311,7 +311,7 @@ def test_the_dialog_opens_on_the_applied_fits_line(plugin, drive_dialog, message
         d.reject()
 
     drive_dialog(VelocityDialog, "show", _drive)
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
 
     assert seen == [(k2, 1)]  # no wait on open
     assert s.preview_key is None
@@ -330,7 +330,7 @@ def test_a_lines_dialog_for_a_line_not_open_previews_it(plugin, drive_dialog, me
         d.reject()
 
     drive_dialog(VelocityDialog, "show", _drive)
-    plugin.open_velocity_dialog(k2)
+    plugin.velocity_flow.open_velocity_dialog(k2)
 
     assert seen == [(k2, k1)]
     assert s.preview_key is None
@@ -352,7 +352,7 @@ def test_working_velocity_points_survive_a_review(plugin, drive_dialog, message_
         d.reject()
 
     drive_dialog(VelocityDialog, "show", _drive)
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
 
     assert seen == [[]]  # hidden on the preview
     assert dock.velocity_points() == points
@@ -379,7 +379,7 @@ def test_deleting_the_reviewed_fit_moves_the_review_on(
         d.reject()
 
     drive_dialog(VelocityDialog, "show", _drive)
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
 
     assert "fit-2" not in s.line_for_key(k2).velocity_fits
     assert seen[0] == (None, None)  # no applied fit to go back to: nothing lit
@@ -399,7 +399,7 @@ def test_a_review_ends_when_the_dialog_is_applied(plugin, drive_dialog, message_
         d.accept()
 
     drive_dialog(VelocityDialog, "show", _drive)
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
 
     assert s.preview_key is None
     assert s.grid("A").velocity.surface_velocity == pytest.approx(
@@ -556,13 +556,13 @@ def _middle_of(view):
 
 
 def test_the_velocity_dialog_is_shown_modeless(plugin, message_log):
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
 
-    d = plugin._velocity_dialog
+    d = plugin.velocity_flow.velocity_dialog
     assert d is not None and d.isVisible()
     assert not d.isModal()
     d.reject()
-    assert plugin._velocity_dialog is None
+    assert plugin.velocity_flow.velocity_dialog is None
     assert message_log == []
 
 
@@ -570,8 +570,8 @@ def test_the_profile_zooms_and_pans_while_a_velocity_dialog_is_open(plugin, mess
     s = plugin.session
     k2 = s.keys()[1]
     view = plugin.profile_dock.view
-    plugin.open_grid_velocity_dialog("A")
-    d = plugin._velocity_dialog
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
+    d = plugin.velocity_flow.velocity_dialog
     d.select_row(2)  # line 2's fit-2
     _wait()
     framed = _window(view)
@@ -595,7 +595,7 @@ def test_the_profiles_fit_and_one_to_one_buttons_work_while_open(plugin, message
     dock, view = plugin.profile_dock, plugin.profile_dock.view
     for button in (dock.fit_button, dock.one_to_one_button):
         button.resize(80, 24)  # the dock is not laid out here
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
     _wheel(view)
 
     # Its default action, Fit: on the button's own part, clear of the menu arrow.
@@ -612,7 +612,7 @@ def test_the_profiles_fit_and_one_to_one_buttons_work_while_open(plugin, message
     assert _window(view) == pytest.approx(
         (expected.trace_lo, expected.trace_hi, expected.time_lo, expected.time_hi)
     )
-    plugin._velocity_dialog.reject()
+    plugin.velocity_flow.velocity_dialog.reject()
     assert message_log == []
 
 
@@ -624,7 +624,7 @@ def test_no_velocity_point_or_pick_is_made_on_the_profile_while_open(plugin, mes
     dock, view = plugin.profile_dock, plugin.profile_dock.view
     dock.set_velocity_fit_mode(True)
     picks = list(s.picks_for(k1))
-    plugin.open_velocity_dialog(k1)
+    plugin.velocity_flow.open_velocity_dialog(k1)
     assert view.navigate_only
 
     _click(view, _middle_of(view))  # a velocity point, in velocity mode
@@ -632,7 +632,7 @@ def test_no_velocity_point_or_pick_is_made_on_the_profile_while_open(plugin, mes
 
     assert dock.velocity_points() == []
     assert s.picks_for(k1) == picks
-    plugin._velocity_dialog.reject()
+    plugin.velocity_flow.velocity_dialog.reject()
     assert not view.navigate_only
     _click(view, _middle_of(view))
     assert len(dock.velocity_points()) == 1  # and back once it is closed
@@ -649,7 +649,7 @@ def test_the_rest_of_qgis_takes_no_input_while_open(plugin, message_log):
     clicks = []
     elsewhere.clicked.connect(lambda *_: clicks.append(True))
     assert dock.trim_button.isEnabled()
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
     try:
         _click(elsewhere)
         QTest.keyClick(elsewhere, Qt.Key.Key_Space)
@@ -657,7 +657,7 @@ def test_the_rest_of_qgis_takes_no_input_while_open(plugin, message_log):
 
         assert clicks == []
         assert not dock.trim_button.isChecked()
-        plugin._velocity_dialog.reject()
+        plugin.velocity_flow.velocity_dialog.reject()
         _click(elsewhere)
         assert clicks == [True]
     finally:
@@ -671,8 +671,8 @@ def test_ok_still_applies_and_puts_the_working_line_back(plugin, message_log):
     view = plugin.profile_dock.view
     view.zoom_at(2.0, 100.0, 50.0)
     before = _window(view)
-    plugin.open_grid_velocity_dialog("A")
-    d = plugin._velocity_dialog
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
+    d = plugin.velocity_flow.velocity_dialog
     d.select_row(2)  # line 2's fit-2
     _wait()
     _wheel(view)
@@ -684,7 +684,7 @@ def test_ok_still_applies_and_puts_the_working_line_back(plugin, message_log):
     assert s.preview_key is None and s.current_key == k1
     assert _window(view) == pytest.approx(before)
     assert not view.navigate_only
-    assert plugin._velocity_dialog is None
+    assert plugin.velocity_flow.velocity_dialog is None
     assert message_log == []
 
 
@@ -695,8 +695,8 @@ def test_cancel_after_zooming_on_the_working_line_puts_its_view_back(plugin, mes
     view.zoom_at(2.0, 100.0, 50.0)
     before = _window(view)
     velocity = s.resolved_velocity(k1).surface_velocity
-    plugin.open_velocity_dialog(k1)
-    d = plugin._velocity_dialog
+    plugin.velocity_flow.open_velocity_dialog(k1)
+    d = plugin.velocity_flow.velocity_dialog
     d.select_fit("fit-1")
     _wheel(view)
     _middle_drag(view)
@@ -709,12 +709,12 @@ def test_cancel_after_zooming_on_the_working_line_puts_its_view_back(plugin, mes
 
 
 def test_a_second_velocity_dialog_raises_the_open_one(plugin, message_log):
-    plugin.open_grid_velocity_dialog("A")
-    first = plugin._velocity_dialog
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
+    first = plugin.velocity_flow.velocity_dialog
 
-    plugin.open_velocity_dialog(plugin.session.keys()[1])
+    plugin.velocity_flow.open_velocity_dialog(plugin.session.keys()[1])
 
-    assert plugin._velocity_dialog is first
+    assert plugin.velocity_flow.velocity_dialog is first
     first.reject()
     assert message_log == []
 
@@ -722,8 +722,8 @@ def test_a_second_velocity_dialog_raises_the_open_one(plugin, message_log):
 def test_unload_with_a_velocity_dialog_open_closes_it(plugin, answer_modal, message_log):
     from qgis.PyQt.QtWidgets import QPushButton
 
-    plugin.open_grid_velocity_dialog("A")
-    d = plugin._velocity_dialog
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
+    d = plugin.velocity_flow.velocity_dialog
     d.select_row(2)
     _wait()
     closed = []
@@ -732,7 +732,7 @@ def test_unload_with_a_velocity_dialog_open_closes_it(plugin, answer_modal, mess
     plugin.unload()
 
     assert closed == [QDialog.DialogCode.Rejected]
-    assert plugin._velocity_dialog is None
+    assert plugin.velocity_flow.velocity_dialog is None
     elsewhere = QPushButton("elsewhere")
     clicks = []
     elsewhere.clicked.connect(lambda *_: clicks.append(True))
@@ -749,8 +749,8 @@ def test_the_pointer_leaving_the_map_keeps_the_reviewed_line(plugin, message_log
 
     s = plugin.session
     k2 = s.keys()[1]
-    plugin.open_grid_velocity_dialog("A")
-    d = plugin._velocity_dialog
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
+    d = plugin.velocity_flow.velocity_dialog
     d.select_row(2)  # line 2's fit-2
     _wait()
     assert s.preview_key == k2
@@ -764,21 +764,21 @@ def test_the_pointer_leaving_the_map_keeps_the_reviewed_line(plugin, message_log
 
 def test_the_trim_strip_is_off_while_a_velocity_dialog_is_open(plugin, message_log):
     dock = plugin.profile_dock
-    plugin.open_velocity_dialog(plugin.session.keys()[0])
+    plugin.velocity_flow.open_velocity_dialog(plugin.session.keys()[0])
 
     assert not dock.trim_strip.isEnabled()
-    plugin._velocity_dialog.reject()
+    plugin.velocity_flow.velocity_dialog.reject()
     assert dock.trim_strip.isEnabled()
     assert message_log == []
 
 
 def test_closing_the_site_closes_the_velocity_dialog(plugin, message_log):
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
     closed = []
-    plugin._velocity_dialog.finished.connect(closed.append)
+    plugin.velocity_flow.velocity_dialog.finished.connect(closed.append)
 
     plugin.session.close_site()
 
     assert closed == [QDialog.DialogCode.Rejected]
-    assert plugin._velocity_dialog is None
+    assert plugin.velocity_flow.velocity_dialog is None
     assert message_log == []

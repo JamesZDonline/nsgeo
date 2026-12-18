@@ -146,7 +146,7 @@ def test_lighting_a_fit_from_the_velocity_dialog_reports_a_failure(
 
     monkeypatch.setattr(plugin.profile_dock, "highlight_saved_fit", highlight)
     stub = _VelocityDialogStub()
-    plugin._run_velocity_dialog(stub, lambda: None)
+    plugin.velocity_flow._run_velocity_dialog(stub, lambda: None)
     assert _reported(message_log)
 
 

@@ -157,7 +157,7 @@ def test_selecting_a_fit_and_accepting_applies_its_velocity(plugin, drive_dialog
     wanted = s.add_velocity_fit(key, _stored(41.0, 0.1200))
     calls = drive_dialog(VelocityDialog, "show", lambda d: (d.select_fit(wanted), d.accept()))
 
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
 
     assert len(calls) == 1
     line = s.line_for_key(key)
@@ -206,7 +206,7 @@ def test_typing_a_velocity_with_no_fit_selected_still_applies_and_leaves_no_poin
     apply_fit(s, key, fit_id)  # the override came from the fit...
     drive_dialog(VelocityDialog, "show", lambda d: (d.spin.setValue(0.0850), d.accept()))
 
-    plugin.open_velocity_dialog(key)  # ...and then the user types a different number
+    plugin.velocity_flow.open_velocity_dialog(key)  # ...and then the user types a different number
 
     line = s.line_for_key(key)
     assert line.velocity == VelocityModel.constant(0.085)
@@ -274,7 +274,7 @@ def test_clear_override_removes_the_line_velocity_and_the_pointer(plugin, drive_
     assert velocity_source(s, key) == "line override (fit at 18.0 ns)"
     drive_dialog(VelocityDialog, "show", lambda d: d.clear_button.click())
 
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
 
     line = s.line_for_key(key)
     assert line.velocity is None
@@ -296,14 +296,15 @@ def test_cancel_changes_nothing(plugin, drive_dialog):
     before = s.line_for_key(key)
     drive_dialog(VelocityDialog, "show", lambda d: (d.spin.setValue(0.2), d.reject()))
 
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
 
     assert s.line_for_key(key) == before
     assert s.line_for_key(key) is before  # not even replaced by an equal copy (#89)
 
 
 def test_a_stale_key_is_reported_not_raised(plugin, fake_iface):
-    plugin.open_velocity_dialog("no-such-line")  # the autouse fixture fails on a swallowed error
+    # the autouse fixture fails on a swallowed error
+    plugin.velocity_flow.open_velocity_dialog("no-such-line")
     assert "no-such-line" in fake_iface.messageBar().currentItem().text()
 
 
@@ -315,7 +316,7 @@ def test_a_line_whose_velocity_cannot_be_resolved_is_reported_not_raised(
         raise ValueError("relative dielectric permittivity must be positive, got 0.0")
 
     monkeypatch.setattr(plugin.session, "resolved_velocity", boom)
-    plugin.open_velocity_dialog(plugin.session.keys()[0])
+    plugin.velocity_flow.open_velocity_dialog(plugin.session.keys()[0])
     assert "permittivity" in fake_iface.messageBar().currentItem().text()
 
 
@@ -598,7 +599,7 @@ def test_a_delete_stands_even_when_the_dialog_is_then_cancelled(plugin, answer_m
         VelocityDialog, "show", lambda d: (d.select_fit(bad), d.delete_button.click(), d.reject())
     )
 
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
 
     line = s.line_for_key(key)
     assert line.velocity_fits == {}
@@ -632,7 +633,7 @@ def test_the_fit_selected_in_the_dialog_is_lit_on_the_profile_until_it_closes(pl
 
     drive_dialog(VelocityDialog, "show", _drive)
 
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
 
     assert seen[0] == pytest.approx(20, abs=0.5)
     assert seen[1] == pytest.approx(40, abs=0.5)
@@ -650,7 +651,7 @@ def test_the_fit_behind_the_velocity_is_lit_as_the_dialog_opens(plugin, drive_di
         VelocityDialog, "show", lambda d: (seen.append(_highlighted_apex(view)), d.reject())
     )
 
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
 
     assert seen == [pytest.approx(20, abs=0.5)]
 
@@ -671,7 +672,7 @@ def test_a_deleted_fit_is_no_longer_lit(plugin, answer_modal, drive_dialog):
 
     drive_dialog(VelocityDialog, "show", _drive)
 
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
 
     assert seen == [(None, 1)]
 
@@ -689,7 +690,7 @@ def test_a_dialog_for_a_line_the_profile_is_not_showing_lights_nothing(plugin, d
         lambda d: (d.select_fit(fit_id), seen.append(view._saved_velocity_highlight), d.reject()),
     )
 
-    plugin.open_velocity_dialog(other)
+    plugin.velocity_flow.open_velocity_dialog(other)
 
     assert seen == [None]
 
@@ -735,7 +736,7 @@ def test_deleting_another_fit_leaves_the_applied_fit_selected_so_apply_keeps_it(
         lambda d: (d.select_fit(other), d.delete_button.click(), d.accept()),
     )
 
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
 
     line = s.line_for_key(key)
     assert line.velocity_from_fit == applied
@@ -752,7 +753,7 @@ def test_apply_after_deleting_the_fit_behind_the_velocity_keeps_the_velocity_exa
     _answer_delete(answer_modal, QMessageBox.StandardButton.Yes)
     drive_dialog(VelocityDialog, "show", lambda d: (d.delete_button.click(), d.accept()))
 
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
 
     line = s.line_for_key(key)
     exact = _stored(18.0, 0.09123456).v_m_ns
@@ -770,14 +771,14 @@ def test_an_untouched_apply_on_a_line_with_no_override_creates_none(
     assert s.line_for_key(key).velocity is None
     drive_dialog(VelocityDialog, "show", lambda d: d.accept())
 
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
 
     line = s.line_for_key(key)
     assert line.velocity is None and line.velocity_source is None
     assert message_log == []
 
     s.apply_grid_velocity("A", VelocityModel.constant(0.0912345), None)
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
     line = s.line_for_key(key)
     assert line.velocity is None and line.velocity_source is None
     assert message_log == []
@@ -793,7 +794,7 @@ def test_an_untouched_apply_writes_nothing(plugin, drive_dialog, message_log):
         s.dirty_changed.connect(dirtied.append)
         drive_dialog(VelocityDialog, "show", lambda d: d.accept())
 
-        plugin.open_velocity_dialog(key)
+        plugin.velocity_flow.open_velocity_dialog(key)
 
         assert changed == [] and dirtied == []
         assert not s.dirty
@@ -805,7 +806,7 @@ def test_a_number_typed_on_a_line_with_no_override_sets_one(plugin, drive_dialog
     s, key = plugin.session, plugin.session.keys()[0]
     drive_dialog(VelocityDialog, "show", lambda d: (d.spin.setValue(0.0950), d.accept()))
 
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
 
     assert s.line_for_key(key).velocity == VelocityModel.constant(0.095)
     assert s.line_for_key(key).velocity_source is None
@@ -817,7 +818,7 @@ def test_a_number_typed_over_the_untouched_override_still_applies(plugin, drive_
     s.apply_line_velocity(key, VelocityModel.constant(0.09123456), None)
     drive_dialog(VelocityDialog, "show", lambda d: (d.spin.setValue(0.0950), d.accept()))
 
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
 
     assert s.line_for_key(key).velocity == VelocityModel.constant(0.095)
 
@@ -936,7 +937,7 @@ def test_an_applied_velocity_stays_put_and_is_flagged_after_a_scale_change(
         d.accept()
 
     drive_dialog(VelocityDialog, "show", _click_then_accept)
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
     line = s.line_for_key(key)
     assert line.velocity.surface_velocity == pytest.approx(current, rel=1e-9)
     assert line.velocity_from_fit == fit_id
@@ -982,7 +983,7 @@ def test_the_dialog_flags_an_applied_velocity_its_fit_no_longer_measures(
     assert dialog.highlighted_fit_id() == fit_id  # selected for the profile curve
     assert dialog.spin.value() == pytest.approx(stored.v_m_ns, abs=1e-4)  # box not filled
     drive_dialog(VelocityDialog, "show", lambda d: d.accept())
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
     line = s.line_for_key(key)
     assert line.velocity == before.velocity
     assert line.velocity_source == before.velocity_source
@@ -992,7 +993,7 @@ def test_the_dialog_flags_an_applied_velocity_its_fit_no_longer_measures(
         d.accept()
 
     drive_dialog(VelocityDialog, "show", _click_then_accept)
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
     line = s.line_for_key(key)
     assert line.velocity == VelocityModel.constant(current)
     assert line.velocity_from_fit == fit_id
@@ -1008,7 +1009,7 @@ def test_an_untouched_apply_keeps_a_single_fit_record_and_its_date(
     ids = _save_three(plugin)
     record = _record_of(plugin, ids[:1], applied_at="2026-11-01T00:00:00Z")
     drive_dialog(VelocityDialog, "show", lambda d: d.accept())
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
     line = s.line_for_key(key)
     assert line.velocity_source == record
     assert line.velocity_source.applied_at == "2026-11-01T00:00:00Z"
@@ -1243,7 +1244,7 @@ def test_an_unrefittable_fit_is_listed_but_never_applied(plugin, drive_dialog):
 
     s.apply_line_velocity(key, VelocityModel.constant(0.09), None)
     drive_dialog(VelocityDialog, "show", lambda d: (d.select_fit(fit_id), d.accept()))
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
     line = s.line_for_key(key)
     assert line.velocity == VelocityModel.constant(0.09)
     assert line.velocity_from_fit is None
@@ -1571,7 +1572,7 @@ def test_an_untouched_apply_keeps_the_record_as_it_was(plugin, message_log, driv
     record = _record_of(plugin, ids[:2])
     drive_dialog(VelocityDialog, "show", lambda d: d.accept())
 
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
 
     line = s.line_for_key(key)
     assert line.velocity_source == record
@@ -1737,7 +1738,7 @@ def test_clear_override_drops_velocity_and_record(plugin, message_log, drive_dia
     ids = _save_three(plugin)
     _record_of(plugin, ids)
     drive_dialog(VelocityDialog, "show", lambda d: d.clear_button.click())
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
     line = s.line_for_key(key)
     assert line.velocity is None and line.velocity_source is None
     assert message_log == []
