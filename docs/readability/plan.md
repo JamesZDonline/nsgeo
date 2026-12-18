@@ -1277,6 +1277,24 @@ leave no fix to the run: raising the budget changes behaviour, and making
 the test wait for the fill changes how it sets up. So plugin.py is not
 marked done; call 35 asks the maintainer.
 
+Checked again the same day, in the next iteration: the test still fails
+when run on its own (about 4 s), and the slowness has a cause. The
+laptop's processor stays at its base speed of 2.2 GHz. A core kept busy
+on purpose reads 2,200 MHz although turbo is switched on and allows
+4.1 GHz, and the chip is not hot (56 °C, no throttle events counted).
+This test's fill (kriging, 60 × 60 cells, a 3 m search radius) is a
+Python loop over 2,820 neighbour offsets for 3,360 empty cells, almost
+all of it in `_neighbourhoods` (nsgeo-core's slices/interpolate.py).
+Replayed outside QGIS with the test's own inputs it takes 255 ms of
+processor time, so its time follows the clock speed: at the 3.9–4.1 GHz
+this chip normally reaches it would be about 140 ms, inside the budget.
+The laptop (an Alienware m15) lists no battery, only the mains adapter.
+Dell-made laptops are known to hold the processor at base speed when the
+battery is missing or the adapter is not recognised; that may be the
+reason here, but it has not been checked. Until the maintainer settles
+call 35 there is nothing left for an iteration to do: the split is
+finished, and the one failure is not the run's to fix.
+
 ---
 
 ## Calls to check
@@ -1848,4 +1866,14 @@ the old home) was added after the review.
     are split. (c) The parts are grouped under seven feature headings
     written as plain lines rather than `###` headings, to keep the section
     one screen long. Make them headings if you would rather they show in
-    an outline.
+    an outline. (d) Why the machine is slow (found the next iteration; the
+    record under step 19 has the numbers): the laptop's processor stays at
+    its 2.2 GHz base speed under load instead of speeding up to its usual
+    3.9–4.1 GHz, and this fill's time follows the clock. So "when the
+    machine is quicker" has a check you can make in a few seconds: keep
+    one core busy for five seconds and read its speed, with
+    `taskset -c 3 timeout 5 python3 -c "while True: pass" & sleep 2; cat /sys/devices/system/cpu/cpu3/cpufreq/scaling_cur_freq`.
+    A reading near 2,200,000 (kHz) means the test will still fail. The
+    laptop lists no battery, which may be what holds it back (not
+    checked). The slowness also touches everything else you run on this
+    laptop, not just this test.
