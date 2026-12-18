@@ -201,8 +201,8 @@ def _pick_colour(dock, trace, time_ns):
 def test_a_pick_on_a_trimmed_trace_is_drawn_grey_and_comes_back_on_undo(bare):
     session, dock, tmp_path = bare
     key = _open(session, _tape(tmp_path))
-    session.add_pick(key, 25, 10.0)
-    session.add_pick(key, 45, 10.0)
+    session.picks.add_pick(key, 25, 10.0)
+    session.picks.add_pick(key, 45, 10.0)
     dock._render()
     grey = (TRIMMED_COLOUR.red(), TRIMMED_COLOUR.green(), TRIMMED_COLOUR.blue())
     red = (PICK_COLOUR.red(), PICK_COLOUR.green(), PICK_COLOUR.blue())
@@ -210,7 +210,7 @@ def test_a_pick_on_a_trimmed_trace_is_drawn_grey_and_comes_back_on_undo(bare):
     _retrim(session, dock, key, Trim(20, 29))
     assert _pick_colour(dock, 25, 10.0) == grey
     assert _pick_colour(dock, 45, 10.0) == red  # a pick off the trim is untouched
-    assert len(session.picks_for(key)) == 2  # kept, not deleted
+    assert len(session.picks.picks_for(key)) == 2  # kept, not deleted
     _retrim(session, dock, key)  # Undo
     assert _pick_colour(dock, 25, 10.0) == red
 
@@ -297,7 +297,7 @@ def _point_colour(dock, trace, time_ns):
 def test_a_click_on_an_all_trimmed_line_picks_nothing_and_picks_are_grey(bare):
     session, dock, tmp_path = bare
     key = _open(session, _tape(tmp_path))
-    session.add_pick(key, 30, 10.0)
+    session.picks.add_pick(key, 30, 10.0)
     _retrim(session, dock, key, Trim(0, N - 1))
     view = dock.view
     assert view.trimmed_run(30) == (0, N - 1)
@@ -345,8 +345,8 @@ def test_the_session_refuses_a_pick_on_a_trimmed_trace(bare):
     key = _open(session, _tape(tmp_path))
     _retrim(session, dock, key, Trim(20, 29))
     with pytest.raises(ValueError, match="trimmed"):
-        session.add_pick(key, 25, 10.0)
-    session.add_pick(key, 40, 10.0)
+        session.picks.add_pick(key, 25, 10.0)
+    session.picks.add_pick(key, 40, 10.0)
 
 
 def test_a_velocity_click_on_a_trimmed_column_adds_no_point(bare):

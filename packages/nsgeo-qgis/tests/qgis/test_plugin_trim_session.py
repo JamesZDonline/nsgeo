@@ -446,7 +446,7 @@ def test_a_pick_on_a_gps_line_follows_a_rejected_carry(gps_session):
     try:
         key = _carried_in(session, tmp_path, first=34)
         session.open_line(key)
-        session.add_pick(key, 37, 20.0)
+        session.picks.add_pick(key, 37, 20.0)
 
         def where():
             p = next(layers.layers["picks"].getFeatures()).geometry().asPoint()

@@ -25,7 +25,8 @@ from nsgeo_qgis.paraview_export import (
     place_picks,
 )
 from nsgeo_qgis.paraview_scene import SCENE_FILES
-from nsgeo_qgis.session import Pick, SiteSession
+from nsgeo_qgis.session import SiteSession
+from nsgeo_qgis.session_parts.picks import Pick
 from nsgeo_qgis.slices_engine import SliceEngine
 from nsgeo_qgis.slices_plan import Resolution, SourceChoice, VolumeChoice
 from nsgeo_qgis.ui.site_scope import default_preset, source_keys
@@ -446,7 +447,7 @@ def _picks_case(session, export, monkeypatch, steps, pick_zero):
     export again: the pick must land on that peak (a clock slip of a few ns is 20+ levels)."""
     session.site.presets["p"] = list(steps)
     choice = _choice(session)
-    monkeypatch.setattr(session, "picks_for", lambda key: [])
+    monkeypatch.setattr(session.picks, "picks_for", lambda key: [])
     probe = SliceEngine(session)
     try:
         probe.set_source(
@@ -471,7 +472,7 @@ def _picks_case(session, export, monkeypatch, steps, pick_zero):
     t_cube = float(np.interp(peak_depth, velocity.depth_at(times), times))
     time_ns = t_cube + line.zero_ns - pick_zero
     pick = Pick(line.key, trace, time_ns, None, None, None, "", "", "", zero_ns=pick_zero)
-    monkeypatch.setattr(session, "picks_for", lambda key: [pick] if key == line.key else [])
+    monkeypatch.setattr(session.picks, "picks_for", lambda key: [pick] if key == line.key else [])
     folder = export.run("Grid A", choice, progress=_noop)
     points = read_points(folder / "picks.vtp")
     assert points.shape == (1, 3)
@@ -503,7 +504,7 @@ def test_pick_depths_use_the_volume_velocity(site, monkeypatch):
     picks = [
         Pick(key, 30, t, None, None, None, "", "", "", zero_ns=None) for t in (10.0, 30.0, 55.0)
     ]
-    monkeypatch.setattr(session, "picks_for", lambda k: list(picks) if k == key else [])
+    monkeypatch.setattr(session.picks, "picks_for", lambda k: list(picks) if k == key else [])
     folder = export.run("Grid A", choice, progress=_noop)
     depth = read_point_array(folder / "picks.vtp", "true_depth_m", "<f4")
     zs = read_points(folder / "picks.vtp")[:, 2]
@@ -621,7 +622,7 @@ def test_summary_counts_the_picks_and_sees_a_previous_export(synth_site, monkeyp
     session, _dock, export = synth_site
     key = source_keys(session, "Grid A")[0]
     pick = Pick(key, 5, 12.0, None, None, None, "", "", "", zero_ns=None)
-    monkeypatch.setattr(session, "picks_for", lambda k: [pick] if k == key else [])
+    monkeypatch.setattr(session.picks, "picks_for", lambda k: [pick] if k == key else [])
     paraview_folder(session, "Grid A").mkdir(parents=True)
     s = export.summary("Grid A", _choice(session))
     assert s.n_picks == 1 and s.replaces
@@ -764,8 +765,8 @@ def test_a_clean_export_skips_nothing(synth_site):
 def test_summary_counts_a_grids_picks_once_however_often_it_is_asked(synth_site, monkeypatch):
     session, _dock, export = synth_site
     asked: list[str] = []
-    original = session.picks_for
-    monkeypatch.setattr(session, "picks_for", lambda k: asked.append(k) or original(k))
+    original = session.picks.picks_for
+    monkeypatch.setattr(session.picks, "picks_for", lambda k: asked.append(k) or original(k))
     for dz in (0.5, 0.6, 0.7):
         export.summary("Grid A", _choice(session, dz_ns=dz))
     assert len(asked) == len(source_keys(session, "Grid A"))
@@ -1127,7 +1128,7 @@ def test_cut_picks_are_in_picks_vtp_with_their_cut(built_site):
     assert sorted(line_col[cut_col == 0].tolist()) == [-1, -1]
     assert all(line_col[cut_col == -1] >= 0)
     got = export.fill(GRID.id, export.defaults(GRID.id), progress=_noop)
-    rows = [(cut_key, p) for p in session.picks_for(cut_key)]
+    rows = [(cut_key, p) for p in session.picks.picks_for(cut_key)]
     placed = place_picks(
         rows,
         got.lines,

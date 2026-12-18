@@ -559,7 +559,7 @@ class EditLinesDialog(QDialog):
             self._edits[key] = LineEdit(key, seen=line.placement)  # type: ignore[arg-type]
         self._traces[key] = line.n_traces
         self._per_metre[key] = line.header.traces_per_metre
-        self._picks[key] = len(session.picks_for(key))
+        self._picks[key] = len(session.picks.picks_for(key))
 
     # ---- layout: the controls, and a page of them per tab ----------------------------
     def _make_controls(self) -> None:

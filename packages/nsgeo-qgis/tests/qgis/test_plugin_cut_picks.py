@@ -18,7 +18,7 @@ from nsgeo.velocity import VelocityModel
 from nsgeo_qgis.cut_lines import left_out_titles
 from nsgeo_qgis.cut_sections import MODE_LINES, CutSection
 from nsgeo_qgis.map_link import CUT_GONE_TEXT
-from nsgeo_qgis.session import Pick
+from nsgeo_qgis.session_parts.picks import Pick
 from nsgeo_qgis.surface_plan import cut_pick_base
 from qgis.core import (
     NULL,
@@ -85,7 +85,7 @@ def test_a_pick_on_a_cut_lands_on_the_cut_and_records_its_provenance(opened):
     assert doc["time_base"] == "time_zero"  # site3's preset "p" sets time zero
     assert row["time_ns"] == T
     assert row["zero_ns"] == NULL  # NULL, not 0.0
-    assert [p.zero_ns for p in session.picks_for(key)] == [None]
+    assert [p.zero_ns for p in session.picks.picks_for(key)] == [None]
     velocity = session.grid_depth_velocity("A")
     assert row["depth_m"] == pytest.approx(float(velocity.depth_at([T])[0]))
     assert row["velocity_m_ns"] == pytest.approx(float(velocity.velocity_at([T])[0]))
@@ -338,7 +338,7 @@ def test_a_preview_cannot_take_a_pick(opened):
     assert errors and "preview" in errors[0]
     assert _rows(plugin) == []
     with pytest.raises(ValueError):
-        session.add_cut_pick(other, 3, 1.0, T, "{}")
+        session.picks.add_cut_pick(other, 3, 1.0, T, "{}")
     assert _rows(plugin) == []
 
 
@@ -346,15 +346,15 @@ def test_add_cut_pick_refuses_a_line_key_and_clamps_the_distance(opened):
     plugin, key = opened
     session = plugin.session
     with pytest.raises(ValueError):
-        session.add_cut_pick(session.keys()[0], 1, 1.0, T, "{}")
+        session.picks.add_cut_pick(session.keys()[0], 1, 1.0, T, "{}")
     with pytest.raises(ValueError):
-        session.add_cut_pick(key, 1, 1.0, float("nan"), "{}")
-    pick = session.add_cut_pick(key, 400, 99.0, T, "{}")
+        session.picks.add_cut_pick(key, 1, 1.0, float("nan"), "{}")
+    pick = session.picks.add_cut_pick(key, 400, 99.0, T, "{}")
     assert isinstance(pick, Pick) and pick.distance_m == pytest.approx(4.0)
     assert pick.time_ns == T and pick.trace == 400
     assert is_cut_key(pick.line_key)
     # A negative distance clamps to the cut's start, and a negative column to 0 (#171 §7).
-    start = session.add_cut_pick(key, -3, -2.0, T, "{}")
+    start = session.picks.add_cut_pick(key, -3, -2.0, T, "{}")
     assert start.distance_m == 0.0 and start.trace == 0
 
 
@@ -388,7 +388,7 @@ def test_a_cut_pick_with_no_velocity_anywhere_has_no_depth(opened):
     session = plugin.session
     for line_key in session.keys_on_grid("A"):
         session.remove_lines([line_key])
-    assert session.derived_cut_pick_fields(key, 1.0, T) == (None, None)
+    assert session.picks.derived_cut_pick_fields(key, 1.0, T) == (None, None)
 
 
 def test_a_pick_takes_its_distance_from_the_section_on_screen(opened):
@@ -488,7 +488,9 @@ def test_a_pick_with_no_time_base_reads_as_radar(opened):
     section = plugin.cut_sections.section(key, build_cube=True)
     doc = json.loads(section.provenance_json)
     doc.pop("time_base")
-    session.add_cut_pick(key, 5, 1.0, T, json.dumps(doc))  # as made before the clock was recorded
+    session.picks.add_cut_pick(
+        key, 5, 1.0, T, json.dumps(doc)
+    )  # as made before the clock was recorded
     assert profile.view._picks == []  # the cube is on "time_zero"
     assert profile.windowTitle().endswith(" · 1 picks on another clock")
 
@@ -503,7 +505,7 @@ def test_a_line_stack_change_never_rezeroes_cut_picks(opened):
     before = (cut_row["time_ns"], cut_row["zero_ns"])
     session.open_line(line_key)
     session.set_profiles(line_key, session.line_for_key(line_key).load())
-    session.add_pick(line_key, 5, 20.0)
+    session.picks.add_pick(line_key, 5, 20.0)
     followed = []
     real = plugin.layers.follow_zero
     plugin.layers.follow_zero = lambda k, z: (followed.append(k), real(k, z))[1]
@@ -531,8 +533,8 @@ def test_the_profile_panel_reads_a_time_base_with_the_shared_reader(opened):
     assert json.loads(section.provenance_json)["time_base"] == "radar"
     # An empty `time_base` reads as "radar" (as in `cut_pick_base`), so on a radar cube it is
     # drawn, not counted as on another clock.
-    session.add_cut_pick(key, 5, 1.0, T, json.dumps({"time_base": ""}))
-    assert cut_pick_base(session.picks_for(key)[-1]) == "radar"
+    session.picks.add_cut_pick(key, 5, 1.0, T, json.dumps({"time_base": ""}))
+    assert cut_pick_base(session.picks.picks_for(key)[-1]) == "radar"
     assert len(profile.view._picks) == 1
     assert "picks on another clock" not in profile.windowTitle()
 

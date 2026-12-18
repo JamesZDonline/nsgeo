@@ -1300,7 +1300,7 @@ class SurveyDock(QgsDockWidget):
         """`Delete {name}?`, then what happens to the cut's picks: they stay."""
         text = DELETE_CUT_TEXT.format(name=self.session.cut_for_key(key).name)
         try:
-            n = len(self.session.picks_for(key))
+            n = len(self.session.picks.picks_for(key))
         except Exception as exc:  # noqa: BLE001 -- the count is only a courtesy
             _log(f"could not count the cut's picks: {exc}", Qgis.MessageLevel.Warning)
             n = 0
@@ -1322,7 +1322,7 @@ class SurveyDock(QgsDockWidget):
             GRID_CUTS_ONE_TEXT.format(its=its) if n == 1 else GRID_CUTS_TEXT.format(its=its, n=n)
         )
         try:
-            m = sum(len(self.session.picks_for(k)) for k in cut_keys)
+            m = sum(len(self.session.picks.picks_for(k)) for k in cut_keys)
         except Exception as exc:  # noqa: BLE001 -- the count is only a courtesy
             _log(f"could not count the cuts' picks: {exc}", Qgis.MessageLevel.Warning)
             m = 0

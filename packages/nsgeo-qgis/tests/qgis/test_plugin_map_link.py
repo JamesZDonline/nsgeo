@@ -855,7 +855,7 @@ def test_selecting_a_pick_opens_its_line_and_moves_the_trace(linked):
     gesture, QGIS's own Select tool, no map tool of ours."""
     link, session, layers, canvas, keys = linked
     session.open_line(keys[1])
-    session.add_pick(keys[1], 33, 21.0)
+    session.picks.add_pick(keys[1], 33, 21.0)
     session.open_line(keys[0])
     assert session.current_key == keys[0]
 
@@ -895,8 +895,8 @@ def test_selecting_several_picks_at_once_jumps_nowhere(linked):
     single answer and guessing one is worse than doing nothing."""
     link, session, layers, canvas, keys = linked
     session.open_line(keys[1])
-    session.add_pick(keys[1], 10, 12.0)
-    session.add_pick(keys[1], 40, 25.0)
+    session.picks.add_pick(keys[1], 10, 12.0)
+    session.picks.add_pick(keys[1], 40, 25.0)
     session.open_line(keys[0])
 
     layers.layers["picks"].selectByIds(
@@ -934,7 +934,7 @@ def test_a_disposed_link_stops_jumping_from_picks_and_marks(linked, tmp_path):
     link, session, layers, canvas, keys = linked
     marked_key, scan = _add_a_marked_line(session, tmp_path)
     session.open_line(keys[1])
-    session.add_pick(keys[1], 33, 21.0)
+    session.picks.add_pick(keys[1], 33, 21.0)
     session.open_line(keys[0])
     link.dispose()
 
@@ -949,7 +949,7 @@ def test_a_disposed_link_stays_disposed_when_the_layers_are_rebuilt(linked):
     bindings, not only `lines`."""
     link, session, layers, canvas, keys = linked
     session.open_line(keys[1])
-    session.add_pick(keys[1], 33, 21.0)
+    session.picks.add_pick(keys[1], 33, 21.0)
     session.open_line(keys[0])
     link.dispose()
 
@@ -967,7 +967,7 @@ def test_jumping_from_a_pick_still_works_after_the_site_is_reopened(linked):
     already has this test; picks need their own binding proved too."""
     link, session, layers, canvas, keys = linked
     session.open_line(keys[1])
-    session.add_pick(keys[1], 33, 21.0)
+    session.picks.add_pick(keys[1], 33, 21.0)
     session.save()
     path = session.json_path
 

@@ -72,7 +72,8 @@ from qgis.PyQt.QtCore import QMetaType, QObject, Qt, pyqtSignal
 from qgis.PyQt.QtGui import QColor
 
 from nsgeo_qgis.qtcompat import without_layer_flag
-from nsgeo_qgis.session import Pick, SiteSession
+from nsgeo_qgis.session import SiteSession
+from nsgeo_qgis.session_parts.picks import Pick
 from nsgeo_qgis.surface_plan import (
     FeatureRecord,
     feature_ids,
@@ -283,7 +284,7 @@ _PICKS_BACKUP = "picks__before_rebuild"
 # Finding A (M8 acceptance walkthrough fix wave): the picks layer's own
 # live-edit and commit/rollback signals -- see SiteLayers._bind_picks_signals
 # for the full reasoning. Before this, `session.picks_changed` was emitted
-# from exactly one place (`SiteSession.add_pick`), so a delete, move, add or
+# from exactly one place (`Picks.add_pick`), so a delete, move, add or
 # rollback made through QGIS's own editing tools was invisible to the
 # profile until an unrelated `add_pick` happened to force a refresh -- the
 # defect the author hit ("if I selected a point and deleted it and hit
@@ -526,7 +527,7 @@ class SiteLayers(QObject):
         # Registered here, in the constructor, for the same reason the
         # session signals above are: this must be in place before the
         # first site_opened could fire, not whenever someone remembers.
-        session.set_pick_store(self)
+        session.picks.set_pick_store(self)
 
     # ---- lifecycle --------------------------------------------------------
     def _on_site_opened(self) -> None:
@@ -949,7 +950,7 @@ class SiteLayers(QObject):
             if key in failed:
                 continue
             try:
-                distance, depth, velocity = self.session.derived_pick_fields(
+                distance, depth, velocity = self.session.picks.derived_pick_fields(
                     key, int(trace), float(time_ns)
                 )
             except Exception as exc:  # noqa: BLE001 -- one bad line must not stop the rest
@@ -993,7 +994,7 @@ class SiteLayers(QObject):
         if key not in cut_keys or key in failed or distance == NULL or time_ns == NULL:
             return None
         try:
-            depth, velocity = self.session.derived_cut_pick_fields(
+            depth, velocity = self.session.picks.derived_cut_pick_fields(
                 key, float(distance), float(time_ns)
             )
             point = self._cut_point(self.session.cut_for_key(key), float(distance))
@@ -1084,7 +1085,7 @@ class SiteLayers(QObject):
             if abs(stored - zero_ns) <= _SAME:
                 continue
             new_time = float(retime_ns(float(time_ns), stored, zero_ns))
-            _, depth, velocity = self.session.derived_pick_fields(key, int(trace), new_time)
+            _, depth, velocity = self.session.picks.derived_pick_fields(key, int(trace), new_time)
             changes[feature.id()] = {
                 provider.fieldNameIndex("time_ns"): new_time,
                 provider.fieldNameIndex("zero_ns"): float(zero_ns),
@@ -2034,7 +2035,7 @@ class SiteLayers(QObject):
         layer -- see `_PICKS_EDIT_SIGNALS`/`_bind_picks_signals` for which
         six signals land here and why.
 
-        `write_pick` cannot double this up with `SiteSession.add_pick`'s
+        `write_pick` cannot double this up with `Picks.add_pick`'s
         own `picks_changed` emission: it writes through
         `layer.dataProvider().addFeatures(...)` directly (parent module
         docstring rule 2), never through the edit buffer and never via
@@ -2237,7 +2238,7 @@ class SiteLayers(QObject):
 
         Raises rather than returning a flag. `picks` is the one table
         `survey.nsgeo.json` cannot regenerate, so a write that fails must
-        say so loudly enough to reach the user -- `SiteSession.add_pick`
+        say so loudly enough to reach the user -- `Picks.add_pick`
         deliberately does not emit `picks_changed` if this raises, and
         `plugin.py`'s relay puts the message on the bar.
         """

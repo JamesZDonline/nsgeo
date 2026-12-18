@@ -94,7 +94,7 @@ NOTHING = (
 
 
 def _only_fid(session, key=KEY1):
-    [(fid, _)] = session.picks_with_ids(key)
+    [(fid, _)] = session.picks.picks_with_ids(key)
     return fid
 
 
@@ -104,11 +104,11 @@ def test_delete_pick_removes_the_row_and_says_how_to_get_it_back(populated):  # 
     fid = _only_fid(session)
     seen = []
     session.picks_changed.connect(lambda: seen.append(1))
-    text = session.delete_pick(KEY1, fid)
+    text = session.picks.delete_pick(KEY1, fid)
     assert text == (
         f"Deleted the pick at trace 30, 20.0 ns on {KEY1}. Ctrl+Z in the profile puts it back."
     )
-    assert session.picks_for(KEY1) == [] and seen == [1]
+    assert session.picks.picks_for(KEY1) == [] and seen == [1]
 
 
 def test_delete_pick_refuses_a_line_that_is_not_the_working_one(populated):  # noqa: F811
@@ -117,17 +117,17 @@ def test_delete_pick_refuses_a_line_that_is_not_the_working_one(populated):  # n
     fid = _only_fid(session)
     session.open_line(KEY2)
     with pytest.raises(ValueError, match="working line"):
-        session.delete_pick(KEY1, fid)
-    assert len(session.picks_for(KEY1)) == 1
+        session.picks.delete_pick(KEY1, fid)
+    assert len(session.picks.picks_for(KEY1)) == 1
 
 
 def test_delete_pick_refuses_a_fid_that_is_not_on_the_line(populated):  # noqa: F811
     session, _, _ = populated
     _loaded_pick(session)
     with pytest.raises(LookupError) as raised:
-        session.delete_pick(KEY1, _only_fid(session) + 100)
+        session.picks.delete_pick(KEY1, _only_fid(session) + 100)
     assert str(raised.value).startswith(f"{KEY1} has no pick with id")  # no KeyError quotes
-    assert len(session.picks_for(KEY1)) == 1
+    assert len(session.picks.picks_for(KEY1)) == 1
 
 
 def test_delete_pick_refuses_a_pick_with_unsaved_map_edits(populated):  # noqa: F811
@@ -139,7 +139,7 @@ def test_delete_pick_refuses_a_pick_with_unsaved_map_edits(populated):  # noqa: 
     try:
         layer.changeAttributeValue(fid, layer.fields().indexOf("note"), "typing")
         with pytest.raises(ValueError, match="unsaved edits on the map"):
-            session.delete_pick(KEY1, fid)
+            session.picks.delete_pick(KEY1, fid)
         assert [r.fid for r in layers.pick_rows([fid])] == [fid]  # still on disk
     finally:
         layer.rollBack()
@@ -148,19 +148,19 @@ def test_delete_pick_refuses_a_pick_with_unsaved_map_edits(populated):  # noqa: 
 def test_delete_pick_goes_ahead_while_another_pick_has_unsaved_edits(populated):  # noqa: F811
     session, layers, _ = populated
     _loaded_pick(session, trace=10)
-    session.add_pick(KEY1, 40, 20.0)
-    (fid_a, _), (fid_b, _) = session.picks_with_ids(KEY1)
+    session.picks.add_pick(KEY1, 40, 20.0)
+    (fid_a, _), (fid_b, _) = session.picks.picks_with_ids(KEY1)
     layer = layers.layers["picks"]
     layer.startEditing()
     try:
         layer.changeAttributeValue(fid_a, layer.fields().indexOf("note"), "typing")
-        session.delete_pick(KEY1, fid_b)
+        session.picks.delete_pick(KEY1, fid_b)
         assert layers.pick_rows([fid_b]) == []
         assert layer.commitChanges()  # the other row's edit still saves
     finally:
         if layer.isEditable():
             layer.rollBack()
-    assert [p.note for p in session.picks_for(KEY1)] == ["typing"]
+    assert [p.note for p in session.picks.picks_for(KEY1)] == ["typing"]
 
 
 def test_undo_after_a_delete_puts_the_pick_back_exactly(populated):  # noqa: F811
@@ -170,11 +170,11 @@ def test_undo_after_a_delete_puts_the_pick_back_exactly(populated):  # noqa: F81
     layer = layers.layers["picks"]
     _set(layer, fid, note="kept", feature_id="s1")
     before = _fields_of(layer, next(layer.getFeatures()))
-    session.delete_pick(KEY1, fid)
+    session.picks.delete_pick(KEY1, fid)
     seen = []
     session.picks_changed.connect(lambda: seen.append(1))
 
-    assert session.undo_pick() == f"Put back the pick at trace 30, 20.0 ns on {KEY1}."
+    assert session.picks.undo_pick() == f"Put back the pick at trace 30, 20.0 ns on {KEY1}."
     [row] = list(layer.getFeatures())
     assert _fields_of(layer, row) == before and seen == [1]
 
@@ -182,47 +182,47 @@ def test_undo_after_a_delete_puts_the_pick_back_exactly(populated):  # noqa: F81
 def test_undo_after_a_pick_removes_it(populated):  # noqa: F811
     session, _, _ = populated
     _loaded_pick(session, trace=30, time_ns=20.0)
-    assert session.undo_pick() == f"Removed the pick at trace 30, 20.0 ns on {KEY1}."
-    assert session.picks_for(KEY1) == []
-    assert session.undo_pick() == NOTHING
+    assert session.picks.undo_pick() == f"Removed the pick at trace 30, 20.0 ns on {KEY1}."
+    assert session.picks.picks_for(KEY1) == []
+    assert session.picks.undo_pick() == NOTHING
 
 
 def test_undo_goes_newest_first(populated):  # noqa: F811
     session, _, _ = populated
     _loaded_pick(session, trace=10)
-    session.add_pick(KEY1, 40, 20.0)
-    session.undo_pick()
-    assert [p.trace for p in session.picks_for(KEY1)] == [10]
+    session.picks.add_pick(KEY1, 40, 20.0)
+    session.picks.undo_pick()
+    assert [p.trace for p in session.picks.picks_for(KEY1)] == [10]
 
 
 def test_undo_walks_back_through_a_delete_to_the_original_add(populated):  # noqa: F811
     session, _, _ = populated
     _loaded_pick(session)
-    session.delete_pick(KEY1, _only_fid(session))
-    session.undo_pick()  # back, under a new fid
-    assert len(session.picks_for(KEY1)) == 1
-    assert session.undo_pick().startswith("Removed the pick")  # follows the new fid
-    assert session.picks_for(KEY1) == []
+    session.picks.delete_pick(KEY1, _only_fid(session))
+    session.picks.undo_pick()  # back, under a new fid
+    assert len(session.picks.picks_for(KEY1)) == 1
+    assert session.picks.undo_pick().startswith("Removed the pick")  # follows the new fid
+    assert session.picks.picks_for(KEY1) == []
 
 
 def test_undo_leaves_a_pick_that_gained_a_note_and_drops_the_entry(populated):  # noqa: F811
     session, layers, _ = populated
     _loaded_pick(session, trace=30, time_ns=20.0)
     _set(layers.layers["picks"], _only_fid(session), note="a reflector")
-    assert session.undo_pick() == (
+    assert session.picks.undo_pick() == (
         f"The pick at trace 30, 20.0 ns on {KEY1} has been changed since it was made, "
         f"so it was left in place; right-click it to delete it."
     )
-    assert len(session.picks_for(KEY1)) == 1
-    assert session.undo_pick() == NOTHING
+    assert len(session.picks.picks_for(KEY1)) == 1
+    assert session.picks.undo_pick() == NOTHING
 
 
 def test_undo_leaves_a_pick_added_to_a_surface(populated):  # noqa: F811
     session, layers, _ = populated
     _loaded_pick(session)
     _set(layers.layers["picks"], _only_fid(session), feature_id="s1")
-    assert "has been changed since it was made" in session.undo_pick()
-    assert len(session.picks_for(KEY1)) == 1
+    assert "has been changed since it was made" in session.picks.undo_pick()
+    assert len(session.picks.picks_for(KEY1)) == 1
 
 
 def test_undo_leaves_a_pick_with_unsaved_map_edits(populated):  # noqa: F811
@@ -233,7 +233,7 @@ def test_undo_leaves_a_pick_with_unsaved_map_edits(populated):  # noqa: F811
     layer.startEditing()
     try:
         layer.changeAttributeValue(fid, layer.fields().indexOf("note"), "typing")
-        assert "has been changed since it was made" in session.undo_pick()
+        assert "has been changed since it was made" in session.picks.undo_pick()
         assert [r.fid for r in layers.pick_rows([fid])] == [fid]
     finally:
         layer.rollBack()
@@ -243,7 +243,7 @@ def test_undo_of_a_pick_removed_on_the_map_says_so(populated):  # noqa: F811
     session, layers, _ = populated
     _loaded_pick(session, trace=30, time_ns=20.0)
     assert layers.layers["picks"].dataProvider().deleteFeatures([_only_fid(session)])
-    assert session.undo_pick() == (
+    assert session.picks.undo_pick() == (
         f"The pick at trace 30, 20.0 ns on {KEY1} was already removed; nothing to undo for it."
     )
 
@@ -255,23 +255,23 @@ def test_undo_does_not_delete_another_pick_that_took_the_rows_id(populated):  # 
     _loaded_pick(session, trace=30, time_ns=20.0)
     fid = _only_fid(session)
     _set(layers.layers["picks"], fid, trace=12, created="2020-01-01T00:00:00+00:00")
-    assert session.undo_pick() == (
+    assert session.picks.undo_pick() == (
         f"The pick at trace 30, 20.0 ns on {KEY1} was already removed; nothing to undo for it."
     )
-    assert len(session.picks_for(KEY1)) == 1
+    assert len(session.picks.picks_for(KEY1)) == 1
 
 
 def test_undo_acts_on_another_line_and_names_it(populated):  # noqa: F811
     session, _, _ = populated
     _loaded_pick(session, trace=30, time_ns=20.0)
     session.open_line(KEY2)
-    assert session.undo_pick() == f"Removed the pick at trace 30, 20.0 ns on {KEY1}."
-    assert session.picks_for(KEY1) == []
+    assert session.picks.undo_pick() == f"Removed the pick at trace 30, 20.0 ns on {KEY1}."
+    assert session.picks.picks_for(KEY1) == []
 
 
 def test_nothing_to_undo_on_a_fresh_site(populated):  # noqa: F811
     session, _, _ = populated
-    assert session.undo_pick() == NOTHING
+    assert session.picks.undo_pick() == NOTHING
 
 
 def test_closing_the_site_clears_the_history(populated):  # noqa: F811
@@ -281,8 +281,8 @@ def test_closing_the_site_clears_the_history(populated):  # noqa: F811
     session.save()
     session.close_site()
     session.open_site(path)
-    assert session.undo_pick() == NOTHING
-    assert len(session.picks_for(KEY1)) == 1
+    assert session.picks.undo_pick() == NOTHING
+    assert len(session.picks.picks_for(KEY1)) == 1
 
 
 # ---- the profile, end to end ---------------------------------------------------
@@ -421,7 +421,7 @@ def test_a_refused_delete_is_reported_on_the_message_bar(plugin, said):
 def test_right_click_on_a_preview_deletes_nothing_and_says_why(plugin):
     s = plugin.session
     first, second = s.keys()
-    s.add_pick(first, 20, 10.0)
+    s.picks.add_pick(first, 20, 10.0)
     s.open_line(second)
     s.set_preview(first, 20)
     v = _view(plugin)
@@ -456,12 +456,12 @@ def test_a_cut_pick_on_another_clock_does_not_shift_which_pick_is_deleted(opened
     assert section is not None
     other = json.dumps({"kind": "cut", "time_base": "some other clock"})
     # Written first, so it comes first in the table: not drawn, and must not take index 0.
-    session.add_cut_pick(key, 5, float(section.columns.distance_m[5]), 12.5, other)
+    session.picks.add_cut_pick(key, 5, float(section.columns.distance_m[5]), 12.5, other)
     plugin.profile_picks.on_pick_requested(key, 30, 20.0)
     v = _view(plugin)
     assert len(v._picks) == 1
     _check(plugin.act_pick)
     ((x, y),) = v._pick_positions(v.transform)
     _right_click(v, x, y)
-    [left] = session.picks_for(key)
+    [left] = session.picks.picks_for(key)
     assert left.stack_json == other

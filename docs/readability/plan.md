@@ -21,7 +21,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 | # | File | Lines | Status |
 |---|------|------:|--------|
 | 1 | plugin.py | 4,668 | **done** (1,151 after the review commits); CI's whole QGIS tier is the check (call 35) |
-| 2 | session.py | 2,625 | split plan written (7 steps); step 1 done (2,457) |
+| 2 | session.py | 2,625 | split plan written (7 steps); steps 1–2 done (2,039) |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
 | 5 | layers.py | 3,202 | not started |
@@ -1521,7 +1521,7 @@ Considered and not planned (call 37 has the details):
   `test_plugin_site_zoom.py` and the smoke set (619 passed); `-m
   real_data` (70 passed, 2 skipped).
 
-- [ ] **Step 2. `Picks`** (~410 lines). Move `Pick`, `_PickAction`,
+- [x] **Step 2. `Picks`** (~410 lines). Move `Pick`, `_PickAction`,
   `NOTHING_TO_UNDO` and the `# ---- picks (spec §4)` section
   (`pick_store`, `set_pick_store`, `add_pick`, `derived_pick_fields`,
   `add_cut_pick`, `derived_cut_pick_fields`, `_pick_distance`,
@@ -1556,6 +1556,24 @@ Considered and not planned (call 37 has the details):
   test_plugin_profile_dock, test_plugin_profile_shared_ruler,
   test_plugin_profile_trims and test_plugin_trim_session. Run: those and
   the session files. Lines after: about 2,050.
+
+  **Done 2026-12-18: session.py 2,457 → 2,039 lines**; `picks.py` is
+  457. `SiteSession.__init__` builds `self.picks = Picks(self)` where the
+  two pick fields were set, and they moved into `Picks.__init__` with
+  their comments. The moved code reads `self._session.current_key` where
+  it read `self._current_key`, and otherwise uses only the public names
+  and the signal the plan listed. Nothing else changed in it except one
+  message, now split into three f-string pieces (call 45). session.py
+  no longer imports `json`, `datetime` or `retime_ns`. More tests
+  reached in than the list above:
+  monkeypatches of `picks_for` on a session in test_plugin_paraview_export
+  (5), test_plugin_survey_dock (7) and test_plugin_paraview_dialog (1),
+  and two `picks_for` calls on `again`, a session, in test_plugin_layers;
+  all now go through `session.picks`. Checks: ruff; the pure tier (681
+  passed, 4 skipped); 40 QGIS test files (the session files, every
+  file that names a moved name, the files for each source module
+  edited, the surfaces files and the smoke set: 1,714 passed, 2
+  skipped); `-m real_data` (70 passed, 2 skipped).
 
 - [ ] **Step 3. `SliceChoices`** (~290 lines). Move `COLOUR_SCOPES`,
   `_check_colour_scope`, `_merge_resolution` and the `# ---- slice
@@ -2376,3 +2394,30 @@ the old home) was added after the review.
     about 80 calls in 11 source files and about 300 in 12 test files. If
     you would rather keep the mixin, drop step 6; nothing else depends on
     it.
+45. **Step 2's small choices.** (a) One moved message, "a pick is
+    deleted on the working line (…), not …; select the line on the map
+    to work on it", is now three f-string pieces instead of two, because
+    `self._session.current_key` took its first line past 100 columns.
+    The text is the same. `ruff format` also re-wrapped five test lines
+    that the longer `session.picks.…` path took past 100 columns. (b)
+    Comments that named the old home now name the new one:
+    `SiteSession.add_pick` became `Picks.add_pick` (three in layers.py,
+    two in tests), `session.add_pick` and `session.delete_pick` became
+    `session.picks.…` (five in ui/profile_dock.py, one in
+    plugin_parts/profile_picks.py, and test comments in
+    test_no_orphan_signals, test_plugin_loads and test_plugin_profile_view),
+    and profile_picks.py's module docstring now names
+    session_parts/picks.py. Two places say "Spec §4.1 names
+    `session.add_pick`" (the moved `set_pick_store` docstring and a test
+    docstring in test_plugin_layers.py). They quote the name the spec
+    used, so they stay as written. So do bare mentions such as "an
+    unrelated `add_pick`", which name no home. (c) `Picks` imports
+    `SiteSession` only for type checking (`if TYPE_CHECKING:`), as
+    velocity_records.py does, because session.py imports picks.py. (d)
+    The `# ---- picks (spec §4)` section comment moved into `Picks`,
+    above `pick_store`, so the spec pointer stays. In a class that holds
+    only picks it says less than it did; step 7 can drop it if you
+    prefer. (e) The moved `derived_pick_fields` comment says the plain
+    list "keeps numpy out of session.py's imports entirely". It was
+    already untrue (session.py imports numpy for the memory budget), and
+    it now sits in picks.py. It stays word for word, as call 38 says.

@@ -20,7 +20,7 @@ from nsgeo.slices import SurfaceSettings
 from nsgeo.velocity import VelocityModel
 from nsgeo_qgis import paraview_export
 from nsgeo_qgis.paraview_export import ParaViewExportCancelled, place_picks
-from nsgeo_qgis.session import Pick
+from nsgeo_qgis.session_parts.picks import Pick
 from nsgeo_qgis.surface_plan import (
     INPUTS,
     STALE_REASONS,

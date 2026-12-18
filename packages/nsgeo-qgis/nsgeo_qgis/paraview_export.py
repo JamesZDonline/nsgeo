@@ -413,11 +413,11 @@ class ParaViewExport:
         if grid_id not in self._pick_counts:
             steps = list(self.session.site.presets.get(source.preset, []))
             self._pick_counts[grid_id] = sum(
-                len(self.session.picks_for(k)) for k in source.line_keys
+                len(self.session.picks.picks_for(k)) for k in source.line_keys
             ) + sum(
                 1
                 for k in self.session.cut_keys_on_grid(grid_id)
-                for p in self.session.picks_for(k)
+                for p in self.session.picks.picks_for(k)
                 if cut_pick_on_clock(p, steps)
             )
         n_picks = self._pick_counts[grid_id]
@@ -1041,8 +1041,8 @@ class ParaViewExport:
         feature_index = feature_index or {}
         order = {line.key: i for i, line in enumerate(sorted(lines, key=lambda ln: ln.key))}
         cuts = {k: self.session.cut_for_key(k) for k in cut_keys}
-        rows = [(line.key, p) for line in lines for p in self.session.picks_for(line.key)]
-        rows += [(k, p) for k in cut_keys for p in self.session.picks_for(k)]
+        rows = [(line.key, p) for line in lines for p in self.session.picks.picks_for(line.key)]
+        rows += [(k, p) for k in cut_keys for p in self.session.picks.picks_for(k)]
         spots = place_picks(rows, lines, prov, frame, velocity, cuts=cuts, grid=grid)
         placed = [p for p in spots if p is not None]
         # A pick can be in several surfaces (`feature_id` lists them): `feature` is its first

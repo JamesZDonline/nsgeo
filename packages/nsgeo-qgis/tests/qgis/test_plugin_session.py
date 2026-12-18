@@ -1176,7 +1176,7 @@ def test_add_pick_writes_the_pick_and_says_so_once(pickable):
     seen = []
     session.picks_changed.connect(lambda: seen.append(1))
 
-    pick = session.add_pick(keys[0], 12, 18.0)
+    pick = session.picks.add_pick(keys[0], 12, 18.0)
 
     assert pick.line_key == keys[0]
     assert pick.trace == 12
@@ -1193,17 +1193,17 @@ def test_derived_pick_fields_are_what_add_pick_records(pickable):
         def write_pick(self, pick):
             written.append(pick)
 
-    session.set_pick_store(_Store())
-    pick = session.add_pick(keys[0], 7, 12.5)
+    session.picks.set_pick_store(_Store())
+    pick = session.picks.add_pick(keys[0], 7, 12.5)
 
     assert written == [pick]
-    assert session.derived_pick_fields(keys[0], 7, pick.time_ns) == (
+    assert session.picks.derived_pick_fields(keys[0], 7, pick.time_ns) == (
         pick.distance_m,
         pick.depth_m,
         pick.velocity_m_ns,
     )
     with pytest.raises(KeyError):
-        session.derived_pick_fields("raw/NOPE.DZT", 7, 12.5)
+        session.picks.derived_pick_fields("raw/NOPE.DZT", 7, 12.5)
 
 
 def test_add_pick_refuses_a_line_that_is_not_the_working_line(pickable):
@@ -1218,7 +1218,7 @@ def test_add_pick_refuses_a_line_that_is_not_the_working_line(pickable):
     session.picks_changed.connect(lambda: seen.append(1))
 
     with pytest.raises(ValueError, match="working line"):
-        session.add_pick(keys[1], 5, 18.0)
+        session.picks.add_pick(keys[1], 5, 18.0)
 
     assert layers.feature_count("picks") == 0
     assert seen == []
@@ -1233,7 +1233,7 @@ def test_add_pick_does_not_dirty_the_session(pickable):
     session.save()
     assert session.dirty is False
 
-    session.add_pick(keys[0], 3, 10.0)
+    session.picks.add_pick(keys[0], 3, 10.0)
 
     assert session.dirty is False
 
@@ -1248,8 +1248,8 @@ def test_add_pick_clamps_the_trace_and_the_time_into_the_record(pickable):
     t0 = line.header.position_ns
     t_end = t0 + (line.header.n_samples - 1) * line.header.dt_ns
 
-    low = session.add_pick(keys[0], -5, t0 - 50.0)
-    high = session.add_pick(keys[0], 9999, t_end + 50.0)
+    low = session.picks.add_pick(keys[0], -5, t0 - 50.0)
+    high = session.picks.add_pick(keys[0], 9999, t_end + 50.0)
 
     assert low.trace == 0
     assert low.time_ns == pytest.approx(t0)
@@ -1260,7 +1260,7 @@ def test_add_pick_clamps_the_trace_and_the_time_into_the_record(pickable):
 def test_add_pick_refuses_a_non_finite_time(pickable):
     session, layers, keys = pickable
     with pytest.raises(ValueError, match="finite"):
-        session.add_pick(keys[0], 3, float("nan"))
+        session.picks.add_pick(keys[0], 3, float("nan"))
     assert layers.feature_count("picks") == 0
 
 
@@ -1272,7 +1272,7 @@ def test_add_pick_derives_distance_depth_velocity_and_the_stack(pickable):
     line = session.line_for_key(keys[0])
     model = session.resolved_velocity(keys[0])
 
-    pick = session.add_pick(keys[0], 30, 20.0)
+    pick = session.picks.add_pick(keys[0], 30, 20.0)
 
     assert pick.distance_m == pytest.approx(float(line.distance_along()[30]))
     assert pick.depth_m == pytest.approx(float(model.depth_at([20.0])[0]))
@@ -1298,7 +1298,7 @@ def test_add_pick_leaves_distance_null_for_a_line_with_no_distance_axis(pickable
     session.add_lines([Line.open(p, GridPlacement("A", "y", 1.5, 0.0, 1, p.stem))])
     session.open_line("raw/FILE__003.DZT")
 
-    pick = session.add_pick("raw/FILE__003.DZT", 3, 15.0)
+    pick = session.picks.add_pick("raw/FILE__003.DZT", 3, 15.0)
 
     assert pick.distance_m is None
     assert pick.depth_m is not None  # time -> depth needs no geometry
@@ -1318,7 +1318,7 @@ def test_add_pick_does_not_announce_a_write_that_failed(pickable, monkeypatch):
 
     monkeypatch.setattr(layers, "write_pick", boom)
     with pytest.raises(RuntimeError, match="disk full"):
-        session.add_pick(keys[0], 3, 10.0)
+        session.picks.add_pick(keys[0], 3, 10.0)
 
     assert seen == []
 
@@ -1340,16 +1340,19 @@ def test_add_pick_without_a_store_says_so_rather_than_silently_dropping_it(qgis_
     session.open_line("raw/FILE__001.DZT")
 
     with pytest.raises(RuntimeError, match="pick store"):
-        session.add_pick("raw/FILE__001.DZT", 3, 10.0)
+        session.picks.add_pick("raw/FILE__001.DZT", 3, 10.0)
 
 
 def test_picks_for_reads_back_through_the_store(pickable):
     session, layers, keys = pickable
-    session.add_pick(keys[0], 40, 30.0)
-    session.add_pick(keys[0], 5, 10.0)
+    session.picks.add_pick(keys[0], 40, 30.0)
+    session.picks.add_pick(keys[0], 5, 10.0)
 
-    assert [(p.trace, p.time_ns) for p in session.picks_for(keys[0])] == [(5, 10.0), (40, 30.0)]
-    assert session.picks_for(keys[1]) == []
+    assert [(p.trace, p.time_ns) for p in session.picks.picks_for(keys[0])] == [
+        (5, 10.0),
+        (40, 30.0),
+    ]
+    assert session.picks.picks_for(keys[1]) == []
 
 
 def test_picks_for_is_empty_with_no_store_rather_than_raising(qgis_app, tmp_path):
@@ -1358,7 +1361,7 @@ def test_picks_for_is_empty_with_no_store_rather_than_raising(qgis_app, tmp_path
     add_pick would raise. A read that raised would abort the CI container
     from inside a render slot."""
     session = SiteSession()
-    assert session.picks_for("raw/FILE__001.DZT") == []
+    assert session.picks.picks_for("raw/FILE__001.DZT") == []
 
 
 @needs_real_data
@@ -1388,8 +1391,8 @@ def test_a_pick_on_a_real_line_lands_in_that_files_own_time_window(qgis_app, tmp
     header = session.line_for_key(key).header
     t_end = header.position_ns + (header.n_samples - 1) * header.dt_ns
 
-    middle = session.add_pick(key, line.n_traces // 2, t_end / 2.0)
-    past_the_end = session.add_pick(key, line.n_traces + 500, t_end * 10.0)
+    middle = session.picks.add_pick(key, line.n_traces // 2, t_end / 2.0)
+    past_the_end = session.picks.add_pick(key, line.n_traces + 500, t_end * 10.0)
 
     assert middle.time_ns == pytest.approx(t_end / 2.0)
     assert middle.depth_m is not None and middle.depth_m > 0.0
@@ -1934,9 +1937,9 @@ def test_a_pick_made_on_a_relabelled_view_is_stored_from_the_lines_zero(pickable
         def write_pick(self, pick):
             written.append(pick)
 
-    session.set_pick_store(_Store())
-    on_view = session.add_pick(key, 30, 5.0, zero_ns=zero)
-    on_radar = session.add_pick(key, 30, 5.0 + zero)
+    session.picks.set_pick_store(_Store())
+    on_view = session.picks.add_pick(key, 30, 5.0, zero_ns=zero)
+    on_radar = session.picks.add_pick(key, 30, 5.0 + zero)
 
     assert on_view.time_ns == pytest.approx(5.0)
     assert on_view.zero_ns == pytest.approx(zero)
@@ -1946,7 +1949,7 @@ def test_a_pick_made_on_a_relabelled_view_is_stored_from_the_lines_zero(pickable
     assert written == [on_view, on_radar]
     # the depth comes from the stored time, measured from the line's zero
     assert on_view.depth_m == pytest.approx(
-        session.derived_pick_fields(key, 30, on_view.time_ns)[1]
+        session.picks.derived_pick_fields(key, 30, on_view.time_ns)[1]
     )
 
 
@@ -1955,8 +1958,8 @@ def test_a_pick_on_a_line_whose_zero_is_unknown_is_stored_on_the_radar_clock(pic
     key = keys[0]
     session.append_step(key, build_step("time_zero", mode="sample", sample=51))
     assert session.line_zero(key) is None  # a zero is set but nothing is attached
-    session.set_pick_store(type("S", (), {"write_pick": lambda self, p: None})())
-    pick = session.add_pick(key, 30, 5.0, zero_ns=-0.04)
+    session.picks.set_pick_store(type("S", (), {"write_pick": lambda self, p: None})())
+    pick = session.picks.add_pick(key, 30, 5.0, zero_ns=-0.04)
     assert pick.zero_ns is None
     assert pick.time_ns == pytest.approx(5.0 - 0.04)
 
@@ -2398,7 +2401,7 @@ def test_a_pick_on_a_gps_line_follows_its_destagger(qgis_app, tmp_path):
         s.add_lines([gps_line(tmp_path / "raw", "FILE__001.DZT", {25: 4, 175: 4})])
         keys = s.keys()
         s.open_line(keys[0])
-        s.add_pick(keys[0], 80, 20.0)
+        s.picks.add_pick(keys[0], 80, 20.0)
         before = next(layers.layers["picks"].getFeatures()).geometry().asPoint()
 
         s.set_travel_shift(keys, 0.5)

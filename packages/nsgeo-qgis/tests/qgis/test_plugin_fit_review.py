@@ -623,7 +623,7 @@ def test_no_velocity_point_or_pick_is_made_on_the_profile_while_open(plugin, mes
     k1 = s.keys()[0]
     dock, view = plugin.profile_dock, plugin.profile_dock.view
     dock.set_velocity_fit_mode(True)
-    picks = list(s.picks_for(k1))
+    picks = list(s.picks.picks_for(k1))
     plugin.velocity_flow.open_velocity_dialog(k1)
     assert view.navigate_only
 
@@ -631,7 +631,7 @@ def test_no_velocity_point_or_pick_is_made_on_the_profile_while_open(plugin, mes
     _click(view, _middle_of(view), Qt.KeyboardModifier.ShiftModifier)  # a pick
 
     assert dock.velocity_points() == []
-    assert s.picks_for(k1) == picks
+    assert s.picks.picks_for(k1) == picks
     plugin.velocity_flow.velocity_dialog.reject()
     assert not view.navigate_only
     _click(view, _middle_of(view))

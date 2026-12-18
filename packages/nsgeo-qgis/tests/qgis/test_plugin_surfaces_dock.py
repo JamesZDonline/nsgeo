@@ -50,7 +50,7 @@ def _made(plugin, name="Bowl", build=True, **settings):
 def _surface_with_a_cut_pick(plugin, **settings):
     import json as _json
 
-    from nsgeo_qgis.session import Pick
+    from nsgeo_qgis.session_parts.picks import Pick
 
     cut_key = plugin.session.add_cut("Grid A", [(0.5, 0.5), (0.5, 11.5)])
     plugin.layers.write_pick(
@@ -228,7 +228,7 @@ def test_rebuild_with_surfaces_on_two_grids_builds_each_in_turn(surface_plugin, 
     from nsgeo.geometry.grid import Grid
     from nsgeo.geometry.placement import GridPlacement
     from nsgeo.model.survey import Line
-    from nsgeo_qgis.session import Pick
+    from nsgeo_qgis.session_parts.picks import Pick
     from plugin_testing import synthetic_dzt
 
     plugin = surface_plugin
@@ -585,7 +585,7 @@ def test_an_oserror_on_the_second_grid_still_syncs_and_reports_both(surface_plug
     from nsgeo.geometry.grid import Grid
     from nsgeo.geometry.placement import GridPlacement
     from nsgeo.model.survey import Line
-    from nsgeo_qgis.session import Pick
+    from nsgeo_qgis.session_parts.picks import Pick
     from plugin_testing import synthetic_dzt
 
     plugin = surface_plugin

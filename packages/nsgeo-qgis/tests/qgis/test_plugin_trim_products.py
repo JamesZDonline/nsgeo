@@ -18,7 +18,8 @@ from nsgeo.slices.resample import sample
 from nsgeo.velocity import VelocityModel
 from nsgeo_qgis.destagger_job import JobLine, MeasureJob, tape_ruled
 from nsgeo_qgis.paraview_export import ParaViewExport, place_picks
-from nsgeo_qgis.session import Pick, SiteSession, source_radargram
+from nsgeo_qgis.session import SiteSession, source_radargram
+from nsgeo_qgis.session_parts.picks import Pick
 from nsgeo_qgis.slices_engine import SliceEngine
 from nsgeo_qgis.slices_plan import Resolution, SourceChoice
 from plugin_testing import CRS, Dock

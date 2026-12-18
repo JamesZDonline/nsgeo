@@ -1551,13 +1551,15 @@ def test_delete_cut_asks_and_says_its_picks_stay(dock, answer_modal, monkeypatch
     assert no[0][0][2] == DELETE_CUT_TEXT.format(name="Cut 1")
     assert session.cut_keys() == [key]
 
-    monkeypatch.setattr(session, "picks_for", lambda k: [object(), object()] if k == key else [])
+    monkeypatch.setattr(
+        session.picks, "picks_for", lambda k: [object(), object()] if k == key else []
+    )
     no.clear()
     _action(_right_click(dock, dock.item_for_key(key)), "Delete cut").trigger()
     assert no[0][0][2] == DELETE_CUT_TEXT.format(name="Cut 1") + CUT_PICKS_TEXT.format(n=2)
     assert session.cut_keys() == [key]
 
-    monkeypatch.setattr(session, "picks_for", lambda k: [object()])
+    monkeypatch.setattr(session.picks, "picks_for", lambda k: [object()])
     no.clear()
     _action(_right_click(dock, dock.item_for_key(key)), "Delete cut").trigger()
     assert no[0][0][2] == DELETE_CUT_TEXT.format(name="Cut 1") + CUT_ONE_PICK_TEXT
@@ -1599,21 +1601,21 @@ def test_removing_a_grid_with_cuts_says_so(dock, answer_modal, monkeypatch):
         "Remove grid A and its 3 lines from the site? Its 2 cuts are deleted too.\n\n"
     )
     # Several picks, several cuts.
-    monkeypatch.setattr(session, "picks_for", lambda k: [object(), object()])
+    monkeypatch.setattr(session.picks, "picks_for", lambda k: [object(), object()])
     text = _remove_grid_prompt(dock, answer_modal)
     assert "from the site? Its 2 cuts are deleted too; their 4 picks stay on the map." in text
     monkeypatch.setattr(
-        session, "picks_for", lambda k: [object()] if k == session.cut_keys()[0] else []
+        session.picks, "picks_for", lambda k: [object()] if k == session.cut_keys()[0] else []
     )
     text = _remove_grid_prompt(dock, answer_modal)
     assert "Its 2 cuts are deleted too; their 1 pick stays on the map." in text
     # One cut: singular throughout.
     one = session.cut_keys()[0]
     session.remove_cut(session.cut_keys()[1])
-    monkeypatch.setattr(session, "picks_for", lambda k: [object(), object(), object()])
+    monkeypatch.setattr(session.picks, "picks_for", lambda k: [object(), object(), object()])
     text = _remove_grid_prompt(dock, answer_modal)
     assert "Its 1 cut is deleted too; its 3 picks stay on the map." in text
-    monkeypatch.setattr(session, "picks_for", lambda k: [object()])
+    monkeypatch.setattr(session.picks, "picks_for", lambda k: [object()])
     text = _remove_grid_prompt(dock, answer_modal)
     assert "Its 1 cut is deleted too; its 1 pick stays on the map." in text
     assert session.cut_keys() == [one]
@@ -1624,7 +1626,7 @@ def test_removing_several_grids_with_cuts_says_their(dock, tmp_path, answer_moda
     _add_grid_b_with_a_line(session, tmp_path)
     session.add_cut("A", _CUT)
     session.add_cut("B", _CUT)
-    monkeypatch.setattr(session, "picks_for", lambda k: [object()])
+    monkeypatch.setattr(session.picks, "picks_for", lambda k: [object()])
     _select(dock, _grid_item(dock, "A"), _grid_item(dock, "B"))
     answer_modal(QMenu, "exec", None)
     no = answer_modal(QMessageBox, "question", QMessageBox.StandardButton.No)

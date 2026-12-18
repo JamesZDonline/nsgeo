@@ -1819,7 +1819,7 @@ class ProfileDock(QgsDockWidget):
         `self._key`, not `_working_key`: a preview shows the hovered
         line's own picks, because seeing what has been interpreted on a
         line is most of the point of glancing at it. That is not a breach
-        of spec §3.3 -- reading is not authoring, and `session.add_pick`
+        of spec §3.3 -- reading is not authoring, and `session.picks.add_pick`
         refuses a preview independently. `picks_changed` carries no key
         (it is a "something changed" signal), so this recomputes from
         whatever is on screen rather than filtering on one.
@@ -1838,7 +1838,7 @@ class ProfileDock(QgsDockWidget):
                 self._apply_cut_title()
             return
         shown = self.shown_zero_ns()
-        rows = self.session.picks_with_ids(key)
+        rows = self.session.picks.picks_with_ids(key)
         # Each pick is placed by its radar time, whatever zero it was stored
         # against.
         self.view.set_picks([(p.trace, retime_ns(p.radar_ns, 0.0, shown)) for _, p in rows])
@@ -1875,7 +1875,7 @@ class ProfileDock(QgsDockWidget):
         placed: list[tuple[float, float]] = []
         ids: list[int] = []
         other = 0
-        for fid, pick in self.session.picks_with_ids(key):
+        for fid, pick in self.session.picks.picks_with_ids(key):
             if pick.distance_m is None:
                 continue
             if time_base_of_provenance(pick.stack_json) != base:
@@ -4204,7 +4204,7 @@ class ProfileDock(QgsDockWidget):
     def _on_pick_delete_requested(self, index: int) -> None:
         """Relay a right-click on a pick as its key and row id (#36). Refused on a
         preview, with the same reason `_pick` gives: a preview never edits data, and
-        `session.delete_pick` refuses it independently -- this is the message."""
+        `session.picks.delete_pick` refuses it independently -- this is the message."""
         try:
             if self._preview_key is not None:
                 self.error.emit(
@@ -4238,7 +4238,7 @@ class ProfileDock(QgsDockWidget):
             # pick that worked: the user shift-clicks a previewed line
             # and nothing whatever happens, which is the same complaint
             # issue #33 records about steps that "disappear". The guard
-            # is unchanged; it says why now. `session.add_pick` refuses
+            # is unchanged; it says why now. `session.picks.add_pick` refuses
             # the same write independently -- this is the message, not
             # the protection.
             self.error.emit(
@@ -4250,7 +4250,7 @@ class ProfileDock(QgsDockWidget):
         # this file's own docstring states -- not because there is
         # nothing downstream: `pick_requested` IS connected now, to
         # `plugin_parts/profile_picks.py`'s `on_pick_requested`, which relays into
-        # `session.add_pick` and reports a failure on the message bar,
+        # `session.picks.add_pick` and reports a failure on the message bar,
         # and `set_pick_mode` has a real control wired to it, the Pick
         # toolbar toggle (`plugin.py`'s `_toggle_pick_mode`). Picks are
         # authored by clicking (Pick mode on) or Shift-clicking (off) the
@@ -4262,7 +4262,7 @@ class ProfileDock(QgsDockWidget):
         # subscriber of `pick_requested` is swallowed by PyQt at the
         # point that subscriber is invoked, and never propagates back
         # into this `try` at all -- so this cannot catch that relay's own
-        # bug, or `session.add_pick`'s. What it does guard is this
+        # bug, or `session.picks.add_pick`'s. What it does guard is this
         # method's own body, which is exactly the "every slot guards its
         # body" rule this file's docstring states, and the one place
         # that will matter if this method ever grows logic ahead of the

@@ -526,8 +526,8 @@ def test_a_disk_with_room_for_the_files_but_not_the_fill_is_refused_too(plugin, 
 def test_edits_read_each_lines_picks_once_and_a_path_edit_recomputes_nothing(plugin, monkeypatch):
     plugin_obj, s = plugin
     asked: list[str] = []
-    original = s.picks_for
-    monkeypatch.setattr(s, "picks_for", lambda k: asked.append(k) or original(k))
+    original = s.picks.picks_for
+    monkeypatch.setattr(s.picks, "picks_for", lambda k: asked.append(k) or original(k))
     export = ParaViewExport(s, plugin_obj.slices_dock)
     summaries: list[int] = []
 

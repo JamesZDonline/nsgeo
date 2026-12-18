@@ -171,12 +171,12 @@ def test_the_grid_dialogs_clean_up_reports_a_failure_and_still_lets_go(
 
 
 def test_deleting_a_pick_from_the_profile_reports_a_failure(plugin, monkeypatch, message_log):
-    monkeypatch.setattr(plugin.session, "delete_pick", _boom)
+    monkeypatch.setattr(plugin.session.picks, "delete_pick", _boom)
     plugin.profile_dock.pick_delete_requested.emit("raw/FILE__001.DZT", 2**31 + 7)
     assert _reported(message_log)
 
 
 def test_undoing_a_pick_from_the_profile_reports_a_failure(plugin, monkeypatch, message_log):
-    monkeypatch.setattr(plugin.session, "undo_pick", _boom)
+    monkeypatch.setattr(plugin.session.picks, "undo_pick", _boom)
     plugin.profile_dock.pick_undo_requested.emit()
     assert _reported(message_log)

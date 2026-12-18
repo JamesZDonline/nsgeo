@@ -269,7 +269,7 @@ def test_a_pick_on_a_ruled_gps_line_records_the_ruler_metre(shown):
     (key,) = _add(session, _down(raw))
     ruled = _ruled(session, key)
     t = 20
-    assert session.derived_pick_fields(key, t, 10.0)[0] == ruled.distance[t]
+    assert session.picks.derived_pick_fields(key, t, 10.0)[0] == ruled.distance[t]
     walked = session.line_for_key(key).distance_along()[t]
     assert abs(ruled.distance[t] - walked) > 1.0  # the ruler's metre, not the walked one
 
@@ -279,7 +279,7 @@ def test_a_pick_off_a_ruler_records_the_walked_metre(shown):
     (key,) = _add(session, _down(raw, grid_id=None))
     t = 20
     walked = session.line_for_key(key).distance_along()[t]
-    assert session.derived_pick_fields(key, t, 10.0)[0] == walked
+    assert session.picks.derived_pick_fields(key, t, 10.0)[0] == walked
 
 
 # ---- the ruled-line cache (spec §5 Speed) --------------------------------------------------
@@ -367,7 +367,7 @@ def test_picks_on_a_ruled_line_read_it_once(shown, counted):
     session, dock, raw = shown
     (key,) = _add(session, _down(raw))
     counted.clear()
-    got = [session.derived_pick_fields(key, t, 10.0)[0] for t in (5, 20, 40)]
+    got = [session.picks.derived_pick_fields(key, t, 10.0)[0] for t in (5, 20, 40)]
     assert counted == ["FILE__002.DZT"]
     np.testing.assert_allclose(got, _ruled(session, key).distance[[5, 20, 40]])
 

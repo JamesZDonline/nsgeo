@@ -11,7 +11,8 @@ from nsgeo.model.cut import CUT_KEY_PREFIX
 from nsgeo.model.survey import Line
 from nsgeo.slices import SurfaceSettings
 from nsgeo_qgis.layers import FEATURES, TABLES, SiteLayers
-from nsgeo_qgis.session import Pick, SiteSession
+from nsgeo_qgis.session import SiteSession
+from nsgeo_qgis.session_parts.picks import Pick
 from nsgeo_qgis.surfaces import Surfaces
 from plugin_testing import synthetic_dzt
 from qgis.core import (

@@ -1326,14 +1326,14 @@ def test_a_new_pick_appears_on_the_profile_without_reopening_the_line(dock_with_
     dock, session, layers, keys = dock_with_picks
     assert dock.view._picks == []
 
-    session.add_pick(keys[0], 12, 18.0)
+    session.picks.add_pick(keys[0], 12, 18.0)
 
     assert dock.view._picks == [(12, 18.0)]
 
 
 def test_opening_a_line_shows_the_picks_already_on_it(dock_with_picks):
     dock, session, layers, keys = dock_with_picks
-    session.add_pick(keys[0], 5, 10.0)
+    session.picks.add_pick(keys[0], 5, 10.0)
     session.open_line(keys[1])
     assert dock.view._picks == []
 
@@ -1348,9 +1348,9 @@ def test_a_preview_shows_the_previewed_lines_own_picks(dock_with_picks):
     to see what is on that line, interpretation included -- while
     `add_pick` still refuses to write there."""
     dock, session, layers, keys = dock_with_picks
-    session.add_pick(keys[0], 5, 10.0)
+    session.picks.add_pick(keys[0], 5, 10.0)
     session.open_line(keys[1])
-    session.add_pick(keys[1], 44, 33.0)
+    session.picks.add_pick(keys[1], 44, 33.0)
     session.open_line(keys[0])
 
     session.set_preview(keys[1], 20)
@@ -1362,7 +1362,7 @@ def test_a_preview_shows_the_previewed_lines_own_picks(dock_with_picks):
 
 def test_closing_the_site_clears_the_picks_from_the_view(dock_with_picks):
     dock, session, layers, keys = dock_with_picks
-    session.add_pick(keys[0], 5, 10.0)
+    session.picks.add_pick(keys[0], 5, 10.0)
 
     session.close_site()
 
@@ -1380,7 +1380,7 @@ def test_a_failing_pick_read_is_logged_not_escaped(dock_with_picks, monkeypatch,
         raise RuntimeError("the picks table went away")
 
     # The dock reads the picks with their row ids (#36).
-    monkeypatch.setattr(session, "picks_with_ids", boom)
+    monkeypatch.setattr(session.picks, "picks_with_ids", boom)
     session.picks_changed.emit()
 
     assert any("the picks table went away" in m for m in message_log)
@@ -1392,8 +1392,8 @@ def test_a_failing_pick_read_is_logged_not_escaped(dock_with_picks, monkeypatch,
 # save, the pick stayed visible in the profile until I made another pick
 # in the profile, at which time the deleted ones would disappear." The
 # cause was that nothing watched the `picks` layer's OWN editing signals --
-# `picks_changed` was emitted from exactly one place (`SiteSession.
-# add_pick`). These are the end-to-end (dock + real SiteLayers) versions:
+# `picks_changed` was emitted from exactly one place (`Picks.add_pick`).
+# These are the end-to-end (dock + real SiteLayers) versions:
 # real edit-buffer operations (`startEditing`/`deleteFeature`/
 # `commitChanges`), asserting on `dock.view._picks` itself, not on the
 # signal being emitted by hand.
@@ -1401,7 +1401,7 @@ def test_a_failing_pick_read_is_logged_not_escaped(dock_with_picks, monkeypatch,
 
 def test_a_buffered_delete_then_commit_refreshes_the_profile(dock_with_picks):
     dock, session, layers, keys = dock_with_picks
-    session.add_pick(keys[0], 5, 10.0)
+    session.picks.add_pick(keys[0], 5, 10.0)
     assert dock.view._picks == [(5, 10.0)]
 
     picks = layers.layers["picks"]
@@ -1441,7 +1441,7 @@ def test_a_geometry_move_through_the_edit_buffer_refreshes_the_profile(dock_with
     from qgis.core import QgsGeometry, QgsPointXY
 
     dock, session, layers, keys = dock_with_picks
-    session.add_pick(keys[0], 5, 10.0)
+    session.picks.add_pick(keys[0], 5, 10.0)
     picks = layers.layers["picks"]
     fid = next(picks.getFeatures()).id()
     seen: list[int] = []
@@ -1456,7 +1456,7 @@ def test_a_geometry_move_through_the_edit_buffer_refreshes_the_profile(dock_with
 
 def test_a_rollback_restores_the_profile_to_what_is_on_disk(dock_with_picks):
     dock, session, layers, keys = dock_with_picks
-    session.add_pick(keys[0], 5, 10.0)
+    session.picks.add_pick(keys[0], 5, 10.0)
     picks = layers.layers["picks"]
     fid = next(picks.getFeatures()).id()
     assert picks.startEditing()
@@ -2319,7 +2319,7 @@ def test_picks_stay_on_their_sample_when_time_zero_is_added(dock_with_picks):
     dock, session, layers, keys = dock_with_picks
     key = keys[0]
     session.set_profiles(key, session.line_for_key(key).load())
-    session.add_pick(key, 30, 20.0)  # radar clock: no step yet
+    session.picks.add_pick(key, 30, 20.0)  # radar clock: no step yet
     session.append_step(key, build_step("time_zero", mode="sample", sample=51))
     zero = dock.shown_zero_ns()
     assert zero != 0.0

@@ -796,7 +796,7 @@ def surface_plugin(fake_iface, tmp_path, answer_modal):
     from nsgeo.geometry.placement import GridPlacement
     from nsgeo.model.survey import Line
     from nsgeo_qgis.plugin import NsgeoPlugin
-    from nsgeo_qgis.session import Pick
+    from nsgeo_qgis.session_parts.picks import Pick
     from plugin_testing import GRID, STEPS_ZERO, synthetic_dzt
     from qgis.core import QgsProject, QgsSettings
     from qgis.PyQt.QtWidgets import QMessageBox

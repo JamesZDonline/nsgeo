@@ -12,7 +12,7 @@ from nsgeo.model.survey import Line
 from nsgeo.slices import SurfaceSettings
 from nsgeo_qgis import paraview_export
 from nsgeo_qgis.paraview_export import ParaViewExport
-from nsgeo_qgis.session import Pick
+from nsgeo_qgis.session_parts.picks import Pick
 from nsgeo_qgis.ui.site_scope import source_keys
 from plugin_testing import Dock, needs_walk_site, open_walk_site, reopened
 

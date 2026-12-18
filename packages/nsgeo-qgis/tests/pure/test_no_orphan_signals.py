@@ -62,7 +62,7 @@ SHADOWED = {
     # ProfileView.pick_requested is connected (profile_dock.py wires it to
     # `_pick`). ProfileDock's own pick_requested is connected too as of
     # M8: plugin.py wires it to `ProfilePicks.on_pick_requested`, which calls
-    # session.add_pick. Both declarations now have a consumer, so this
+    # session.picks.add_pick. Both declarations now have a consumer, so this
     # entry no longer hides an orphan -- it stays pinned because a
     # name-keyed count still cannot tell the two apart, and dropping to
     # one connect again would mean one of them had been orphaned.
@@ -264,7 +264,7 @@ def test_shadowed_signals_match_their_pinned_shape() -> None:
     `test_the_known_unconsumed_signals_are_still_unconsumed` keeps
     KNOWN_UNCONSUMED honest.
 
-    e.g. M8 wiring ProfileDock.pick_requested to session.add_pick raises
+    e.g. M8 wiring ProfileDock.pick_requested to session.picks.add_pick raises
     that entry's `connects` from 1 to 2 and trips this test -- exactly the
     notification an allowlist entry would have given.
     """
