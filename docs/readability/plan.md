@@ -1,0 +1,587 @@
+# Readability plan: splitting the big classes
+
+The goal: a person looking for "where does Add data open its dialog?" can
+guess the right file from its name. Each big class is split into pieces
+that each do one job, live in a file named for that job and can be read
+on their own. Behaviour does not change at all.
+
+The rules for the work (what a good split looks like, what must not
+change, which checks to run) are in the gnhf prompt that drives this
+run. This file holds the plan and its progress. Each iteration does one
+step: the next unticked step of the first unfinished file. It ticks the
+step and records the file's line count after it. When every step of a
+file is ticked, the next iteration runs the whole QGIS tier, writes that
+area's section of `docs/code-map.md`, and marks the file done.
+
+## The files
+
+All paths are under `packages/nsgeo-qgis/nsgeo_qgis/` unless they say
+otherwise. Line counts measured 2026-12-17, on main at 677238d2.
+
+| # | File | Lines | Status |
+|---|------|------:|--------|
+| 1 | plugin.py | 4,668 | split planned below |
+| 2 | session.py | 2,625 | not started |
+| 3 | ui/slices_dock.py | 4,403 | not started |
+| 4 | ui/profile_dock.py | 4,277 | not started |
+| 5 | layers.py | 3,202 | not started |
+| 6 | ui/profile_view.py | 2,271 | not started |
+| 7 | slices_engine.py | 2,246 | not started |
+| 8 | site_engine.py | 1,715 | not started |
+| 9 | ui/edit_lines_dialog.py | 1,983 | not started |
+| 10 | ui/site_scope.py | 1,706 | not started |
+| 11 | ui/grid_dialog.py | 1,558 | not started |
+| 12 | ui/survey_dock.py | 1,497 | not started |
+| 13 | paraview_export.py | 1,279 | not started |
+| 14 | ui/velocity_dialog.py | 1,274 | not started |
+| 15 | `packages/nsgeo-core/src/nsgeo/project.py` | 1,321 | not started |
+| 16 | slices_plan.py | 1,102 | not started |
+| 17 | map_link.py | 1,092 | not started |
+
+No other source file is over 1,000 lines.
+
+## Running the checks from a gnhf worktree
+
+- Real survey data: if `packages/nsgeo-core/tests/data/local/` holds only
+  README.md, symlink every other entry of the main checkout's
+  `packages/nsgeo-core/tests/data/local/` into it. Never copy or commit it.
+- Pure tier: `PYTHONPATH=$PWD/packages/nsgeo-core/src:$PWD/packages/nsgeo-qgis
+  /home/jameszd/Documents/GitHub/nsgeo/.venv/bin/python -m pytest
+  packages/nsgeo-qgis/tests/pure -q`. Without the PYTHONPATH the shared
+  venv tests the main checkout's code.
+- QGIS tier: `packages/nsgeo-qgis/scripts/qgis_tests.sh <files>` already
+  imports the worktree's own code.
+- Every plugin.py step also runs the **smoke set**, which builds and
+  unloads the whole plugin: `test_plugin_loads.py`,
+  `test_plugin_slot_guards.py`, `test_plugin_panels_menu.py`,
+  `test_plugin_survey_dock.py` (all under `packages/nsgeo-qgis/tests/qgis/`),
+  then `qgis_tests.sh packages/nsgeo-qgis/tests/qgis -m real_data`.
+
+---
+
+## 1. plugin.py: `NsgeoPlugin`
+
+### What the class does now
+
+`NsgeoPlugin` (4,668 lines, 133 methods) does twenty jobs. The first two
+stay in plugin.py; the other eighteen move out.
+
+| Job | Methods and state now in plugin.py | Lines |
+|-----|-------------------------------------|------:|
+| QGIS entry points: build and tear down the toolbar and docks | `__init__`, `initGui`, `unload`, `_toolbar_action`, `_toolbar_menu_button`, `_build_add_data_button`, `_build_analysis3d_button`, `message`, `show_about` | ~720 |
+| Toolbar state, and the Pick / Velocity / Trim / Spectrum modes | `_update_enabled`, `_toggle_pick_mode`, `_toggle_velocity_fit_mode`, `_on_trim_mode_changed`, `_on_spectrum_mode_changed`, `_on_spectrum_off_requested`, `_on_velocity_mode_requested` | ~125 |
+| Site files: New, Open, Save, Find moved files, move the map onto the site | `new_site`, `open_site`, `_find_moved_files`, `_open_relocated`, `_after_open`, `_zoom_to_site`, `_zoom_if_pending`, `_drop_pending_zoom`, `save_with_prompt`; `_zoom_pending`, `_relocate_dialog` | 227 |
+| Panels menu, layouts, one-time tabbing of the right-hand panels | `_tabify_slices_dock`, `_build_panels_menu`, `_set_panel_open`, `_apply_layout`, `_show_all_panels`, `_right_tab_docks`, `_default_layout`; `_want_tabify*`, `_TABIFIED_KEY`, `_SURFACES_TABIFIED_KEY`; the tabbing comments in `initGui` | ~225 |
+| Gain strip: Processing's curve step drawn and edited on the Profile panel | `_curve_param_name`, `_sync_gain_strip`, `_refusal_above`, `_resync_gain_strip`, `_points_on_clock`, `_replace_gain_step`, `_on_gain_points`, `_on_gain_reset`; `_gain_owner`, `_gain_step`, `_gain_generation`; `RESET_TITLE`, `RESET_QUESTION` | 225 |
+| The Map panel's slice and mag map drawn on their QGIS layers; own colours, Symbology, live Ramp | `_on_slice_changed`, `_on_own_style_changed`, `_open_slice_symbology`, `_own_slice_layer`, `_shown_slice`, `_refit_own_slice`, `_open_live_ramp`, `_follow_live_ramp`, `_canvas_extent_in`, `_on_mag_map_changed`, `_untick_mag_difference`, `_clear_mag_layer`, `_on_mag_own_style_changed`, `_open_mag_symbology`; `_live_ramp`, `_live_ramp_scope` | 218 |
+| What a Survey click shows in the Map and Processing panels | `_open_mag_grid`, `_mag_grid_clicked`, `_gpr_item_clicked`, `_section_clicked` | 53 |
+| The Cut tool on the map, and cut mode following the current layer | `_toggle_cut_tool`, `_drop_cut_tool`, `_on_map_tool_set`, `_on_cut_failed`, `_cut_grid_and_vertices`, `_on_cut_drawn`, `_on_current_layer_changed`, `_sync_cut_mode`, `_set_cut_mode_for`; `_cut_tool`; `OUTSIDE_TEXT` … `CUT_HINT_TEXT` | ~170 |
+| The one instruction on the message bar during a map pick or Cut | `_say_pick`, `_pop_pick_message`; `_pick_message` | 25 |
+| Picks the Profile panel asks to add, delete or undo | `_on_pick_requested`, `_on_pick_delete_requested`, `_on_pick_undo_requested`, `_add_cut_pick` | 66 |
+| Picking a grid dialog's corners or polygon on the map | `_start_pick`, `_start_pick_polygon`, `_arm_pick`, `_finish_with_pick_tool` (module function) | 203 |
+| The grid dialog: Add grid…, Edit grid…, Fit a grid to tracks | `open_grid_dialog`, `_open_grid_dialog`, `_edited_grid_velocity`, `fit_tracks`, `_moved_into`; `_grid_dialog`, `_grid_dialog_owner` | 329 |
+| Add data ▸ GPR… and Magnetometer…, mag setup | `open_add_data_dialog`, `_add_data_from_toolbar`, `_add_data_from_survey`, `_new_gpr_grid`, `_reshow_add_data`, `_adopt_new_grid`, `_add_mag_from_toolbar`, `open_mag_import_dialog`, `_open_mag_import_dialog`, `_new_mag_grid`, `_on_mag_imported`, `open_mag_setup_dialog`, `show_mag_panel`; `_add_data_dialog`, `_mag_import_dialog` | 269 |
+| Survey's line edits: Edit lines…, Move to grid, Set destagger… | `open_edit_lines_dialog`, `_open_edit_lines_dialog`, `move_lines`, `open_destagger_dialog`; `_edit_lines_dialogs` | 135 |
+| Velocity dialogs: a line's, a grid's, and one velocity for many lines | `open_velocity_dialog`, `open_grid_velocity_dialog`, `_run_velocity_dialog`, `open_bulk_velocity_dialog`; `_velocity_dialog` | 170 |
+| Slices' Choose… lines dialog | `open_line_choice_dialog`; `_line_choice_dialog` | 93 |
+| Band times and the Temporal Controller for any GeoTIFF added to the project; adding an export's file as a layer | `_on_layers_added`, `_forget_timed_layers`, `_on_project_read`, `_refit_after_open`, `_fit_temporal_controller`, `_timed_layer_ids`; `_add_export_layer`, `_add_exported_layer`, `_norm_path` | 152 |
+| Mag page's Export… | `_export_mag` | 87 |
+| Slices page's Export… (GeoTIFF task) and Save cube… | `save_cube`, `export_geotiff`, `_export_grid`, `_export_site`, `_export_dialog`, `_export_own_style`, `_clip`, `_offer_export`, `_on_site_closed_for_export`, `_cancel_export`, `_finish_export`, `_finish_half_written`, `_restore_layers`, `_restore_note`, `_ExportJob`; `_export_epoch` | 661 |
+| 3D Analysis menu: Surface from picks…, 3D view, Export for ParaView… | `open_view3d`, `_close_view3d`, `export_paraview`, `_export_progress`, `_surface_export`, `_select_picks`, `new_surface`, `build_surfaces`, `_after_surface_build`, `_report_surface_build`, `launch_paraview` (module function), `_PARAVIEW_KEY` | 320 |
+
+None of these has a home yet. The existing helpers it already uses stay
+as they are: `export_flow.py` (the export dialog's previews),
+`export_task.py` (the background task), `slice_export.py` /
+`site_export.py` (the writers), `site_zoom.py`, `ui/live_ramp.py`,
+`scene3d.py`, `surfaces.py`, `cut_sections.py`, `maptools/`.
+
+### Where each job goes
+
+A new package, `nsgeo_qgis/plugin_parts/`: the parts `NsgeoPlugin`
+builds in `initGui`, one job each. `plugin.py` keeps the QGIS entry
+points, the toolbar and the modes.
+
+| Module (under `plugin_parts/`) | Class | What it holds |
+|---|---|---|
+| `__init__.py` | `Reporter` (a `Protocol`) | The package docstring: what the parts are, who builds them, the two conventions below. |
+| `site_files.py` | `SiteFiles` | New site…, Open site…, Save site and the save prompt; Find moved data files; moving the map onto a site just opened. |
+| `panel_layout.py` | `PanelLayout` | The Panels menu, its three layouts, and tabbing Map and Surfaces onto Processing once. |
+| `gain_curve_link.py` | `GainCurveLink` | Keeps the Profile panel's gain strip on the curve step selected in Processing, and writes its drags and Reset back to the step. |
+| `map_drawing.py` | `MapDrawing` | Draws the Map panel's slice and mag map on their QGIS layers; the user's own colours, the Symbology pages, the live Ramp. |
+| `survey_clicks.py` | `SurveyClicks` | What a click on a grid or a section in Survey turns the Map panel and Processing to. |
+| `map_instruction.py` | `MapInstruction` | The one instruction on the message bar while a map pick or the Cut tool runs. |
+| `cut_drawing.py` | `CutDrawing` | The toolbar's Cut tool: draw a path, add the cut to the grid under its first point, open it; cut mode follows the current layer. |
+| `profile_picks.py` | `ProfilePicks` | Puts the picks the Profile panel asks for into the session (add, delete, undo) and says why one did not land. |
+| `corner_picks.py` | `CornerPicks`, `finish_with_pick_tool` | Picking a grid dialog's corners, or its polygon, on the map. |
+| `grid_dialog_flow.py` | `GridDialogFlow` | Add grid…, Edit grid… and Fit a grid to tracks: the modeless grid dialog and what its OK writes. |
+| `add_data_flow.py` | `AddDataFlow` | Add data ▸ GPR… and Magnetometer…, New GPR/mag grid… from inside them, mag Change setup…, showing the Map panel after a mag import. |
+| `line_edits_flow.py` | `LineEditsFlow` | Survey's Edit lines…, Move to grid and Set destagger…. |
+| `velocity_flow.py` | `VelocityFlow` | Set velocity… for a line or a grid (with the fit shown on the profile while it is open) and Set velocity for N lines…. |
+| `line_choice_flow.py` | `LineChoiceFlow` | The Slices page's Choose… lines dialog. |
+| `exported_layers.py` | `BandTimes`, `ExportedLayers`, `norm_path` | Band times and the Temporal Controller for any GeoTIFF added to the project; adding an export's file to the map with its style. |
+| `mag_export_flow.py` | `MagExportFlow` | The Mag page's Export…: the mag map as a GeoTIFF, at once. |
+| `export_finish.py` | `ExportFinish`, `ExportJob` | When a Slices export task ends: add its layers, put back the ones it replaced, say what happened; cancelling on site close and unload. |
+| `slice_export_flow.py` | `SliceExportFlow` | The Slices page's Export… (This grid or Whole site, asked for then started in the background) and Save cube…. |
+| `analysis3d_flow.py` | `Analysis3DFlow`, `launch_paraview` | The 3D Analysis menu: Surface from picks… and building surfaces, the 3D view, Export for ParaView…. |
+
+### What stays in plugin.py
+
+The module docstring's two hazard notes (slot guards, modeless dialogs),
+word for word: they are the conventions every part follows. `NsgeoPlugin`
+keeps `__init__`, `initGui`, `unload`, the toolbar helpers,
+`_update_enabled`, the Pick / Velocity / Trim / Spectrum mode slots,
+`_resync_slice_band`, `_surface_export` (the factory `Surfaces` and
+`Scene3D` are given before the Slices panel exists), `message` and
+`show_about`. The toolbar tips stay too (`PICK_TIP`, `VELOCITY_TIP`,
+`CUT_TIP`, `ADD_DATA_TIP`, …). Expected size afterwards: about 1,000
+lines, most of it `initGui` and `unload`, which read top to bottom as the
+table of contents.
+
+### Conventions for every step
+
+1. **The part's constructor takes what it needs, explicitly**: the
+   session, `iface`, the docks and layers it uses, other parts. It keeps
+   the attribute names the moved code already uses (`self.session`,
+   `self.iface`, `self.slices_dock`, …), so moved code changes as little
+   as possible. No `self._plugin`.
+2. **Reporting.** Every part takes `reporter: Reporter` (the plugin) and
+   calls `self._reporter.message(...)` where the moved code said
+   `self.message(...)`. `Reporter` has only `message`. It is looked up at
+   each call, so a test that replaces `plugin.message` after `initGui`
+   (about 30 places in 15 test files do) still hears every part.
+   `plugin.message` stays on `NsgeoPlugin`; the docks' `report` and
+   `error` signals and `SiteLayers`' `on_info` stay connected to it.
+3. **"See the module docstring".** Moved comments keep those words. Each
+   part's module docstring ends with one line saying that its slots guard
+   their bodies, and its dialogs are modeless, as plugin.py's module
+   docstring explains, and that "the module docstring" in its comments
+   means that one.
+4. **Connections stay in `initGui`, in their order.** The plugin connects
+   each signal to the part's method on the same line it connects it now.
+   A part is built just before its first connection. Where a part needs
+   a panel that is built later than one of its connections, that
+   connection moves down to where the part is built, *only* when the
+   signal has no other connection anywhere (grep
+   `\.<signal>\.connect` across `nsgeo_qgis`); each step names the
+   connections it moves. Nothing runs an event loop inside `initGui`, so
+   nothing can fire in between. A signal with several connections (for
+   example `session.site_closed`) never has a connection moved.
+5. **Teardown order stays.** `unload` keeps every step, in order, and
+   every comment. Where it calls or rejects something a part now owns,
+   it calls the part's public method or attribute in the same place.
+6. **`dispose()`.** A part holding a reference that `unload` sets to
+   `None` today gets `dispose()`, which sets its own copies to `None`, so
+   a slot that fires late still returns early exactly as before. The
+   plugin calls it at the point `unload` used to clear that reference;
+   by default right after the docks are set to `None`. Each step checks
+   that no slot of the part can fire between the old and new clearing
+   point.
+7. **Names.** Moved methods keep their names. The ones the plugin now
+   calls or connects across the class boundary lose their leading
+   underscore (`_sync_gain_strip` → `sync_gain_strip`); tracked dialogs
+   become public attributes for the same reason (`_grid_dialog` →
+   `grid_dialog`). Nothing else is renamed.
+8. **Tests** change only in how they reach the code: `plugin._grid_dialog`
+   → `plugin.grid_dialog_flow.grid_dialog`;
+   `monkeypatch.setattr(plugin_module, "zoom_to_site", …)` →
+   the new module; `from nsgeo_qgis.plugin import OUTSIDE_TEXT` → the new
+   module. Never what they assert or how they set up.
+9. **Each new module starts with a short docstring**: what it holds, who
+   builds it (`NsgeoPlugin.initGui`), what to open next.
+
+### Steps
+
+Sizes are the method lines moved. "Tests that reach in" are the tests
+that name moved code; update them to the new home. "Run" lists the QGIS
+test files to run besides the smoke set and the real-data tests.
+
+- [ ] **Step 1. `plugin_parts/` and `SiteFiles`** (~230 lines).
+  Create `plugin_parts/__init__.py` (docstring, `Reporter`). Move
+  `new_site`, `open_site`, `_find_moved_files`, `_open_relocated`,
+  `_after_open`, `_zoom_to_site`, `_zoom_if_pending`,
+  `_drop_pending_zoom`, `save_with_prompt`, `_zoom_pending` and
+  `_relocate_dialog` (→ public `relocate_dialog`) to
+  `plugin_parts/site_files.py`, class `SiteFiles(session, iface,
+  reporter)`. Built just before the toolbar; New/Open/Save connect to
+  it; `grids_changed`/`lines_changed`/`site_closed` connect to
+  `zoom_if_pending`/`drop_pending_zoom` on their current lines. `unload`
+  rejects `site_files.relocate_dialog` and calls
+  `site_files.save_with_prompt(...)` where it does now; `dispose()`
+  where `self.session = None`.
+  Tests that reach in: `test_plugin_relocate.py` (`_relocate_dialog`,
+  `open_site`, `save_with_prompt`), `test_plugin_site_zoom.py`
+  (`new_site`, `open_site`, patches `plugin_module.zoom_to_site`),
+  `test_plugin_survey_dock.py` (`new_site`, `open_site`,
+  `save_with_prompt`); check `test_plugin_layers.py`'s `open_site`.
+  Run: those four. Lines after: —
+
+- [ ] **Step 2. `PanelLayout`** (~225 lines). Move `_tabify_slices_dock`,
+  `_build_panels_menu`'s menu, `_set_panel_open`, `_apply_layout`,
+  `_show_all_panels`, `_right_tab_docks`, `_default_layout`,
+  `_want_tabify`, `_want_tabify_surfaces`, `_TABIFIED_KEY`,
+  `_SURFACES_TABIFIED_KEY` and the tabbing comments in `initGui` to
+  `plugin_parts/panel_layout.py`, class `PanelLayout(iface, docks,
+  survey, profile, processing, map, surfaces, reporter)`. Built where
+  `_build_panels_menu()` is called, once every dock exists; it builds
+  the menu and schedules the one-time tabbing (`initializationCompleted`
+  and the zero timer). The plugin adds the separator and the Panels
+  button (`_toolbar_menu_button`, tip unchanged) around
+  `panel_layout.menu`. This schedules the tabbing about twenty
+  statements later in `initGui` than now (after the Mag and Map docks are
+  built); see Calls to check. `unload` disconnects
+  `panel_layout.tabify_slices_dock`; `panel_layout.dispose()` deletes
+  the menu and drops the docks where `panels_menu` is deleted now.
+  Tests that reach in: `test_plugin_panels_menu.py` (`_TABIFIED_KEY`,
+  `panels_menu`), `test_plugin_loads.py` (`_TABIFIED_KEY`),
+  `test_plugin_surfaces_dock.py` (`panels_menu`). `act_panels` stays on
+  the plugin. Run: those three, `test_plugin_analysis3d_menu.py`,
+  `test_plugin_map_dock.py`. Lines after: —
+
+- [ ] **Step 3. `GainCurveLink`** (~225 lines). Move `_curve_param_name`,
+  `_sync_gain_strip`, `_refusal_above`, `_resync_gain_strip`,
+  `_points_on_clock`, `_replace_gain_step`, `_on_gain_points`,
+  `_on_gain_reset`, the `_gain_*` state with its comment, `RESET_TITLE`
+  and `RESET_QUESTION` to `plugin_parts/gain_curve_link.py`, class
+  `GainCurveLink(session, iface, processing_dock, profile_dock,
+  reporter)`. Built just before `processing_dock.step_selected` is
+  connected; the four connections (and their comments) stay where they
+  are, pointed at the link. `unload`'s two `_gain_* = None` lines become
+  `gain_curve.dispose()`, comment kept.
+  Tests that reach in: `test_plugin_gain_strip.py` (every name above);
+  `test_plugin_difference_presets.py:272` names
+  `NsgeoPlugin._sync_gain_strip` in a docstring. Run: those two,
+  `test_plugin_processing_dock.py`, `test_plugin_time_zero_drag.py`,
+  `test_plugin_time_cutoff.py`. Lines after: —
+
+- [ ] **Step 4. `MapDrawing`** (~220 lines). Move `_on_slice_changed`,
+  `_on_own_style_changed`, `_open_slice_symbology`, `_own_slice_layer`,
+  `_shown_slice`, `_refit_own_slice`, `_open_live_ramp`,
+  `_follow_live_ramp`, `_canvas_extent_in`, `_on_mag_map_changed`,
+  `_untick_mag_difference`, `_clear_mag_layer`,
+  `_on_mag_own_style_changed`, `_open_mag_symbology` and the live-ramp
+  state to `plugin_parts/map_drawing.py`, class `MapDrawing(iface,
+  layers, slices_dock, mag_dock, processing_dock, slice_layer,
+  mag_layer, reporter)`, which builds the `LiveRamp`. The plugin keeps
+  creating and owning `slice_layer` and `mag_layer` (unload's order, and
+  nine test files read them): `self.mag_layer = SliceLayer(...)` moves up
+  beside `self.slice_layer = ...`, `MapDrawing` is built right after, and
+  every connection then follows in its current order. `unload` cancels
+  the ramp through `map_drawing.cancel_live_ramp()` where it does now,
+  comment kept; `dispose()` with the docks.
+  Tests that reach in: `test_plugin_site_scope.py` (`_live_ramp`,
+  `_live_ramp_scope`); `test_plugin_loads.py:378` names
+  `plugin._on_slice_changed` in a docstring. Run: those two,
+  `test_plugin_own_colours.py`, `test_plugin_slice_layer.py`,
+  `test_plugin_mag_dock.py`, `test_plugin_mag_steps_page.py`,
+  `test_plugin_ramp_histogram.py`, `test_plugin_fill_flow.py`. Lines
+  after: —
+
+- [ ] **Step 5. `SurveyClicks`** (~55 lines). Move `_open_mag_grid`,
+  `_mag_grid_clicked`, `_gpr_item_clicked`, `_section_clicked` to
+  `plugin_parts/survey_clicks.py`, class `SurveyClicks(session,
+  map_dock, mag_dock, reporter)`, built right after the Map panel and
+  before Survey's `mag_grid_selected` connections, which keep their
+  order (`mag_grid_clicked` first, then `open_mag_grid`). `dispose()`
+  with the docks. Tests that reach in: none by name. Run:
+  `test_plugin_mag_steps_page.py`, `test_plugin_map_dock.py`,
+  `test_plugin_mag_grids_apart.py`. Lines after: —
+
+- [ ] **Step 6. `MapInstruction` and `CutDrawing`** (~195 lines). Move
+  `_say_pick`, `_pop_pick_message` and `_pick_message` to
+  `plugin_parts/map_instruction.py`, class `MapInstruction(iface)`
+  (`say_pick`, `pop_pick_message`); the corner-pick code still in the
+  plugin calls it. Move the Cut tool's nine methods, `_cut_tool` and the
+  cut texts (`OUTSIDE_TEXT` … `CUT_HINT_TEXT`; `CUT_TIP` stays with the
+  toolbar) to `plugin_parts/cut_drawing.py`, class `CutDrawing(iface,
+  session, layers, map_link, instruction, reporter)`. Both are built
+  before the toolbar; the Cut action connects to
+  `cut_drawing.toggle_cut_tool`, then the plugin sets
+  `cut_drawing.action = self.act_cut` (the toggle it unticks when
+  another map tool takes the canvas). `_update_enabled` calls
+  `cut_drawing.toggle_cut_tool(False)`. `currentLayerChanged`,
+  `site_opened`/`site_closed` and `mapToolSet` connect on their current
+  lines; `unload` disconnects the same methods and calls
+  `cut_drawing.drop_cut_tool()` where it does now; `dispose()` where
+  `self.map_link = None`.
+  Tests that reach in: `test_plugin_cut_drawing.py` (the cut texts,
+  `_cut_tool`, `_on_cut_drawn`, patches `plugin_module.crs_transform`),
+  `test_plugin_mag_grids_apart.py` (`OUTSIDE_TEXT`,
+  `_cut_grid_and_vertices`), `test_plugin_slot_guards.py` (patches
+  `plugin._pop_pick_message` → `plugin.map_instruction`). Run: those
+  three, `test_plugin_map_link_cuts.py`, `test_cut_tool.py`,
+  `test_plugin_grid_dialog.py`, `test_plugin_analysis3d_menu.py`. Lines
+  after: —
+
+- [ ] **Step 7. `ProfilePicks`** (~65 lines). Move `_on_pick_requested`,
+  `_on_pick_delete_requested`, `_on_pick_undo_requested`,
+  `_add_cut_pick` to `plugin_parts/profile_picks.py`, class
+  `ProfilePicks(session, profile_dock, cut_sections, reporter)`, built
+  right after `self.cut_sections = CutSections(...)`. The three
+  `profile_dock.pick*_requested` connections move down to it (each is
+  that signal's only connection; ProfileDock's own `view.pick_requested`
+  is a different signal). `dispose()` with the docks.
+  Tests that reach in: `test_plugin_cut_picks.py`,
+  `test_plugin_cut_refine.py`, `test_plugin_pick_editing.py`
+  (`_on_pick_requested`). Run: those three, `test_plugin_loads.py`
+  (already in the smoke set). Lines after: —
+
+- [ ] **Step 8. `CornerPicks`** (~200 lines). Move `_start_pick`,
+  `_start_pick_polygon`, `_arm_pick` and the module function
+  `_finish_with_pick_tool` (→ `finish_with_pick_tool`) to
+  `plugin_parts/corner_picks.py`, class `CornerPicks(iface, instruction,
+  reporter)`, built beside `MapInstruction`. The grid dialog code still
+  in the plugin connects the dialog's pick requests to it and imports
+  `finish_with_pick_tool`. Tests that reach in: none by name. Run:
+  `test_plugin_grid_dialog.py`, `test_pick_tool.py`,
+  `test_plugin_add_data_dialog.py`. Lines after: —
+
+- [ ] **Step 9. `GridDialogFlow`** (~330 lines). Move `open_grid_dialog`,
+  `_open_grid_dialog`, `_edited_grid_velocity`, `fit_tracks`,
+  `_moved_into`, `_grid_dialog` (→ `grid_dialog`) and
+  `_grid_dialog_owner` (→ `owner`) to `plugin_parts/grid_dialog_flow.py`,
+  class `GridDialogFlow(session, iface, corner_picks, instruction,
+  reporter)`, built before the toolbar (Add grid…'s lambda and Survey's
+  add/edit grid and fit-tracks requests connect to it on their current
+  lines). The Add data code still in the plugin opens grid dialogs
+  through it and sets its `owner`. `unload` rejects
+  `grid_dialog_flow.grid_dialog` where it does now, comment kept.
+  Tests that reach in: `test_plugin_grid_dialog.py` (`_grid_dialog`,
+  `fit_tracks`, `open_grid_dialog`), `test_plugin_add_data_dialog.py`,
+  `test_plugin_grid_velocity_dialog.py`, `test_plugin_mag_import_dialog.py`
+  (`_grid_dialog`; patches `plugin.open_grid_dialog`),
+  `test_plugin_slot_guards.py` (`_grid_dialog`, `open_grid_dialog`,
+  patches `plugin_module.GridDialog`). Run: those five. Lines after: —
+
+- [ ] **Step 10. `AddDataFlow`** (~270 lines). Move the twelve Add data
+  and mag-import methods listed above, `show_mag_panel`,
+  `_add_data_dialog` (→ `add_data_dialog`) and `_mag_import_dialog`
+  (→ `mag_import_dialog`) to `plugin_parts/add_data_flow.py`, class
+  `AddDataFlow(session, iface, grid_dialog_flow, survey_dock, map_dock,
+  mag_dock, reporter)`, built once the Map panel exists. Connections
+  that move down to it (each the only one on its signal): Add data ▸
+  GPR… and Magnetometer… (out of `_build_add_data_button`, which keeps
+  building the menu), Survey's `import_requested`,
+  `mag_import_requested`, `mag_setup_requested`. `unload` rejects both
+  dialogs where it does now, comments kept; `dispose()` with the docks.
+  Tests that reach in: `test_plugin_add_data_dialog.py`,
+  `test_plugin_gps_formats.py`, `test_plugin_gps_import_dialog.py`,
+  `test_plugin_import_dialog.py` (`_add_data_dialog`,
+  `open_add_data_dialog`), `test_plugin_mag_import_dialog.py`
+  (`_mag_import_dialog`, `open_mag_import_dialog`),
+  `test_plugin_mag_setup_dialog.py` (`open_mag_setup_dialog`),
+  `test_plugin_panels_menu.py` (`show_mag_panel`),
+  `test_plugin_slot_guards.py`. Run: those eight. Lines after: —
+
+- [ ] **Step 11. `LineEditsFlow`** (~135 lines). Move
+  `open_edit_lines_dialog`, `_open_edit_lines_dialog`, `move_lines`,
+  `open_destagger_dialog` and `_edit_lines_dialogs`
+  (→ `edit_lines_dialogs`) to `plugin_parts/line_edits_flow.py`, class
+  `LineEditsFlow(session, iface, reporter)`, built before the Survey
+  panel; its connections stay on their lines. `unload` closes
+  `line_edits.edit_lines_dialogs` where it does now.
+  Tests that reach in: `test_plugin_edit_lines_apply.py`,
+  `test_plugin_edit_lines_dialog.py` (`_edit_lines_dialogs`,
+  `open_edit_lines_dialog`, `move_lines`), `test_plugin_site_scope.py`
+  (`move_lines`), `test_plugin_slot_guards.py`. Run: those four and the
+  other `test_plugin_edit_lines_*.py`. Lines after: —
+
+- [ ] **Step 12. `VelocityFlow`** (~170 lines). Move
+  `open_velocity_dialog`, `open_grid_velocity_dialog`,
+  `_run_velocity_dialog`, `open_bulk_velocity_dialog` and
+  `_velocity_dialog` (→ `velocity_dialog`) to
+  `plugin_parts/velocity_flow.py`, class `VelocityFlow(session, iface,
+  profile_dock, reporter)`, built right after the Profile panel. Survey's
+  `grid_velocity_requested`, `line_velocity_requested` and
+  `bulk_velocity_requested` connections move down to it (each the only
+  one). `unload` rejects `velocity.velocity_dialog` where it does now;
+  `dispose()` with the docks.
+  Tests that reach in: `test_plugin_antsep_dialog.py`,
+  `test_plugin_velocity_dialog.py` (`open_velocity_dialog`),
+  `test_plugin_fit_review.py` (`_velocity_dialog`,
+  `open_velocity_dialog`, `open_grid_velocity_dialog`),
+  `test_plugin_grid_velocity_dialog.py`, `test_plugin_slot_guards.py`
+  (`_run_velocity_dialog`). Run: those five,
+  `test_plugin_velocity_box.py`. Lines after: —
+
+- [ ] **Step 13. `LineChoiceFlow`** (~95 lines). Move
+  `open_line_choice_dialog` and `_line_choice_dialog`
+  (→ `line_choice_dialog`) to `plugin_parts/line_choice_flow.py`, class
+  `LineChoiceFlow(session, iface, slices_dock, reporter)`, built right
+  after the Slices panel and before `choose_lines_requested` is
+  connected. `unload` rejects it where it does now; `dispose()` with the
+  docks. Tests that reach in: `test_plugin_loads.py`,
+  `test_plugin_site_scope.py` (`_line_choice_dialog`,
+  `open_line_choice_dialog`). Run: those two,
+  `test_plugin_line_choice_dialog.py`. Lines after: —
+
+- [ ] **Step 14. `BandTimes` and `ExportedLayers`** (~150 lines). Move
+  `_on_layers_added`, `_forget_timed_layers`, `_on_project_read`,
+  `_refit_after_open`, `_fit_temporal_controller` and `_timed_layer_ids`
+  to `plugin_parts/exported_layers.py`, class `BandTimes(iface)`, built
+  first thing in `initGui`; the three `QgsProject` connections, the
+  first call and `unload`'s disconnect loop stay where they are, pointed
+  at it. Move `_add_export_layer`, `_add_exported_layer` and `_norm_path`
+  (→ `norm_path`) to the same module, class `ExportedLayers(layers,
+  mag_layer, band_times)`, built with `MapDrawing`. The export code
+  still in the plugin calls them.
+  Tests that reach in: `test_plugin_band_times_on_add.py`
+  (`_timed_layer_ids`, patches `plugin_module.restore_band_times`),
+  `test_plugin_site_zoom.py` (`_on_project_read`),
+  `test_plugin_slice_export_dialogs.py` (`_add_export_layer`,
+  `_add_exported_layer`, patches `write_style` and
+  `fit_temporal_navigation`), `test_plugin_mag_export.py`,
+  `test_plugin_site_scope.py` (`_add_export_layer`). Run: those five,
+  `test_plugin_temporal_navigation.py`. Lines after: —
+
+- [ ] **Step 15. `MagExportFlow`** (~90 lines). Move `_export_mag` to
+  `plugin_parts/mag_export_flow.py`, class `MagExportFlow(session, iface,
+  layers, mag_dock, mag_layer, exported_layers, reporter)`, built before
+  `mag_dock.export_requested` is connected. Tests that reach in:
+  `test_plugin_mag_export.py` (patches
+  `"nsgeo_qgis.plugin.write_mag_geotiff"`). Run: it,
+  `test_plugin_mag_dock.py`. Lines after: —
+
+- [ ] **Step 16. `ExportFinish`** (~270 lines). Move `_finish_export`,
+  `_finish_half_written`, `_restore_layers`, `_restore_note`,
+  `_cancel_export`, `_on_site_closed_for_export`, `_export_epoch`
+  (→ `epoch`) and `_ExportJob` (→ `ExportJob`) to
+  `plugin_parts/export_finish.py`, class `ExportFinish(session,
+  slices_dock, exported_layers, band_times, reporter)`. The Export code
+  still in the plugin builds `ExportJob`s and calls it.
+  `site_closed` connects to `export_finish.on_site_closed` on its current
+  line; `unload` calls `export_finish.cancel_export()` where it does now.
+  Tests that reach in: `test_plugin_mag_export.py` (`_restore_layers`),
+  `test_plugin_slice_export_dialogs.py` (`_export_epoch`). Run: those
+  two, `test_plugin_export_task.py`, `test_plugin_site_export.py`,
+  `test_plugin_site_scope.py`. Lines after: —
+
+- [ ] **Step 17. `SliceExportFlow`** (~400 lines). Move `save_cube`,
+  `export_geotiff`, `_export_grid`, `_export_site`, `_export_dialog`,
+  `_export_own_style`, `_clip`, `_offer_export` to
+  `plugin_parts/slice_export_flow.py`, class `SliceExportFlow(session,
+  iface, layers, slices_dock, slice_layer, export_finish, reporter)`,
+  built after `ExportFinish`. The Slices panel's `save_cube_requested`
+  and `export_requested` connections move down to it (each the only
+  one). Tests that reach in: `test_plugin_slice_export_dialogs.py`
+  (`export_geotiff`, `save_cube`), `test_plugin_site_scope.py`
+  (`_export_site`); `test_plugin_session.py:177` and
+  `test_plugin_slices_dock.py:4568` name `plugin.save_cube` in comments.
+  Run: those four, `test_plugin_export_dialog.py`,
+  `test_plugin_export_style.py`, `test_plugin_site_export.py`. Lines
+  after: —
+
+- [ ] **Step 18. `Analysis3DFlow`** (~315 lines). Move `open_view3d`,
+  `_close_view3d`, `export_paraview`, `_export_progress`,
+  `_select_picks`, `new_surface`, `build_surfaces`,
+  `_after_surface_build`, `_report_surface_build`, and the module-level
+  `launch_paraview` and `_PARAVIEW_KEY`, to
+  `plugin_parts/analysis3d_flow.py`, class `Analysis3DFlow(session,
+  iface, layers, slices_dock, surfaces, surface_layers, scene3d,
+  export_for, reporter)`, built right after `Scene3D` so that
+  `site_closed` still connects to `close_view3d` on its current line.
+  The plugin sets `analysis3d.surfaces_dock` once the Surfaces panel is
+  built (it is refreshed after a build), and its three request
+  connections stay on their lines. The 3D Analysis menu's three entries
+  connect to it there (moved out of `_build_analysis3d_button`, which
+  keeps building the menu; each the only connection). `_surface_export`
+  stays on the plugin and is passed in as `export_for`. `unload`
+  disconnects `analysis3d.close_view3d` and calls `analysis3d.dispose()`
+  where `self.scene3d = None`.
+  Tests that reach in: `test_plugin_paraview_dialog.py`
+  (`_PARAVIEW_KEY`, `launch_paraview`, patches `running_export`,
+  `_export_progress`), `test_plugin_surfaces_dock.py` (`build_surfaces`,
+  `export_paraview`, `_export_progress`, patches `ParaViewExport` and
+  `running_export` on the plugin module: these spy on
+  `export_paraview` and `build_surfaces`, so they move to the new
+  module; check `_surface_export`, which stays, is not also being spied
+  on), `test_plugin_scene3d.py` (`open_view3d`, `_close_view3d`). Run:
+  those three, `test_plugin_new_surface_dialog.py`,
+  `test_plugin_surface_build.py`, `test_plugin_analysis3d_menu.py`,
+  `test_plugin_paraview_export.py`. Lines after: —
+
+- [ ] **Step 19. Tidy plugin.py.** Drop imports nothing uses any more,
+  and the `__init__` attributes that moved. Rewrite only the first
+  paragraph of the module docstring ("Holds no survey state…") to say
+  what plugin.py holds now and to point at `plugin_parts/`; the two
+  hazard notes stay word for word. Run: the smoke set. Lines after: —
+
+Then, as the rules say: the whole QGIS tier (`qgis_tests.sh full`), the
+plugin's section of `docs/code-map.md` (one line per `plugin_parts`
+module, grouped by area), and plugin.py marked done.
+
+---
+
+## Calls to check
+
+Judgement calls made while planning, for the maintainer to review.
+
+1. **A new package, `nsgeo_qgis/plugin_parts/`,** rather than twenty
+   more modules at the top level beside the fifty already there. The
+   name says how they relate to plugin.py ("the parts it builds"). Some
+   are flows in the codebase's sense (`*_flow.py`, as
+   `ui/refine_flow.py`), some are links or one-job helpers.
+2. **The parts report through the plugin.** Each part holds the plugin
+   as `reporter` (typed as a `Reporter` protocol with only `message`)
+   instead of a bound `message`. About 30 places in 15 test files
+   replace `plugin.message` after `initGui` to read what was said; a
+   bound method taken at `initGui` would not see that, and every one of
+   those tests would have to change its setup.
+3. **Moved comments that say "see the module docstring" keep those
+   words,** and each part's docstring says they mean plugin.py's. The
+   two hazard notes stay whole in plugin.py rather than being copied
+   into every part.
+4. **Some `connect` calls move later in `initGui`**: Add data ▸ GPR… and
+   Magnetometer…, the 3D Analysis menu's three entries, Survey's import,
+   mag import, mag setup and three velocity requests, the Profile
+   panel's three pick requests, and the Slices panel's Save cube and
+   Export requests. Each is the only connection its signal has, and
+   nothing can fire during `initGui`. The alternative was a part built
+   early and handed its panels later, for every one of them.
+5. **The one-time tabbing of Map and Surfaces onto Processing is
+   scheduled later in `initGui`** (step 2): after the Mag and Map
+   panels are built, instead of before. Both ways it runs only after
+   `initGui` returns (QGIS's `initializationCompleted`, or a zero
+   timer), so I judged it unobservable.
+6. **The mag `SliceLayer` and the `LiveRamp` are built a few statements
+   earlier** (step 4), so that `MapDrawing` can take both layers. Their
+   constructors connect nothing.
+7. **Two parts get one reference after they are built**:
+   `CutDrawing.action` (the Cut toggle, made by the toolbar after the
+   part) and `Analysis3DFlow.surfaces_dock` (the Surfaces panel is built
+   after `site_closed` must be connected to the flow). Both are public,
+   documented attributes, set once by `initGui`.
+8. **`_surface_export` stays on the plugin.** `Surfaces` and `Scene3D`
+   are given it before the Slices panel exists.
+9. **The Slices export is two parts** (steps 16–17), split where the
+   task ends, so neither class is much over 500 lines.
+   `SliceExportFlow` still holds Save cube… (it was in the same "what
+   leaves the plugin" section).
+10. **Kept on the plugin**, although they are slots with some logic:
+    `_update_enabled`, the Pick / Velocity / Trim / Spectrum mode slots,
+    `_resync_slice_band`, `message`, `show_about`. A `Toolbar` part
+    could take the toolbar building, greying and modes (about 230 lines,
+    leaving plugin.py near 800). It would move `act_pick`, `act_velocity`
+    and the other actions, which about 20 test files read, and
+    `plugin.toolbar` already names the QToolBar. Not planned; your call.
+11. **Underscores dropped where code is now called across a class or
+    module boundary**: the methods the plugin connects or calls, the
+    tracked dialogs `unload` rejects (`grid_dialog`, `owner`,
+    `add_data_dialog`, `mag_import_dialog`, `relocate_dialog`,
+    `edit_lines_dialogs`, `line_choice_dialog`, `velocity_dialog`),
+    `epoch`, `ExportJob`, `norm_path`, `finish_with_pick_tool`. Nothing
+    else is renamed.
+12. **`dispose()` on parts** (convention 6): parts keep their own
+    references, so `unload` clears them where it cleared the plugin's
+    before. Otherwise a late signal could reach a part that still holds
+    a disposed map link or a closed session.
+13. **Comments in tests that name a moved method** (for example
+    `test_plugin_difference_presets.py:272`, `test_plugin_loads.py:378`,
+    `test_plugin_session.py:177`) get the new name. They are pointers,
+    not assertions.
+14. **plugin.py's module docstring**: only its first paragraph is
+    rewritten (step 19), because after the split it would describe code
+    that has left the file.
+15. **Line counts differ from the prompt's** (2026-12-14) for some files:
+    plugin.py 4,668 (not 4,594), session.py 2,625 (not 2,874),
+    layers.py 3,202 (not 3,144), project.py 1,321 (not 1,150). The table
+    uses today's counts; the order is the prompt's.
