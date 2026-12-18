@@ -188,6 +188,16 @@ table of contents.
    module. Never what they assert or how they set up.
 9. **Each new module starts with a short docstring**: what it holds, who
    builds it (`NsgeoPlugin.initGui`), what to open next.
+10. **No test is left reaching the old home.** After each step, grep
+    `packages/nsgeo-qgis/tests` for every name the step moved, in each
+    form a test can use: `plugin_module.<name>`,
+    `setattr(plugin_module, "<name>"`, `"nsgeo_qgis.plugin.<name>"`,
+    `plugin.<name>` and `plugin._<name>`. Point every hit at the new
+    home. This matters most for a name that `plugin.py` still imports for
+    other code, such as `crs_transform`. A patch on such a name raises no
+    error: it quietly stops reaching the moved code, and the test can
+    still pass while it tests something else. Name the greps in the
+    step's summary.
 
 ### Steps
 
@@ -515,6 +525,11 @@ module, grouped by area), and plugin.py marked done.
 
 Judgement calls made while planning, for the maintainer to review.
 
+**Reviewed 2026-12-17.** The maintainer accepted calls 1–9 and 11–15 as
+written. Call 10 is answered "not now": no `Toolbar` part; the toolbar
+and its modes stay in `plugin.py`. Convention 10 (no test left reaching
+the old home) was added after the review.
+
 1. **A new package, `nsgeo_qgis/plugin_parts/`,** rather than twenty
    more modules at the top level beside the fifty already there. The
    name says how they relate to plugin.py ("the parts it builds"). Some
@@ -562,7 +577,8 @@ Judgement calls made while planning, for the maintainer to review.
     could take the toolbar building, greying and modes (about 230 lines,
     leaving plugin.py near 800). It would move `act_pick`, `act_velocity`
     and the other actions, which about 20 test files read, and
-    `plugin.toolbar` already names the QToolBar. Not planned; your call.
+    `plugin.toolbar` already names the QToolBar. Not planned.
+    **Answer: not now.** The toolbar stays on the plugin.
 11. **Underscores dropped where code is now called across a class or
     module boundary**: the methods the plugin connects or calls, the
     tracked dialogs `unload` rejects (`grid_dialog`, `owner`,
