@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: steps 1–12 of 19 done (2,415) |
+| 1 | plugin.py | 4,668 | splitting: steps 1–13 of 19 done (2,331) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -819,7 +819,7 @@ test files to run besides the smoke set and the real-data tests.
   `test_plugin_line_selection.py` (a bulk velocity) and the smoke set
   (459 passed, about 8m); real_data (70 passed, 2 skipped).
 
-- [ ] **Step 13. `LineChoiceFlow`** (~95 lines). Move
+- [x] **Step 13. `LineChoiceFlow`** (~95 lines). Move
   `open_line_choice_dialog` and `_line_choice_dialog`
   (→ `line_choice_dialog`) to `plugin_parts/line_choice_flow.py`, class
   `LineChoiceFlow(session, iface, slices_dock, reporter)`, built right
@@ -831,7 +831,45 @@ test files to run besides the smoke set and the real-data tests.
   `test_plugin_line_choice_dialog.py`. Since step 12, also rename the
   pointer in `VelocityFlow._run_velocity_dialog`'s `clear_if_current`
   ("As open_line_choice_dialog's") to the method's new home (call 27).
-  Lines after: —
+  Lines after: **2,331** (line_choice_flow.py 147). Done 2026-12-18: the
+  plugin's attribute is `line_choice_flow`. The method moved word for
+  word apart from `self._line_choice_dialog` → `self.line_choice_dialog`
+  (nine places, one of them in its docstring) and `self.message` →
+  `self._reporter.message` (four places); a diff against HEAD shows only
+  those and ruff's rewrapping of two calls. It had no underscore, so it
+  kept its name. The part is built between the Slices panel's `error`
+  and `choose_lines_requested` connections, under one new comment line;
+  `choose_lines_requested` stays on its line, pointed at the part, so
+  nothing moved down. It creates no QObject. `unload` rejects
+  `line_choice_flow.line_choice_dialog` where it rejected the plugin's,
+  comment kept, now behind `self.line_choice_flow is not None`, and calls
+  `line_choice_flow.dispose()` on the line after `self.slices_dock =
+  None` (call 28). One import plugin.py no longer uses was dropped
+  (`LineChoiceDialog`); no test patched it on the plugin module. Tests
+  repointed (how they reach the code only): `plugin._line_choice_dialog`
+  and `plugin.open_line_choice_dialog` → `plugin.line_choice_flow.…`
+  (12 places in `test_plugin_loads.py` and `test_plugin_site_scope.py`);
+  one trailing comment moved word for word onto the line above its call
+  (call 28). Pointer comments renamed (call 16): the one in
+  `VelocityFlow._run_velocity_dialog`, two in `ui/slices_dock.py`'s
+  `set_included` docstring (`plugin.open_line_choice_dialog` →
+  `LineChoiceFlow.open_line_choice_dialog`) and
+  `test_no_orphan_signals.py`'s `choose_lines_requested` note; none
+  needed rewrapping. Greps across `packages/` and `docs/` outside
+  `docs/superpowers/` for `plugin._line_choice_dialog`,
+  `plugin.open_line_choice_dialog`, `self._line_choice_dialog`,
+  `plugin_module.LineChoiceDialog` and `"nsgeo_qgis.plugin.LineChoiceDialog"`
+  found nothing left at the old home; `test_plugin_loads.py`'s "Ruling U:
+  open_line_choice_dialog now needs…" names the method bare and stays.
+  No test replaces `plugin.session`, `iface` or `slices_dock` after
+  `initGui`. Run: `test_plugin_loads.py`,
+  `test_plugin_line_choice_dialog.py` and the rest of the smoke set (224
+  passed, about 1m); `test_plugin_site_scope.py` (203 passed, about
+  10m20s; run in the background with a 30-minute limit, because the
+  default 10-minute one stopped the first try at about 95%); real_data
+  (70 passed, 2 skipped). `ui/slices_dock.py` and `velocity_flow.py`
+  changed only in comments, so their own QGIS tests were not run (as in
+  step 4).
 
 - [ ] **Step 14. `BandTimes` and `ExportedLayers`** (~150 lines). Move
   `_on_layers_added`, `_forget_timed_layers`, `_on_project_read`,
@@ -1246,3 +1284,25 @@ the old home) was added after the review.
     docstring names the three menu entries by the text Survey shows:
     "Set velocity…" on a grid, "Set velocity override…" on a line, "Set
     velocity for N lines…" on several.
+28. **Step 13's small choices.** (a) `LineChoiceFlow.dispose()` runs on
+    the line after `self.slices_dock = None` and drops the part's session
+    there too, where the plugin's session went at the end of `unload`.
+    The moved code returns early when its Slices panel is `None`, whatever
+    the session, and `finished` reads only the panel and the dialog, so the
+    earlier drop changes nothing a slot can see. (b) `unload`'s reject of
+    an open chooser now sits behind `self.line_choice_flow is not None`,
+    which ruff wraps over four lines. Before `initGui` the plugin's tracker
+    was `None`, so it did nothing then either. (c) The part is built
+    between the Slices panel's `error` and `choose_lines_requested`
+    connections, not on the line after `SlicesDock(...)`: convention 4
+    builds a part just before its first connection, and `error` stays the
+    panel's first connection. (d) In `test_plugin_loads.py` one repointed
+    call had a trailing comment ("opened while the dock's grid combo shows
+    \"A\"") that the longer path pushed past 100 characters; it now sits
+    word for word on the line above, as in call 27(d). (e) The moved
+    docstring says "Modeless, like every dialog here" and "both other
+    dialogs here", meaning plugin.py's dialogs; left word for word, as in
+    call 27(c). (f) The part's module docstring says only that OK hands the
+    ticked lines to the Slices panel for that grid, not when the panel
+    prepares again: that rule lives in `SlicesDock.set_included` and the
+    site scope, and differs between This grid and Whole site.

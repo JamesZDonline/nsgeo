@@ -312,9 +312,9 @@ def test_unloading_closes_an_open_line_chooser(fake_iface, qgis_app, tmp_path, a
         # unload() below takes the save-prompt path this test must answer.
         plugin.session.add_grid(Grid("A", (0.0, 0.0), 0.0, 6.0, 6.0, "EPSG:32616", 0.5))
         answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
-        plugin.open_line_choice_dialog()
-        assert plugin._line_choice_dialog is not None
-        dialog = plugin._line_choice_dialog
+        plugin.line_choice_flow.open_line_choice_dialog()
+        assert plugin.line_choice_flow.line_choice_dialog is not None
+        dialog = plugin.line_choice_flow.line_choice_dialog
         plugin.unload()
         # reject(), not close(): closeEvent only calls reject() on a
         # VISIBLE dialog, and this plugin hides dialogs deliberately.
@@ -348,8 +348,9 @@ def test_accepting_the_line_chooser_after_the_grid_changed_is_discarded(
         plugin.session.add_lines([line])
         answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
 
-        plugin.open_line_choice_dialog()  # opened while the dock's grid combo shows "A"
-        dialog = plugin._line_choice_dialog
+        # opened while the dock's grid combo shows "A"
+        plugin.line_choice_flow.open_line_choice_dialog()
+        dialog = plugin.line_choice_flow.line_choice_dialog
         assert dialog is not None
         assert dialog.table.rowCount() == 1  # grid A's one line
 

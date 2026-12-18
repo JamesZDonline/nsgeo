@@ -89,7 +89,7 @@ SHADOWED = {
     # M22 (#244): MapDock.error is connected in plugin.py the same way
     # (declared 5, connects 4); ParamForm.error stays the one orphan.
     # M12 Task 5: SlicesDock.choose_lines_requested (plugin.py connects it to
-    # open_line_choice_dialog) and SiteSourcePanel's own, carrying the grid
+    # LineChoiceFlow.open_line_choice_dialog) and SiteSourcePanel's own, carrying the grid
     # id (slices_dock.py connects it to re-emit the dock's). Both consumed.
     "choose_lines_requested": {"declared": 2, "connects": 2},
     # New GPR grid…: GridImportPage's, AddDataDialog's relay of it, and

@@ -123,6 +123,7 @@ from nsgeo_qgis.plugin_parts.corner_picks import CornerPicks
 from nsgeo_qgis.plugin_parts.cut_drawing import CutDrawing
 from nsgeo_qgis.plugin_parts.gain_curve_link import GainCurveLink
 from nsgeo_qgis.plugin_parts.grid_dialog_flow import GridDialogFlow
+from nsgeo_qgis.plugin_parts.line_choice_flow import LineChoiceFlow
 from nsgeo_qgis.plugin_parts.line_edits_flow import LineEditsFlow
 from nsgeo_qgis.plugin_parts.map_drawing import MapDrawing
 from nsgeo_qgis.plugin_parts.map_instruction import MapInstruction
@@ -173,7 +174,6 @@ from nsgeo_qgis.surface_plan import (
 from nsgeo_qgis.surfaces import Surfaces
 from nsgeo_qgis.ui.busy import busy_cursor
 from nsgeo_qgis.ui.export_dialog import ExportDialog
-from nsgeo_qgis.ui.line_choice_dialog import LineChoiceDialog
 from nsgeo_qgis.ui.mag_dock import MagDock
 from nsgeo_qgis.ui.map_dock import MapDock
 from nsgeo_qgis.ui.new_surface_dialog import NewSurfaceDialog
@@ -346,7 +346,9 @@ class NsgeoPlugin:
         #: Survey's Edit lines…, Move to grid and Set destagger…
         #: (plugin_parts/line_edits_flow.py).
         self.line_edits_flow: LineEditsFlow | None = None
-        self._line_choice_dialog: LineChoiceDialog | None = None
+        #: The Slices page's Choose… lines dialog
+        #: (plugin_parts/line_choice_flow.py).
+        self.line_choice_flow: LineChoiceFlow | None = None
         #: Set velocity… for a grid or a line, and Set velocity for N lines…
         #: (plugin_parts/velocity_flow.py).
         self.velocity_flow: VelocityFlow | None = None
@@ -483,7 +485,11 @@ class NsgeoPlugin:
 
         self.slices_dock = SlicesDock(self.session, main)
         self.slices_dock.error.connect(lambda msg: self.message(msg, Qgis.MessageLevel.Warning))
-        self.slices_dock.choose_lines_requested.connect(self.open_line_choice_dialog)
+        # The Slices page's Choose… lines dialog.
+        self.line_choice_flow = LineChoiceFlow(self.session, self.iface, self.slices_dock, self)
+        self.slices_dock.choose_lines_requested.connect(
+            self.line_choice_flow.open_line_choice_dialog
+        )
         self.slices_dock.save_cube_requested.connect(self.save_cube)
         self.slices_dock.export_requested.connect(self.export_geotiff)
         self.scene3d = Scene3D(
@@ -798,8 +804,11 @@ class NsgeoPlugin:
         # can still be open here, and reject() (not close()) is what runs
         # its finished-signal cleanup instead of leaving it dangling with
         # a reference to a session this method is about to tear down.
-        if self._line_choice_dialog is not None:
-            self._line_choice_dialog.reject()
+        if (
+            self.line_choice_flow is not None
+            and self.line_choice_flow.line_choice_dialog is not None
+        ):
+            self.line_choice_flow.line_choice_dialog.reject()
         # And a velocity dialog: reject() lifts its input gate and ends its
         # fit review while the session and the Profile panel still exist.
         if self.velocity_flow is not None and self.velocity_flow.velocity_dialog is not None:
@@ -880,6 +889,8 @@ class NsgeoPlugin:
             self.velocity_flow.dispose()
         self.processing_dock = None
         self.slices_dock = None
+        if self.line_choice_flow is not None:
+            self.line_choice_flow.dispose()
         self.mag_dock = None
         if self.map_drawing is not None:
             self.map_drawing.dispose()
@@ -2318,98 +2329,3 @@ class NsgeoPlugin:
             place(group, layer, anchor)
         else:
             self.layers.project.layerTreeRoot().insertLayer(0, layer)
-
-    def open_line_choice_dialog(self) -> None:
-        """Spec 9.1's one dialog. Modeless, like every dialog here.
-
-        A single tracking slot, so a second `Choose...` does not stack a
-        dialog on top of the first; the result is committed on `finished`
-        rather than after a blocking call, and the dock is re-read then
-        rather than captured now, because the site can change while this
-        is open. Follows `AddDataFlow.open_add_data_dialog` exactly -- fix round 1, M4:
-        an earlier version of this method omitted `destroyed.connect(...)`
-        (a dialog destroyed some other way then leaves
-        `self._line_choice_dialog` pointing at a dead wrapper, wedging the
-        re-open branch below and making `unload()`'s own `reject()` raise
-        mid-teardown -- see `GridDialogFlow.open_grid_dialog`'s `clear_if_current` for the
-        same reasoning) and the `show()`/`raise_()`/`activateWindow()` set
-        both other dialogs here use on every path, not just some of them.
-
-        M12: the grid is `dock.line_choice_grid()` -- This grid's, or the
-        site list's selected row -- and the result is committed through
-        `dock.set_included_for`, which in site scope re-prepares that grid
-        only.
-
-        `finished` re-checks the dock's CURRENT grid against `grid_id`
-        (fix round 3, Ruling Z): the dialog is modeless and binds
-        `grid_id` once, at open time, but nothing stops the user from
-        changing the Source group's own grid combo while it sits open.
-        Without this check, accepting after such a change commits the
-        OLD grid's keys against the NEW grid's frame -- bringing back
-        both `6 of 3 included` and the silent trace drop Ruling U's own
-        scoping exists to remove, just reached one step later than a
-        cross-grid pick in the dialog itself would have.
-
-        In This grid scope only (M12 final review M1). In site scope the
-        choice is the grid's own remembered source, which
-        `set_included_for` addresses by id, and the dialog names the grid
-        it is for: a row selected meanwhile is no reason to throw the
-        choice away, so it is applied to the grid it was opened for.
-        """
-        try:
-            if self.session is None or not self.session.is_open or self.slices_dock is None:
-                return
-            # M12: This grid's grid, or the site list's selected row.
-            grid_id = self.slices_dock.line_choice_grid()
-            if not grid_id:
-                self.message("Choose a grid before choosing lines.", Qgis.MessageLevel.Warning)
-                return
-            if self._line_choice_dialog is not None:
-                self._line_choice_dialog.show()
-                self._line_choice_dialog.raise_()
-                self._line_choice_dialog.activateWindow()
-                return
-            dock = self.slices_dock
-            dialog = LineChoiceDialog(
-                self.session, grid_id, dock.line_choice_keys(grid_id), self.iface.mainWindow()
-            )
-
-            def finished(result: int) -> None:
-                try:
-                    if result == QDialog.DialogCode.Accepted and self.slices_dock is not None:
-                        if (
-                            self.slices_dock.scope() == "grid"
-                            and self.slices_dock.line_choice_grid() != grid_id
-                        ):
-                            self.message(
-                                "the grid changed while choosing lines; "
-                                "the line choice was not applied",
-                                Qgis.MessageLevel.Warning,
-                            )
-                        else:
-                            self.slices_dock.set_included_for(grid_id, dialog.included_keys())
-                except Exception as exc:  # noqa: BLE001 -- a slot on finished
-                    self.message(
-                        f"could not apply the line choice: {exc}", Qgis.MessageLevel.Warning
-                    )
-                finally:
-                    dialog.deleteLater()
-                    self._line_choice_dialog = None
-
-            def clear_if_current() -> None:
-                # Same reasoning as GridDialogFlow.open_grid_dialog()/
-                # AddDataFlow.open_add_data_dialog()'s own clear_if_current: only
-                # compare identity, never touch `dialog` (already gone by the time
-                # destroyed() fires), and only clear the tracker if it still points
-                # at THIS dialog.
-                if self._line_choice_dialog is dialog:
-                    self._line_choice_dialog = None
-
-            dialog.finished.connect(finished)
-            dialog.destroyed.connect(clear_if_current)
-            self._line_choice_dialog = dialog
-            dialog.show()
-            dialog.raise_()
-            dialog.activateWindow()
-        except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            self.message(f"could not open the line chooser: {exc}", Qgis.MessageLevel.Critical)

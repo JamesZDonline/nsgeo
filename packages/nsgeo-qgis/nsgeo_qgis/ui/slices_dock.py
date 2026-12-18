@@ -1557,14 +1557,14 @@ class SlicesDock(QWidget):
 
     def set_included(self, keys: tuple[str, ...]) -> None:
         """Replace the inclusion set outright -- the `Choose...` dialog's
-        result, committed on `finished` by `plugin.open_line_choice_dialog`.
+        result, committed on `finished` by `LineChoiceFlow.open_line_choice_dialog`.
 
         Fix round 1, Important 2: DOES re-prepare, when the set actually
         changed -- accepting the line chooser is a choice made in this
         dock, the same test spec 9.1 applies to a combo change, and spec
         9.2's status line has no way to say "stale" usefully if nothing
         here ever notices the choice changed. Living here rather than in
-        `plugin.open_line_choice_dialog`'s `finished` handler keeps the
+        `LineChoiceFlow.open_line_choice_dialog`'s `finished` handler keeps the
         "changing what the user chose here re-prepares" rule in exactly
         one place (`_on_source_changed` is the other half of it), instead
         of pushing it onto every caller that could ever change the

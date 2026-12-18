@@ -214,7 +214,7 @@ class VelocityFlow:
                     self.velocity_dialog = None
 
         def clear_if_current() -> None:
-            # As open_line_choice_dialog's: compare identity only.
+            # As LineChoiceFlow.open_line_choice_dialog's: compare identity only.
             if self.velocity_dialog is dialog:
                 self.velocity_dialog = None
 

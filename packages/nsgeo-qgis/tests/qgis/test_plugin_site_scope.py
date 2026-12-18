@@ -498,7 +498,7 @@ def test_choose_lines_acts_on_the_selected_grid_only(plugin, monkeypatch):
     assert dock.site_panel.choose_button.text() == "Choose lines for B…"
     assert dock.line_choice_grid() == "B"
     dock.site_panel.choose_button.click()
-    dialog = plugin._line_choice_dialog
+    dialog = plugin.line_choice_flow.line_choice_dialog
     assert dialog is not None and dialog.grid_id == "B"
     dialog.set_included(b_keys[0], False)
     dialog.accept()
@@ -520,8 +520,8 @@ def test_a_line_choice_goes_to_its_grid_when_the_selection_moved_meanwhile(plugi
     drops it (`test_plugin_loads`)."""
     dock = whole_site(plugin)
     dock.site_panel.select_grid("B")
-    plugin.open_line_choice_dialog()
-    dialog = plugin._line_choice_dialog
+    plugin.line_choice_flow.open_line_choice_dialog()
+    dialog = plugin.line_choice_flow.line_choice_dialog
     b_keys = dock.line_choice_keys("B")
     dock.site_panel.select_grid("C")
     dialog.set_included(b_keys[0], False)
@@ -742,8 +742,8 @@ def test_accepting_the_chooser_unchanged_after_a_reimport_writes_nothing(plugin,
     _reimport(session, gone)
     session.save()
     record = session.slice_source("A")
-    plugin.open_line_choice_dialog()
-    plugin._line_choice_dialog.accept()
+    plugin.line_choice_flow.open_line_choice_dialog()
+    plugin.line_choice_flow.line_choice_dialog.accept()
     assert session.slice_source("A") == record
     assert not session.dirty
 
@@ -823,8 +823,8 @@ def test_accepting_the_line_chooser_unchanged_keeps_every_line_in_both_scopes(pl
     dock = plugin.slices_dock
     session = plugin.session
     every = site3.keys("A")
-    plugin.open_line_choice_dialog()
-    plugin._line_choice_dialog.accept()
+    plugin.line_choice_flow.open_line_choice_dialog()
+    plugin.line_choice_flow.line_choice_dialog.accept()
     assert not session.dirty, "an unchanged OK writes nothing"
     last = _lines_for(session, every[-1:])
     session.remove_lines(every[-1:])
