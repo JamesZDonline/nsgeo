@@ -126,7 +126,7 @@ def _open(plugin: Any, grid_id: str | None = None) -> GridDialog:
     Fix round 4, Finding 1: GridDialog is modeless (plugin.py's
     open_grid_dialog() calls show(), not exec()) precisely so a map pick
     can reach the canvas at all -- exec()'s application-modal event loop
-    terminates the instant the dialog is hidden, so _start_pick()'s
+    terminates the instant the dialog is hidden, so CornerPicks.start_pick()'s
     dialog.hide() would otherwise end it before a single canvas click
     landed (verified directly with a bare QDialog; see the fix-round
     report). That also means these tests never monkeypatch QDialog.exec
@@ -1322,7 +1322,7 @@ def test_open_grid_dialog_releases_a_stranded_tool_on_accept_without_flashing_th
 
 def test_open_grid_dialog_shows_the_existing_dialog_even_if_hidden_mid_pick(fake_iface, tmp_path):
     # Ported. Fix round 5, Finding 5: re-triggering "Add grid" while the
-    # dialog is hidden (a pick in progress -- _start_pick() hides it
+    # dialog is hidden (a pick in progress -- CornerPicks.start_pick() hides it
     # deliberately) used to call only raise_()/activateWindow(), not
     # show(): a hidden window raised and activated is still invisible, so
     # the user got no window and no message at all.
@@ -1381,7 +1381,7 @@ def test_unload_closes_a_dialog_hidden_mid_pick(fake_iface, tmp_path):
     # close event, and finished() never fires at all (verified directly on
     # a bare QDialog: hidden + close() -> 0 finished emissions; hidden +
     # reject() -> 1). Hidden mid-pick is this feature's *ordinary* state --
-    # _start_pick() hides the dialog deliberately so the canvas can be
+    # CornerPicks.start_pick() hides the dialog deliberately so the canvas can be
     # clicked -- so unload() must work in exactly the state its own
     # feature creates, not only the visible one. Left unfixed, this was
     # user-reachable (not merely a leak): a canvas click would re-show the

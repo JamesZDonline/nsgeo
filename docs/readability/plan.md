@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: steps 1–7 of 19 done (3,489) |
+| 1 | plugin.py | 4,668 | splitting: steps 1–8 of 19 done (3,289) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -518,7 +518,7 @@ test files to run besides the smoke set and the real-data tests.
   plugin) and the smoke set (372 passed, about 4 minutes), real_data (70
   passed, 2 skipped).
 
-- [ ] **Step 8. `CornerPicks`** (~200 lines). Move `_start_pick`,
+- [x] **Step 8. `CornerPicks`** (~200 lines). Move `_start_pick`,
   `_start_pick_polygon`, `_arm_pick` and the module function
   `_finish_with_pick_tool` (→ `finish_with_pick_tool`) to
   `plugin_parts/corner_picks.py`, class `CornerPicks(iface,
@@ -529,7 +529,35 @@ test files to run besides the smoke set and the real-data tests.
   in the plugin connects the dialog's pick requests to it and imports
   `finish_with_pick_tool`. Tests that reach in: none by name. Run:
   `test_plugin_grid_dialog.py`, `test_pick_tool.py`,
-  `test_plugin_add_data_dialog.py`. Lines after: —
+  `test_plugin_add_data_dialog.py`. Lines after: **3,289**
+  (corner_picks.py 250). Done 2026-12-18: the plugin's attribute is
+  `corner_picks`. `start_pick` and `start_pick_polygon` lost their
+  underscore, since the plugin's grid dialog code connects them, and
+  `finish_with_pick_tool` lost its, since plugin.py imports it for the
+  dialog's `finished`; `_arm_pick` is called only inside the class and kept
+  its name. Code moved word for word apart from those renames and
+  `self.message` → `self._reporter.message` (seven places); the section
+  comment "picking on the map (#63, spec §4.7)" moved with the methods. The
+  part is built on the line after `CutDrawing`, before the toolbar, under
+  one new comment line; it creates no QObject (each pick still makes its
+  own `PickPointTool`). The three lambdas in `_open_grid_dialog` call
+  `self.corner_picks.…`, looked up at each emit as `self._start_pick` was.
+  No `dispose()` (call 23). Three imports plugin.py no longer used were
+  dropped (`sip`, `QgsPointXY`, `CORNER_ROLES`). Pointer comments changed
+  (call 16, call 23): map_instruction.py's module docstring as planned;
+  `maptools/pick_tool.py` (module docstring, three places, and `dispose()`'s
+  docstring); `tests/pure/test_no_orphan_signals.py` (two notes); and
+  `_start_pick()` → `CornerPicks.start_pick()` in three plugin.py comments
+  (`unload` and two in `_open_grid_dialog`) and three
+  `test_plugin_grid_dialog.py` comments. Greps for every moved name, bare,
+  across `packages/` and `docs/` outside `docs/superpowers/` found no other
+  reference; no test patches `sip`, `QgsPointXY`, `PickPointTool` or
+  `CORNER_ROLES` on the plugin module, or replaces `plugin.iface` or
+  `plugin.map_instruction` after `initGui` (`test_plugin_slot_guards.py`
+  patches the `MapInstruction` object's `pop_pick_message`, which the part
+  shares). Run: the three files above and the smoke set (484 passed, about
+  1m40s), real_data (70 passed, 2 skipped). Only `test_pick_tool.py` and
+  `test_plugin_grid_dialog.py` trigger a map pick.
 
 - [ ] **Step 9. `GridDialogFlow`** (~330 lines). Move `open_grid_dialog`,
   `_open_grid_dialog`, `_edited_grid_velocity`, `fit_tracks`,
@@ -546,7 +574,17 @@ test files to run besides the smoke set and the real-data tests.
   `test_plugin_grid_velocity_dialog.py`, `test_plugin_mag_import_dialog.py`
   (`_grid_dialog`; patches `plugin.open_grid_dialog`),
   `test_plugin_slot_guards.py` (`_grid_dialog`, `open_grid_dialog`,
-  patches `plugin_module.GridDialog`). Run: those five. Lines after: —
+  patches `plugin_module.GridDialog`). Run: those five. Added at step 8:
+  plugin.py's `finish_with_pick_tool` import (from corner_picks.py) and
+  `PickPointTool` import go with the dialog's `finished` if nothing else in
+  plugin.py uses them; the three pick lambdas become
+  `self.corner_picks.start_pick…`; and these pointers to plugin.py's
+  `open_grid_dialog()` and its `finished` then name grid_dialog_flow.py:
+  corner_picks.py's module docstring (three places),
+  `maptools/pick_tool.py`'s `dispose()` docstring ("the finalisers in
+  `plugin_parts/corner_picks.py` and `plugin.py`") and
+  `tests/pure/test_no_orphan_signals.py`'s note on `pick_requested`
+  ("plugin.py's open_grid_dialog"). Lines after: —
 
 - [ ] **Step 10. `AddDataFlow`** (~270 lines). Move the twelve Add data
   and mag-import methods listed above, `show_mag_panel`,
@@ -899,3 +937,25 @@ the old home) was added after the review.
     NOTE on M8 history says "plugin.py wires it to …": the wiring is still
     in plugin.py, so only the method's name changed, to
     `ProfilePicks.on_pick_requested`.
+
+23. **Step 8's small choices.** (a) `CornerPicks` has no `dispose()`. It
+    holds only `iface` and the `MapInstruction`, and `unload` clears
+    neither. A pick still running at `unload` ends as before: `unload`
+    rejects the grid dialog, and the dialog's `finished` (still in
+    plugin.py) unsets the tool and releases it with
+    `finish_with_pick_tool`. (b) It is built on the line after
+    `CutDrawing`, not between `MapInstruction` and `CutDrawing`, so the
+    existing comment above those two stays true word for word; one new
+    comment line names it. (c) Three plugin.py comments and three test
+    comments said `_start_pick()` hides the dialog; they now say
+    `CornerPicks.start_pick()`. The hide itself is in `_arm_pick`, which
+    `start_pick` calls, so they were already loose before the move; only the
+    name changed. (d) `maptools/pick_tool.py`'s `dispose()` docstring said
+    disposal is something "only `plugin.py`'s finalisers know". The two
+    finalisers now live in two files (the pick's own `end` in
+    corner_picks.py, the dialog's `finished` in plugin.py), so it now names
+    both, rewrapped; step 9 changes `plugin.py` there to
+    grid_dialog_flow.py. Its module docstring's three mentions of plugin.py
+    that meant the code that moved (who builds the tool, who turns `failed`
+    into a message, `_finish_with_pick_tool`) now name corner_picks.py; the
+    one that means plugin.py's module docstring (the slot hazard) stays.

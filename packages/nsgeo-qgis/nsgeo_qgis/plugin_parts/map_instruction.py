@@ -1,10 +1,10 @@
 """The one instruction on QGIS's message bar while a map pick or the Cut tool runs.
 
 Holds `MapInstruction`, which `NsgeoPlugin.initGui` builds before the
-toolbar. A pick of a grid dialog's corners or polygon on the map (plugin.py's
-`_arm_pick`) and the Cut tool (cut_drawing.py) each show their instruction
-through it, update it as the pick goes on, and take it off the bar when they
-end. Only one runs at a time, so one message is enough.
+toolbar. A pick of a grid dialog's corners or polygon on the map
+(corner_picks.py's `_arm_pick`) and the Cut tool (cut_drawing.py) each show
+their instruction through it, update it as the pick goes on, and take it off
+the bar when they end. Only one runs at a time, so one message is enough.
 """
 
 from __future__ import annotations

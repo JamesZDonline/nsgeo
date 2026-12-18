@@ -1,7 +1,8 @@
 """One click on the map: a grid corner, snapped, or a polygon feature (#63).
 
-`plugin.py` builds a fresh tool for each pick and listens to its signals;
-the tool itself never touches the grid dialog or the message bar.
+`plugin_parts/corner_picks.py` builds a fresh tool for each pick and listens
+to its signals; the tool itself never touches the grid dialog or the message
+bar.
 
 Snapping (spec C2) is the tool's own. It owns a `QgsMapCanvasSnappingUtils`
 with its own `QgsSnappingConfig` (enabled, all layers, vertices,
@@ -16,8 +17,8 @@ whenever both are in range.
 The marker and the label. A `QgsSnapIndicator` shows the match as the cursor
 moves; its marker is a `QgsMapCanvasItem`, which belongs to the canvas's
 `QGraphicsScene` and is not freed by dropping the tool (the hazard the
-two-click tool this replaced had with its rubber band -- see `plugin.py`'s
-`_finish_with_pick_tool`).
+two-click tool this replaced had with its rubber band -- see
+`plugin_parts/corner_picks.py`'s `finish_with_pick_tool`).
 The indicator creates the marker on a match and deletes it again on an empty
 match, so `deactivate()` (the tool leaving the canvas) clears it, and
 `dispose()` (the tool finished for good) clears it and drops the indicator.
@@ -44,8 +45,8 @@ Verified traps (QGIS 3.44):
   `canvasReleaseEvent`, `keyPressEvent`, `deactivate`) never reaches the
   caller -- this build prints it and carries on, CI's aborts (see
   `plugin.py`'s module docstring). Each of those guards its own body and
-  reports through `failed`, which `plugin.py` turns into a message and the
-  end of the pick.
+  reports through `failed`, which `plugin_parts/corner_picks.py` turns into a
+  message and the end of the pick.
 - `polygon_picked` carries the feature id as a qint64: a `pyqtSignal`
   declared `int` is a C++ int, and a feature id past 2**31 arrived
   silently wrapped (2**31 + 7 came through as -2147483641) -- a different
@@ -316,8 +317,9 @@ class PickPointTool(QgsMapTool):
         Deliberately NOT called from `deactivate()`: that fires on every
         map-tool switch, after which the same tool can legitimately be set
         on the canvas again. Disposal means "this tool is finished", which
-        only `plugin.py`'s finalisers know. Idempotent, because more than
-        one finaliser can reach the same tool.
+        only the finalisers in `plugin_parts/corner_picks.py` and `plugin.py`
+        know. Idempotent, because more than one finaliser can reach the same
+        tool.
         """
         indicator, self._indicator = self._indicator, None
         self._hide_label()

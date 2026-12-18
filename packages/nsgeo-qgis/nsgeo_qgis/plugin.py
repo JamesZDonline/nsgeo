@@ -82,13 +82,11 @@ from nsgeo.velocity_display import VELOCITY_DECIMALS, velocity_number
 from qgis.core import (
     Qgis,
     QgsMessageLog,
-    QgsPointXY,
     QgsProject,
     QgsRasterLayer,
     QgsSettings,
     QgsTemporalNavigationObject,
 )
-from qgis.PyQt import sip
 from qgis.PyQt.QtCore import QCoreApplication, QProcess, QProcessEnvironment, Qt, QTimer
 from qgis.PyQt.QtWidgets import (
     QAction,
@@ -116,7 +114,7 @@ from nsgeo_qgis.instruments import LABELS
 from nsgeo_qgis.layers import SiteLayers
 from nsgeo_qgis.loader import LineLoader
 from nsgeo_qgis.log import log as _log
-from nsgeo_qgis.lookup import CORNER_ROLES, CORNER_TABLE_ORDER, SizeSuggestion
+from nsgeo_qgis.lookup import CORNER_TABLE_ORDER, SizeSuggestion
 from nsgeo_qgis.mag_export import is_mag_export, write_mag_geotiff
 from nsgeo_qgis.map_link import MapLink
 from nsgeo_qgis.maptools.pick_tool import PickPointTool
@@ -127,6 +125,7 @@ from nsgeo_qgis.paraview_scene import (
     how_to_open_message,
     launch_failed_message,
 )
+from nsgeo_qgis.plugin_parts.corner_picks import CornerPicks, finish_with_pick_tool
 from nsgeo_qgis.plugin_parts.cut_drawing import CutDrawing
 from nsgeo_qgis.plugin_parts.gain_curve_link import GainCurveLink
 from nsgeo_qgis.plugin_parts.map_drawing import MapDrawing
@@ -247,37 +246,6 @@ def _norm_path(path: str | Path) -> str:
     return os.path.normcase(os.path.abspath(str(path)))
 
 
-def _finish_with_pick_tool(tool: PickPointTool) -> None:
-    """Release a PickPointTool nobody will use again.
-
-    Final review, I4 (found on the two-click grid tool this one replaced):
-    `unsetMapTool()` -- all any finaliser used to do -- frees neither the
-    tool nor the canvas items it put in the canvas's `QGraphicsScene` (that
-    tool's `QgsRubberBand` then, the snap marker now), so every pick would
-    leave one more of each behind for the life of the QGIS session.
-    `dispose()` takes the items back (see its docstring for why that cannot
-    live in `deactivate()`); `deleteLater()` covers the tool itself, which
-    `QgsMapTool` parents to the canvas.
-
-    Idempotent and safe to call from any finaliser -- a pick's own ending
-    (`_arm_pick`'s `end`) or the dialog's `finished` -- including more than
-    once for the same tool: `dispose()` is idempotent on its own, and the
-    `sip.isdeleted` guard is what makes a second `deleteLater()` on an
-    already-destroyed C++ object a no-op rather than a RuntimeError out of
-    a signal slot.
-
-    Deliberately does not touch the canvas: `cancelled` is emitted from
-    inside `deactivate()`, i.e. while the canvas is part-way through
-    switching tools, so calling `unsetMapTool()` from there would
-    re-enter it. Each caller unsets the tool itself, where that is the
-    right thing to do.
-    """
-    if sip.isdeleted(tool):
-        return
-    tool.dispose()
-    tool.deleteLater()
-
-
 def launch_paraview(paraview: str, folder: Path) -> bool:
     """Start ParaView detached on `folder`'s scene script. It works in the folder's PARENT and
     is told the folder by NSGEO_SCENE_DIR (open_scene.py reads it when ParaView gives it no
@@ -381,6 +349,9 @@ class NsgeoPlugin:
         #: The one instruction on the message bar while a map pick or the Cut
         #: tool runs (plugin_parts/map_instruction.py).
         self.map_instruction: MapInstruction | None = None
+        #: Picking a grid dialog's corners or polygon on the map
+        #: (plugin_parts/corner_picks.py).
+        self.corner_picks: CornerPicks | None = None
         self._add_data_dialog: AddDataDialog | None = None
         self._mag_import_dialog: MagImportDialog | None = None
         self._edit_lines_dialogs: dict[str, EditLinesDialog] = {}
@@ -441,6 +412,8 @@ class NsgeoPlugin:
         self.cut_drawing = CutDrawing(
             self.iface, self.session, self.layers, self.map_link, self.map_instruction, self
         )
+        # Picking a grid dialog's corners or polygon on the map.
+        self.corner_picks = CornerPicks(self.iface, self.map_instruction, self)
         self.toolbar = self.iface.addToolBar("nsgeo")
         self.toolbar.setObjectName("nsgeoToolBar")
         self.act_new = self._toolbar_action("New site…", self.site_files.new_site)
@@ -777,7 +750,7 @@ class NsgeoPlugin:
         # calls reject() when the dialog isVisible() -- on a hidden one
         # it just accepts the close event and finished() never fires at
         # all (verified directly: hidden + close() -> 0 finished
-        # emissions; hidden + reject() -> 1). _start_pick() hides
+        # emissions; hidden + reject() -> 1). CornerPicks.start_pick() hides
         # the dialog deliberately, so "hidden mid-pick" is this
         # feature's ordinary state, not an edge case -- unload() must
         # work in exactly the state its own feature creates.
@@ -2361,7 +2334,7 @@ class NsgeoPlugin:
         # modeless. QDialog.exec()'s application-modal event loop
         # terminates the instant the dialog is hidden -- verified
         # directly: a bare QDialog.exec() with a QTimer calling hide()
-        # returns 0 in the same turn. _start_pick()'s dialog.hide()
+        # returns 0 in the same turn. CornerPicks.start_pick()'s dialog.hide()
         # (called from a slot that only fires *while* exec() would be
         # running) would therefore end the modal loop before the user
         # could click the canvas even once -- a map pick could never
@@ -2395,7 +2368,7 @@ class NsgeoPlugin:
             # during a map pick.
             #
             # Fix round 5, Finding 5: show() too, not just raise_()/
-            # activateWindow() -- _start_pick() hides the dialog
+            # activateWindow() -- CornerPicks.start_pick() hides the dialog
             # deliberately while a pick is in progress, and raising a
             # hidden window activates nothing visible. Without this,
             # re-triggering "Add grid" mid-pick was a silent no-op: no
@@ -2514,7 +2487,7 @@ class NsgeoPlugin:
                         # blockSignals() above is exactly why this cannot
                         # lean on the pick's own ending for the disposal or
                         # the message: those are suppressed here on purpose.
-                        _finish_with_pick_tool(tool)
+                        finish_with_pick_tool(tool)
                     self.map_instruction.pop_pick_message()
                 except Exception as exc:  # noqa: BLE001 -- see the module docstring
                     self.message(
@@ -2581,188 +2554,15 @@ class NsgeoPlugin:
         overlay = dialog.overlay
         dialog.finished.connect(finished)
         dialog.destroyed.connect(clear_if_current)
-        dialog.pick_requested.connect(lambda row: self._start_pick(dialog, [row]))
+        dialog.pick_requested.connect(lambda row: self.corner_picks.start_pick(dialog, [row]))
         dialog.pick_all_requested.connect(
-            lambda: self._start_pick(dialog, list(CORNER_TABLE_ORDER))
+            lambda: self.corner_picks.start_pick(dialog, list(CORNER_TABLE_ORDER))
         )
-        dialog.pick_polygon_requested.connect(lambda: self._start_pick_polygon(dialog))
+        dialog.pick_polygon_requested.connect(lambda: self.corner_picks.start_pick_polygon(dialog))
         self._grid_dialog = dialog
         dialog.show()
         dialog.raise_()
         dialog.activateWindow()
-
-    # ---- picking on the map (#63, spec §4.7) -------------------------------
-    def _start_pick(self, dialog: GridDialog, rows: list[int]) -> None:
-        """Pick corners on the map: one row, or Pick all's walk over `rows`.
-
-        The dialog hides while the canvas is clicked, and the message bar
-        names the corner to click (C3). Each click fills the current row
-        through `set_corner`, converting from the canvas CRS. A single
-        pick's right-click cancels it; Pick all's skips the corner and
-        leaves its row as it was, and Esc stops it, keeping what was
-        picked. A conversion `set_corner` refuses ends the pick too: the
-        dialog comes back with the reason in its status line. Picks never
-        fit (C1).
-        """
-        armed: Callable[[], None] | None = None
-        try:
-            canvas = self.iface.mapCanvas()
-            tool = PickPointTool(canvas)
-            queue = list(rows)
-
-            def prompt() -> str:
-                role = CORNER_ROLES[queue[0]]
-                if len(rows) == 1:
-                    return f"Click the {role} corner. Right-click or Esc cancels."
-                k = len(rows) - len(queue) + 1
-                return (
-                    f"Pick corners: click the {role} corner ({k} of {len(rows)}). "
-                    "Right-click skips it, Esc stops."
-                )
-
-            end = armed = self._arm_pick(dialog, tool, prompt())
-
-            def next_corner() -> None:
-                queue.pop(0)
-                if queue:
-                    self.map_instruction.say_pick(prompt())
-                else:
-                    end()
-
-            def picked(point: QgsPointXY, label: str) -> None:
-                # A slot on tool.picked: guarded, and a failure ends the pick.
-                try:
-                    crs = canvas.mapSettings().destinationCrs()
-                    if dialog.set_corner(queue[0], point, crs, label):
-                        next_corner()
-                    else:
-                        end()  # set_corner wrote the reason in the status line
-                except Exception as exc:  # noqa: BLE001 -- a slot: see the module docstring
-                    self.message(
-                        f"could not use the picked point: {exc}", Qgis.MessageLevel.Critical
-                    )
-                    end()
-
-            def skipped() -> None:
-                # A slot on tool.skipped (a right-click): guarded, as above.
-                # Pick all moves on; a single pick has no next corner, so
-                # skipping its one corner is its cancel.
-                try:
-                    next_corner()
-                except Exception as exc:  # noqa: BLE001 -- a slot: see the module docstring
-                    self.message(f"could not skip the corner: {exc}", Qgis.MessageLevel.Critical)
-                    end()
-
-            tool.picked.connect(picked)
-            tool.skipped.connect(skipped)
-        except Exception as exc:  # noqa: BLE001 -- a slot: see the module docstring
-            self.message(f"could not start picking: {exc}", Qgis.MessageLevel.Critical)
-            if armed is not None:
-                armed()
-
-    def _start_pick_polygon(self, dialog: GridDialog) -> None:
-        """Pick the polygon to fill the corners from (C5, #28): one click
-        chooses the topmost polygon feature under it in the dialog's layer
-        and feature lists. Right-click or Esc cancels."""
-        armed: Callable[[], None] | None = None
-        try:
-            tool = PickPointTool(self.iface.mapCanvas(), mode="polygon")
-            text = "Click the polygon to use. Right-click or Esc cancels."
-            end = armed = self._arm_pick(dialog, tool, text)
-
-            def polygon_picked(layer: Any, fid: int) -> None:
-                # A slot on tool.polygon_picked: guarded, and the pick ends
-                # however it went. A layer the dialog's list refuses is
-                # reported in its status line by set_polygon_feature.
-                try:
-                    dialog.set_polygon_feature(layer, fid)
-                except Exception as exc:  # noqa: BLE001 -- a slot: see the module docstring
-                    self.message(
-                        f"could not choose the picked polygon: {exc}", Qgis.MessageLevel.Critical
-                    )
-                finally:
-                    end()
-
-            tool.polygon_picked.connect(polygon_picked)
-            tool.skipped.connect(lambda: end())
-        except Exception as exc:  # noqa: BLE001 -- a slot: see the module docstring
-            self.message(f"could not start picking: {exc}", Qgis.MessageLevel.Critical)
-            if armed is not None:
-                armed()
-
-    def _arm_pick(self, dialog: GridDialog, tool: PickPointTool, text: str) -> Callable[[], None]:
-        """Hand the canvas to `tool` for `dialog`, and return the pick's `end`.
-
-        Hides the dialog (C3 -- possible only because it is modeless: see
-        open_grid_dialog()), sets the tool and says `text` in the message
-        bar. `end()` is the one way a pick finishes, however it finishes --
-        the last corner, a right-click, Esc, a switch to another map tool,
-        an exception -- and each of those is wired to it here or by the
-        caller. It finishes and unsets the tool, releases it and its canvas
-        items, pops the message and shows the dialog again; the dialog
-        comes back even if a step before it failed. Calling it twice is
-        harmless.
-
-        The one finisher that does not come through here is the dialog's
-        own `finished` (closed mid-pick): see open_grid_dialog().
-        """
-        canvas = self.iface.mapCanvas()
-        ended = False
-
-        def end(unset: bool = True) -> None:
-            nonlocal ended
-            if ended:
-                return
-            ended = True
-            try:
-                try:
-                    tool.finish()
-                    if unset and canvas.mapTool() is tool:
-                        canvas.unsetMapTool(tool)
-                finally:
-                    self.map_instruction.pop_pick_message()
-                    _finish_with_pick_tool(tool)
-            except Exception as exc:  # noqa: BLE001 -- reached from slots: see the module docstring
-                self.message(f"could not finish picking cleanly: {exc}", Qgis.MessageLevel.Warning)
-            finally:
-                if not sip.isdeleted(dialog):
-                    dialog.show()
-                    dialog.raise_()
-
-        def cancelled() -> None:
-            # Emitted from inside the tool's deactivate(), while the canvas
-            # is part-way through switching to another tool: there is
-            # nothing to unset, and unsetting would re-enter the switch.
-            end(unset=False)
-
-        def failed(reason: str) -> None:
-            # The tool caught an exception in a method Qt called (see
-            # pick_tool.py's module docstring): say so, and end the pick.
-            self.message(f"picking on the map failed: {reason}", Qgis.MessageLevel.Critical)
-            end()
-
-        tool.cancelled.connect(cancelled)
-        tool.stopped.connect(lambda: end())
-        tool.failed.connect(failed)
-        try:
-            running = canvas.mapTool()
-            if isinstance(running, PickPointTool):
-                # A pick is already running: the dialog was re-shown mid-pick
-                # (Add grid again) and a Pick pressed. That pick ends first,
-                # through its own cancelled path, so its dialog.show() and
-                # its message's removal happen before this one starts.
-                canvas.unsetMapTool(running)
-            # Modeless, so an ordinary hide: the canvas stays interactive
-            # (round 4, Finding 1 -- this is what exec() could not survive).
-            dialog.hide()
-            canvas.setMapTool(tool)
-            # Esc reaches the tool only through the canvas's key events.
-            canvas.setFocus()
-            self.map_instruction.say_pick(text)
-        except Exception:
-            end()
-            raise
-        return end
 
     def _add_exported_layer(self, layer: Any) -> None:
         """Show an exported GeoTIFF in the site's group: a GPR export directly above
