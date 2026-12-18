@@ -51,7 +51,7 @@ def _rows(plugin):
 
 
 def _pick_at(plugin, key, column, time_ns=T):
-    plugin._on_pick_requested(key, column, time_ns)
+    plugin.profile_picks.on_pick_requested(key, column, time_ns)
     return _rows(plugin)[-1]
 
 
@@ -369,13 +369,13 @@ def test_write_pick_on_a_cut_that_is_gone_refuses_with_the_reason(opened):
 
 
 def test_a_pick_with_no_section_on_screen_says_why_on_the_message_bar(opened, monkeypatch):
-    """`_add_cut_pick` raises with the reason, and `_on_pick_requested` puts it on the
+    """`_add_cut_pick` raises with the reason, and `on_pick_requested` puts it on the
     message bar rather than losing it (#171 §7)."""
     plugin, key = opened
     said = []
     monkeypatch.setattr(plugin, "message", lambda text, level=None, **kw: said.append(text))
     monkeypatch.setattr(plugin.profile_dock, "shown_cut_section", lambda k: None)
-    plugin._on_pick_requested(key, 5, T)
+    plugin.profile_picks.on_pick_requested(key, 5, T)
     assert said == [
         "could not author the pick: the profile shows no section for this cut, "
         "so there is no column"
@@ -398,14 +398,14 @@ def test_a_pick_takes_its_distance_from_the_section_on_screen(opened):
     # Another cut is open: nothing is shown for `key`, so there is no column to take.
     other = plugin.session.add_cut("A", [(1.0, 2.0), (5.0, 2.0)])
     plugin.session.open_line(other)
-    plugin._on_pick_requested(key, 12, T)
+    plugin.profile_picks.on_pick_requested(key, 12, T)
     assert _rows(plugin) == [] and messages and "no section" in messages[-1]
     # The section on screen is the one clicked, even when the service would answer differently.
     plugin.session.open_line(key)
     shown = plugin.profile_dock.shown_cut_section(key)
     assert shown is not None
     plugin.cut_sections.section = lambda *a, **k: "ignored"
-    plugin._on_pick_requested(key, 12, T)
+    plugin.profile_picks.on_pick_requested(key, 12, T)
     (row,) = _rows(plugin)
     assert row["distance_m"] == pytest.approx(float(shown.columns.distance_m[12]))
 

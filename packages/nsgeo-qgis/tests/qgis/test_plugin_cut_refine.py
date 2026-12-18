@@ -222,7 +222,7 @@ def test_a_pick_while_kriging_stands_in_records_kriging(site, monkeypatch):  # n
     key = plugin.session.add_cut("A", H)
     plugin.session.open_line(key)
     assert plugin.cut_sections.section(key, build_cube=True).standing_in
-    plugin._on_pick_requested(key, 5, 12.5)
+    plugin.profile_picks.on_pick_requested(key, 5, 12.5)
     row = list(plugin.layers.layers["picks"].getFeatures())[-1]
     doc = json.loads(row["stack_json"])
     assert doc["finish"]["method"] == "kriging" and doc["standing_in_for"] == "min_curvature"
@@ -243,8 +243,8 @@ def test_a_pick_mid_solve_records_what_its_own_depth_shows(site, ran):  # noqa: 
     # The one farthest from the band's centre is solved last.
     centre = sections._centre_level(z)
     owed = max((k for k in range(z.nz) if k not in entry.levels), key=lambda k: abs(k - centre))
-    plugin._on_pick_requested(key, 5, z.t0_ns + solved * z.dz_ns)
-    plugin._on_pick_requested(key, 5, z.t0_ns + owed * z.dz_ns)
+    plugin.profile_picks.on_pick_requested(key, 5, z.t0_ns + solved * z.dz_ns)
+    plugin.profile_picks.on_pick_requested(key, 5, z.t0_ns + owed * z.dz_ns)
     assert owed not in entry.levels and _held(sections, key).standing_in  # still mid-solve
     rows = list(plugin.layers.layers["picks"].getFeatures())[-2:]
     on_solved, on_owed = (json.loads(row["stack_json"]) for row in rows)
@@ -271,8 +271,8 @@ def test_a_mid_solve_pick_takes_the_row_the_profile_draws_under_the_click(site, 
     edge_solved = max(levels)  # solved, the row below it not yet
     edge_owed = min(levels) - 1  # not solved, the row below it solved
     assert edge_solved + 1 not in levels and edge_owed not in levels and edge_owed >= 0
-    plugin._on_pick_requested(key, 5, z.t0_ns + (edge_solved + 0.6) * z.dz_ns)
-    plugin._on_pick_requested(key, 5, z.t0_ns + (edge_owed + 0.6) * z.dz_ns)
+    plugin.profile_picks.on_pick_requested(key, 5, z.t0_ns + (edge_solved + 0.6) * z.dz_ns)
+    plugin.profile_picks.on_pick_requested(key, 5, z.t0_ns + (edge_owed + 0.6) * z.dz_ns)
     on_solved, on_owed = (
         json.loads(row["stack_json"])
         for row in list(plugin.layers.layers["picks"].getFeatures())[-2:]

@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: steps 1–6 of 19 done (3,547) |
+| 1 | plugin.py | 4,668 | splitting: steps 1–7 of 19 done (3,489) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -475,7 +475,7 @@ test files to run besides the smoke set and the real-data tests.
   show their instruction through the new part) and the smoke set (530
   passed, about 2.5 minutes), real_data (70 passed, 2 skipped).
 
-- [ ] **Step 7. `ProfilePicks`** (~65 lines). Move `_on_pick_requested`,
+- [x] **Step 7. `ProfilePicks`** (~65 lines). Move `_on_pick_requested`,
   `_on_pick_delete_requested`, `_on_pick_undo_requested`,
   `_add_cut_pick` to `plugin_parts/profile_picks.py`, class
   `ProfilePicks(session, profile_dock, cut_sections, reporter)`, built
@@ -486,7 +486,37 @@ test files to run besides the smoke set and the real-data tests.
   Tests that reach in: `test_plugin_cut_picks.py`,
   `test_plugin_cut_refine.py`, `test_plugin_pick_editing.py`
   (`_on_pick_requested`). Run: those three, `test_plugin_loads.py`
-  (already in the smoke set). Lines after: —
+  (already in the smoke set). Lines after: **3,489** (profile_picks.py
+  116). Done 2026-12-18: the plugin's attribute is `profile_picks`. The
+  three slots the plugin connects lost their underscore
+  (`on_pick_requested`, `on_pick_delete_requested`,
+  `on_pick_undo_requested`); `_add_cut_pick` kept its name. Code moved word
+  for word apart from those renames (one in a docstring) and
+  `self.message` → `self._reporter.message`. The part is built on the line
+  after `map_link.set_sections(...)`, so the three cut-section lines stay
+  together, under one new comment line, and the three connections follow
+  it in their old order. A grep of `\.pick_requested\.connect`,
+  `\.pick_delete_requested\.connect` and `\.pick_undo_requested\.connect`
+  across `nsgeo_qgis` found each `profile_dock` signal connected only
+  there (the other hits are ProfileView's and GridDialog's own signals).
+  The part creates no QObject. `unload` calls `profile_picks.dispose()`
+  right after `self.profile_dock = None`, before `gain_curve_link.dispose()`;
+  it drops the panel, the cut sections and the session (call 22). Tests
+  repointed: `plugin._on_pick_requested(...)` →
+  `plugin.profile_picks.on_pick_requested(...)` in
+  `test_plugin_cut_picks.py` (5 places, and one docstring),
+  `test_plugin_cut_refine.py` (5) and `test_plugin_pick_editing.py` (1).
+  Pointer comments renamed (call 16): `ui/profile_dock.py`'s note in
+  `_pick` and `tests/pure/test_no_orphan_signals.py` (three notes on
+  `pick_requested` and `pick_delete_requested`). Greps for every moved
+  name, bare, across `packages/` and `docs/` outside `docs/superpowers/`
+  found no other reference; no test replaces `plugin.session`,
+  `profile_dock` or `cut_sections` after `initGui` (one mutates the
+  `CutSections` object's `section`, which the part shares). Run: the three
+  files above, `test_plugin_velocity_shortcut.py` and
+  `test_plugin_profile_spectrum.py` (they click picks through the full
+  plugin) and the smoke set (372 passed, about 4 minutes), real_data (70
+  passed, 2 skipped).
 
 - [ ] **Step 8. `CornerPicks`** (~200 lines). Move `_start_pick`,
   `_start_pick_polygon`, `_arm_pick` and the module function
@@ -852,3 +882,20 @@ the old home) was added after the review.
     `_arm_pick` and cut_drawing.py for `toggle_cut_tool`, reworded so it is
     true. map_link.py's "the plugin sets it from `iface.currentLayerChanged`"
     names no method, so it stays.
+
+22. **Step 7's small choices.** (a) The three `pick*_requested`
+    connections moved down about 120 lines in `initGui`, from just after
+    the Profile panel is built to just after the cut sections exist (call
+    4): each is its signal's only connection, and nothing runs an event
+    loop in between. (b) `ProfilePicks.dispose()` runs right after
+    `self.profile_dock = None`. Before, `unload` dropped the plugin's
+    `cut_sections` about twenty lines earlier (inside the Slices block) and
+    its session at the end. So between those two points the part still
+    holds the disposed `CutSections`, where the old `_add_cut_pick` would
+    have found `None` and used the section's own provenance. Only a click
+    or Ctrl+Z on the profile reaches the part, and the only event loops in
+    that stretch (the engines' cancel waits) exclude user input, so I
+    judged it unobservable, as calls 18–21. (c) `test_no_orphan_signals.py`'s
+    NOTE on M8 history says "plugin.py wires it to …": the wiring is still
+    in plugin.py, so only the method's name changed, to
+    `ProfilePicks.on_pick_requested`.

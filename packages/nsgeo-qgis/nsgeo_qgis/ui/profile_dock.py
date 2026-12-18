@@ -4249,7 +4249,7 @@ class ProfileDock(QgsDockWidget):
         # I6: guarded like every other slot in this file, for the reason
         # this file's own docstring states -- not because there is
         # nothing downstream: `pick_requested` IS connected now, to
-        # `plugin.py`'s `_on_pick_requested`, which relays into
+        # `plugin_parts/profile_picks.py`'s `on_pick_requested`, which relays into
         # `session.add_pick` and reports a failure on the message bar,
         # and `set_pick_mode` has a real control wired to it, the Pick
         # toolbar toggle (`plugin.py`'s `_toggle_pick_mode`). Picks are

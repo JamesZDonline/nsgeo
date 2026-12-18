@@ -24,7 +24,7 @@ PACKAGE = Path(__file__).resolve().parents[2] / "nsgeo_qgis"
 #
 # NOTE: spec §1's orphan table and §6's "the three existing orphans" are
 # both wrong. `ProfileDock.pick_requested` gained its consumer in M8's
-# Task 3 (plugin.py wires it to `_on_pick_requested`); `SiteSession.
+# Task 3 (plugin.py wires it to `ProfilePicks.on_pick_requested`); `SiteSession.
 # picks_changed` gained its in Task 4 (`ProfileDock._on_picks_changed`,
 # see profile_dock.py) and has left this set entirely. What is left is
 # `ParamForm.error` (invisible to a name-keyed check -- see SHADOWED,
@@ -61,7 +61,7 @@ KNOWN_UNCONSUMED = {
 SHADOWED = {
     # ProfileView.pick_requested is connected (profile_dock.py wires it to
     # `_pick`). ProfileDock's own pick_requested is connected too as of
-    # M8: plugin.py wires it to `_on_pick_requested`, which calls
+    # M8: plugin.py wires it to `ProfilePicks.on_pick_requested`, which calls
     # session.add_pick. Both declarations now have a consumer, so this
     # entry no longer hides an orphan -- it stays pinned because a
     # name-keyed count still cannot tell the two apart, and dropping to
@@ -73,8 +73,8 @@ SHADOWED = {
     # declarations are consumed.
     "pick_requested": {"declared": 3, "connects": 3},
     # #36: ProfileView.pick_delete_requested (a marker's index) is wired to the dock's
-    # `_on_pick_delete_requested`; ProfileDock's own (key and row id) to plugin.py's
-    # `_on_pick_delete_requested`. Both consumed.
+    # `_on_pick_delete_requested`; ProfileDock's own (key and row id) to plugin_parts/
+    # profile_picks.py's `on_pick_delete_requested`. Both consumed.
     "pick_delete_requested": {"declared": 2, "connects": 2},
     # ProfileDock.error is connected (plugin.py wires it to `self.message`).
     # ParamForm's own error -- again a separate declaration sharing the

@@ -132,6 +132,7 @@ from nsgeo_qgis.plugin_parts.gain_curve_link import GainCurveLink
 from nsgeo_qgis.plugin_parts.map_drawing import MapDrawing
 from nsgeo_qgis.plugin_parts.map_instruction import MapInstruction
 from nsgeo_qgis.plugin_parts.panel_layout import PanelLayout
+from nsgeo_qgis.plugin_parts.profile_picks import ProfilePicks
 from nsgeo_qgis.plugin_parts.site_files import SiteFiles
 from nsgeo_qgis.plugin_parts.survey_clicks import SurveyClicks
 from nsgeo_qgis.scene3d import Scene3D
@@ -326,6 +327,9 @@ class NsgeoPlugin:
         self.surface_layers: SurfaceLayers | None = None
         #: A cut's section, read from the Slices panel's cube (cut spec §4.3).
         self.cut_sections: CutSections | None = None
+        #: The picks the Profile panel asks to add, delete or undo
+        #: (plugin_parts/profile_picks.py).
+        self.profile_picks: ProfilePicks | None = None
         self.slice_layer: SliceLayer | None = None
         #: M19a: the magnetometer map, a second layer beside the slice.
         self.mag_layer: SliceLayer | None = None
@@ -486,9 +490,6 @@ class NsgeoPlugin:
 
         self.profile_dock = ProfileDock(self.session, main)
         self.profile_dock.error.connect(lambda msg: self.message(msg, Qgis.MessageLevel.Warning))
-        self.profile_dock.pick_requested.connect(self._on_pick_requested)
-        self.profile_dock.pick_delete_requested.connect(self._on_pick_delete_requested)
-        self.profile_dock.pick_undo_requested.connect(self._on_pick_undo_requested)
         self.profile_dock.velocity_mode_requested.connect(self._on_velocity_mode_requested)
         self.profile_dock.trim_mode_changed.connect(self._on_trim_mode_changed)
         self.profile_dock.spectrum_mode_changed.connect(self._on_spectrum_mode_changed)
@@ -611,6 +612,11 @@ class NsgeoPlugin:
         self.cut_sections = CutSections(self.session, self.slices_dock)
         self.profile_dock.set_cut_sections(self.cut_sections)
         self.map_link.set_sections(self.cut_sections)
+        # The picks the Profile panel asks to add, delete or undo.
+        self.profile_picks = ProfilePicks(self.session, self.profile_dock, self.cut_sections, self)
+        self.profile_dock.pick_requested.connect(self.profile_picks.on_pick_requested)
+        self.profile_dock.pick_delete_requested.connect(self.profile_picks.on_pick_delete_requested)
+        self.profile_dock.pick_undo_requested.connect(self.profile_picks.on_pick_undo_requested)
         self.slices_dock.slice_changed.connect(self.map_drawing.on_slice_changed)
         self.slices_dock.window_changed.connect(self.profile_dock.set_slice_band)
         self.slices_dock.window_cleared.connect(self.profile_dock.clear_slice_band)
@@ -874,6 +880,8 @@ class NsgeoPlugin:
         self.docks.clear()
         self.survey_dock = None
         self.profile_dock = None
+        if self.profile_picks is not None:
+            self.profile_picks.dispose()
         if self.gain_curve_link is not None:
             self.gain_curve_link.dispose()
         self.processing_dock = None
@@ -2282,72 +2290,6 @@ class NsgeoPlugin:
             self.profile_dock.set_velocity_fit_mode(bool(checked))
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not change the velocity mode: {exc}", Qgis.MessageLevel.Warning)
-
-    def _on_pick_requested(self, key: str, trace: int, time_ns: float) -> None:
-        """Relay a pick from the profile to the session.
-
-        `session.add_pick` is NEVER connected to a signal directly. It
-        raises by design -- on a non-working line, on a non-finite time,
-        on a failed provider write -- and an exception escaping a slot
-        prints and passes on this build but reaches `qFatal()` in the
-        `qgis/qgis:ltr` container and aborts the whole job. It also has
-        somewhere better to go: a pick is authored data with no other
-        source of truth, so the reason it did not land belongs on the
-        message bar, not in a log the user is not reading.
-        """
-        try:
-            if self.session is None:
-                return
-            if is_cut_key(key):
-                self._add_cut_pick(key, trace, time_ns)
-            else:
-                dock = self.profile_dock
-                shown = 0.0 if dock is None else dock.shown_zero_ns()
-                self.session.add_pick(key, trace, time_ns, zero_ns=shown)
-        except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            self.message(f"could not author the pick: {exc}", Qgis.MessageLevel.Critical)
-
-    def _on_pick_delete_requested(self, key: str, fid: int) -> None:
-        """Relay a pick to delete from the profile to the session (#36), and say what
-        happened on the message bar: what went and how to get it back, or why not.
-        Guarded for the reason `_on_pick_requested` gives."""
-        try:
-            if self.session is None:
-                return
-            text = self.session.delete_pick(key, fid)
-        except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            self.message(f"could not delete the pick: {exc}", Qgis.MessageLevel.Warning)
-            return
-        self.message(text, Qgis.MessageLevel.Info)
-
-    def _on_pick_undo_requested(self) -> None:
-        """Ctrl+Z on the profile: undo the newest pick action and say what it did (#36)."""
-        try:
-            if self.session is None:
-                return
-            text = self.session.undo_pick()
-        except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            self.message(f"could not undo: {exc}", Qgis.MessageLevel.Warning)
-            return
-        self.message(text, Qgis.MessageLevel.Info)
-
-    def _add_cut_pick(self, key: str, column: int, time_ns: float) -> None:
-        """A pick on the open cut: its distance and provenance come from the
-        section on screen (cut spec §4.5). No section means no column to
-        click, so the reason it has none goes on the message bar."""
-        assert self.session is not None
-        section = None if self.profile_dock is None else self.profile_dock.shown_cut_section(key)
-        if section is None:
-            raise RuntimeError("the profile shows no section for this cut, so there is no column")
-        distances = section.columns.distance_m
-        index = max(0, min(int(column), distances.size - 1))
-        sections = self.cut_sections
-        provenance = (
-            section.provenance_json
-            if sections is None
-            else sections.pick_provenance(section, time_ns)
-        )
-        self.session.add_cut_pick(key, index, float(distances[index]), time_ns, provenance)
 
     def message(
         self, text: str, level: Any = None, title: str = "nsgeo", duration: int = 6
