@@ -669,7 +669,7 @@ class SiteLayers(QObject):
         layer and how many edits are being lost.
 
         One prompt, two stores, and they do not agree -- deliberately.
-        "Save the site before continuing?" (`plugin.save_with_prompt`) is
+        "Save the site before continuing?" (`SiteFiles.save_with_prompt`) is
         about the survey JSON. Answering **Discard** to it still gets
         buffered pick edits committed here, because `site_closed` fires
         either way and this runs on it. That reads as a contradiction and

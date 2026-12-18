@@ -269,7 +269,7 @@ def test_applying_a_preset_updates_the_form_and_gain_strip_for_the_selected_row(
     the shape that broke Task 17: a guard keyed on (key, row) alone left
     a stale form open, which then wrote its (wrong) values back and
     destroyed a step. ProcessingDock._show_form now also compares step
-    object *identity* (`_shown_step`), and NsgeoPlugin._sync_gain_strip
+    object *identity* (`_shown_step`), and GainCurveLink.sync_gain_strip
     resyncs unconditionally on every real `step_selected` -- both are
     claimed to already handle this correctly; this proves it rather than
     assuming it, by actually selecting row 0 on one line's curve step

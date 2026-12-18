@@ -1,10 +1,10 @@
 """Draw a cut on the map: left-click to add points, right-click or Enter to finish (cut spec §4.1).
 
-`plugin.py` builds one tool when the Cut toggle goes on and keeps it for as
-long as the toggle stays on, so each finished path starts the next cut
-(`drawn` fires once per cut). The tool never touches the session or the
-message bar: it hands over the points, in the canvas CRS, and the plugin
-decides which grid they land on (`NsgeoPlugin._on_cut_drawn`).
+`plugin_parts/cut_drawing.py` builds one tool when the Cut toggle goes on and
+keeps it for as long as the toggle stays on, so each finished path starts the
+next cut (`drawn` fires once per cut). The tool never touches the session or
+the message bar: it hands over the points, in the canvas CRS, and the plugin
+decides which grid they land on (`CutDrawing._on_cut_drawn`).
 
 * **Keys.** Enter/Return finishes, Backspace drops the last point, Esc drops
   the whole path. Every key the tool handles is `ignore()`d to consume it, as

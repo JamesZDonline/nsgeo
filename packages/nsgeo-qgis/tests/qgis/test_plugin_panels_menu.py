@@ -13,7 +13,8 @@ from __future__ import annotations
 import time
 
 import pytest
-from nsgeo_qgis.plugin import _TABIFIED_KEY, NsgeoPlugin
+from nsgeo_qgis.plugin import NsgeoPlugin
+from nsgeo_qgis.plugin_parts.panel_layout import _TABIFIED_KEY
 from qgis.core import QgsSettings
 from qgis.gui import QgsDockWidget
 from qgis.PyQt import sip
@@ -25,7 +26,7 @@ LAYOUTS = ("Profile work", "Map work", "Show all", "Default layout")
 
 
 def _entries(plugin):
-    return {a.text(): a for a in plugin.panels_menu.actions() if a.text()}
+    return {a.text(): a for a in plugin.panel_layout.menu.actions() if a.text()}
 
 
 def _docks(plugin):
@@ -126,10 +127,10 @@ def test_the_panels_button_drops_down_the_five_panels_then_the_layouts(fake_ifac
         button = plugin.toolbar.widgetForAction(plugin.act_panels)
         assert isinstance(button, QToolButton)
         assert button.text() == "Panels"
-        assert button.menu() is plugin.panels_menu
+        assert button.menu() is plugin.panel_layout.menu
         # One click opens the menu: the button does nothing else.
         assert button.popupMode() == QToolButton.ToolButtonPopupMode.InstantPopup
-        actions = plugin.panels_menu.actions()
+        actions = plugin.panel_layout.menu.actions()
         assert [a.text() for a in actions] == [*PANELS, "", *LAYOUTS]
         assert actions[5].isSeparator()
         assert all(a.isCheckable() for a in actions[:5])
@@ -139,7 +140,7 @@ def test_the_panels_button_drops_down_the_five_panels_then_the_layouts(fake_ifac
 
 
 def test_every_open_panel_is_ticked_even_the_one_behind_a_tab(shown_plugin):
-    assert [a.isChecked() for a in shown_plugin.panels_menu.actions()[:5]] == [True] * 5
+    assert [a.isChecked() for a in shown_plugin.panel_layout.menu.actions()[:5]] == [True] * 5
 
 
 def _open_mag_site(plugin, root):
@@ -154,12 +155,12 @@ def test_show_mag_panel_opens_the_map_panel_on_the_magnetometer_page(shown_plugi
     _open_mag_site(shown_plugin, root)
     _choose(shown_plugin, "Map")  # shut: the entry was ticked, so this closes it
     assert shown_plugin.map_dock.isHidden()
-    shown_plugin.show_mag_panel("M2")
+    shown_plugin.add_data_flow.show_mag_panel("M2")
     assert not shown_plugin.map_dock.isHidden()
     assert _in_front(shown_plugin.map_dock)
     assert shown_plugin.map_dock.instrument() == "mag"
     assert shown_plugin.mag_dock.grid_combo.currentData() == "M2"
-    shown_plugin.show_mag_panel("M1")
+    shown_plugin.add_data_flow.show_mag_panel("M1")
     assert shown_plugin.mag_dock.grid_combo.currentData() == "M1"
 
 
@@ -186,7 +187,7 @@ def _mag_behind_processing(plugin, root, grid_id):
     """The Map panel open on the Magnetometer page at `grid_id`, tabbed with
     Processing, Processing in front."""
     _open_mag_site(plugin, root)
-    plugin.show_mag_panel(grid_id)
+    plugin.add_data_flow.show_mag_panel(grid_id)
     _wait_for(lambda: _bar_of(plugin.map_dock) is not None, "Map tabbed onto Processing")
     plugin.processing_dock.raise_()
     _wait_for(lambda: _in_front(plugin.processing_dock), "Processing in front")
@@ -233,7 +234,7 @@ def test_a_survey_click_gives_a_closed_map_panel_the_grid_without_opening_it(
 
     _, root = mag_site
     _open_mag_site(shown_plugin, root)
-    shown_plugin.show_mag_panel("M2")  # M2 holds no file: nothing drawn
+    shown_plugin.add_data_flow.show_mag_panel("M2")  # M2 holds no file: nothing drawn
     _choose(shown_plugin, "Map")
     assert shown_plugin.map_dock.isHidden()
     assert shown_plugin.map_dock.instrument() == "mag"
@@ -263,7 +264,7 @@ def test_a_gpr_click_turns_a_closed_map_panel_to_gpr_and_leaves_it_closed(shown_
     not, so it opens on what was clicked last."""
     _, root = mag_site
     _open_mag_site(shown_plugin, root)
-    shown_plugin.show_mag_panel("M2")
+    shown_plugin.add_data_flow.show_mag_panel("M2")
     _choose(shown_plugin, "Map")
     assert shown_plugin.map_dock.isHidden()
     shown_plugin.survey_dock.gpr_item_clicked.emit()
@@ -292,7 +293,7 @@ def test_a_section_click_turns_a_closed_map_panel_and_leaves_it_closed(shown_plu
     instrument's page, on the grid the page showed last, and never opens it."""
     _, root = mag_site
     _open_mag_site(shown_plugin, root)
-    shown_plugin.show_mag_panel("M2")
+    shown_plugin.add_data_flow.show_mag_panel("M2")
     _choose(shown_plugin, "Map")
     assert shown_plugin.map_dock.isHidden()
     shown_plugin.survey_dock.section_clicked.emit("gpr")
@@ -349,7 +350,7 @@ def test_the_mag_panel_draws_its_layer_through_the_plugin_and_closing_the_site_c
 
     _, root = mag_site
     _open_mag_site(shown_plugin, root)
-    shown_plugin.show_mag_panel("M1")
+    shown_plugin.add_data_flow.show_mag_panel("M1")
     assert shown_plugin.map_dock.instrument() == "mag"
     _wait_for(lambda: shown_plugin.mag_dock.isVisible(), "the Mag panel showing")
     shown_plugin.mag_dock.refresh()
@@ -393,7 +394,7 @@ def test_switching_to_gpr_leaves_the_mag_layer_as_it_was(shown_plugin, mag_site)
 
     _, root = mag_site
     _open_mag_site(shown_plugin, root)
-    shown_plugin.show_mag_panel("M1")
+    shown_plugin.add_data_flow.show_mag_panel("M1")
     shown_plugin.mag_dock.refresh()
     assert len(QgsProject.instance().mapLayersByName(MAG_LAYER_NAME)) == 1
     serial = shown_plugin.mag_layer._serial
@@ -473,7 +474,7 @@ def test_a_panel_entry_keeps_its_name_when_the_panel_retitles_itself(fake_iface)
     plugin.initGui()
     try:
         plugin.profile_dock.setWindowTitle("nsgeo Profile · FILE__001 · 6301 traces")
-        assert [a.text() for a in plugin.panels_menu.actions()[:5]] == list(PANELS)
+        assert [a.text() for a in plugin.panel_layout.menu.actions()[:5]] == list(PANELS)
     finally:
         plugin.unload()
 
@@ -500,7 +501,7 @@ def test_ticking_a_closed_panel_brings_it_back_in_front_of_its_tab_group(fake_if
 def test_profile_work_leaves_survey_and_profile(shown_plugin):
     _choose(shown_plugin, "Profile work")
     assert _open(shown_plugin) == {"Survey", "Profile"}
-    assert [a.isChecked() for a in shown_plugin.panels_menu.actions()[:5]] == [
+    assert [a.isChecked() for a in shown_plugin.panel_layout.menu.actions()[:5]] == [
         True,
         True,
         False,
@@ -690,10 +691,10 @@ def test_a_default_layout_that_fails_is_reported(fake_iface, shown_plugin, monke
 def test_unloading_removes_the_panels_button_and_its_menu(fake_iface, qgis_app):
     plugin = NsgeoPlugin(fake_iface)
     plugin.initGui()
-    menu, button = plugin.panels_menu, plugin.act_panels
+    menu, button = plugin.panel_layout.menu, plugin.act_panels
     entries = list(menu.actions())
     plugin.unload()
-    assert plugin.panels_menu is None
+    assert plugin.panel_layout.menu is None
     assert plugin.act_panels is None
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert sip.isdeleted(menu)

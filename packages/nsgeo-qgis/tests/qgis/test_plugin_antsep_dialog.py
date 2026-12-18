@@ -380,7 +380,7 @@ def test_set_in_the_plugin_s_dialog_is_kept_when_it_is_cancelled(plugin, drive_d
         d.reject()
 
     drive_dialog(VelocityDialog, "show", _drive)
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
 
     assert s.line_for_key(key).antenna_sep_m == pytest.approx(0.23)
     assert s.line_for_key(key).velocity is None
@@ -398,7 +398,7 @@ def test_an_untouched_apply_keeps_the_velocity_after_a_set(plugin, drive_dialog)
         d.accept()
 
     drive_dialog(VelocityDialog, "show", _drive)
-    plugin.open_velocity_dialog(key)
+    plugin.velocity_flow.open_velocity_dialog(key)
 
     assert s.line_for_key(key).velocity == VelocityModel.constant(0.0777)
     assert s.line_for_key(key).antenna_sep_m == pytest.approx(0.23)

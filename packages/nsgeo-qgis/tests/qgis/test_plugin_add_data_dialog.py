@@ -340,23 +340,23 @@ def test_the_toolbar_has_an_add_data_button_in_place_of_the_two_imports(
     assert not plugin.act_add_data.isEnabled()
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
     plugin.unload()
-    assert plugin.act_add_data is None and plugin._add_data_dialog is None
-    assert plugin.act_add_mag is None and plugin._mag_import_dialog is None
+    assert plugin.act_add_data is None and plugin.add_data_flow.add_data_dialog is None
+    assert plugin.act_add_mag is None and plugin.add_data_flow.mag_import_dialog is None
 
 
 def test_gpr_opens_one_dialog_and_a_second_press_raises_it(plugin, tmp_path):
     plugin.act_add_gpr.trigger()
-    assert plugin._add_data_dialog is None  # no site: nothing opens
+    assert plugin.add_data_flow.add_data_dialog is None  # no site: nothing opens
     (tmp_path / "site").mkdir()
     plugin.session.new_site(tmp_path / "site")
     plugin.session.add_grid(GRID_A)
     plugin.act_add_gpr.trigger()
-    first = plugin._add_data_dialog
+    first = plugin.add_data_flow.add_data_dialog
     assert first is not None and first.isVisible() and first.mode() == GRID
     plugin.act_add_gpr.trigger()
-    assert plugin._add_data_dialog is first
+    assert plugin.add_data_flow.add_data_dialog is first
     first.reject()
-    assert plugin._add_data_dialog is None
+    assert plugin.add_data_flow.add_data_dialog is None
 
 
 def test_the_survey_panels_add_gpr_data_opens_it_on_that_grid_in_its_mode(plugin, tmp_path):
@@ -365,7 +365,7 @@ def test_the_survey_panels_add_gpr_data_opens_it_on_that_grid_in_its_mode(plugin
     plugin.session.add_grid(GRID_A)
     plugin.session.add_grid(_grid("B", 600_000.0))
     plugin.survey_dock.import_requested.emit("B")
-    d = plugin._add_data_dialog
+    d = plugin.add_data_flow.add_data_dialog
     assert d is not None and d.grid_page.grid_combo.currentData() == "B"
     d.reject()
     path = gps_file(tmp_path / "raw", "FILE__001.DZT")
@@ -376,11 +376,11 @@ def test_the_survey_panels_add_gpr_data_opens_it_on_that_grid_in_its_mode(plugin
     (key,) = plugin.session.keys()
     plugin.session.move_lines([key], "B")
     plugin.survey_dock.import_requested.emit("B")
-    d = plugin._add_data_dialog
+    d = plugin.add_data_flow.add_data_dialog
     assert d is not None and d.mode() == GPS  # B holds only GPS lines
     QgsSettings().setValue(MODE_KEY, GRID)
     plugin.survey_dock.import_requested.emit("A")  # raised, no files: switched to A's mode
-    assert plugin._add_data_dialog is d and d.mode() == GRID
+    assert plugin.add_data_flow.add_data_dialog is d and d.mode() == GRID
     assert d.grid_page.grid_combo.currentData() == "A"
     d.reject()
 
@@ -394,7 +394,7 @@ def test_the_toolbar_opens_the_grid_page_on_no_grid_and_gps_on_new_grid(
     monkeypatch.setattr(plugin.survey_dock, "target_grid_id", lambda: "A")
     QgsSettings().setValue(MODE_KEY, GPS)
     plugin.act_add_gpr.trigger()
-    d = plugin._add_data_dialog
+    d = plugin.add_data_flow.add_data_dialog
     assert d.mode() == GPS
     assert d.grid_page.grid_combo.currentData() is None and d.gps_page.target() is None
     plugin.survey_dock.import_requested.emit("A")  # a grid's own Add GPR data…: that grid
@@ -405,13 +405,13 @@ def test_the_toolbar_opens_the_grid_page_on_no_grid_and_gps_on_new_grid(
 def test_new_gpr_grid_opens_a_gpr_grid_dialog_sized_from_the_files(plugin, tmp_path):
     (tmp_path / "site").mkdir()
     plugin.session.new_site(tmp_path / "site")
-    plugin.open_add_data_dialog(None, GRID)
-    d = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GRID)
+    d = plugin.add_data_flow.add_data_dialog
     d.add_files(
         [synthetic_dzt(tmp_path / "raw", "FILE__001.DZT", n_traces=296, traces_per_metre=10.0)]
     )
     d.grid_page.new_grid_button.click()
-    g = plugin._grid_dialog
+    g = plugin.grid_dialog_flow.grid_dialog
     assert g is not None and g.instrument == "gpr" and not g.instrument_combo.isEnabled()
     assert (g.size_x.value(), g.size_y.value()) == (1.0, 30.0)
     assert (
@@ -426,11 +426,11 @@ def test_ok_makes_the_new_grid_the_imports_target_even_with_files_and_a_grid(plu
     (tmp_path / "site").mkdir()
     plugin.session.new_site(tmp_path / "site")
     plugin.session.add_grid(GRID_A)
-    plugin.open_add_data_dialog("A", GRID)
-    d = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog("A", GRID)
+    d = plugin.add_data_flow.add_data_dialog
     d.add_files([synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")])
     d.grid_page.new_grid_button.click()
-    g = plugin._grid_dialog
+    g = plugin.grid_dialog_flow.grid_dialog
     g.id_edit.setText("G2")
     g.accept()
     assert d.grid_page.grid_combo.currentData() == "G2"
@@ -441,10 +441,10 @@ def test_ok_makes_the_new_grid_the_imports_target_even_with_files_and_a_grid(plu
 def test_new_gpr_grid_with_no_files_opens_at_the_usual_size_and_still_adopts(plugin, tmp_path):
     (tmp_path / "site").mkdir()
     plugin.session.new_site(tmp_path / "site")
-    plugin.open_add_data_dialog(None, GRID)
-    d = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GRID)
+    d = plugin.add_data_flow.add_data_dialog
     d.grid_page.new_grid_button.click()
-    g = plugin._grid_dialog
+    g = plugin.grid_dialog_flow.grid_dialog
     assert (g.size_x.value(), g.size_y.value()) == (10.0, 10.0)
     assert g.files_hint.isHidden() and not g.instrument_combo.isEnabled()
     g.id_edit.setText("G1")
@@ -458,30 +458,32 @@ def test_new_gpr_grid_is_refused_while_another_grid_dialog_is_open(plugin, tmp_p
     plugin.session.new_site(tmp_path / "site")
     shown = []
     plugin.message = lambda text, level=None, **kw: shown.append(text)  # type: ignore[method-assign]
-    plugin.open_grid_dialog(None)
-    other = plugin._grid_dialog
-    plugin.open_add_data_dialog(None, GRID)
-    plugin._add_data_dialog.grid_page.new_grid_button.click()
-    assert plugin._grid_dialog is other and shown == ["Close the open grid dialog first."]
+    plugin.grid_dialog_flow.open_grid_dialog(None)
+    other = plugin.grid_dialog_flow.grid_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GRID)
+    plugin.add_data_flow.add_data_dialog.grid_page.new_grid_button.click()
+    assert plugin.grid_dialog_flow.grid_dialog is other and shown == [
+        "Close the open grid dialog first."
+    ]
     assert other.isVisible()
-    assert plugin._add_data_dialog.isVisible()
+    assert plugin.add_data_flow.add_data_dialog.isVisible()
     other.reject()
-    plugin._add_data_dialog.reject()
+    plugin.add_data_flow.add_data_dialog.reject()
 
 
 def test_new_gpr_grid_hides_add_data_until_its_grid_dialog_closes(plugin, tmp_path):
     (tmp_path / "site").mkdir()
     plugin.session.new_site(tmp_path / "site")
-    plugin.open_add_data_dialog(None, GRID)
-    d = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GRID)
+    d = plugin.add_data_flow.add_data_dialog
     d.grid_page.new_grid_button.click()
-    g = plugin._grid_dialog
+    g = plugin.grid_dialog_flow.grid_dialog
     assert d.isHidden() and g.isVisible()
     g.id_edit.setText("G2")
     g.accept()
     assert d.isVisible() and d.grid_page.grid_combo.currentData() == "G2"
     d.grid_page.new_grid_button.click()
-    g = plugin._grid_dialog
+    g = plugin.grid_dialog_flow.grid_dialog
     assert d.isHidden()
     g.reject()
     assert d.isVisible() and d.grid_page.grid_combo.currentData() == "G2"
@@ -493,13 +495,13 @@ def test_a_second_new_gpr_grid_click_raises_its_own_dialog_without_a_message(plu
     plugin.session.new_site(tmp_path / "site")
     shown = []
     plugin.message = lambda text, level=None, **kw: shown.append(text)  # type: ignore[method-assign]
-    plugin.open_add_data_dialog(None, GRID)
-    d = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GRID)
+    d = plugin.add_data_flow.add_data_dialog
     d.grid_page.new_grid_button.click()
-    g = plugin._grid_dialog
+    g = plugin.grid_dialog_flow.grid_dialog
     g.hide()  # as while a corner is picked
     d.grid_page.new_grid_button.click()
-    assert plugin._grid_dialog is g and g.isVisible()
+    assert plugin.grid_dialog_flow.grid_dialog is g and g.isVisible()
     assert shown == []
     g.reject()
     d.reject()
@@ -510,8 +512,8 @@ def test_a_slot_failure_on_new_gpr_grid_is_reported_not_raised(plugin, tmp_path,
     plugin.session.new_site(tmp_path / "site")
     shown = []
     plugin.message = lambda text, level=None, **kw: shown.append(text)  # type: ignore[method-assign]
-    plugin.open_add_data_dialog(None, GRID)
-    d = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GRID)
+    d = plugin.add_data_flow.add_data_dialog
 
     def boom(*_a, **_k):
         raise RuntimeError("no suggestion")
@@ -542,12 +544,12 @@ def test_a_grid_made_after_add_data_closed_is_added_and_retargets_nothing(plugin
     plugin.session.new_site(tmp_path / "site")
     shown = []
     plugin.message = lambda text, level=None, **kw: shown.append((text, level))  # type: ignore[method-assign]
-    plugin.open_add_data_dialog(None, GRID)
-    plugin._add_data_dialog.grid_page.new_grid_button.click()
-    g = plugin._grid_dialog
-    plugin._add_data_dialog.reject()
-    plugin.open_add_data_dialog(None, GRID)  # a different dialog now
-    reopened = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GRID)
+    plugin.add_data_flow.add_data_dialog.grid_page.new_grid_button.click()
+    g = plugin.grid_dialog_flow.grid_dialog
+    plugin.add_data_flow.add_data_dialog.reject()
+    plugin.add_data_flow.open_add_data_dialog(None, GRID)  # a different dialog now
+    reopened = plugin.add_data_flow.add_data_dialog
     g.id_edit.setText("G2")
     g.accept()
     assert plugin.session.grid("G2") is not None
@@ -561,8 +563,8 @@ def test_a_failed_switch_still_adds_the_grid_and_warns(plugin, tmp_path, monkeyp
 
     (tmp_path / "site").mkdir()
     plugin.session.new_site(tmp_path / "site")
-    plugin.open_add_data_dialog(None, GRID)
-    d = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GRID)
+    d = plugin.add_data_flow.add_data_dialog
 
     def boom(grid_id):
         raise RuntimeError("boom")
@@ -571,7 +573,7 @@ def test_a_failed_switch_still_adds_the_grid_and_warns(plugin, tmp_path, monkeyp
     shown = []
     plugin.message = lambda text, level=None, **kw: shown.append((text, level))  # type: ignore[method-assign]
     d.grid_page.new_grid_button.click()
-    g = plugin._grid_dialog
+    g = plugin.grid_dialog_flow.grid_dialog
     g.id_edit.setText("G2")
     g.accept()
     assert plugin.session.grid("G2") is not None
@@ -592,8 +594,8 @@ def test_imported_batches_reach_the_message_bar(plugin, tmp_path):
     plugin.session.add_grid(GRID_A)
     shown: list = []
     plugin.message = lambda text, level=None, title="nsgeo": shown.append((text, level))  # type: ignore[method-assign]
-    plugin.open_add_data_dialog("A", GRID)
-    d = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog("A", GRID)
+    d = plugin.add_data_flow.add_data_dialog
     d.add_files([synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")])
     d.accept()
     assert [t for t, _ in shown] == ["imported 1 line(s)"]
@@ -606,14 +608,17 @@ def test_a_dialog_destroyed_without_finished_is_cleared_too(plugin, tmp_path):
     (tmp_path / "site").mkdir()
     plugin.session.new_site(tmp_path / "site")
     plugin.session.add_grid(GRID_A)
-    plugin.open_add_data_dialog("A", GRID)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog("A", GRID)
+    dialog = plugin.add_data_flow.add_data_dialog
     dialog.setParent(None)
     dialog.deleteLater()
     QApplication.sendPostedEvents(dialog, QEvent.Type.DeferredDelete)
-    assert plugin._add_data_dialog is None
-    plugin.open_add_data_dialog("A", GRID)
-    assert plugin._add_data_dialog is not None and plugin._add_data_dialog is not dialog
+    assert plugin.add_data_flow.add_data_dialog is None
+    plugin.add_data_flow.open_add_data_dialog("A", GRID)
+    assert (
+        plugin.add_data_flow.add_data_dialog is not None
+        and plugin.add_data_flow.add_data_dialog is not dialog
+    )
 
 
 # ---- the grids move under an open dialog -------------------------------------------
@@ -1262,17 +1267,17 @@ def test_magnetometer_opens_the_mag_dialog_and_a_second_press_raises_it(plugin, 
 
     _, root = mag_site
     plugin.act_add_mag.trigger()
-    assert plugin._mag_import_dialog is None  # no site: nothing opens
+    assert plugin.add_data_flow.mag_import_dialog is None  # no site: nothing opens
     plugin.session.open_site(root / SURVEY_FILE)
     plugin.act_add_mag.trigger()
-    first = plugin._mag_import_dialog
+    first = plugin.add_data_flow.mag_import_dialog
     assert first is not None and first.isVisible()
     assert first.windowTitle() == "Add magnetometer data"
     plugin.act_add_mag.trigger()
-    assert plugin._mag_import_dialog is first
-    assert plugin._add_data_dialog is None  # GPR's dialog stays shut
+    assert plugin.add_data_flow.mag_import_dialog is first
+    assert plugin.add_data_flow.add_data_dialog is None  # GPR's dialog stays shut
     first.reject()
-    assert plugin._mag_import_dialog is None
+    assert plugin.add_data_flow.mag_import_dialog is None
 
 
 def test_neither_gpr_page_offers_a_magnetometer_grid(mag_site):
@@ -1440,20 +1445,20 @@ def test_import_and_add_another_ends_a_hand_on(session, tmp_path):
 def test_new_gpr_grid_after_import_and_add_another_targets_the_new_grid(plugin, tmp_path):
     (tmp_path / "site").mkdir()
     plugin.session.new_site(tmp_path / "site")
-    plugin.open_add_data_dialog(None, GRID)
-    d = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GRID)
+    d = plugin.add_data_flow.add_data_dialog
     d.add_files([synthetic_dzt(tmp_path / "raw1", "FILE__001.DZT")])
     d.grid_page.new_grid_button.click()
-    plugin._grid_dialog.id_edit.setText("B")
-    plugin._grid_dialog.accept()
+    plugin.grid_dialog_flow.grid_dialog.id_edit.setText("B")
+    plugin.grid_dialog_flow.grid_dialog.accept()
     assert d.grid_page.grid_combo.currentData() == "B"
     d.add_another_button.click()
     assert d.grid_page.grid_combo.currentData() is None
     d.add_files([synthetic_dzt(tmp_path / "raw2", "FILE__001.DZT")])
     d.grid_page.new_grid_button.click()
     assert d.isHidden()
-    plugin._grid_dialog.id_edit.setText("C")
-    plugin._grid_dialog.accept()
-    assert plugin._add_data_dialog is d
+    plugin.grid_dialog_flow.grid_dialog.id_edit.setText("C")
+    plugin.grid_dialog_flow.grid_dialog.accept()
+    assert plugin.add_data_flow.add_data_dialog is d
     assert d.isVisible() and d.grid_page.grid_combo.currentData() == "C"
     d.reject()

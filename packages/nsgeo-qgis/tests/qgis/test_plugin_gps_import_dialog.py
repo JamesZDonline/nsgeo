@@ -326,8 +326,8 @@ def test_lonlat_to_xy_keeps_nan_and_survives_a_point_the_transform_refuses(qgis_
 def test_import_uses_the_planned_lines_even_if_a_file_became_unreadable(plugin, tmp_path):
     raw = tmp_path / "raw"
     path = gps_file(raw, "FILE__001.DZT")
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     dialog.add_files([path])
     ready(dialog.gps_page)
     path.write_bytes(b"gone")  # unreadable now; planning already read it
@@ -342,8 +342,8 @@ def test_the_messages_after_the_count_are_warnings(plugin, tmp_path):
     shown: list = []
     plugin.message = lambda text, level=None, title="nsgeo": shown.append((text, level))  # type: ignore[method-assign]
     raw = tmp_path / "raw"
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     dialog.add_files([gps_file(raw, "FILE__001.DZT", {75: 5}), synthetic_dzt(raw, "FILE__002.DZT")])
     ready(dialog.gps_page)
     dialog.accept()
@@ -363,8 +363,8 @@ def test_import_adds_gps_lines_sets_the_site_crs_and_applies_the_shift(plugin, t
     b = gps_file(raw, "FILE__002.DZT")
     assert plugin.session.site_crs() is None
 
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     assert dialog is not None
     dialog.add_files([a, b])
     ready(dialog.gps_page)
@@ -385,15 +385,15 @@ def test_import_adds_gps_lines_sets_the_site_crs_and_applies_the_shift(plugin, t
         "FILE__002.DZT: its start runs 2.5 m before the first RTK fix",
         "FILE__002.DZT: its end runs 2.4 m past the last RTK fix",
     ]
-    assert plugin._add_data_dialog is None  # finished() ran
+    assert plugin.add_data_flow.add_data_dialog is None  # finished() ran
 
 
 def test_import_leaves_files_it_hands_on_out_of_the_summary(plugin, tmp_path):
     shown: list[str] = []
     plugin.message = lambda text, level=None, title="nsgeo": shown.append(text)  # type: ignore[method-assign]
     raw = tmp_path / "raw"
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     dialog.add_files([gps_file(raw, "FILE__001.DZT"), synthetic_dzt(raw, "FILE__002.DZT")])
     ready(dialog.gps_page)
     dialog.accept()
@@ -408,20 +408,20 @@ def test_a_file_outside_what_the_crs_can_place_is_not_handed_on(plugin, tmp_path
     shown: list[str] = []
     plugin.message = lambda text, level=None, title="nsgeo": shown.append(text)  # type: ignore[method-assign]
     raw = tmp_path / "raw"
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     dialog.add_files([gps_file(raw, "FILE__001.DZT"), gps_file(raw, "FILE__002.DZT", lon=-90.0)])
     ready(dialog.gps_page)
     dialog.accept()
     assert len(plugin.session.site.lines) == 1
     assert "not imported: FILE__002.DZT (outside what EPSG:32632 can place)" in shown
-    assert plugin._add_data_dialog is None  # nothing was handed on to Grid mode
+    assert plugin.add_data_flow.add_data_dialog is None  # nothing was handed on to Grid mode
 
 
 def test_an_import_into_a_site_with_grids_uses_their_crs(plugin, tmp_path, project_degrees):
     plugin.session.add_grid(Grid("A", (500_000.0, 5_000_000.0), 0.0, 5.0, 11.0, "EPSG:32632", 0.5))
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     dialog.add_files([gps_file(tmp_path / "raw", "FILE__001.DZT")])
     assert dialog.gps_page.crs_label.text() == "EPSG:32632"
     assert dialog.gps_page.note_label.text() == "picked for you: the CRS the site's other grids use"
@@ -433,8 +433,8 @@ def test_an_import_into_a_site_with_grids_uses_their_crs(plugin, tmp_path, proje
 
 
 def test_import_after_the_site_was_replaced_adds_nothing(plugin, tmp_path):
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     dialog.add_files([gps_file(tmp_path / "raw", "FILE__001.DZT")])
     other = tmp_path / "other"
     other.mkdir()
@@ -443,13 +443,13 @@ def test_import_after_the_site_was_replaced_adds_nothing(plugin, tmp_path):
     dialog.accept()
     assert dialog.gps_page.status.text() == "The site changed; nothing was imported."
     assert plugin.session.site.lines == [] and plugin.session.site_crs() is None
-    assert plugin._add_data_dialog is dialog  # still open
+    assert plugin.add_data_flow.add_data_dialog is dialog  # still open
     dialog.reject()
 
 
 def test_import_after_the_site_was_closed_adds_nothing(plugin, tmp_path):
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     dialog.add_files([gps_file(tmp_path / "raw", "FILE__001.DZT")])
     plugin.session.close_site()
     dialog.accept()
@@ -460,8 +460,8 @@ def test_import_after_the_site_was_closed_adds_nothing(plugin, tmp_path):
 def test_a_site_crs_that_appeared_while_the_dialog_was_open_replans_instead_of_importing(
     plugin, tmp_path, project_degrees
 ):
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     dialog.add_files([gps_file(tmp_path / "raw", "FILE__001.DZT")])
     assert dialog.gps_page.crs_label.text() == "EPSG:32632"
     plugin.session.add_grid(Grid("A", (500_000.0, 5_000_000.0), 0.0, 5.0, 11.0, "EPSG:32633", 0.5))
@@ -475,13 +475,13 @@ def test_a_site_crs_that_appeared_while_the_dialog_was_open_replans_instead_of_i
 def test_a_file_already_in_the_site_cannot_be_imported_twice(plugin, tmp_path):
     raw = tmp_path / "raw"
     path = gps_file(raw, "FILE__001.DZT")
-    plugin.open_add_data_dialog(None, GPS)
-    first = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    first = plugin.add_data_flow.add_data_dialog
     first.add_files([path])
     ready(first.gps_page)
     first.accept()
-    plugin.open_add_data_dialog(None, GPS)
-    second = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    second = plugin.add_data_flow.add_data_dialog
     second.add_files([path])
     assert cells(second.gps_page, 0)[COL_STATUS].startswith("already in the site")
     second.reject()
@@ -491,12 +491,12 @@ def test_a_file_already_in_the_site_cannot_be_imported_twice(plugin, tmp_path):
 
 
 def test_the_gps_import_dialog_is_single_instance_and_closes_on_unload(plugin):
-    plugin.open_add_data_dialog(None, GPS)
-    first = plugin._add_data_dialog
-    plugin.open_add_data_dialog(None, GPS)
-    assert plugin._add_data_dialog is first
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    first = plugin.add_data_flow.add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    assert plugin.add_data_flow.add_data_dialog is first
     plugin.unload()
-    assert plugin._add_data_dialog is None
+    assert plugin.add_data_flow.add_data_dialog is None
 
 
 def test_the_tape_import_still_places_by_the_tapes_beside_a_dzg(session, tmp_path):
@@ -519,8 +519,8 @@ def test_the_tape_import_still_places_by_the_tapes_beside_a_dzg(session, tmp_pat
 def test_importing_the_first_gps_survey(plugin, project_degrees):
     shown: list[str] = []
     plugin.message = lambda text, level=None, title="nsgeo": shown.append(text)  # type: ignore[method-assign]
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     dialog.add_files(list(GPS_LINES))
     assert [r.refusal for r in dialog.gps_page.rows] == [None] * len(GPS_LINES)
     ready(dialog.gps_page)
@@ -718,8 +718,8 @@ def test_a_typed_spacing_sticks_through_adding_a_file_and_sets_the_grids_width(s
 def test_import_makes_the_grid_and_the_lines_in_one_step(plugin, tmp_path):
     shown: list[str] = []
     plugin.message = lambda text, level=None, title="nsgeo": shown.append(text)  # type: ignore[method-assign]
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     d = dialog.gps_page
     d.add_files(zigzag(tmp_path / "raw"))
     d.name_edit.setText("G4")
@@ -988,8 +988,8 @@ def canvas_corners(plugin, grid):
 
 def test_the_new_grid_is_previewed_dashed_on_the_map_and_cleared_when_it_is_not(plugin, tmp_path):
     plugin.session.add_grid(Grid("A", (0.0, 0.0), 0.0, 5.0, 5.0, "EPSG:32632", 0.5))
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     overlay = dialog.overlay
     assert overlay is not None and overlay.grid is None
     d = dialog.gps_page
@@ -1013,8 +1013,8 @@ def test_the_new_grid_is_previewed_dashed_on_the_map_and_cleared_when_it_is_not(
 
 @pytest.mark.parametrize("how", ["accept", "reject", "close"])
 def test_the_preview_leaves_the_map_however_the_dialog_finishes(plugin, tmp_path, how):
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     overlay = dialog.overlay
     d = dialog.gps_page
     d.add_files(zigzag(tmp_path / "raw"))
@@ -1022,23 +1022,23 @@ def test_the_preview_leaves_the_map_however_the_dialog_finishes(plugin, tmp_path
     assert overlay.grid is not None
     getattr(dialog, how)()
     assert overlay.disposed
-    assert plugin._add_data_dialog is None
+    assert plugin.add_data_flow.add_data_dialog is None
 
 
 def test_a_dialog_destroyed_without_finishing_still_gives_the_preview_back(plugin, tmp_path):
     from qgis.PyQt import sip
 
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     overlay = dialog.overlay
     dialog.setParent(None)
     sip.delete(dialog)
-    assert overlay.disposed and plugin._add_data_dialog is None
+    assert overlay.disposed and plugin.add_data_flow.add_data_dialog is None
 
 
 def test_the_site_closing_under_a_previewing_dialog_refuses_the_import(plugin, tmp_path):
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     d = dialog.gps_page
     d.add_files(zigzag(tmp_path / "raw"))
     d.name_edit.setText("G4")
@@ -1053,8 +1053,8 @@ def test_the_site_closing_under_a_previewing_dialog_refuses_the_import(plugin, t
 
 @pytest.mark.skipif(not GPS_LINES, reason="no GPS-recorded DZT files in tests/data/local")
 def test_the_sixty_real_lines_fit_a_new_grid_they_sit_inside(plugin, project_degrees):
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     d = dialog.gps_page
     d.add_files(list(GPS_LINES))
     d.name_edit.setText("G1")

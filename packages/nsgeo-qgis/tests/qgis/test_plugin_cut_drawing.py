@@ -11,7 +11,7 @@ from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo_qgis.maptools.cut_tool import CutTool
-from nsgeo_qgis.plugin import (
+from nsgeo_qgis.plugin_parts.cut_drawing import (
     CUT_HINT_TEXT,
     CUT_OPEN_FAILED_TEXT,
     CUT_REFUSED_TEXT,
@@ -181,7 +181,7 @@ def test_a_point_that_is_not_finite_is_not_called_too_few(drawing):
     """`Cut.new` refuses a non-finite vertex with a ValueError too; it is not "two
     different points" (#171 §4)."""
     d = drawing
-    d.plugin._on_cut_drawn([QgsPointXY(310, 210), QgsPointXY(float("inf"), 240)])
+    d.plugin.cut_drawing._on_cut_drawn([QgsPointXY(310, 210), QgsPointXY(float("inf"), 240)])
     texts = _bar(d.bar)
     assert TOO_FEW_TEXT not in texts
     assert [t for t in texts if t.startswith(CUT_REFUSED_TEXT.format(reason=""))], texts
@@ -197,7 +197,7 @@ def test_a_cut_added_but_not_opened_says_so(drawing, monkeypatch):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(d.session, "open_line", refuse)
-    d.plugin._on_cut_drawn([QgsPointXY(310, 210), QgsPointXY(340, 240)])
+    d.plugin.cut_drawing._on_cut_drawn([QgsPointXY(310, 210), QgsPointXY(340, 240)])
     (key,) = d.session.cut_keys()
     texts = _bar(d.bar)
     assert CUT_OPEN_FAILED_TEXT.format(name="Cut 1", reason="boom") in texts
@@ -207,7 +207,7 @@ def test_a_cut_added_but_not_opened_says_so(drawing, monkeypatch):
 def test_no_grid_reachable_from_the_canvas_crs_says_so(drawing, monkeypatch):
     """When no grid's CRS can be reached from the canvas, the click is not "outside a
     grid": the transform is the reason (#171 §4)."""
-    from nsgeo_qgis import plugin as plugin_module
+    import nsgeo_qgis.plugin_parts.cut_drawing as cut_drawing_module
 
     d = drawing
 
@@ -217,8 +217,8 @@ def test_no_grid_reachable_from_the_canvas_crs_says_so(drawing, monkeypatch):
 
         return SimpleNamespace(transform=fail)
 
-    monkeypatch.setattr(plugin_module, "crs_transform", unreachable)
-    d.plugin._on_cut_drawn([QgsPointXY(310, 210), QgsPointXY(340, 240)])
+    monkeypatch.setattr(cut_drawing_module, "crs_transform", unreachable)
+    d.plugin.cut_drawing._on_cut_drawn([QgsPointXY(310, 210), QgsPointXY(340, 240)])
     texts = _bar(d.bar)
     assert NO_GRID_REACHABLE_TEXT in texts
     assert OUTSIDE_TEXT not in texts
@@ -278,7 +278,7 @@ def test_a_cut_drawn_on_a_geographic_canvas_lands_in_grid_metres(
         world = grid.to_world(local)
         points = [to_geo.transform(QgsPointXY(float(x), float(y))) for x, y in world]
 
-        plugin._on_cut_drawn(points)
+        plugin.cut_drawing._on_cut_drawn(points)
 
         (key,) = plugin.session.cut_keys()
         got = np.asarray(plugin.session.cut_for_key(key).vertices)
@@ -297,7 +297,7 @@ def test_another_map_tool_unchecks_cut(drawing):
     d.canvas.setMapTool(pan)
 
     assert not d.plugin.act_cut.isChecked()
-    assert d.plugin._cut_tool is None
+    assert d.plugin.cut_drawing._cut_tool is None
     assert CUT_HINT_TEXT not in _bar(d.bar)
     d.canvas.unsetMapTool(pan)
 
@@ -305,10 +305,10 @@ def test_another_map_tool_unchecks_cut(drawing):
 def test_the_first_point_alone_chooses_the_grid(drawing, monkeypatch):
     # A later point that will not transform must not make the plugin skip the
     # grid the first click is in and take another, or none: it says why.
-    from nsgeo_qgis import plugin as plugin_module
+    import nsgeo_qgis.plugin_parts.cut_drawing as cut_drawing_module
 
     d = drawing
-    real = plugin_module.crs_transform
+    real = cut_drawing_module.crs_transform
 
     def pick(canvas_crs, grid_crs, project):
         transform = real(canvas_crs, grid_crs, project)
@@ -317,7 +317,7 @@ def test_the_first_point_alone_chooses_the_grid(drawing, monkeypatch):
             transform=lambda p: (_ for _ in ()).throw(QgsCsException()) if p.x() > 500 else p
         )
 
-    monkeypatch.setattr(plugin_module, "crs_transform", pick)
+    monkeypatch.setattr(cut_drawing_module, "crs_transform", pick)
     d.plugin.act_cut.trigger()
 
     _draw(d, (310, 210), (600, 240))

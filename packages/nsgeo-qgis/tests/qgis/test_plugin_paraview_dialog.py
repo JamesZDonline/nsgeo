@@ -14,8 +14,8 @@ from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
 from nsgeo_qgis import paraview_export
-from nsgeo_qgis import plugin as plugin_module
 from nsgeo_qgis.paraview_export import ParaViewExport, paraview_folder
+from nsgeo_qgis.plugin_parts import analysis3d_flow
 from nsgeo_qgis.ui.paraview_dialog import ParaViewExportDialog
 from plugin_testing import synthetic_dzt
 from qgis.core import QgsSettings
@@ -33,7 +33,7 @@ PRESET = [
 def plugin(fake_iface, tmp_path, answer_modal):
     import nsgeo_qgis
 
-    QgsSettings().remove(plugin_module._PARAVIEW_KEY)
+    QgsSettings().remove(analysis3d_flow._PARAVIEW_KEY)
     plugin = nsgeo_qgis.classFactory(fake_iface)
     plugin.initGui()
     s = plugin.session
@@ -52,7 +52,7 @@ def plugin(fake_iface, tmp_path, answer_modal):
     dock.transform_combo.set_value("amp_envelope")
     assert dock.engine.wait_for_preparation(20_000), "preparation did not finish"
     yield plugin, s
-    QgsSettings().remove(plugin_module._PARAVIEW_KEY)
+    QgsSettings().remove(analysis3d_flow._PARAVIEW_KEY)
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
     plugin.unload()
 
@@ -175,7 +175,7 @@ def test_accepting_remembers_the_grids_volume_record_and_the_paraview_path(
     _open_dialog(plugin_obj, drive_dialog, driver)
     assert s.volume_record("A")["dz_ns"] == pytest.approx(0.5)
     assert s.volume_record("A")["stretch"] == pytest.approx(2.0)
-    assert QgsSettings().value(plugin_module._PARAVIEW_KEY) == "/no/such/paraview"
+    assert QgsSettings().value(analysis3d_flow._PARAVIEW_KEY) == "/no/such/paraview"
     assert paraview_folder(s, "A").is_dir()
     assert any("Exported A for ParaView to" in m for m in message_log)
 
@@ -260,9 +260,9 @@ def test_a_paraview_that_will_not_start_says_how_to_open(plugin, drive_dialog, m
 
 
 def test_launch_paraview_refuses_an_empty_or_missing_program(tmp_path):
-    assert not plugin_module.launch_paraview("", tmp_path)
-    assert not plugin_module.launch_paraview(str(tmp_path / "nothing"), tmp_path)
-    assert not plugin_module.launch_paraview(str(tmp_path), tmp_path)  # a folder
+    assert not analysis3d_flow.launch_paraview("", tmp_path)
+    assert not analysis3d_flow.launch_paraview(str(tmp_path / "nothing"), tmp_path)
+    assert not analysis3d_flow.launch_paraview(str(tmp_path), tmp_path)  # a folder
 
 
 def test_with_no_paraview_path_it_writes_and_says_how_to_open(plugin, drive_dialog, message_log):
@@ -278,7 +278,7 @@ def test_a_cancelled_export_reports_cancelled_and_writes_nothing(
 ):
     plugin_obj, s = plugin
     monkeypatch.setattr(
-        plugin_obj,
+        plugin_obj.analysis3d_flow,
         "_export_progress",
         lambda title, total, show_now=False: (lambda done, of: done == 0, _FakeBar()),
     )
@@ -307,7 +307,7 @@ def test_the_progress_dialog_shows_at_once_and_says_it_is_preparing(
 ):
     plugin_obj, _s = plugin
     seen: dict = {}
-    real = plugin_obj._export_progress
+    real = plugin_obj.analysis3d_flow._export_progress
 
     def spy(title, total, show_now=False):
         callback, bar = real(title, total, show_now=show_now)
@@ -319,7 +319,7 @@ def test_the_progress_dialog_shows_at_once_and_says_it_is_preparing(
 
         return wrapped, bar
 
-    monkeypatch.setattr(plugin_obj, "_export_progress", spy)
+    monkeypatch.setattr(plugin_obj.analysis3d_flow, "_export_progress", spy)
     _open_dialog(plugin_obj, drive_dialog, lambda d: d.export_button.click())
     assert seen["title"] == "Exporting for ParaView" and seen["show_now"] is True
     assert seen["labels"][0] == "Preparing lines…"
@@ -438,7 +438,7 @@ def test_paraview_really_starts_in_the_parent_with_the_scene_dir_in_its_environm
     exe.chmod(0o755)
     folder = tmp_path / "site" / "paraview" / "A"
     folder.mkdir(parents=True)
-    assert plugin_module.launch_paraview(str(exe), folder)
+    assert analysis3d_flow.launch_paraview(str(exe), folder)
     deadline = time.monotonic() + 10
     while not (out.exists() and out.read_text().count("\n") >= 3) and time.monotonic() < deadline:
         time.sleep(0.05)
@@ -452,7 +452,7 @@ def test_the_entry_refuses_while_a_geotiff_export_runs(
 ):
     plugin_obj, s = plugin
     with monkeypatch.context() as m:  # undone before the fixture unloads the plugin
-        m.setattr(plugin_module, "running_export", lambda: object())
+        m.setattr(analysis3d_flow, "running_export", lambda: object())
         calls = _open_dialog(plugin_obj, drive_dialog, lambda d: d.reject())
     assert calls == []
     assert any("an export is already running" in m for m in message_log)

@@ -630,7 +630,7 @@ def test_a_scope_change_reaches_the_scene(surface_plugin):
 
 def test_a_scope_change_schedules_a_refresh_of_an_open_view(surface_plugin):
     plugin = surface_plugin
-    plugin.open_view3d()
+    plugin.analysis3d_flow.open_view3d()
     refreshed = []
     real = plugin.scene3d.refresh
     plugin.scene3d.refresh = lambda: (refreshed.append(1), real())
@@ -652,7 +652,7 @@ def test_the_scene_follows_the_combo_through_repeat_switches_and_keeps_its_grid_
     )
     combo = plugin.slices_dock.grid_combo
     assert combo.findText(B) >= 0
-    plugin.open_view3d()
+    plugin.analysis3d_flow.open_view3d()
     assert plugin.scene3d.grid_id == GRID.id
     for want in (B, A, B, A):
         combo.setCurrentText(want)
@@ -672,7 +672,7 @@ def test_an_unexpected_failure_opening_the_view_is_reported_not_raised(surface_p
         raise OSError("disk gone")
 
     plugin.scene3d.open = boom
-    plugin.open_view3d()
+    plugin.analysis3d_flow.open_view3d()
     assert messages == [VIEW_FAILED.format(error=OSError("disk gone"))]
 
 
@@ -681,7 +681,7 @@ def test_open_with_no_grid_warns_in_the_message_bar_and_does_not_raise(surface_p
     plugin.slices_dock.grid_combo.clear()
     messages = []
     plugin.message = lambda text, level=None, *a, **k: messages.append(text)
-    plugin.open_view3d()
+    plugin.analysis3d_flow.open_view3d()
     assert messages == [NO_GRID] and not plugin.scene3d.is_open()
 
 
@@ -690,7 +690,7 @@ def test_a_refused_view_warns_in_the_message_bar(surface_plugin):
     plugin.iface.refuse3d = True
     messages = []
     plugin.message = lambda text, level=None, *a, **k: messages.append(text)
-    plugin.open_view3d()
+    plugin.analysis3d_flow.open_view3d()
     assert messages == [VIEW_REFUSED] and not plugin.scene3d.is_open()
 
 
@@ -700,7 +700,7 @@ def test_closing_the_site_closes_the_view(surface_plugin):
     (record,) = plugin.surfaces.records()
     plugin.surfaces.build([record.feature_id], progress=_noop)
     plugin.surface_layers.sync()
-    plugin.open_view3d()
+    plugin.analysis3d_flow.open_view3d()
     assert plugin.scene3d.is_open() and _scene_layers_in_project()
     shown = list(plugin.surface_layers.layers_by_feature().values())
     assert shown and all(lyr.renderer3D() is not None for lyr in shown)
@@ -731,14 +731,14 @@ def test_a_failing_close_does_not_escape_the_site_closed_slot(surface_plugin):
     real = plugin.scene3d.close
     plugin.scene3d.close = boom
     try:
-        plugin._close_view3d()  # logs, never raises
+        plugin.analysis3d_flow.close_view3d()  # logs, never raises
     finally:
         plugin.scene3d.close = real
 
 
 def test_unload_closes_the_view(surface_plugin):
     plugin = surface_plugin
-    plugin.open_view3d()
+    plugin.analysis3d_flow.open_view3d()
     iface = plugin.iface
     plugin.unload()
     assert VIEW_NAME not in iface.canvases3d

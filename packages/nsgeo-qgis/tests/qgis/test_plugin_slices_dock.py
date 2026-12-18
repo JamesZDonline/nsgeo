@@ -4565,7 +4565,7 @@ def test_saving_a_cube_takes_the_last_restore_s_notes_down(docked_zeroed):
     note = old_cube_note(-dock.engine.median_zero())
     assert _notes(dock) == [note]
 
-    # Recorded as `plugin.save_cube` records it; `_save_cube` refills with no `select`.
+    # Recorded as `SliceExportFlow.save_cube` records it; `_save_cube` refills with no `select`.
     _save_cube(dock, session, "A__saved", dock.view_settings(), time_base=TIME_BASE_TIME_ZERO)
     assert dock.cube_combo.currentText() == "A__old"
     assert _notes(dock) == [note]

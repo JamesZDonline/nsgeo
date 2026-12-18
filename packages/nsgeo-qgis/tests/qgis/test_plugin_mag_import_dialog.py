@@ -342,24 +342,24 @@ def test_add_data_names_magnetometer_after_gpr_and_is_greyed_until_a_site_is_ope
 def test_new_mag_grid_opens_the_grid_dialog_as_magnetometer(plugin, mag_site):
     _, root = mag_site
     _open(plugin, root)
-    plugin.open_mag_import_dialog(None)
-    plugin._mag_import_dialog.new_grid_requested.emit()
-    assert plugin._grid_dialog is not None
-    assert plugin._grid_dialog.instrument_combo.currentText() == "Magnetometer"
-    plugin._grid_dialog.reject()
+    plugin.add_data_flow.open_mag_import_dialog(None)
+    plugin.add_data_flow.mag_import_dialog.new_grid_requested.emit()
+    assert plugin.grid_dialog_flow.grid_dialog is not None
+    assert plugin.grid_dialog_flow.grid_dialog.instrument_combo.currentText() == "Magnetometer"
+    plugin.grid_dialog_flow.grid_dialog.reject()
 
 
 def test_the_survey_panels_import_request_opens_the_dialog_on_that_grid(plugin, mag_site):
     _, root = mag_site
     _open(plugin, root)
     plugin.survey_dock.mag_import_requested.emit("M2")
-    assert plugin._mag_import_dialog is not None
-    first = plugin._mag_import_dialog
+    assert plugin.add_data_flow.mag_import_dialog is not None
+    first = plugin.add_data_flow.mag_import_dialog
     plugin.survey_dock.mag_import_requested.emit("M2")
-    assert plugin._mag_import_dialog is first  # one at a time
+    assert plugin.add_data_flow.mag_import_dialog is first  # one at a time
     first.reject()
     QCoreApplication.processEvents()
-    assert plugin._mag_import_dialog is None
+    assert plugin.add_data_flow.mag_import_dialog is None
 
 
 def test_a_file_already_on_the_site_is_left_out_and_named(mag_site, dialog, folder):
@@ -394,21 +394,21 @@ def test_a_file_that_moved_to_another_grid_after_adding_refuses_the_whole_import
 def test_a_slot_failure_on_new_mag_grid_is_reported_not_raised(plugin, mag_site, monkeypatch):
     _, root = mag_site
     _open(plugin, root)
-    plugin.open_mag_import_dialog(None)
+    plugin.add_data_flow.open_mag_import_dialog(None)
 
     def boom(*_a, **_k):
         raise RuntimeError("no grid dialog")
 
-    monkeypatch.setattr(plugin, "open_grid_dialog", boom)
-    plugin._mag_import_dialog.new_grid_requested.emit()
+    monkeypatch.setattr(plugin.grid_dialog_flow, "open_grid_dialog", boom)
+    plugin.add_data_flow.mag_import_dialog.new_grid_requested.emit()
     assert any("no grid dialog" in m for m in plugin.messages)
 
 
 def test_the_summary_says_how_many_readings_are_missing_and_where(plugin, mag_site):
     _, root = mag_site
     _open(plugin, root)
-    plugin.open_mag_import_dialog("M2")
-    d = plugin._mag_import_dialog
+    plugin.add_data_flow.open_mag_import_dialog("M2")
+    d = plugin.add_data_flow.mag_import_dialog
     d.add_files([synthetic_grad601(root / "raw" / "mag", "m3.dat", missing=((2, 3, 6),))])
     d.accept()
     assert "m3.dat: 6 readings are missing data, on traverse 3." in plugin.messages
@@ -418,8 +418,8 @@ def test_the_import_reports_every_file_in_one_message_that_stays(plugin, mag_sit
     _, root = mag_site
     _open(plugin, root)
     _fresh_grid(plugin.session, "M3")
-    plugin.open_mag_import_dialog("M2")
-    d = plugin._mag_import_dialog
+    plugin.add_data_flow.open_mag_import_dialog("M2")
+    d = plugin.add_data_flow.mag_import_dialog
     folder = root / "raw" / "mag"
     d.add_files(
         [
@@ -440,8 +440,8 @@ def test_importing_shows_the_mag_panel_on_the_imported_grid(plugin, mag_site):
     _, root = mag_site
     _open(plugin, root)
     assert plugin.mag_dock.isHidden()
-    plugin.open_mag_import_dialog("M2")
-    d = plugin._mag_import_dialog
+    plugin.add_data_flow.open_mag_import_dialog("M2")
+    d = plugin.add_data_flow.mag_import_dialog
     d.add_files([synthetic_grad601(root / "raw" / "mag", "m3.dat")])
     d.accept()
     assert not plugin.mag_dock.isHidden()
@@ -454,6 +454,6 @@ def test_magnetometer_starts_from_the_survey_panels_mag_grid(plugin, mag_site, m
     _fresh_grid(plugin.session, "M3")
     monkeypatch.setattr(plugin.survey_dock, "target_mag_grid_id", lambda: "M3")
     plugin.act_add_mag.trigger()
-    d = plugin._mag_import_dialog
+    d = plugin.add_data_flow.mag_import_dialog
     d.add_files([synthetic_grad601(root / "raw" / "mag", "m3.dat")])
     assert d.row_grid(0) == "M3"  # not the first free grid, M2

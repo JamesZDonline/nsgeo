@@ -249,7 +249,7 @@ def test_grid_dialog_lights_the_picked_fits_curve_when_its_line_is_open(
 
     drive_dialog(VelocityDialog, "show", _drive)
 
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
 
     assert refs[1][0] == plugin.session.current_key
     assert seen[0][0] == pytest.approx(40, abs=0.5)
@@ -382,7 +382,7 @@ def test_grid_dialog_apply_of_an_average_sets_grid_velocity_and_record_not_line_
     s.apply_line_velocity(k2, VelocityModel.constant(0.0889), None)
     drive_dialog(VelocityDialog, "show", lambda d: (d.use_average_button.click(), d.accept()))
 
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
 
     expected, _ = _saved_mean(plugin, refs)
     grid = s.grid("A")
@@ -413,7 +413,7 @@ def test_grid_dialog_a_picked_row_records_that_lines_fit(plugin, drive_dialog, m
 
     drive_dialog(VelocityDialog, "show", _drive)
 
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
 
     grid = s.grid("A")
     picked = s.line_for_key(refs[2][0]).velocity_fits[refs[2][1]]
@@ -486,7 +486,7 @@ def test_grid_dialog_ticks_changed_after_use_average_drop_the_record(
         d.accept()
 
     drive_dialog(VelocityDialog, "show", _drive)
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
 
     grid = s.grid("A")
     assert grid.velocity is not None and grid.velocity_source is None
@@ -497,7 +497,7 @@ def test_grid_dialog_ticks_changed_after_use_average_drop_the_record(
         d.accept()
 
     drive_dialog(VelocityDialog, "show", _drive_again)
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
 
     record = s.grid("A").velocity_source
     assert [(m.line_key, m.fit_id) for m in record.members] == [refs[0], refs[2]]
@@ -544,7 +544,7 @@ def test_grid_dialog_an_untouched_apply_keeps_the_record_as_it_was(
     record = _record(plugin, refs[1:3])
     drive_dialog(VelocityDialog, "show", lambda d: d.accept())
 
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
 
     assert s.grid("A").velocity_source == record
     assert s.grid("A").velocity == VelocityModel.constant(record.v_m_ns)
@@ -570,7 +570,7 @@ def test_grid_dialog_an_untouched_apply_writes_nothing(plugin, drive_dialog, mes
         before = s.grid("A")
         drive_dialog(VelocityDialog, "show", lambda d: d.accept())
 
-        plugin.open_grid_velocity_dialog("A")
+        plugin.velocity_flow.open_grid_velocity_dialog("A")
 
         assert changed == [] and dirtied == []
         assert not s.dirty
@@ -607,7 +607,7 @@ def test_grid_dialog_a_typed_number_drops_the_record(plugin, drive_dialog, messa
     _record(plugin, refs[1:3])
     drive_dialog(VelocityDialog, "show", lambda d: (d.spin.setValue(0.078), d.accept()))
 
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
 
     assert s.grid("A").velocity == VelocityModel.constant(0.078)
     assert s.grid("A").velocity_source is None
@@ -712,7 +712,7 @@ def test_grid_dialog_with_no_fits_says_so_and_still_applies_a_typed_velocity(
 
     drive_dialog(VelocityDialog, "show", _drive)
 
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
 
     assert seen == [(0, "No fits on this grid's lines yet", False, False, 0.0, False)]
     assert s.grid("A").velocity == VelocityModel.constant(0.095)
@@ -732,7 +732,7 @@ def test_grid_dialog_clear_drops_velocity_and_record(plugin, drive_dialog, messa
     _record(plugin, refs)
     drive_dialog(VelocityDialog, "show", lambda d: d.clear_button.click())
 
-    plugin.open_grid_velocity_dialog("A")
+    plugin.velocity_flow.open_grid_velocity_dialog("A")
 
     assert s.grid("A").velocity is None and s.grid("A").velocity_source is None
     assert len(s.line_for_key(refs[0][0]).velocity_fits) == 2  # the fits themselves stay
@@ -785,12 +785,13 @@ def test_set_velocity_on_a_grid_row_opens_the_grid_velocity_dialog(
     (dialog,) = calls
     assert isinstance(dialog, VelocityDialog)
     assert dialog.grid_id == "A" and dialog.key is None
-    assert plugin._grid_dialog is None  # not Edit grid
+    assert plugin.grid_dialog_flow.grid_dialog is None  # not Edit grid
     assert message_log == []
 
 
 def test_a_stale_grid_id_is_reported_not_raised(plugin, fake_iface):
-    plugin.open_grid_velocity_dialog("gone")  # the autouse fixture fails on a swallowed error
+    # the autouse fixture fails on a swallowed error
+    plugin.velocity_flow.open_grid_velocity_dialog("gone")
     item = fake_iface.messageBar().currentItem()
     assert item is not None and "gone" in item.text()
 

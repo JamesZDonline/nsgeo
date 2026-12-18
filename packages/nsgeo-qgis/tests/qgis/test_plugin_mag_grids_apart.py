@@ -5,7 +5,7 @@ from __future__ import annotations
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
-from nsgeo_qgis.plugin import OUTSIDE_TEXT
+from nsgeo_qgis.plugin_parts.cut_drawing import OUTSIDE_TEXT
 from nsgeo_qgis.ui import site_scope
 from nsgeo_qgis.ui.edit_lines_dialog import EditLinesDialog
 from nsgeo_qgis.ui.import_dialog import GridImportPage
@@ -88,11 +88,11 @@ def test_a_cut_cannot_start_on_a_mag_grid(real_iface, tmp_path, answer_modal):
         )
         click = [QgsPointXY(350.0, 250.0)]
         # A mag grid is no grid for a cut: main's refusal for a click outside every grid.
-        assert plugin._cut_grid_and_vertices(click) == OUTSIDE_TEXT
+        assert plugin.cut_drawing._cut_grid_and_vertices(click) == OUTSIDE_TEXT
         session.add_grid(Grid("G", (320.0, 220.0), 0.0, 100.0, 100.0, "EPSG:32616", 0.5))
         path = synthetic_dzt(tmp_path / "raw", "FILE__001.DZT", n_traces=60)
         session.add_lines([Line.open(path, GridPlacement("G", "y", 10.0, 0.0, 1, "a"))])
-        found = plugin._cut_grid_and_vertices(click)
+        found = plugin.cut_drawing._cut_grid_and_vertices(click)
         assert found is not None and found[0] == "G"
     finally:
         answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)

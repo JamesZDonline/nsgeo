@@ -193,10 +193,10 @@ def test_plugin_routes_strip_edits_through_replace_step(fake_iface, tmp_path, an
     plugin.processing_dock.add_step_with_dialog("gain_curve")
     plugin.processing_dock.list.setCurrentRow(1)
     assert not plugin.profile_dock.gain_strip.isHidden()
-    # The owner _sync_gain_strip gave the strip when row 1 was selected:
+    # The owner sync_gain_strip gave the strip when row 1 was selected:
     # a payload from the curve already on screen, not from another one.
     plugin.profile_dock.gain_strip.set_points(
-        [[-11.0, 0.0], [50.0, 6.0], [99.0, 0.0]], plugin._gain_owner
+        [[-11.0, 0.0], [50.0, 6.0], [99.0, 0.0]], plugin.gain_curve_link._gain_owner
     )
     plugin.profile_dock.gain_strip.points_changed.emit(plugin.profile_dock.gain_strip.points())
     assert s.stack_for(key).entries[1][0].params["points"][1] == [50.0, 6.0]
@@ -314,7 +314,7 @@ def test_a_malformed_strip_payload_is_reported_not_raised(fake_iface, tmp_path, 
     plugin, s, key = _plugin_with_time_zero_after_curve(fake_iface, tmp_path)
     try:
         step = s.stack_for(key).entries[0][0]
-        plugin._on_gain_points(pts)
+        plugin.gain_curve_link.on_gain_points(pts)
         assert s.stack_for(key).entries[0][0] is step
     finally:
         answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
@@ -323,7 +323,7 @@ def test_a_malformed_strip_payload_is_reported_not_raised(fake_iface, tmp_path, 
 
 def test_plugin_reports_a_bad_curve_edit_instead_of_raising(fake_iface, tmp_path, answer_modal):
     """`points_changed` is a public signal on a public widget: nothing
-    stops a payload reaching `_on_gain_points` that `GainStrip` itself
+    stops a payload reaching `on_gain_points` that `GainStrip` itself
     would never emit through its own UI (its "never below two" rule guards
     dragging/clicking, not this signal). `build_step`'s own `ValueError`
     ("gain_curve needs at least two control points") must be caught the
@@ -404,7 +404,7 @@ def test_dragging_a_point_past_its_neighbour_does_not_corrupt_it(
 ):
     """Every point_changed emitted mid-drag runs through NsgeoPlugin's own
     session.replace_step, which -- via stack_changed -> ProcessingDock.
-    rebuild() -> step_selected -- calls back into _sync_gain_strip ->
+    rebuild() -> step_selected -- calls back into sync_gain_strip ->
     show_gain_strip() -> GainStrip.set_points(). set_points() re-sorts the
     point list by time; the instant a drag carries a point's time past a
     neighbour's, that resort remaps GainStrip._drag's fixed index onto the
@@ -413,7 +413,7 @@ def test_dragging_a_point_past_its_neighbour_does_not_corrupt_it(
     new position -- the neighbour's own value was gone, not merely
     reordered. Verified directly with a plugin-level echo guard first (fix
     round 1's own review caught that that guard, compared unconditionally
-    in _sync_gain_strip rather than only during a live drag, hid the strip
+    in sync_gain_strip rather than only during a live drag, hid the strip
     forever after any edit -- see
     test_reselecting_a_curve_row_after_an_edit_still_shows_the_strip); the
     fix now lives at the actual point of contention instead:
@@ -482,7 +482,7 @@ def test_reselecting_a_curve_row_after_an_edit_still_shows_the_strip(
 ):
     """Fix round 1, Critical 1. The original fix for the neighbour-
     corruption bug above was a plugin-level marker: NsgeoPlugin recorded
-    the (key, row, step) it had just written and _sync_gain_strip skipped
+    the (key, row, step) it had just written and sync_gain_strip skipped
     resyncing when it saw that same triple come back through
     stack_changed -> rebuild() -> step_selected. That marker was compared
     unconditionally, not only while a drag was actually live, so it never
@@ -499,7 +499,7 @@ def test_reselecting_a_curve_row_after_an_edit_still_shows_the_strip(
     Fixed by retiring the marker entirely: GainStrip.set_points now
     ignores an external payload only while self._drag is not None (an
     actual live drag), which is the only time resyncing was ever unsafe,
-    so _sync_gain_strip can resync unconditionally on every real
+    so sync_gain_strip can resync unconditionally on every real
     reselection.
     """
     import nsgeo_qgis
@@ -520,10 +520,10 @@ def test_reselecting_a_curve_row_after_an_edit_still_shows_the_strip(
     plugin.processing_dock.list.setCurrentRow(1)
     assert not plugin.profile_dock.gain_strip.isHidden()
 
-    # The owner _sync_gain_strip gave the strip when row 1 was selected:
+    # The owner sync_gain_strip gave the strip when row 1 was selected:
     # a payload from the curve already on screen, not from another one.
     plugin.profile_dock.gain_strip.set_points(
-        [[-11.0, 0.0], [50.0, 6.0], [99.0, 0.0]], plugin._gain_owner
+        [[-11.0, 0.0], [50.0, 6.0], [99.0, 0.0]], plugin.gain_curve_link._gain_owner
     )
     plugin.profile_dock.gain_strip.points_changed.emit(plugin.profile_dock.gain_strip.points())
     assert s.stack_for(key).entries[1][0].params["points"][1] == [50.0, 6.0]
@@ -545,7 +545,7 @@ def test_a_row_change_mid_drag_never_writes_onto_the_newly_selected_step(
     incoming payload while `self._drag is not None` -- right for an echo
     of the strip's own edit, wrong for a payload belonging to a
     *different* step, which the strip had no way to tell apart.
-    Meanwhile `NsgeoPlugin._on_gain_points` resolved its write target
+    Meanwhile `GainCurveLink.on_gain_points` resolved its write target
     from `processing_dock.current_row()` at write time, a different
     source from the one the strip was loaded from. The strip takes no
     focus (it sets no focus policy, so pressing it never steals the
@@ -629,7 +629,7 @@ def test_a_stack_reorder_mid_drag_never_writes_onto_the_step_that_took_the_row(
     equal, `set_points` would refuse the payload as if it were the
     strip's own echo, and every later move of the gesture would go to the
     step that took the row -- the same corruption, one row along, with
-    the plugin-side identity barrier unable to catch it (`_sync_gain_strip`
+    the plugin-side identity barrier unable to catch it (`sync_gain_strip`
     has by then correctly recorded the new step as the one at that row).
     Verified: with the generation bump removed, this test writes the
     dragged curve onto the reordered step exactly as the `Key_Down`
@@ -706,7 +706,7 @@ def test_a_gain_write_is_refused_when_the_row_no_longer_holds_the_strips_step(
     matching plugin-side check, the same belt-and-braces shape
     `ProcessingDock._on_form_committed` already uses against
     `_shown_step`: before writing, the row must still hold the very step
-    object `_sync_gain_strip` handed the strip. Identity, not name --
+    object `sync_gain_strip` handed the strip. Identity, not name --
     two `gain_curve` steps in one stack share a name and are not the same
     step.
 
@@ -741,7 +741,7 @@ def test_a_gain_write_is_refused_when_the_row_no_longer_holds_the_strips_step(
 
     # The strip was built from row 1's step; pretend a desync left the
     # plugin holding row 0's step instead -- same name, different object.
-    plugin._gain_step = s.stack_for(key).entries[0][0]
+    plugin.gain_curve_link._gain_step = s.stack_for(key).entries[0][0]
     plugin.profile_dock.gain_points_changed.emit([[0.0, 0.0], [70.0, 21.0]])
 
     assert s.stack_for(key).entries[1][0] is before  # unchanged object: no replace_step ran
@@ -906,7 +906,7 @@ def test_a_buttonless_move_never_edits_a_stranded_drag(strip):
     `_drag` left set (by the pre-fix hide-mid-drag bug, or any future path
     this file cannot foresee) and no button held, a plain hover across the
     strip still rewrote the stranded index's point and emitted
-    `points_changed`, which `plugin.py` routes straight into
+    `points_changed`, which `gain_curve_link.py` routes straight into
     `session.replace_step` -- silently editing the user's gain curve on a
     hover. `mouseMoveEvent` now checks `event.buttons()` first, unrelated
     to whether `hideEvent` ever ran.
@@ -935,7 +935,7 @@ def test_a_strip_hidden_for_want_of_a_transform_reappears_once_profiles_load(
     own design (`view.transform is None`), with nothing to re-check it
     once a render eventually supplies one: `_render()` only calls
     `_sync_strip_mapping()`, never `show_gain_strip()`. Fixed by having
-    `NsgeoPlugin` re-run `_sync_gain_strip` on `line_loaded` too -- the one
+    `GainCurveLink` re-run `sync_gain_strip` on `line_loaded` too -- the one
     render-triggering signal that used to reach only `ProfileDock`.
 
     `dock.view.clear()` constructs the "nothing has rendered yet"
@@ -1014,10 +1014,10 @@ def test_gain_strip_slots_do_not_raise_after_unload(fake_iface, tmp_path):
     plugin.initGui()
     plugin.unload()
 
-    plugin._sync_gain_strip(0)  # must not raise
-    plugin._on_gain_points([[0.0, 0.0], [1.0, 1.0]])  # must not raise
-    plugin._on_gain_reset()  # must not raise
-    plugin._resync_gain_strip("x")  # must not raise
+    plugin.gain_curve_link.sync_gain_strip(0)  # must not raise
+    plugin.gain_curve_link.on_gain_points([[0.0, 0.0], [1.0, 1.0]])  # must not raise
+    plugin.gain_curve_link.on_gain_reset()  # must not raise
+    plugin.gain_curve_link.resync_gain_strip("x")  # must not raise
 
 
 # ---- headroom under the curve (#10) --------------------------------------
@@ -1205,7 +1205,7 @@ def test_a_line_without_profiles_does_not_inherit_the_previous_lines_band(curve_
     session.append_step(key_b, build_step("gain_curve", points=FLAT))
     session.open_line(key_b)
     assert dock.image is None
-    dock.show_gain_strip(FLAT, "c")  # what the plugin's _sync_gain_strip does
+    dock.show_gain_strip(FLAT, "c")  # what the plugin's gain_curve_link.sync_gain_strip does
     assert dock.gain_strip.headroom is None
     assert dock.gain_strip.trace is None
 
@@ -1494,11 +1494,11 @@ def test_a_refused_curve_snaps_back_with_a_toast(fake_iface, tmp_path, answer_mo
         before = s.stack_for(key).entries[0][0]
         shown = plugin.profile_dock.shown_zero_ns()
         zero = plugin.profile_dock.step_input_zero_ns(0)
-        strip.set_points([[0.0, 0.0], [50.0, 130.0]], plugin._gain_owner)
+        strip.set_points([[0.0, 0.0], [50.0, 130.0]], plugin.gain_curve_link._gain_owner)
         strip.points_changed.emit(strip.points())
         assert s.stack_for(key).entries[0][0] is before
         assert np.ravel(strip.points()) == pytest.approx(
-            np.ravel(plugin._points_on_clock(before.params["points"], zero, shown))
+            np.ravel(plugin.gain_curve_link._points_on_clock(before.params["points"], zero, shown))
         )
         assert "120" in _toast(fake_iface)
     finally:
@@ -1512,7 +1512,7 @@ def _curve_row_ctx(plugin, s, key, row):
 
 
 def test_reset_asks_and_writes_the_flat_curve(fake_iface, tmp_path, answer_modal):
-    from nsgeo_qgis import plugin as plugin_mod
+    from nsgeo_qgis.plugin_parts import gain_curve_link
 
     plugin, s, key = _plugin_with_time_zero_after_curve(fake_iface, tmp_path)
     try:
@@ -1522,8 +1522,8 @@ def test_reset_asks_and_writes_the_flat_curve(fake_iface, tmp_path, answer_modal
         assert _step_points(s, key, 0) == _curve_row_ctx(plugin, s, key, 0)
         assert len(asked) == 1
         args = asked[0][0]
-        assert args[1] == plugin_mod.RESET_TITLE
-        assert args[2] == plugin_mod.RESET_QUESTION.format(n=n)
+        assert args[1] == gain_curve_link.RESET_TITLE
+        assert args[2] == gain_curve_link.RESET_QUESTION.format(n=n)
     finally:
         _finish(plugin, answer_modal)
 
@@ -1617,7 +1617,7 @@ def test_the_strip_waits_for_its_clock(fake_iface, tmp_path, answer_modal, monke
         assert not strip.isHidden()
         zero = plugin.profile_dock.shown_zero_ns()
         input_zero = plugin.profile_dock.step_input_zero_ns(1)
-        want = plugin._points_on_clock(_step_points(s, key, 1), input_zero, zero)
+        want = plugin.gain_curve_link._points_on_clock(_step_points(s, key, 1), input_zero, zero)
         assert np.ravel(strip.points()) == pytest.approx(np.ravel(want))
     finally:
         _finish(plugin, answer_modal)
@@ -1632,14 +1632,22 @@ def test_each_gain_slot_reports_an_exception(fake_iface, tmp_path, answer_modal,
     try:
         bar = fake_iface.messageBar()
         cases = [
-            (plugin.profile_dock, "show_gain_strip", lambda: plugin._sync_gain_strip(0)),
-            (plugin.processing_dock, "current_row", lambda: plugin._resync_gain_strip(key)),
+            (
+                plugin.profile_dock,
+                "show_gain_strip",
+                lambda: plugin.gain_curve_link.sync_gain_strip(0),
+            ),
+            (
+                plugin.processing_dock,
+                "current_row",
+                lambda: plugin.gain_curve_link.resync_gain_strip(key),
+            ),
             (
                 s,
                 "replace_step",
-                lambda: plugin._on_gain_points([[0.0, 0.0], [30.0, 5.0]]),
+                lambda: plugin.gain_curve_link.on_gain_points([[0.0, 0.0], [30.0, 5.0]]),
             ),
-            (plugin.processing_dock, "input_axis", plugin._on_gain_reset),
+            (plugin.processing_dock, "input_axis", plugin.gain_curve_link.on_gain_reset),
         ]
         for obj, attr, call in cases:
             if hasattr(bar, "clearWidgets"):
@@ -1654,9 +1662,12 @@ def test_each_gain_slot_reports_an_exception(fake_iface, tmp_path, answer_modal,
 
 def test_unload_forgets_the_gain_curve(fake_iface, tmp_path, answer_modal):
     plugin, s, key = _plugin_with_time_zero_after_curve(fake_iface, tmp_path)
-    assert plugin._gain_owner is not None and plugin._gain_step is not None
+    assert (
+        plugin.gain_curve_link._gain_owner is not None
+        and plugin.gain_curve_link._gain_step is not None
+    )
     _finish(plugin, answer_modal)
-    assert plugin._gain_owner is None and plugin._gain_step is None
+    assert plugin.gain_curve_link._gain_owner is None and plugin.gain_curve_link._gain_step is None
 
 
 @needs_real_data
@@ -1668,7 +1679,7 @@ def test_the_real_strip_stops_at_120_and_resets(fake_iface, tmp_path, answer_mod
     (the step then holds 118.0). `_limited` alone is a backstop no gesture
     can reach (the `_db_range` cap and `_clamped` already bound every
     write), so only removing both clamps fails this test; and
-    making `_on_gain_reset` return before `replace_step` (the Reset half).
+    making `on_gain_reset` return before `replace_step` (the Reset half).
     """
     import nsgeo_qgis
     from nsgeo_qgis.lookup import identity_curve
@@ -1714,7 +1725,7 @@ def test_the_real_strip_stops_at_120_and_resets(fake_iface, tmp_path, answer_mod
 def test_a_refusing_step_above_the_curve_adds_no_log_noise_per_write(
     fake_iface, tmp_path, answer_modal, message_log
 ):
-    """Every drag move echoes through `_sync_gain_strip`; deciding "is the
+    """Every drag move echoes through `sync_gain_strip`; deciding "is the
     clock known" by evaluating the stack logged "input_axis: stack does not
     evaluate cleanly" on each one when a step above the curve refuses."""
     import nsgeo_qgis
@@ -1737,7 +1748,7 @@ def test_a_refusing_step_above_the_curve_adds_no_log_noise_per_write(
     try:
         message_log.clear()
         for _ in range(5):
-            plugin._sync_gain_strip(1)
+            plugin.gain_curve_link.sync_gain_strip(1)
         assert [m for m in message_log if "does not evaluate" in m] == []
     finally:
         _finish(plugin, answer_modal)
@@ -1768,7 +1779,7 @@ def test_a_refusal_above_the_curve_hides_the_strip_until_it_is_fixed(
 ):
     """Final review, ruling 15: with a step above the curve refusing, the
     strip is hidden (it would draw and write on the raw clock) and shows on
-    the Time zero clock once fixed. Fails if `_sync_gain_strip` stops
+    the Time zero clock once fixed. Fails if `sync_gain_strip` stops
     consulting `_refusal_above` (the strip then shows while the refusal stands)."""
     plugin, s, key = _plugin_with_refusing_step_above_a_curve(fake_iface, tmp_path)
     try:
@@ -1790,7 +1801,7 @@ def test_a_refusal_above_the_curve_hides_the_strip_until_it_is_fixed(
 def test_reset_writes_nothing_while_a_refusal_sits_above_the_curve(
     fake_iface, tmp_path, answer_modal
 ):
-    """Fails if `_on_gain_reset` loses its `_refusal_above` return (it then
+    """Fails if `on_gain_reset` loses its `_refusal_above` return (it then
     writes the raw-clock identity)."""
     plugin, s, key = _plugin_with_refusing_step_above_a_curve(fake_iface, tmp_path)
     try:
@@ -1802,7 +1813,7 @@ def test_reset_writes_nothing_while_a_refusal_sits_above_the_curve(
         assert pd.refusal().index == 1
         before = [list(p) for p in _step_points(s, key, 2)]
         answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Yes)
-        plugin._on_gain_reset()
+        plugin.gain_curve_link.on_gain_reset()
         assert [list(p) for p in _step_points(s, key, 2)] == before
     finally:
         _finish(plugin, answer_modal)
@@ -1813,7 +1824,7 @@ def test_selecting_a_curve_behind_a_refusal_with_difference_on_hides_the_strip(
 ):
     """Ruling 16: with Difference on, the refusal note depends on the selected
     row, so `_on_current_row` must refresh it before `step_selected` reaches
-    `_sync_gain_strip`. Fails if the `_check_refusal()` ahead of the emit goes
+    `sync_gain_strip`. Fails if the `_check_refusal()` ahead of the emit goes
     (the strip then shows on the fallback clock, using the previous row's note)."""
     plugin, s, key = _plugin_with_refusing_step_above_a_curve(fake_iface, tmp_path)
     try:

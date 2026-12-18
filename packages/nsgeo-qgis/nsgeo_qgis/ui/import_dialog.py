@@ -9,7 +9,7 @@ Traces, Length, Sidecar come from the file. Excluding a redone line pulls
 later files into its slot unless their offsets, labels, or direction were
 hand-edited.
 
-Modeless, like GridDialog (plugin.py's open_grid_dialog is the pattern):
+Modeless, like GridDialog (grid_dialog_flow.py's open_grid_dialog is the pattern):
 show() plus the finished signal, never exec(). Nothing this dialog itself
 does needs the rest of QGIS to stay interactive, but the toolbar and the
 survey dock do stay clickable while it is open -- which means the site can

@@ -24,7 +24,7 @@ PACKAGE = Path(__file__).resolve().parents[2] / "nsgeo_qgis"
 #
 # NOTE: spec §1's orphan table and §6's "the three existing orphans" are
 # both wrong. `ProfileDock.pick_requested` gained its consumer in M8's
-# Task 3 (plugin.py wires it to `_on_pick_requested`); `SiteSession.
+# Task 3 (plugin.py wires it to `ProfilePicks.on_pick_requested`); `SiteSession.
 # picks_changed` gained its in Task 4 (`ProfileDock._on_picks_changed`,
 # see profile_dock.py) and has left this set entirely. What is left is
 # `ParamForm.error` (invisible to a name-keyed check -- see SHADOWED,
@@ -61,20 +61,20 @@ KNOWN_UNCONSUMED = {
 SHADOWED = {
     # ProfileView.pick_requested is connected (profile_dock.py wires it to
     # `_pick`). ProfileDock's own pick_requested is connected too as of
-    # M8: plugin.py wires it to `_on_pick_requested`, which calls
+    # M8: plugin.py wires it to `ProfilePicks.on_pick_requested`, which calls
     # session.add_pick. Both declarations now have a consumer, so this
     # entry no longer hides an orphan -- it stays pinned because a
     # name-keyed count still cannot tell the two apart, and dropping to
     # one connect again would mean one of them had been orphaned.
     #
     # Grid-dialog rework: GridDialog.pick_requested(int) is a third
-    # declaration, and its consumer the third connect: plugin.py's
-    # open_grid_dialog wires it to `_start_pick` (#63, Task 5). All three
+    # declaration, and its consumer the third connect: grid_dialog_flow.py's
+    # open_grid_dialog wires it to `CornerPicks.start_pick` (#63, Task 5). All three
     # declarations are consumed.
     "pick_requested": {"declared": 3, "connects": 3},
     # #36: ProfileView.pick_delete_requested (a marker's index) is wired to the dock's
-    # `_on_pick_delete_requested`; ProfileDock's own (key and row id) to plugin.py's
-    # `_on_pick_delete_requested`. Both consumed.
+    # `_on_pick_delete_requested`; ProfileDock's own (key and row id) to plugin_parts/
+    # profile_picks.py's `on_pick_delete_requested`. Both consumed.
     "pick_delete_requested": {"declared": 2, "connects": 2},
     # ProfileDock.error is connected (plugin.py wires it to `self.message`).
     # ParamForm's own error -- again a separate declaration sharing the
@@ -89,17 +89,19 @@ SHADOWED = {
     # M22 (#244): MapDock.error is connected in plugin.py the same way
     # (declared 5, connects 4); ParamForm.error stays the one orphan.
     # M12 Task 5: SlicesDock.choose_lines_requested (plugin.py connects it to
-    # open_line_choice_dialog) and SiteSourcePanel's own, carrying the grid
+    # LineChoiceFlow.open_line_choice_dialog) and SiteSourcePanel's own, carrying the grid
     # id (slices_dock.py connects it to re-emit the dock's). Both consumed.
     "choose_lines_requested": {"declared": 2, "connects": 2},
     # New GPR grid…: GridImportPage's, AddDataDialog's relay of it, and
-    # MagImportDialog's own. plugin.py connects the dialog's to `_new_gpr_grid`
-    # and the mag one to `_new_mag_grid`; AddDataDialog connects the page's.
+    # MagImportDialog's own. plugin_parts/add_data_flow.py connects the dialog's
+    # to `_new_gpr_grid` and the mag one to `_new_mag_grid`; AddDataDialog
+    # connects the page's.
     # All three are consumed.
     "new_grid_requested": {"declared": 3, "connects": 3},
     # M15 Task 4: PickPointTool.failed and CutTool.failed (a Qt-invoked method
-    # raised). plugin.py connects each tool's `failed` where it builds the tool
-    # (`_arm_pick` and `_toggle_cut_tool`), so both declarations are consumed.
+    # raised). plugin_parts/corner_picks.py (`_arm_pick`) and
+    # plugin_parts/cut_drawing.py (`toggle_cut_tool`) connect each tool's
+    # `failed` where they build the tool, so both declarations are consumed.
     "failed": {"declared": 2, "connects": 2},
     # M17b Task 4: GridImportPage.changed and GpsImportPage.changed (title,
     # Import text or enabled state moved). AddDataDialog connects each. #183:

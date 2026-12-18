@@ -134,7 +134,7 @@ class FakeIface:
 
     def __init__(self) -> None:
         #: QGIS emits this when startup -- INCLUDING restoring the saved
-        #: window layout -- is over. See `_tabify_slices_dock`.
+        #: window layout -- is over. See `PanelLayout.tabify_slices_dock`.
         self.initializationCompleted = _FakeSignal()
         #: QGIS emits this with the new current layer (or None).
         self.currentLayerChanged = _FakeSignal()

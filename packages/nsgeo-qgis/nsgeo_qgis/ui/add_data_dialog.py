@@ -7,10 +7,10 @@ other way never means adding them again. Each page keeps its own `status`
 line; this dialog owns the switch, the GPS-available note and the button box,
 and takes the Import button's text and enabled state from the current page.
 
-Modeless like GridDialog (plugin.py's open_add_data_dialog is the pattern; its
-module docstring says why every slot guards its own body): the toolbar and the
-Survey panel stay clickable while it is open, so each page re-checks the site
-before it writes.
+Modeless like GridDialog (plugin_parts/add_data_flow.py's open_add_data_dialog
+is the pattern; plugin.py's module docstring says why every slot guards its own
+body): the toolbar and the Survey panel stay clickable while it is open, so each
+page re-checks the site before it writes.
 """
 
 from __future__ import annotations

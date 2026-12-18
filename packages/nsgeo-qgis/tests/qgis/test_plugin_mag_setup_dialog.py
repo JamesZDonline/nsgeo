@@ -286,7 +286,7 @@ def test_a_cancelled_change_setup_says_nothing(plugin, mag_site, drive_dialog):
     _, root = mag_site
     plugin.session.open_site(root / SURVEY_FILE)
     drive_dialog(QDialog, "exec", lambda dlg: dlg.reject())
-    plugin.open_mag_setup_dialog("M1")
+    plugin.add_data_flow.open_mag_setup_dialog("M1")
     assert plugin.messages == []
 
 

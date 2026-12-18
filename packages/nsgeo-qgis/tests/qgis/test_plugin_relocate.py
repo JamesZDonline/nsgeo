@@ -272,7 +272,7 @@ def _open_through_the_dialog(plugin, json_path, answer_modal, drive_dialog, driv
 
     answer_modal(QFileDialog, "getOpenFileName", (str(json_path), ""))
     shown = drive_dialog(RelocateDialog, "show", driver)
-    plugin.open_site()
+    plugin.site_files.open_site()
     return shown
 
 
@@ -291,7 +291,7 @@ def test_open_site_finds_moved_files_and_opens_dirty(
     assert sorted(plugin.session.keys()) == sorted((survey / n).resolve().as_posix() for n in NAMES)
     text = fake_iface.messageBar().currentItem().text()
     assert text == "2 files were found in new places. Save the site to record them."
-    assert plugin._relocate_dialog is None
+    assert plugin.site_files.relocate_dialog is None
 
 
 def test_cancel_leaves_the_site_file_untouched(moved_site, answer_modal, drive_dialog):
@@ -305,7 +305,7 @@ def test_cancel_leaves_the_site_file_untouched(moved_site, answer_modal, drive_d
     _open_through_the_dialog(plugin, json_path, answer_modal, drive_dialog, driver)
     assert not plugin.session.is_open
     assert json_path.read_bytes() == before
-    assert plugin._relocate_dialog is None
+    assert plugin.site_files.relocate_dialog is None
 
 
 def test_cancel_keeps_the_current_site_open(moved_site, tmp_path, answer_modal, drive_dialog):
@@ -331,7 +331,7 @@ def test_saving_records_files_moved_into_the_site_folder_as_relative(
     _open_through_the_dialog(plugin, json_path, answer_modal, drive_dialog, driver)
     # The fixture answers any question with Discard, so a save that asked
     # about absolute paths would return False here.
-    assert plugin.save_with_prompt()
+    assert plugin.site_files.save_with_prompt()
     assert not plugin.session.dirty
     import json
 
@@ -344,10 +344,10 @@ def test_a_second_open_while_the_dialog_is_open_shows_that_one(
 ):
     plugin, json_path, _ = moved_site
     shown = _open_through_the_dialog(plugin, json_path, answer_modal, drive_dialog, lambda d: None)
-    first = plugin._relocate_dialog
+    first = plugin.site_files.relocate_dialog
     assert first is not None
-    plugin.open_site()
-    assert plugin._relocate_dialog is first
+    plugin.site_files.open_site()
+    assert plugin.site_files.relocate_dialog is first
     assert len(shown) == 2 and shown[1] is first
     text = fake_iface.messageBar().currentItem().text()
     assert text == "Close the open Find moved data files dialog first."

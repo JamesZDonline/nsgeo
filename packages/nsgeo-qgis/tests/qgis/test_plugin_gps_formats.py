@@ -82,17 +82,17 @@ def plugin(fake_iface, tmp_path, answer_modal, project_utm):
 def test_the_gps_picker_lists_every_format_with_a_gps_source(plugin, answer_modal):
     assert FILE_FILTER == gps_file_filter() == GPS_FILTER
     calls = answer_modal(QFileDialog, "getOpenFileNames", ([], ""))
-    plugin.open_add_data_dialog(None, GPS)
-    plugin._add_data_dialog.gps_page._choose_files()
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    plugin.add_data_flow.add_data_dialog.gps_page._choose_files()
     (args, _kwargs) = calls[0]
     assert args[1] == "Select radar files" and args[3] == GPS_FILTER
-    plugin._add_data_dialog.reject()
+    plugin.add_data_flow.add_data_dialog.reject()
 
 
 def test_mala_and_segy_rows_are_ready_with_their_notes(plugin, tmp_path):
     mala, segy = lines_in(tmp_path)
-    plugin.open_add_data_dialog(None, GPS)
-    d = plugin._add_data_dialog.gps_page
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    d = plugin.add_data_flow.add_data_dialog.gps_page
     d.add_files([mala, segy])
     rows = {d.table.item(r, 0).text(): r for r in range(d.table.rowCount())}
     m, s = rows["DAT_0001.rd7"], rows["LINE02.sgy"]
@@ -102,14 +102,14 @@ def test_mala_and_segy_rows_are_ready_with_their_notes(plugin, tmp_path):
     assert d.table.item(m, COL_FIXES).text() == "0 of 10"
     assert d.table.item(m, COL_GAP).text() == "—"
     assert d.table.item(s, COL_STATUS).text().startswith("ready · no RTK fix: placed on its ")
-    plugin._add_data_dialog.reject()
+    plugin.add_data_flow.add_data_dialog.reject()
 
 
 def test_the_smooth_box_replans_and_reaches_the_imported_lines(plugin, tmp_path, qgis_app):
     raw = tmp_path / "site" / "raw"
     mala = synthetic_gps_mala(raw, "DAT_0001.rd7", cor_rows(jitter=1.0), interval=0.1)
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     d = dialog.gps_page
     d.add_files([mala])
     d.smooth.setValue(5.0)
@@ -127,8 +127,8 @@ def test_the_smooth_box_replans_and_reaches_the_imported_lines(plugin, tmp_path,
 
 def test_mala_and_segy_lines_import_onto_a_new_grid_and_reopen(plugin, tmp_path):
     mala, segy = lines_in(tmp_path)
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     d = dialog.gps_page
     d.add_files([mala, segy])
     d.name_edit.setText("M2")
@@ -172,8 +172,8 @@ def test_the_lesser_file_of_a_mala_pair_is_neither_placed_nor_handed_on(plugin, 
 
     rd7, rd3 = synthetic_mala_pair(tmp_path / "site" / "raw", "DAT_0004", n_traces=200)
     write_cor(rd7.with_suffix(".cor"), cor_rows())
-    plugin.open_add_data_dialog(None, GPS)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(None, GPS)
+    dialog = plugin.add_data_flow.add_data_dialog
     d = dialog.gps_page
     d.add_files([rd3, rd7])
     d.name_edit.setText("M1")
@@ -183,4 +183,4 @@ def test_the_lesser_file_of_a_mala_pair_is_neither_placed_nor_handed_on(plugin, 
     assert dialog.import_button.text() == "Import 1 line(s) into new grid M1"
     dialog.accept()
     assert len(plugin.session.site.lines) == 1
-    assert plugin._add_data_dialog is None  # closed: nothing was handed on
+    assert plugin.add_data_flow.add_data_dialog is None  # closed: nothing was handed on

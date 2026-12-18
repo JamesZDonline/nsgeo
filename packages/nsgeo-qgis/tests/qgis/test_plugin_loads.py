@@ -5,7 +5,8 @@ import pytest
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
-from nsgeo_qgis.plugin import _TABIFIED_KEY, NsgeoPlugin
+from nsgeo_qgis.plugin import NsgeoPlugin
+from nsgeo_qgis.plugin_parts.panel_layout import _TABIFIED_KEY
 from plugin_testing import synthetic_dzt
 from qgis.core import QgsSettings
 from qgis.PyQt.QtCore import QCoreApplication, Qt
@@ -311,9 +312,9 @@ def test_unloading_closes_an_open_line_chooser(fake_iface, qgis_app, tmp_path, a
         # unload() below takes the save-prompt path this test must answer.
         plugin.session.add_grid(Grid("A", (0.0, 0.0), 0.0, 6.0, 6.0, "EPSG:32616", 0.5))
         answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
-        plugin.open_line_choice_dialog()
-        assert plugin._line_choice_dialog is not None
-        dialog = plugin._line_choice_dialog
+        plugin.line_choice_flow.open_line_choice_dialog()
+        assert plugin.line_choice_flow.line_choice_dialog is not None
+        dialog = plugin.line_choice_flow.line_choice_dialog
         plugin.unload()
         # reject(), not close(): closeEvent only calls reject() on a
         # VISIBLE dialog, and this plugin hides dialogs deliberately.
@@ -347,8 +348,9 @@ def test_accepting_the_line_chooser_after_the_grid_changed_is_discarded(
         plugin.session.add_lines([line])
         answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
 
-        plugin.open_line_choice_dialog()  # opened while the dock's grid combo shows "A"
-        dialog = plugin._line_choice_dialog
+        # opened while the dock's grid combo shows "A"
+        plugin.line_choice_flow.open_line_choice_dialog()
+        dialog = plugin.line_choice_flow.line_choice_dialog
         assert dialog is not None
         assert dialog.table.rowCount() == 1  # grid A's one line
 
@@ -375,7 +377,7 @@ def test_a_source_change_clears_the_stale_slice_from_the_map(
     called `refresh_slice()` again until the NEXT successful preparation
     -- `refresh_slice()`'s own early return (not prepared) set `_values =
     None` without emitting `slice_changed`, the only signal
-    `plugin._on_slice_changed` uses to `clear()` the map layer. From the
+    `MapDrawing.on_slice_changed` uses to `clear()` the map layer. From the
     moment a combo changed, the map kept showing the PREVIOUS source's
     slice -- indefinitely if the new source never prepares, as here: grid
     B has no lines, so `_lines` stays empty even once "preparation"
@@ -447,7 +449,7 @@ def test_the_profile_band_is_drawn_on_a_line_opened_after_the_window_moved(
     the user opens, until they happen to nudge the slider.
 
     Opening a line is therefore the moment to re-announce, which is the
-    same gap `_resync_gain_strip` already closes for the gain strip:
+    same gap `resync_gain_strip` already closes for the gain strip:
     `line_opened` is the event the other docks never re-sync from.
 
     Note what the existing `test_the_profile_band_follows_the_slice_window`

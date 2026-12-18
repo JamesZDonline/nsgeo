@@ -172,7 +172,7 @@ def _gpr_export(plugin, root, name="gpr.tif"):
     ds = gdal.GetDriverByName("GTiff").Create(str(gpr), 4, 4, 1, gdal.GDT_Float32)
     ds.SetGeoTransform((500.0, 0.5, 0.0, 700.0, 0.0, -0.5))
     ds.Close()
-    problem = plugin._add_export_layer(
+    problem = plugin.exported_layers.add_export_layer(
         gpr, limit=1.0, palette="amp_heat", unipolar=False, temporal=None
     )
     assert problem is None
@@ -214,7 +214,7 @@ def test_a_restored_mag_export_goes_back_under_the_mag_layer(shown, answer_modal
     plugin.mag_dock.export_requested.emit()
     (exported,) = _layers_reading(target)
     plugin.layers.project.removeMapLayer(exported.id())
-    back, lost, _ = plugin._restore_layers([("mag-M1", target)])
+    back, lost, _ = plugin.export_finish.restore_layers([("mag-M1", target)])
     assert back == ["mag-M1"] and lost == []
     (restored,) = _layers_reading(target)
     assert _index(group, restored) == _index(group, plugin.mag_layer.layer) + 1
@@ -271,7 +271,7 @@ def test_a_failed_write_after_replace_leaves_no_partial_file(shown, answer_modal
         target.write_bytes(b"partial")
         raise OSError("disk full")
 
-    monkeypatch.setattr("nsgeo_qgis.plugin.write_mag_geotiff", boom)
+    monkeypatch.setattr("nsgeo_qgis.plugin_parts.mag_export_flow.write_mag_geotiff", boom)
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Yes)
     dock.export_requested.emit()
     assert plugin.messages == ["Could not export the mag map: disk full"]

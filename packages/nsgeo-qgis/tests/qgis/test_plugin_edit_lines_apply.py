@@ -390,8 +390,8 @@ def test_a_failed_put_back_is_reported_on_the_message_bar(
     plugin.session.add_grid(Grid("A", (500.0, 700.0), 0.0, 15.0, 15.0, "EPSG:32616", 0.5))
     plugin.session.add_lines(_lines(tmp_path, "A"))
     k = plugin.session.keys_on_grid("A")
-    plugin.open_edit_lines_dialog("A", [k[1]])
-    dialog = plugin._edit_lines_dialogs["A"]
+    plugin.line_edits_flow.open_edit_lines_dialog("A", [k[1]])
+    dialog = plugin.line_edits_flow.edit_lines_dialogs["A"]
     dialog.snap_to_edge()
     dialog.apply()
 

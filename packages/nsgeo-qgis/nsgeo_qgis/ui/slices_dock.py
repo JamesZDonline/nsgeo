@@ -1191,7 +1191,7 @@ class SlicesDock(QWidget):
         first -- called from `rebuild_source` (so a fresh `site_opened`
         picks up whatever `cubes` the reopened survey carries, alongside
         every other session signal `rebuild_source` already answers) and
-        directly by `plugin.py`'s save handler, the moment a new record
+        directly by `slice_export_flow.py`'s save handler, the moment a new record
         exists.
 
         Guarded by `_updating`, the same reason `rebuild_source` guards
@@ -1202,7 +1202,7 @@ class SlicesDock(QWidget):
 
         `select`, when given and present among the refreshed items, is
         set as the current text -- still inside this same `_updating`
-        guard. Fix round 1, Minor: `plugin.save_cube` passes the id it
+        guard. Fix round 1, Minor: `SliceExportFlow.save_cube` passes the id it
         just wrote, so `cube_combo` names the record that now exactly
         matches what is on screen, rather than sitting on "(unsaved)"
         despite nothing having changed since the save. Set this way
@@ -1557,14 +1557,14 @@ class SlicesDock(QWidget):
 
     def set_included(self, keys: tuple[str, ...]) -> None:
         """Replace the inclusion set outright -- the `Choose...` dialog's
-        result, committed on `finished` by `plugin.open_line_choice_dialog`.
+        result, committed on `finished` by `LineChoiceFlow.open_line_choice_dialog`.
 
         Fix round 1, Important 2: DOES re-prepare, when the set actually
         changed -- accepting the line chooser is a choice made in this
         dock, the same test spec 9.1 applies to a combo change, and spec
         9.2's status line has no way to say "stale" usefully if nothing
         here ever notices the choice changed. Living here rather than in
-        `plugin.open_line_choice_dialog`'s `finished` handler keeps the
+        `LineChoiceFlow.open_line_choice_dialog`'s `finished` handler keeps the
         "changing what the user chose here re-prepares" rule in exactly
         one place (`_on_source_changed` is the other half of it), instead
         of pushing it onto every caller that could ever change the
@@ -2201,7 +2201,7 @@ class SlicesDock(QWidget):
     def view_settings(self) -> ViewSettings:
         """The values `cube_record`'s `view` half carries (the six of 0.2.0
         and the Interpolation panel's four), read off the widgets that hold
-        them right now. `plugin.save_cube` calls
+        them right now. `SliceExportFlow.save_cube` calls
         this so a saved record carries what was actually on screen at the
         moment of saving, not a value re-derived some other way."""
         finish = self.grid_finish.value()
@@ -3054,7 +3054,7 @@ class SlicesDock(QWidget):
                 # Fix round 1, Important 4: emitted here too. `set_source`
                 # empties the engine's lines SYNCHRONOUSLY, before any
                 # re-preparation even starts, so this is the only path
-                # that can tell `plugin._on_slice_changed` to `clear()`
+                # that can tell `MapDrawing.on_slice_changed` to `clear()`
                 # the map for a source that just stopped being prepared --
                 # without it the map kept showing the PREVIOUS source's
                 # slice, indefinitely if the new one never prepares.

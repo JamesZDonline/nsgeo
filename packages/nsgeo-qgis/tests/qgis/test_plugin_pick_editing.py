@@ -457,7 +457,7 @@ def test_a_cut_pick_on_another_clock_does_not_shift_which_pick_is_deleted(opened
     other = json.dumps({"kind": "cut", "time_base": "some other clock"})
     # Written first, so it comes first in the table: not drawn, and must not take index 0.
     session.add_cut_pick(key, 5, float(section.columns.distance_m[5]), 12.5, other)
-    plugin._on_pick_requested(key, 30, 20.0)
+    plugin.profile_picks.on_pick_requested(key, 30, 20.0)
     v = _view(plugin)
     assert len(v._picks) == 1
     _check(plugin.act_pick)
