@@ -90,12 +90,12 @@ def test_open_site_lands_the_map_on_the_new_sites_grids(plugin, tmp_path):
     site_b = _site(tmp_path / "b", GRID_B)
 
     plugin.choose(site_a)
-    plugin.open_site()
+    plugin.site_files.open_site()
     assert _holds(plugin.canvas.extent(), _footprint(GRID_A, plugin.canvas))
 
     plugin.canvas.setExtent(_far_away())  # pan away
     plugin.choose(site_b)
-    plugin.open_site()
+    plugin.site_files.open_site()
 
     extent = plugin.canvas.extent()
     assert _holds(extent, _footprint(GRID_B, plugin.canvas))
@@ -106,7 +106,7 @@ def test_open_site_lands_the_map_on_the_new_sites_grids(plugin, tmp_path):
 
 def test_open_site_covers_every_grid(plugin, tmp_path):
     plugin.choose(_site(tmp_path / "both", GRID_A, GRID_B))
-    plugin.open_site()
+    plugin.site_files.open_site()
 
     extent = plugin.canvas.extent()
     assert _holds(extent, _footprint(GRID_A, plugin.canvas))
@@ -127,7 +127,7 @@ def test_open_site_lands_on_a_gps_only_site_s_tracks(plugin, tmp_path):
     session.close_site()
     plugin.choose(folder / SURVEY_FILE)
 
-    plugin.open_site()
+    plugin.site_files.open_site()
 
     to_canvas = QgsCoordinateTransform(
         QgsCoordinateReferenceSystem(CRS),
@@ -144,7 +144,7 @@ def test_open_site_with_no_grids_leaves_the_view_alone(plugin, tmp_path):
     plugin.choose(_site(tmp_path / "empty"))
     before = plugin.canvas.extent()
 
-    plugin.open_site()
+    plugin.site_files.open_site()
 
     assert plugin.session.is_open
     assert plugin.canvas.extent() == before
@@ -156,7 +156,7 @@ def test_new_site_zooms_once_its_first_grid_is_added(plugin, tmp_path):
     plugin.choose(folder)
     before = plugin.canvas.extent()
 
-    plugin.new_site()
+    plugin.site_files.new_site()
     assert plugin.session.is_open
     assert plugin.canvas.extent() == before  # nothing to show yet
 
@@ -178,16 +178,16 @@ def test_a_site_opened_other_than_by_open_site_keeps_the_view(plugin, tmp_path):
 
 
 def test_a_qgis_project_read_keeps_its_saved_view(plugin, tmp_path, monkeypatch):
-    import nsgeo_qgis.plugin as plugin_module
+    import nsgeo_qgis.plugin_parts.site_files as site_files_module
 
     plugin.choose(_site(tmp_path / "a", GRID_A))
-    plugin.open_site()
+    plugin.site_files.open_site()
     plugin.canvas.setExtent(_far_away())  # the view the project is saved with
     project = QgsProject.instance()
     saved = tmp_path / "saved.qgz"
     assert project.write(str(saved))
     zooms = []
-    monkeypatch.setattr(plugin_module, "zoom_to_site", lambda *a: zooms.append(a))
+    monkeypatch.setattr(site_files_module, "zoom_to_site", lambda *a: zooms.append(a))
 
     # #78: a project read with the site open refreshes the site's tables
     # (`SiteLayers._on_project_read`) and brings the grids back on the map.
@@ -204,7 +204,7 @@ def test_a_lon_lat_canvas_gets_a_margin_of_metres_not_degrees(plugin, tmp_path):
     plugin.canvas.setDestinationCrs(QgsCoordinateReferenceSystem("EPSG:4326"))
     plugin.choose(_site(tmp_path / "b", GRID_B))
 
-    plugin.open_site()
+    plugin.site_files.open_site()
 
     extent = plugin.canvas.extent()
     assert _holds(extent, _footprint(GRID_B, plugin.canvas))
@@ -212,7 +212,7 @@ def test_a_lon_lat_canvas_gets_a_margin_of_metres_not_degrees(plugin, tmp_path):
 
 
 def test_a_failed_zoom_is_reported_and_not_tried_again(plugin, tmp_path, monkeypatch, message_log):
-    import nsgeo_qgis.plugin as plugin_module
+    import nsgeo_qgis.plugin_parts.site_files as site_files_module
 
     tries = []
 
@@ -220,9 +220,9 @@ def test_a_failed_zoom_is_reported_and_not_tried_again(plugin, tmp_path, monkeyp
         tries.append(1)
         raise RuntimeError("kaboom")
 
-    monkeypatch.setattr(plugin_module, "zoom_to_site", boom)
+    monkeypatch.setattr(site_files_module, "zoom_to_site", boom)
     plugin.choose(_site(tmp_path / "a", GRID_A))
-    plugin.open_site()  # a slot: must report, never raise
+    plugin.site_files.open_site()  # a slot: must report, never raise
     assert plugin.session.is_open
     assert any("could not move the map to the site: kaboom" in m for m in message_log)
     assert len(tries) == 1
@@ -230,7 +230,7 @@ def test_a_failed_zoom_is_reported_and_not_tried_again(plugin, tmp_path, monkeyp
     folder = tmp_path / "new"
     folder.mkdir()
     plugin.choose(folder)
-    plugin.new_site()
+    plugin.site_files.new_site()
     message_log.clear()
     plugin.session.add_grid(GRID_A)  # grids_changed: the pending zoom fails, reported
     assert any("kaboom" in m for m in message_log)

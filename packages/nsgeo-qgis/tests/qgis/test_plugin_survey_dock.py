@@ -277,7 +277,7 @@ def test_plugin_wires_the_dock_and_file_actions(fake_iface, tmp_path):
     assert plugin.profile_dock in fake_iface.docks
     plugin.session.new_site(tmp_path)
     plugin.session.add_grid(GRID)
-    assert plugin.save_with_prompt() is True
+    assert plugin.site_files.save_with_prompt() is True
     assert not plugin.session.dirty
     plugin.unload()
     assert plugin.survey_dock is None
@@ -347,7 +347,7 @@ def test_new_site_reports_unexpected_errors_without_crashing_or_losing_state(
         raise OSError("simulated read-only filesystem")
 
     monkeypatch.setattr(plugin.session, "new_site", boom)
-    plugin.new_site()  # must not raise: this is a QAction.triggered slot
+    plugin.site_files.new_site()  # must not raise: this is a QAction.triggered slot
     assert not plugin.session.is_open
     item = fake_iface.messageBar().currentItem()
     assert item is not None and "simulated read-only filesystem" in item.text()
@@ -369,7 +369,7 @@ def test_save_with_prompt_reports_unexpected_errors_and_keeps_the_site_dirty(
         raise OSError("simulated disk-full error")
 
     monkeypatch.setattr(plugin.session, "save", boom)
-    assert plugin.save_with_prompt() is False
+    assert plugin.site_files.save_with_prompt() is False
     assert plugin.session.dirty  # never silently marked clean on a failed save
     item = fake_iface.messageBar().currentItem()
     assert item is not None and "simulated disk-full error" in item.text()
@@ -494,8 +494,8 @@ def test_only_the_unload_prompt_cannot_be_dismissed(fake_iface, tmp_path, answer
     plugin.session.new_site(tmp_path)
     plugin.session.add_grid(GRID)
     calls = answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Cancel)
-    plugin.new_site()
-    plugin.open_site()
+    plugin.site_files.new_site()
+    plugin.site_files.open_site()
     plugin.unload()
     assert len(calls) == 3  # New, Open, unload: each asked exactly once
     new_buttons, open_buttons, unload_buttons = (args[3] for args, _ in calls)
@@ -587,7 +587,7 @@ def test_new_site_cancelled_leaves_the_dirty_site_exactly_as_it_was(
     plugin = _plugin_with_a_dirty_site(fake_iface, tmp_path)
     calls = answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Cancel)
 
-    plugin.new_site()
+    plugin.site_files.new_site()
 
     # Cancel means cancel: the same site is still open, still dirty, still
     # holding the grid that made it dirty, and nothing was written.
@@ -623,7 +623,7 @@ def test_new_site_discarding_abandons_the_old_site_without_saving_it(
     )
     calls = answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
 
-    plugin.new_site()
+    plugin.site_files.new_site()
 
     assert len(calls) == 1
     assert plugin.session.root == fresh.resolve()
@@ -646,7 +646,7 @@ def test_new_site_saves_the_old_site_first_when_the_user_chooses_save(
     )
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Save)
 
-    plugin.new_site()
+    plugin.site_files.new_site()
 
     assert plugin.session.root == fresh.resolve()
     # The grid reached disk before the switch, not after it: the old
@@ -665,7 +665,7 @@ def test_open_site_cancelled_leaves_the_dirty_site_exactly_as_it_was(
     other.new_site(tmp_path / "second")
     calls = answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Cancel)
 
-    plugin.open_site()
+    plugin.site_files.open_site()
 
     assert plugin.session.root == (tmp_path / "first").resolve()
     assert plugin.session.dirty
@@ -695,7 +695,7 @@ def test_open_site_discarding_abandons_the_old_site_without_saving_it(
     )
     calls = answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
 
-    plugin.open_site()
+    plugin.site_files.open_site()
 
     assert len(calls) == 1
     assert plugin.session.root == (tmp_path / "second").resolve()
@@ -727,7 +727,7 @@ def test_opening_a_project_with_a_refused_setting_turns_the_step_off_and_says_so
     plugin = nsgeo_qgis.classFactory(fake_iface)
     plugin.initGui()
 
-    plugin.open_site()
+    plugin.site_files.open_site()
 
     assert plugin.session.site is not None
     (key,) = plugin.session.site.stacks
@@ -758,7 +758,7 @@ def test_open_site_saves_the_old_site_first_when_the_user_chooses_save(
     )
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Save)
 
-    plugin.open_site()
+    plugin.site_files.open_site()
 
     assert plugin.session.root == (tmp_path / "second").resolve()
     assert _grid_ids_on_disk(tmp_path / "first") == ["A"]

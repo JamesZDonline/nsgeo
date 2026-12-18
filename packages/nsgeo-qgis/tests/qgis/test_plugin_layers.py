@@ -2187,7 +2187,7 @@ def test_discarding_the_site_still_saves_pick_edits_and_the_log_says_why(
     )
     calls = answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
 
-    plugin.open_site()
+    plugin.site_files.open_site()
 
     assert len(calls) == 1  # the site prompt really was answered Discard
     on_disk = QgsVectorLayer(f"{package}|layername=picks", "picks", "ogr")

@@ -76,8 +76,7 @@ import numpy as np
 from nsgeo.geometry import Grid, fit_frame, measure_spacing
 from nsgeo.model import is_cut_key
 from nsgeo.processing import build_step, retime_ns, time_base_of
-from nsgeo.project import MissingFilesError, ProjectError, line_key
-from nsgeo.relocate import Relocator
+from nsgeo.project import ProjectError, line_key
 from nsgeo.render import PercentileClip, UnipolarClip, colormap_names
 from nsgeo.slices import plan_windows
 from nsgeo.velocity import VelocityModel
@@ -134,16 +133,16 @@ from nsgeo_qgis.paraview_scene import (
     how_to_open_message,
     launch_failed_message,
 )
+from nsgeo_qgis.plugin_parts.site_files import SiteFiles
 from nsgeo_qgis.scene3d import Scene3D
 from nsgeo_qgis.scene3d_plan import BUTTON_TIP, VIEW_FAILED
-from nsgeo_qgis.session import SURVEY_FILE, SiteSession
+from nsgeo_qgis.session import SiteSession
 from nsgeo_qgis.site_export import (
     GeoTiffSiteWriter,
     apply_site_temporal_properties,
     band_window_ns,
     site_export_job,
 )
-from nsgeo_qgis.site_zoom import zoom_to_site
 from nsgeo_qgis.slice_export import (
     GeoTiffSliceWriter,
     apply_temporal_properties,
@@ -193,7 +192,6 @@ from nsgeo_qgis.ui.new_surface_dialog import NewSurfaceDialog
 from nsgeo_qgis.ui.paraview_dialog import ParaViewExportDialog
 from nsgeo_qgis.ui.processing_dock import ProcessingDock
 from nsgeo_qgis.ui.profile_dock import ProfileDock, curve_param_name
-from nsgeo_qgis.ui.relocate_dialog import RelocateDialog
 from nsgeo_qgis.ui.site_scope import source_keys
 from nsgeo_qgis.ui.slices_dock import CanvasDepthScroll, SlicesDock
 from nsgeo_qgis.ui.surfaces_dock import SurfacesDock
@@ -363,10 +361,8 @@ class NsgeoPlugin:
         #: The scope the live ramp was opened in: it edits that scope's style.
         self._live_ramp_scope: str | None = None
         self.depth_scroll: CanvasDepthScroll | None = None
-        #: #205: True from an explicit New site or Open site... that had
-        #: nothing to show, until the first grid or GPS line arrives; the map
-        #: is moved onto the site then. A project read never sets it.
-        self._zoom_pending = False
+        #: New site…, Open site…, Save site and the save prompt (plugin_parts/site_files.py).
+        self.site_files: SiteFiles | None = None
         self.act_new: QAction | None = None
         self.act_open: QAction | None = None
         self.act_save: QAction | None = None
@@ -410,8 +406,6 @@ class NsgeoPlugin:
         self._line_choice_dialog: LineChoiceDialog | None = None
         #: The open Set velocity… / Set velocity override… dialog (#185).
         self._velocity_dialog: VelocityDialog | None = None
-        #: The open Find moved data files dialog (#317), if any.
-        self._relocate_dialog: RelocateDialog | None = None
         # What the gain strip was last given, kept in lockstep with what it
         # actually displays -- the same shape ProcessingDock keeps
         # `_shown`/`_shown_step` in for the parameter form. `_gain_owner`
@@ -467,11 +461,12 @@ class NsgeoPlugin:
         self.surface_layers = SurfaceLayers(self.session, self.layers, self.surfaces)
         main = self.iface.mainWindow()
 
+        self.site_files = SiteFiles(self.session, self.iface, self)
         self.toolbar = self.iface.addToolBar("nsgeo")
         self.toolbar.setObjectName("nsgeoToolBar")
-        self.act_new = self._toolbar_action("New site…", self.new_site)
-        self.act_open = self._toolbar_action("Open site…", self.open_site)
-        self.act_save = self._toolbar_action("Save site", self.save_with_prompt)
+        self.act_new = self._toolbar_action("New site…", self.site_files.new_site)
+        self.act_open = self._toolbar_action("Open site…", self.site_files.open_site)
+        self.act_save = self._toolbar_action("Save site", self.site_files.save_with_prompt)
         self.toolbar.addSeparator()
         self.act_add_grid = self._toolbar_action("Add grid…", lambda: self.open_grid_dialog(None))
         self._build_add_data_button()
@@ -723,9 +718,9 @@ class NsgeoPlugin:
 
         # #205: a New site or Open site... with nothing to show yet moves the
         # map once its first grid or GPS line is added.
-        self.session.grids_changed.connect(self._zoom_if_pending)
-        self.session.lines_changed.connect(self._zoom_if_pending)
-        self.session.site_closed.connect(self._drop_pending_zoom)
+        self.session.grids_changed.connect(self.site_files.zoom_if_pending)
+        self.session.lines_changed.connect(self.site_files.zoom_if_pending)
+        self.session.site_closed.connect(self.site_files.drop_pending_zoom)
 
     def _tabify_slices_dock(self) -> None:
         """Tab the Map panel onto Processing, once, after QGIS has restored its
@@ -1008,8 +1003,8 @@ class NsgeoPlugin:
             self._mag_import_dialog.reject()
         # Find moved data files is modeless too (#317): reject() runs its
         # finished-signal cleanup, which opens nothing.
-        if self._relocate_dialog is not None:
-            self._relocate_dialog.reject()
+        if self.site_files is not None and self.site_files.relocate_dialog is not None:
+            self.site_files.relocate_dialog.reject()
         # Same reasoning again: Edit lines tables are modeless too, one per
         # grid, and reject() (not close()) runs each one's finished-signal
         # cleanup instead of leaving it dangling with a reference to a
@@ -1040,7 +1035,8 @@ class NsgeoPlugin:
         if (
             self.session is not None
             and self.session.dirty
-            and not self.save_with_prompt(ask_first=True, allow_cancel=False)
+            and self.site_files is not None
+            and not self.site_files.save_with_prompt(ask_first=True, allow_cancel=False)
         ):
             self.message(
                 "could not save changes before unloading; unsaved changes will be lost",
@@ -1179,6 +1175,8 @@ class NsgeoPlugin:
         # more. loader.py's module docstring has the argument.
         self.loader = None
         self.session = None
+        if self.site_files is not None:
+            self.site_files.dispose()
 
     # ---- helpers ----------------------------------------------------------
     def _toolbar_action(self, text: str, slot: Any) -> QAction:
@@ -3241,233 +3239,6 @@ class NsgeoPlugin:
             self.message(f"could not read the version: {exc}", Qgis.MessageLevel.Warning)
             return
         self.message(text)
-
-    # ---- site files -------------------------------------------------------
-    def new_site(self) -> None:
-        assert self.session is not None
-        if self.session.dirty and not self.save_with_prompt(ask_first=True):
-            return
-        folder = QFileDialog.getExistingDirectory(
-            self.iface.mainWindow(), "Choose an empty folder for the site"
-        )
-        if not folder:
-            return
-        try:
-            self.session.new_site(Path(folder))
-        except Exception as exc:  # noqa: BLE001 -- see the module docstring:
-            # new_site() only installs the site after a successful write
-            # (ProjectError for a bad folder, but also a plain OSError for
-            # e.g. a read-only filesystem), so the session is untouched
-            # either way; this is the only chance to tell the user why
-            # nothing happened.
-            self.message(f"could not create the new site: {exc}", Qgis.MessageLevel.Critical)
-            return
-        self._zoom_pending = True  # nothing to show until a grid is added
-
-    def open_site(self) -> None:
-        assert self.session is not None
-        if self.session.dirty and not self.save_with_prompt(ask_first=True):
-            return
-        path, _ = QFileDialog.getOpenFileName(
-            self.iface.mainWindow(),
-            "Open a survey file",
-            "",
-            f"nsgeo survey ({SURVEY_FILE});;All files (*)",
-        )
-        if not path:
-            return
-        try:
-            self.session.open_site(Path(path))
-        except MissingFilesError:
-            # Files the site refers to have moved (#317): find them first.
-            # Nothing was installed, so the open site (if any) stays as it is.
-            self._find_moved_files(Path(path))
-            return
-        except Exception as exc:  # noqa: BLE001 -- see new_site() above; a
-            # malformed survey file or an unreadable/corrupt referenced radar
-            # file can raise ProjectError, RadarFileError (a DZT's, or a DT1
-            # missing its .HD), or a plain OSError, none of
-            # which install a session (open_site() only installs after
-            # load_site() fully succeeds).
-            self.message(f"could not open {path}: {exc}", Qgis.MessageLevel.Critical)
-            return
-        self._after_open()
-
-    def _find_moved_files(self, json_path: Path) -> None:
-        """Show Find moved data files for the site at `json_path` (#317).
-        Modeless and single-instance, as `open_grid_dialog` is: Open in it
-        opens the site with the found paths, Cancel changes nothing. Reached
-        from Open site..., a slot, so it reports rather than raises."""
-        if self._relocate_dialog is not None:
-            self.message("Close the open Find moved data files dialog first.")
-            self._relocate_dialog.show()
-            self._relocate_dialog.raise_()
-            self._relocate_dialog.activateWindow()
-            return
-        try:
-            relocator = Relocator(json_path)
-        except Exception as exc:  # noqa: BLE001 -- see the docstring
-            self.message(f"could not open {json_path}: {exc}", Qgis.MessageLevel.Critical)
-            return
-        dialog = RelocateDialog(relocator, parent=self.iface.mainWindow())
-        self._relocate_dialog = dialog
-
-        def finished(result: int) -> None:
-            try:
-                if result == QDialog.DialogCode.Accepted:
-                    self._open_relocated(json_path, dialog.found())
-            except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-                self.message(f"could not open {json_path}: {exc}", Qgis.MessageLevel.Critical)
-            finally:
-                if self._relocate_dialog is dialog:
-                    self._relocate_dialog = None
-                dialog.deleteLater()
-
-        dialog.finished.connect(finished)
-        dialog.show()
-
-    def _open_relocated(self, json_path: Path, found: dict[str, Path]) -> None:
-        """Open the site with the files found in new places, dirty, so the
-        next save records them. The dialog is modeless, so the site open
-        behind it may have gained unsaved changes since Open site... asked."""
-        assert self.session is not None
-        if self.session.dirty and not self.save_with_prompt(ask_first=True):
-            return
-        try:
-            self.session.open_site(json_path, relocated=found)
-        except Exception as exc:  # noqa: BLE001 -- as open_site() above
-            self.message(f"could not open {json_path}: {exc}", Qgis.MessageLevel.Critical)
-            return
-        self._after_open()
-        assert self.session.site is not None
-        # One new key per file that really moved; a file found back at its
-        # old place changes nothing and is not counted.
-        n = len(set(self.session.site.relocated_keys.values()))
-        if n:
-            self.message(
-                f"{'1 file was' if n == 1 else f'{n} files were'} found in new places. "
-                "Save the site to record them."
-            )
-
-    def _after_open(self) -> None:
-        """Move the map onto the site just opened and report what the load repaired."""
-        assert self.session is not None and self.session.site is not None
-        self._zoom_pending = not self._zoom_to_site()
-        notes = self.session.site.load_notes
-        if notes:
-            # The repair reaches the file at the next save; it marks nothing dirty.
-            for note in notes:
-                QgsMessageLog.logMessage(note, "nsgeo", Qgis.MessageLevel.Warning)
-            n = len(notes)
-            summary = (
-                "1 processing step in this project had settings that cannot work. "
-                "It was turned off, reset or removed; the nsgeo log says what changed."
-                if n == 1
-                else f"{n} processing steps in this project had settings that cannot work. "
-                "They were turned off, reset or removed; the nsgeo log says what changed."
-            )
-            self.message(summary, Qgis.MessageLevel.Warning)
-
-    def _zoom_to_site(self) -> bool:
-        """Move the map onto the open site (#205). True when it moved, False
-        when the site has no grid or GPS line to show. Only an explicit New
-        site or Open site... calls this: a QGIS project that restores a site
-        keeps the view it was saved with (#78). A failure is reported, not
-        raised, and counts as moved, so it is not tried again on every edit."""
-        assert self.session is not None and self.session.site is not None
-        try:
-            return zoom_to_site(
-                self.iface.mapCanvas(),
-                self.session.site,
-                QgsProject.instance().transformContext(),
-            )
-        except Exception as exc:  # noqa: BLE001 -- reached from slots: Open site...,
-            # New site's first grid, and grids_changed/lines_changed, which here
-            # always follow an edit the user just made, so the bar is the place.
-            self.message(f"could not move the map to the site: {exc}", Qgis.MessageLevel.Warning)
-            return True
-
-    def _zoom_if_pending(self) -> None:
-        if not self._zoom_pending or self.session is None or self.session.site is None:
-            return
-        self._zoom_pending = not self._zoom_to_site()
-
-    def _drop_pending_zoom(self) -> None:
-        self._zoom_pending = False
-
-    def save_with_prompt(self, *, ask_first: bool = False, allow_cancel: bool = True) -> bool:
-        """Save the site. Returns True when the caller may proceed (saved,
-        or the user chose to discard). Handles the out-of-tree opt-in.
-
-        Every path that can fail returns False rather than raising: this is
-        a QAction.triggered slot, so an uncaught exception here would be
-        swallowed by Qt (see the module docstring), and New/Open/unload all
-        treat True as "safe to discard the dirty site" -- a failed save
-        must never look like one that succeeded.
-
-        `allow_cancel=False` (unload()'s case) drops Cancel from the
-        button set entirely rather than showing it and ignoring the
-        answer: QGIS cannot be told not to unload the plugin, so a button
-        that cannot do what it says must not be offered. new_site() and
-        open_site() can genuinely abort their own action, so they keep
-        the default of True.
-
-        Without Cancel, that prompt cannot be dismissed either (#24): Qt
-        makes a RejectRole or NoRole button the escape button, Save |
-        Discard has neither, so Esc and the window close button do
-        nothing and the prompt must be answered. That is deliberate, not
-        an accident of Qt's auto-detection: an Esc that meant Discard
-        would throw away the site on a reflex keypress, and one that
-        meant Save would write without being asked. With Cancel in the
-        set, Qt makes Cancel the escape button, so dismissing the New or
-        Open prompt cancels that action.
-        test_only_the_unload_prompt_cannot_be_dismissed pins both.
-        """
-        assert self.session is not None
-        if not self.session.is_open:
-            return True
-        if ask_first:
-            buttons = QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
-            if allow_cancel:
-                buttons |= QMessageBox.StandardButton.Cancel
-            answer = QMessageBox.question(
-                self.iface.mainWindow(),
-                "Unsaved changes",
-                "Save the site before continuing?",
-                buttons,
-            )
-            # `allow_cancel` is redundant here (Cancel is only in the button
-            # set when it is True, so it cannot be the answer otherwise); kept
-            # so the condition reads as the rule it enforces (#25).
-            if allow_cancel and answer == QMessageBox.StandardButton.Cancel:
-                return False
-            if answer == QMessageBox.StandardButton.Discard:
-                return True
-        try:
-            self.session.save()
-            return True
-        except ProjectError as exc:
-            if "allow_absolute" not in str(exc):
-                self.message(str(exc), Qgis.MessageLevel.Critical)
-                return False
-            answer = QMessageBox.question(
-                self.iface.mainWindow(),
-                "Files outside the site folder",
-                "Some survey files live outside the site folder. Record them by absolute path?\n"
-                "The survey file will then only open on machines with the same mount points.",
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                return False
-            try:
-                self.session.save(allow_absolute=True)
-                return True
-            except Exception as exc2:  # noqa: BLE001 -- see the docstring above
-                self.message(f"could not save the site: {exc2}", Qgis.MessageLevel.Critical)
-                return False
-        except Exception as exc:  # noqa: BLE001 -- disk full, permissions,
-            # etc.; see the docstring above.
-            self.message(f"could not save the site: {exc}", Qgis.MessageLevel.Critical)
-            return False
 
     # ---- dialogs (provided by later tasks) --------------------------------
     def open_grid_dialog(

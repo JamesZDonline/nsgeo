@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | split planned below |
+| 1 | plugin.py | 4,668 | splitting: step 1 of 19 done (4,439) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -205,7 +205,7 @@ Sizes are the method lines moved. "Tests that reach in" are the tests
 that name moved code; update them to the new home. "Run" lists the QGIS
 test files to run besides the smoke set and the real-data tests.
 
-- [ ] **Step 1. `plugin_parts/` and `SiteFiles`** (~230 lines).
+- [x] **Step 1. `plugin_parts/` and `SiteFiles`** (~230 lines).
   Create `plugin_parts/__init__.py` (docstring, `Reporter`). Move
   `new_site`, `open_site`, `_find_moved_files`, `_open_relocated`,
   `_after_open`, `_zoom_to_site`, `_zoom_if_pending`,
@@ -223,7 +223,21 @@ test files to run besides the smoke set and the real-data tests.
   (`new_site`, `open_site`, patches `plugin_module.zoom_to_site`),
   `test_plugin_survey_dock.py` (`new_site`, `open_site`,
   `save_with_prompt`); check `test_plugin_layers.py`'s `open_site`.
-  Run: those four. Lines after: —
+  Run: those four. Lines after: **4,439** (site_files.py 282,
+  `plugin_parts/__init__.py` 31). Done 2026-12-17: `_zoom_if_pending` and
+  `_drop_pending_zoom` became public (`zoom_if_pending`,
+  `drop_pending_zoom`), since the plugin connects them; `_zoom_pending`
+  and the other helpers kept their names. `unload` checks
+  `self.site_files is not None` before rejecting the dialog and before the
+  save prompt, and calls `site_files.dispose()` just after
+  `self.session = None` (not before it, so the loader comment's "on the
+  next line" stays true). Tests repointed: `plugin.new_site`/`open_site`/
+  `save_with_prompt`/`_relocate_dialog` → `plugin.site_files.…` in the
+  four files; the two `zoom_to_site` patches in `test_plugin_site_zoom.py`
+  now patch `nsgeo_qgis.plugin_parts.site_files`, and plugin.py no longer
+  imports `zoom_to_site`, so a stale patch would raise rather than pass
+  quietly. Greps for every moved name in each form found no other test.
+  See call 16 for the one source comment changed.
 
 - [ ] **Step 2. `PanelLayout`** (~225 lines). Move `_tabify_slices_dock`,
   `_build_panels_menu`'s menu, `_set_panel_open`, `_apply_layout`,
@@ -601,3 +615,11 @@ the old home) was added after the review.
     plugin.py 4,668 (not 4,594), session.py 2,625 (not 2,874),
     layers.py 3,202 (not 3,144), project.py 1,321 (not 1,150). The table
     uses today's counts; the order is the prompt's.
+16. **One comment outside the moved code was changed** (step 1):
+    layers.py's `_commit_pending_edits` docstring pointed at
+    `plugin.save_with_prompt`, which is now `SiteFiles.save_with_prompt`;
+    the pointer names the new home, nothing else in it changed. The rule
+    says not to rewrite comments on code that is not moving, but a pointer
+    to a method that is no longer there defeats the point of the run, and
+    call 13 already treats such names in tests as pointers. Later steps do
+    the same for any comment that names a moved method by its old home.
