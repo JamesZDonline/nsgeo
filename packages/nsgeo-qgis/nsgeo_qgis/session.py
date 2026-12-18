@@ -22,7 +22,6 @@ from typing import Any
 
 import numpy as np
 from nsgeo.geometry import Grid, GridPlacement, RuledLine, TrackPlacement
-from nsgeo.mag import MagFile, MagReadings
 from nsgeo.model import (
     Cut,
     Line,
@@ -56,10 +55,10 @@ from nsgeo_qgis.line_edit import (
     span_m,
     width_across,
 )
-from nsgeo_qgis.session_mag import MagSessionMixin
 from nsgeo_qgis.session_parts.geopackage_file import resolve_package
 from nsgeo_qgis.session_parts.line_corrections import LineCorrections
 from nsgeo_qgis.session_parts.line_velocity import LineVelocity
+from nsgeo_qgis.session_parts.mag_grids import MagGrids
 from nsgeo_qgis.session_parts.picks import Picks
 from nsgeo_qgis.session_parts.slice_choices import SliceChoices
 
@@ -110,7 +109,7 @@ def source_radargram(line: Line, profile: Profile) -> Radargram:
     return line_record(line, profile)
 
 
-class SiteSession(MagSessionMixin, QObject):
+class SiteSession(QObject):
     site_opened = pyqtSignal()
     site_closed = pyqtSignal()
     dirty_changed = pyqtSignal(bool)
@@ -150,11 +149,6 @@ class SiteSession(MagSessionMixin, QObject):
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._site: Site | None = None
-        # A mag grid's live stack, with the file, its (size, mtime_ns) on disk and the
-        # saved steps it was built for.
-        self._mag_live: dict[
-            str, tuple[StepStack[MagReadings], MagFile | None, tuple[int, int] | None, str]
-        ] = {}
         self._json_path: Path | None = None
         self._root: Path | None = None
         self._gpkg_path: Path | None = None
@@ -171,8 +165,6 @@ class SiteSession(MagSessionMixin, QObject):
         self._profiles: dict[str, list[Profile]] = {}
         self._channel: dict[str, int] = {}
         self._current_key: str | None = None
-        # M19b: the mag grid the Processing panel shows, None while it shows a line.
-        self._current_mag_grid: str | None = None
         # The working line before the current one, kept loaded so two lines
         # can be compared by switching between them (#32).
         self._previous_key: str | None = None
@@ -201,6 +193,11 @@ class SiteSession(MagSessionMixin, QObject):
             mark_dirty=lambda: self._set_dirty(True),
             replace_line=self._replace_line,
             find_line=lambda key: self._lines_by_key.get(key),
+        )
+        self.mag = MagGrids(
+            self,
+            require_site=self._require_site,
+            mark_dirty=lambda: self._set_dirty(True),
         )
 
     # ---- state ------------------------------------------------------------
@@ -361,7 +358,7 @@ class SiteSession(MagSessionMixin, QObject):
             return
         had_current_line = self._current_key is not None
         self._current_key = None
-        self.leave_mag_grid()
+        self.mag.leave_mag_grid()
         self._previous_key = None
         self._current_trace = -1
         self._selection = (-1, -1)
@@ -382,7 +379,7 @@ class SiteSession(MagSessionMixin, QObject):
         self._root = None
         self._gpkg_path = None
         self._lines_by_key = {}
-        self._mag_live.clear()
+        self.mag.clear_live_stacks()
         self._ruled.clear()
         self._profiles.clear()
         self._channel.clear()
@@ -577,9 +574,7 @@ class SiteSession(MagSessionMixin, QObject):
         # A mag file is the mag grid's one "line": it goes with the grid.
         site.mag_files = [m for m in site.mag_files if m.grid_id != grid_id]
         site.mag_stacks.pop(grid_id, None)
-        self._mag_live.pop(grid_id, None)
-        if self._current_mag_grid == grid_id:
-            self.leave_mag_grid()
+        self.mag.forget_grid(grid_id)
         if site.mag_view.get("grid") == grid_id:
             site.mag_view = {k: v for k, v in site.mag_view.items() if k != "grid"}
         # M12: the grid's remembered slice source and its place in the
@@ -1260,7 +1255,7 @@ class SiteSession(MagSessionMixin, QObject):
     # ---- current line, samples, cursor ------------------------------------
     def open_line(self, key: str) -> None:
         self._require_key(key)
-        self.leave_mag_grid()
+        self.mag.leave_mag_grid()
         if key == self._current_key:
             # Re-selecting the line already open -- reachable in normal
             # use, not just a defensive corner case: Task 5 promotes a

@@ -1,7 +1,7 @@
 """Change setup… on a magnetometer file, from the Mag panel or the Survey panel.
 
 Modal: a short, single decision. The file keeps its typed corrections; only its
-walking setup changes (`SiteSession.change_mag_setup` holds the logic). `accept()`
+walking setup changes (`MagGrids.change_mag_setup` holds the logic). `accept()`
 checks it is still the same `Site` before it writes anything, and every slot
 guards its own body and reports on the status line instead of raising.
 """
@@ -33,7 +33,7 @@ class MagSetupDialog(QDialog):
         self.session = session
         self._site = session.site
         self.grid_id = grid_id
-        mag = session.mag_file_on(grid_id)
+        mag = session.mag.mag_file_on(grid_id)
         if mag is None:
             raise KeyError(f"grid {grid_id!r} has no magnetometer file")
         self._mag = mag
@@ -82,7 +82,7 @@ class MagSetupDialog(QDialog):
         if not self.every_box.isChecked():
             return []
         lines: list[tuple[Path, str]] = []
-        for other in self.session.mag_files():
+        for other in self.session.mag.mag_files():
             if other.grid_id == self.grid_id:
                 continue
             grid = self.session.grid(other.grid_id)
@@ -118,7 +118,7 @@ class MagSetupDialog(QDialog):
             self.status.setText(f"could not change the setup: {exc}")
 
     def _apply(self) -> None:
-        if not self._same_site() or self.session.mag_file_on(self.grid_id) is None:
+        if not self._same_site() or self.session.mag.mag_file_on(self.grid_id) is None:
             self.status.setText("The site changed; nothing was changed.")
             return
         setup, error = self._setup_or_none()
@@ -156,7 +156,7 @@ class MagSetupDialog(QDialog):
             if answer != QMessageBox.StandardButton.Yes:
                 return
         self.every_file = self.every_box.isChecked()
-        self.changed_grids = self.session.change_mag_setup(
+        self.changed_grids = self.session.mag.change_mag_setup(
             self.grid_id, setup, every_file=self.every_file
         )
         super().accept()

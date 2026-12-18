@@ -119,7 +119,7 @@ def test_a_typed_destagger_and_scale_reach_the_file(dialog):
     dlg.destagger_box.commit()
     _type(dlg, 2, COL_SCALE, "0.98")
     dlg.accept()
-    mag = session.mag_file_on("M1")
+    mag = session.mag.mag_file_on("M1")
     assert mag.shifts == (0.25, 0.25, 0, 0, 0, 0, 0, 0)
     assert mag.scales[2] == 0.98
     assert changes == [1] and session.dirty
@@ -129,9 +129,9 @@ def test_a_typed_destagger_and_scale_reach_the_file(dialog):
 def test_ok_with_nothing_changed_writes_nothing(dialog):
     session, root, dlg = dialog
     session.save()
-    before = session.mag_file_on("M1")
+    before = session.mag.mag_file_on("M1")
     dlg.accept()
-    assert session.mag_file_on("M1") is before
+    assert session.mag.mag_file_on("M1") is before
     assert not session.dirty
 
 
@@ -140,10 +140,10 @@ def test_a_file_replaced_while_editing_skips_its_traverses(dialog):
     other = synthetic_grad601(root / "raw" / "mag", "m1b.dat")
     new = MagFile.open(other, "M1", MagSetup())
     _type(dlg, 0, COL_DESTAGGER, "0.3")
-    session.set_mag_file(new)
+    session.mag.set_mag_file(new)
     dlg.accept()
     assert [s.reason for s in dlg.outcome.skipped] == [REMOVED]
-    assert session.mag_file_on("M1") is new
+    assert session.mag.mag_file_on("M1") is new
     assert new.shifts == (0.0,) * 8
 
 
@@ -152,17 +152,17 @@ def test_a_traverse_changed_elsewhere_is_skipped(dialog):
 
     session, root, dlg = dialog
     _type(dlg, 0, COL_DESTAGGER, "0.3")
-    mag = session.mag_file_on("M1")
-    session.set_mag_file(dataclasses.replace(mag, shifts=(0.1,) + mag.shifts[1:]))
+    mag = session.mag.mag_file_on("M1")
+    session.mag.set_mag_file(dataclasses.replace(mag, shifts=(0.1,) + mag.shifts[1:]))
     dlg.accept()
     assert [s.reason for s in dlg.outcome.skipped] == [CHANGED_ELSEWHERE]
-    assert session.mag_file_on("M1").shifts[0] == 0.1
+    assert session.mag.mag_file_on("M1").shifts[0] == 0.1
 
 
 def test_edit_traverses_refuses_an_unknown_grid(mag_site):
     session, root = mag_site
     with pytest.raises(KeyError):
-        session.edit_traverses("nope", [])
+        session.mag.edit_traverses("nope", [])
 
 
 def test_gpr_edit_lines_is_unchanged(mag_site):
@@ -223,20 +223,20 @@ def test_the_mag_scale_header_has_its_own_tip(dialog):
 
 def test_edit_traverses_refuses_a_traverse_twice(mag_site):
     session, root = mag_site
-    mag = session.mag_file_on("M1")
-    key = traverse_key(session.mag_key(mag), 0)
+    mag = session.mag.mag_file_on("M1")
+    key = traverse_key(session.mag.mag_key(mag), 0)
     seen = mag.traverses(session.grid("M1"))[0].placement
     with pytest.raises(ValueError, match="a traverse may be edited only once per change"):
-        session.edit_traverses("M1", [LineEdit(key, seen=seen), LineEdit(key, seen=seen)])
-    assert session.mag_file_on("M1") is mag
+        session.mag.edit_traverses("M1", [LineEdit(key, seen=seen), LineEdit(key, seen=seen)])
+    assert session.mag.mag_file_on("M1") is mag
 
 
 def test_a_grid_holding_no_file_skips_every_traverse_as_removed(mag_site):
     session, root = mag_site
-    mag = session.mag_file_on("M1")
-    key = traverse_key(session.mag_key(mag), 0)
+    mag = session.mag.mag_file_on("M1")
+    key = traverse_key(session.mag.mag_key(mag), 0)
     seen = mag.traverses(session.grid("M1"))[0].placement
-    session.remove_mag_file(session.mag_key(mag))
-    outcome = session.edit_traverses("M1", [LineEdit(key, seen=seen, travel_shift=0.3)])
+    session.mag.remove_mag_file(session.mag.mag_key(mag))
+    outcome = session.mag.edit_traverses("M1", [LineEdit(key, seen=seen, travel_shift=0.3)])
     assert [s.reason for s in outcome.skipped] == [REMOVED]
     assert outcome.changed == ()

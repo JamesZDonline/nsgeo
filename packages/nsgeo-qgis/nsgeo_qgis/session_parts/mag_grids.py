@@ -1,11 +1,24 @@
-"""The magnetometer part of `SiteSession`: mag grids and files, and their steps.
+"""Everything magnetometer on the open site: mag grids and files, and their steps.
 
-Moved out of `session.py` (#306) as a mixin, so every call stays on the session
-where its callers use it. `SiteSession` supplies what this reads: the signals
-(`mag_changed`, `mag_steps_changed`, `processing_target_changed`,
-`presets_changed`), the fields `_mag_live` and `_current_mag_grid`, and
-`_require_site`, `grid`, `_set_dirty` and `root`. Like the rest of the session,
-main-thread only.
+Holds `MagGrids`, which `SiteSession.__init__` builds and keeps as
+`session.mag`. It says which grids are mag grids and which file is on each
+(`mag_grids`, `mag_file_on`, `mag_for_key`), puts a file on its grid or
+takes it off (`set_mag_file`, `remove_mag_file`), changes a file's walking
+setup (`change_mag_setup`) or its traverses' scale and destagger
+(`edit_traverses`), and remembers the Mag panel's choices (`mag_view`). It
+also holds the Processing panel's mag target (`open_mag_grid`,
+`leave_mag_grid`) and each mag grid's steps and presets, with the live
+stack built from them (`mag_stack_for`). The signals it emits are the
+session's: `mag_changed`, `mag_steps_changed`, `processing_target_changed`
+and `presets_changed`. Removing a grid and closing the site stay on the
+session, which calls `forget_grid` and `clear_live_stacks` here. #306 first
+moved this code out of session.py, as a mixin. Like the rest of the
+session, main-thread only.
+
+The Mag panel shows the mag grids: open ui/mag_dock.py next, then
+ui/mag_steps_page.py for the steps. A file comes in through
+ui/mag_import_dialog.py; Change setup… is ui/mag_setup_dialog.py, and Edit
+lines… on a mag grid is ui/edit_lines_dialog.py.
 """
 
 from __future__ import annotations
@@ -13,11 +26,12 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
-from collections.abc import Sequence
-from typing import Any
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, Any
 
 from nsgeo.geometry import Grid
 from nsgeo.mag import MagFile, MagReadings, MagSetup, default_mag_stack
+from nsgeo.model import Site
 from nsgeo.processing import StepStack, build_step, default_params, step_instrument
 from nsgeo.project import line_key
 
@@ -31,9 +45,44 @@ from nsgeo_qgis.line_edit import (
     traverse_row,
 )
 
+if TYPE_CHECKING:
+    from nsgeo_qgis.session import SiteSession
 
-class MagSessionMixin:
-    """`SiteSession`'s magnetometer API. Not usable on its own: see the module docstring."""
+
+class MagGrids:
+    """Everything magnetometer: mag grids and files, and their steps.
+
+    One per session, held as `session.mag`; see the module docstring.
+    """
+
+    def __init__(
+        self,
+        session: SiteSession,
+        *,
+        require_site: Callable[[], Site],
+        mark_dirty: Callable[[], None],
+    ) -> None:
+        self._session = session
+        self._require_site = require_site
+        self._mark_dirty = mark_dirty
+        # A mag grid's live stack, with the file, its (size, mtime_ns) on disk and the
+        # saved steps it was built for.
+        self._mag_live: dict[
+            str, tuple[StepStack[MagReadings], MagFile | None, tuple[int, int] | None, str]
+        ] = {}
+        # M19b: the mag grid the Processing panel shows, None while it shows a line.
+        self._current_mag_grid: str | None = None
+
+    def clear_live_stacks(self) -> None:
+        """Forget every mag grid's live stack. `SiteSession.close_site` calls it."""
+        self._mag_live.clear()
+
+    def forget_grid(self, grid_id: str) -> None:
+        """Forget a removed grid's live stack, and leave it if the Processing
+        panel shows it. `SiteSession.remove_grid` calls it."""
+        self._mag_live.pop(grid_id, None)
+        if self._current_mag_grid == grid_id:
+            self.leave_mag_grid()
 
     # ---- the Processing panel's mag target (M19b) ---------------------------
     @property
@@ -46,7 +95,7 @@ class MagSessionMixin:
         or a mag grid, is shown). `KeyError` unless `grid_id` is a mag grid."""
         self._mag_grid(grid_id)
         self._current_mag_grid = grid_id
-        self.processing_target_changed.emit()
+        self._session.processing_target_changed.emit()
 
     def leave_mag_grid(self) -> None:
         """Make the open line, or nothing, the Processing panel's target again:
@@ -54,14 +103,14 @@ class MagSessionMixin:
         grid removed, the site closing."""
         if self._current_mag_grid is not None:
             self._current_mag_grid = None
-            self.processing_target_changed.emit()
+            self._session.processing_target_changed.emit()
 
     # ---- magnetometer grids and files ---------------------------------------
     def mag_grids(self) -> list[Grid]:
         return [g for g in self._require_site().grids if g.instrument == "mag"]
 
     def mag_key(self, mag: MagFile) -> str:
-        return line_key(mag.path, self.root, allow_absolute=True)
+        return line_key(mag.path, self._session.root, allow_absolute=True)
 
     def mag_files(self) -> list[MagFile]:
         return list(self._require_site().mag_files)
@@ -96,8 +145,8 @@ class MagSessionMixin:
                 raise ValueError(f"{mag.path.name} is already on grid {other.grid_id!r}")
         old = self.mag_file_on(mag.grid_id)
         site.mag_files = [m for m in site.mag_files if m is not old] + [mag]
-        self._set_dirty(True)
-        self.mag_changed.emit()
+        self._mark_dirty()
+        self._session.mag_changed.emit()
         return old
 
     def edit_traverses(self, grid_id: str, edits: Sequence[LineEdit]) -> EditOutcome:
@@ -109,7 +158,7 @@ class MagSessionMixin:
         `set_mag_file`, and only when something changed. `KeyError` for an
         unknown grid."""
         self._require_site()
-        grid = self.grid(grid_id)
+        grid = self._session.grid(grid_id)
         mag = self.mag_file_on(grid_id)
         keys = [e.key for e in edits]
         if len(set(keys)) != len(keys):
@@ -162,16 +211,16 @@ class MagSessionMixin:
             return []
         swap = {id(m): dataclasses.replace(m, setup=setup) for m in done}
         site.mag_files = [swap.get(id(m), m) for m in site.mag_files]
-        self._set_dirty(True)
-        self.mag_changed.emit()
+        self._mark_dirty()
+        self._session.mag_changed.emit()
         return [m.grid_id for m in done]
 
     def remove_mag_file(self, key: str) -> None:
         site = self._require_site()
         gone = self.mag_for_key(key)
         site.mag_files = [m for m in site.mag_files if m is not gone]
-        self._set_dirty(True)
-        self.mag_changed.emit()
+        self._mark_dirty()
+        self._session.mag_changed.emit()
 
     def mag_setup(self) -> MagSetup | None:
         return self._require_site().mag_setup
@@ -181,7 +230,7 @@ class MagSessionMixin:
         if site.mag_setup == setup:
             return
         site.mag_setup = setup
-        self._set_dirty(True)
+        self._mark_dirty()
 
     def mag_view(self) -> dict[str, Any]:
         return copy.deepcopy(self._require_site().mag_view)
@@ -193,11 +242,11 @@ class MagSessionMixin:
         if new == site.mag_view:
             return
         site.mag_view = new
-        self._set_dirty(True)
+        self._mark_dirty()
 
     # ---- mag steps (M19b) -------------------------------------------------
     def _mag_grid(self, grid_id: str) -> Grid:
-        grid = self.grid(grid_id)  # KeyError for an unknown grid
+        grid = self._session.grid(grid_id)  # KeyError for an unknown grid
         if grid.instrument != "mag":
             raise KeyError(f"grid {grid_id!r} is not a magnetometer grid")
         return grid
@@ -233,8 +282,8 @@ class MagSessionMixin:
     def _set_mag_steps(self, grid_id: str, dicts: list[dict[str, Any]]) -> None:
         StepStack.from_dicts(dicts)  # builds first: may raise, leaving the site untouched
         self._require_site().mag_stacks[grid_id] = dicts
-        self._set_dirty(True)
-        self.mag_steps_changed.emit(grid_id)
+        self._mark_dirty()
+        self._session.mag_steps_changed.emit(grid_id)
 
     def set_mag_step_enabled(self, grid_id: str, index: int, enabled: bool) -> None:
         dicts = self.mag_steps(grid_id)
@@ -284,9 +333,9 @@ class MagSessionMixin:
         site = self._require_site()
         for grid_id in targets:
             site.mag_stacks[grid_id] = copy.deepcopy(dicts)
-        self._set_dirty(True)
+        self._mark_dirty()
         for grid_id in targets:
-            self.mag_steps_changed.emit(grid_id)
+            self._session.mag_steps_changed.emit(grid_id)
         return targets
 
     def mag_preset_names(self) -> list[str]:
@@ -297,8 +346,8 @@ class MagSessionMixin:
         if not name:
             raise ValueError("a preset needs a name")
         self._require_site().mag_presets[name] = self.mag_steps(grid_id)
-        self._set_dirty(True)
-        self.presets_changed.emit()
+        self._mark_dirty()
+        self._session.presets_changed.emit()
 
     def apply_mag_preset(self, name: str, grid_id: str) -> None:
         dicts = copy.deepcopy(self._require_site().mag_presets[name])
@@ -307,5 +356,5 @@ class MagSessionMixin:
 
     def delete_mag_preset(self, name: str) -> None:
         self._require_site().mag_presets.pop(name, None)
-        self._set_dirty(True)
-        self.presets_changed.emit()
+        self._mark_dirty()
+        self._session.presets_changed.emit()

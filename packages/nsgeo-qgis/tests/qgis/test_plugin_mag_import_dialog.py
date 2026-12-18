@@ -47,7 +47,7 @@ def test_importing_a_file_puts_it_on_its_grid_with_the_setup(mag_site, dialog, f
     seen = []
     dialog.imported.connect(seen.append)
     dialog.accept()
-    mag = session.mag_file_on("M2")
+    mag = session.mag.mag_file_on("M2")
     assert mag is not None and mag.path.name == "m2.dat"
     assert mag.setup == chosen
     assert len(seen) == 1 and seen[0][0][1] == "M2"
@@ -60,7 +60,7 @@ def test_the_setup_is_remembered_for_the_next_import(mag_site, dialog, folder):
     dialog.add_files([synthetic_grad601(folder, "m2.dat")])
     dialog.set_setup(chosen)
     dialog.accept()
-    assert session.mag_setup() == chosen
+    assert session.mag.mag_setup() == chosen
     assert MagImportDialog(session).setup() == chosen
 
 
@@ -93,7 +93,7 @@ def test_a_row_with_no_free_grid_has_none_and_import_says_so(mag_site, dialog, f
     assert [dialog.row_grid(0), dialog.row_grid(1)] == ["M2", None]
     dialog.accept()
     assert dialog.status.text() == "Choose a mag grid for b.dat."
-    assert session.mag_file_on("M2") is None
+    assert session.mag.mag_file_on("M2") is None
 
 
 def test_a_file_that_does_not_fit_asks_before_importing(mag_site, dialog, folder, answer_modal):
@@ -102,7 +102,7 @@ def test_a_file_that_does_not_fit_asks_before_importing(mag_site, dialog, folder
     assert "grid is 4 m along Y" in dialog.table.item(0, 4).text()
     calls = answer_modal(QMessageBox, "question", NO)
     dialog.accept()
-    assert session.mag_file_on("M2") is None
+    assert session.mag.mag_file_on("M2") is None
     args = calls[0][0]
     assert args[1] == "Files do not fit their grids"
     assert args[2].startswith("1 file(s) do not fit their grids:\nbig.dat: 240 readings at 8 per")
@@ -112,7 +112,7 @@ def test_a_file_that_does_not_fit_asks_before_importing(mag_site, dialog, folder
     )
     calls = answer_modal(QMessageBox, "question", YES)
     dialog.accept()
-    mag = session.mag_file_on("M2")
+    mag = session.mag.mag_file_on("M2")
     assert mag is not None and mag.n_readings == 240 and mag.n_rows == 60
 
 
@@ -124,13 +124,13 @@ def test_importing_onto_a_grid_with_a_file_asks_then_replaces(
     dialog.set_row_grid(0, "M1")
     calls = answer_modal(QMessageBox, "question", NO)
     dialog.accept()
-    assert session.mag_file_on("M1").path.name == "m1.dat"
+    assert session.mag.mag_file_on("M1").path.name == "m1.dat"
     args = calls[0][0]
     assert args[1] == "Replace files"
     assert args[2] == "Replace the files already on these grids?\nM1: m1.dat → new.dat"
     answer_modal(QMessageBox, "question", YES)
     dialog.accept()
-    assert session.mag_file_on("M1").path.name == "new.dat"
+    assert session.mag.mag_file_on("M1").path.name == "new.dat"
 
 
 def test_two_files_on_one_grid_are_refused(mag_site, dialog, folder):
@@ -141,12 +141,12 @@ def test_two_files_on_one_grid_are_refused(mag_site, dialog, folder):
     assert dialog.status.text() == expected
     dialog.accept()
     assert dialog.status.text() == expected
-    assert session.mag_file_on("M2") is None
+    assert session.mag.mag_file_on("M2") is None
 
 
 def test_a_bad_setup_is_reported_and_nothing_changes(mag_site, dialog, folder):
     session, _ = mag_site
-    before = session.mag_setup()
+    before = session.mag.mag_setup()
     dialog.add_files([synthetic_grad601(folder, "a.dat")])
     dialog.setup_form.separation_spin.setValue(0.7)
     with pytest.raises(ValueError, match="sensor separation"):
@@ -155,8 +155,8 @@ def test_a_bad_setup_is_reported_and_nothing_changes(mag_site, dialog, folder):
     assert dialog.status.text() == (
         "the sensor separation (0.7 m) must be a whole number of traverse spacings (0.5 m)"
     )
-    assert session.mag_file_on("M2") is None
-    assert session.mag_setup() == before
+    assert session.mag.mag_file_on("M2") is None
+    assert session.mag.mag_setup() == before
 
 
 def test_an_unreadable_file_is_named_and_not_added(dialog, folder):
@@ -196,7 +196,7 @@ def test_import_after_the_site_was_replaced_adds_nothing(mag_site, dialog, folde
     session.open_site(root / SURVEY_FILE)  # the old site again: a different Site object
     dialog.accept()
     assert dialog.status.text() == "The site changed; nothing was imported."
-    assert session.mag_file_on("M2") is None
+    assert session.mag.mag_file_on("M2") is None
 
 
 def test_import_after_the_site_was_closed_adds_nothing(mag_site, dialog, folder):
@@ -377,16 +377,16 @@ def test_a_file_that_moved_to_another_grid_after_adding_refuses_the_whole_import
     session, _ = mag_site
     dialog.add_files([synthetic_grad601(folder, "a.dat")])
     assert dialog.row_grid(0) == "M2"
-    session.set_mag_file(MagFile.open(folder / "a.dat", "M1", MagSetup()))  # a.dat now on M1
+    session.mag.set_mag_file(MagFile.open(folder / "a.dat", "M1", MagSetup()))  # a.dat now on M1
     session.save()
-    before = session.mag_setup()
+    before = session.mag.mag_setup()
     changes = []
     session.mag_changed.connect(lambda: changes.append(1))
     dialog.set_setup(dataclasses.replace(MagSetup(), far_x=True))
     dialog.accept()
     assert dialog.status.text() == "a.dat is already on grid M1; nothing was imported."
-    assert session.mag_file_on("M2") is None
-    assert session.mag_setup() == before
+    assert session.mag.mag_file_on("M2") is None
+    assert session.mag.mag_setup() == before
     assert not session.dirty
     assert changes == []
 

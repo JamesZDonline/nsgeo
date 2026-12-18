@@ -102,7 +102,7 @@ class MagImportDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
-        self.set_setup(session.mag_setup() or MagSetup())
+        self.set_setup(session.mag.mag_setup() or MagSetup())
         self.setup_form.changed.connect(self._on_setup_changed)
         session.grids_changed.connect(self._on_grids_changed)
 
@@ -153,7 +153,7 @@ class MagImportDialog(QDialog):
         if not self._same_site():
             return None
         here = path.resolve()
-        return next((m for m in self.session.mag_files() if m.path.resolve() == here), None)
+        return next((m for m in self.session.mag.mag_files() if m.path.resolve() == here), None)
 
     def _append_table_row(self) -> None:
         r = self.table.rowCount()
@@ -170,7 +170,7 @@ class MagImportDialog(QDialog):
         """The mag grid ids, in site order; none once the site has changed."""
         if not self._same_site():
             return []
-        return [g.id for g in self.session.mag_grids()]
+        return [g.id for g in self.session.mag.mag_grids()]
 
     def _same_site(self) -> bool:
         return self.session.is_open and self.session.site is self._site
@@ -214,7 +214,7 @@ class MagImportDialog(QDialog):
             if combo.currentData() is not None:
                 continue
             taken = {c.currentData() for c in self._combos}
-            free = [g for g in grids if g not in taken and self.session.mag_file_on(g) is None]
+            free = [g for g in grids if g not in taken and self.session.mag.mag_file_on(g) is None]
             if self._prefer in grids and self._prefer not in taken:
                 free.insert(0, self._prefer)
             if free:
@@ -344,7 +344,7 @@ class MagImportDialog(QDialog):
                 return
         replaced = []
         for i, row in enumerate(self._rows):
-            old = self.session.mag_file_on(self.row_grid(i))
+            old = self.session.mag.mag_file_on(self.row_grid(i))
             if old is not None:
                 replaced.append(f"{old.grid_id}: {old.path.name} → {row.path.name}")
         if replaced:
@@ -353,12 +353,12 @@ class MagImportDialog(QDialog):
                 return
         try:
             mags = [MagFile.open(r.path, self.row_grid(i), setup) for i, r in enumerate(self._rows)]
-            self.session.remember_mag_setup(setup)
+            self.session.mag.remember_mag_setup(setup)
             done = []
             for mag in mags:
-                self.session.set_mag_file(mag)
+                self.session.mag.set_mag_file(mag)
                 done.append(
-                    (self.session.mag_key(mag), mag.grid_id, missing_summary(mag.readings()))
+                    (self.session.mag.mag_key(mag), mag.grid_id, missing_summary(mag.readings()))
                 )
         except (MagFileError, OSError, ValueError) as exc:
             self.status.setText(str(exc))

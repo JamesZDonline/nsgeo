@@ -144,7 +144,7 @@ class AddDataFlow:
         """Change setup… for a mag grid's file: modal, one decision. A slot."""
         try:
             assert self.session is not None
-            if not self.session.is_open or self.session.mag_file_on(grid_id) is None:
+            if not self.session.is_open or self.session.mag.mag_file_on(grid_id) is None:
                 return
             dialog = MagSetupDialog(self.session, grid_id, parent=self.iface.mainWindow())
             try:
@@ -155,7 +155,7 @@ class AddDataFlow:
                             f"Setup changed for {len(dialog.changed_grids)} magnetometer files."
                         )
                     else:
-                        name = self.session.mag_file_on(grid_id)
+                        name = self.session.mag.mag_file_on(grid_id)
                         self._reporter.message(
                             f"{name.path.name if name else grid_id}: setup changed."
                         )
@@ -238,7 +238,7 @@ class AddDataFlow:
         try:
             assert self.session is not None
             lines = [
-                f"{self.session.mag_for_key(key).path.name}: {summary}"
+                f"{self.session.mag.mag_for_key(key).path.name}: {summary}"
                 for key, _grid_id, summary in done
             ]
             if done:

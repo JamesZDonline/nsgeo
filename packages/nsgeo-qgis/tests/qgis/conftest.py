@@ -739,7 +739,7 @@ def mag_site(qgis_app, tmp_path):
         lines.append(Line.open(path, GridPlacement("G1", "y", offset, 0.05, 1, path.stem)))
     session.add_lines(lines)
     m1 = synthetic_grad601(root / "raw" / "mag", "m1.dat")
-    session.set_mag_file(MagFile.open(m1, "M1", MagSetup()))
+    session.mag.set_mag_file(MagFile.open(m1, "M1", MagSetup()))
     session.save()
     yield session, root
 

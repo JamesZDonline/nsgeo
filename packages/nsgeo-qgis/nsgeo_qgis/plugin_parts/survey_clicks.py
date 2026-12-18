@@ -45,7 +45,7 @@ class SurveyClicks:
         grid's steps. A slot: never raises."""
         try:
             if self.session is not None:
-                self.session.open_mag_grid(grid_id)
+                self.session.mag.open_mag_grid(grid_id)
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             self._reporter.message(
                 f"could not show the grid's steps: {exc}", Qgis.MessageLevel.Warning
@@ -76,7 +76,7 @@ class SurveyClicks:
         with its own message. A slot: never raises."""
         try:
             if self.session is not None:
-                self.session.leave_mag_grid()
+                self.session.mag.leave_mag_grid()
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             self._reporter.message(
                 f"could not show the line's steps: {exc}", Qgis.MessageLevel.Warning

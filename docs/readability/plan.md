@@ -21,7 +21,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 | # | File | Lines | Status |
 |---|------|------:|--------|
 | 1 | plugin.py | 4,668 | **done** (1,151 after the review commits); CI's whole QGIS tier is the check (call 35) |
-| 2 | session.py | 2,625 | split plan written (7 steps); steps 1–5 done (1,461) |
+| 2 | session.py | 2,625 | split plan written (7 steps); steps 1–6 done (1,456) |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
 | 5 | layers.py | 3,202 | not started |
@@ -1732,7 +1732,7 @@ Considered and not planned (call 37 has the details):
   the four source modules edited, and the smoke set: 2,912 passed); `-m
   real_data` (70 passed, 2 skipped).
 
-- [ ] **Step 6. `MagGrids`** (session_mag.py, 311 lines, made a part).
+- [x] **Step 6. `MagGrids`** (session_mag.py, 311 lines, made a part).
   `git mv` session_mag.py to `session_parts/mag_grids.py`.
   `MagSessionMixin` becomes `MagGrids(session, *, require_site,
   mark_dirty)`, held as `session.mag`, and `SiteSession` inherits only
@@ -1763,6 +1763,46 @@ Considered and not planned (call 37 has the details):
   test_plugin_survey_dock, test_plugin_panels_menu,
   test_plugin_mag_export. Run: those and the session files. Lines after:
   session.py about 1,485.
+
+  **Done 2026-12-18: session.py 1,461 → 1,456 lines**; session_mag.py
+  (311) is now `session_parts/mag_grids.py` (360), moved with `git mv`.
+  `SiteSession` inherits only `QObject`, and `__init__` builds
+  `self.mag = MagGrids(self, require_site=…, mark_dirty=…)` right after
+  `self.line_velocity`. `_mag_live` and `_current_mag_grid` moved into
+  `MagGrids.__init__` with their comments. Two new methods hold what the
+  session did to them (convention 4): `clear_live_stacks()`
+  (`close_site`, same place) and `forget_grid(grid_id)` (`remove_grid`'s
+  three lines, same place). `close_site` and `open_line` call
+  `self.mag.leave_mag_grid()` where they called `self.leave_mag_grid()`.
+  The moved class body differs from the mixin's only in the planned
+  rewrites: two `processing_target_changed`, three `mag_changed`, two
+  `mag_steps_changed` and two `presets_changed` emits now go through
+  `self._session`, as do `self.root` and two `self.grid(…)` calls, and
+  nine `self._set_dirty(True)` became `self._mark_dirty()`. Checked by
+  undoing those rewrites and comparing with the mixin's body: identical.
+  The module and class docstrings are new (call 49). session.py no longer
+  imports `MagFile` or `MagReadings`. Callers: plugin.py needed no change
+  (its two `open_mag_grid` hits are `SurveyClicks`' own slot, since plugin
+  step 5). The only other class defining a moved name is `SurveyClicks`
+  (`open_mag_grid`), and no call on it was touched. No `Site` field was
+  touched: `site.mag_files`, `site.mag_setup` and `site.mag_view` are read
+  without a call. 80 source calls in 10 files (plugin_parts/add_data_flow.py,
+  mag_export_flow.py, survey_clicks.py; ui/edit_lines_dialog.py,
+  mag_dock.py, mag_import_dialog.py, mag_setup_dialog.py,
+  mag_steps_page.py, processing_dock.py, survey_dock.py) and 332 test
+  calls in conftest.py and 11 test files now go through `session.mag`
+  (receivers `session`, `self.session`, `s`, `again`, `plugin.session`,
+  `world.session`, `shown_plugin.session`). By hand: the `World` fixture in
+  test_plugin_mag_steps_page.py connects `session.mag.open_mag_grid`, and
+  `test_a_gpr_click_still_turns_the_map_page_when_processing_cannot_follow`
+  patches `leave_mag_grid` on `session.mag` (call 49).
+  mag_setup_dialog.py's docstring now says `MagGrids.change_mag_setup`. Each changed file parses to the same
+  syntax tree as before once `mag.` is taken out, apart from those three
+  hand edits. Checks: ruff; the pure tier (681 passed, 4 skipped);
+  42 QGIS test files (the session files, every file that names a moved
+  name or uses conftest's `mag_site`, the files for the ten source modules
+  edited, and the smoke set: 1,807 passed); `-m real_data` (70 passed, 2
+  skipped).
 
 - [ ] **Step 7. Tidy session.py.** Add a paragraph to the module
   docstring saying which parts hold which jobs and what stays; the first
@@ -2372,7 +2412,7 @@ the old home) was added after the review.
       - "The big pieces" and `###` headings in `docs/code-map.md`, which
         settles (c).
 
-### session.py (calls 36–48)
+### session.py (calls 36–49)
 
 36. **Parts held as attributes, and callers changed to reach them.**
     `session.add_pick(…)` becomes `session.picks.add_pick(…)`,
@@ -2584,3 +2624,39 @@ the old home) was added after the review.
     (convention 3), because `_install` and `close_site` replace
     `_lines_by_key`. `require_site` and `replace_line` are bound methods,
     and no test patches either (grep, 2026-12-18).
+49. **Step 6's small choices.** (a) `_mag_live` and `_current_mag_grid`
+    are now set in `MagGrids.__init__`, which runs after the session's
+    other parts are built, rather than beside `_site` and `_current_key`
+    in the session's own fields. Nothing reads them in between, so this
+    cannot be seen. Their comments moved word for word. (b) The two new
+    methods, `clear_live_stacks` and `forget_grid`, sit right after
+    `__init__`, as `Picks.clear_history` does, and their docstrings name
+    the session method that calls them. `forget_grid` holds the three
+    lines `remove_grid` had, in the same order, so the Processing panel
+    still leaves a removed mag grid at the same point of the removal.
+    (c) The module and class docstrings are new, because the old ones
+    described the mixin ("not usable on its own", the fields `SiteSession`
+    supplies). The module docstring keeps the main-thread note and says
+    that #306 first moved this code out of session.py as a mixin. It sends
+    the reader to ui/mag_dock.py and ui/mag_steps_page.py, and names the
+    import, Change setup… and Edit lines… dialogs. The three `# ----`
+    section comments moved word for word. (d) Two test lines changed by
+    hand. The `World` fixture in test_plugin_mag_steps_page.py connected
+    the Mag page's `grid_chosen` to `session.open_mag_grid`; it now
+    connects `session.mag.open_mag_grid`. The part is held by the session,
+    so the connection lives as long as before. The plugin itself connects
+    `grid_chosen` to `SurveyClicks.open_mag_grid`, which is unchanged.
+    `test_a_gpr_click_still_turns_the_map_page_when_processing_cannot_follow`
+    patched `leave_mag_grid` on the session; it now patches it on
+    `session.mag`, which is where `SurveyClicks` now reaches it. (e) `ruff
+    format` re-wrapped the lines that the longer `session.mag.…` path took
+    past 100 columns: one lambda call in ui/mag_steps_page.py
+    (`move_selected`'s `move_mag_step`), one f-string append in
+    ui/survey_dock.py (`magnetometer file …`), and calls in
+    test_plugin_mag_dock,
+    test_plugin_mag_steps_page and test_plugin_session_mag. Layout only.
+    (f) `require_site` is a bound method, as in steps 4 and 5; no test
+    patches `_require_site` (grep, 2026-12-18). The one `_set_dirty`
+    patch (test_plugin_session.py) is reached through the `mark_dirty`
+    lambda. (g) `session.mag.mag_grids()` and the like stutter, as call
+    43 (c) foresaw; the rules keep method names.

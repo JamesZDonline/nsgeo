@@ -327,7 +327,7 @@ class ProcessingDock(QgsDockWidget):
         """Show the mag page while a mag grid is the target, else the line page.
         A slot: never raises."""
         try:
-            on_mag = self.session.is_open and self.session.current_mag_grid is not None
+            on_mag = self.session.is_open and self.session.mag.current_mag_grid is not None
             self.stack.setCurrentIndex(1 if on_mag else 0)
             self.mag_page.rebuild()
         except Exception as exc:

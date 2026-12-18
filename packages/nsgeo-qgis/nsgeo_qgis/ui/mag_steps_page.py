@@ -161,13 +161,13 @@ class MagStepsPage(QWidget):
 
     # ---- state ----------------------------------------------------------
     def grid_id(self) -> str | None:
-        return self.session.current_mag_grid if self.session.is_open else None
+        return self.session.mag.current_mag_grid if self.session.is_open else None
 
     def current_row(self) -> int:
         return self.list.currentRow()
 
     def _has_file(self, grid_id: str | None) -> bool:
-        return grid_id is not None and self.session.mag_file_on(grid_id) is not None
+        return grid_id is not None and self.session.mag.mag_file_on(grid_id) is not None
 
     def _on_steps_changed(self, grid_id: str) -> None:
         if grid_id == self.grid_id():
@@ -194,7 +194,7 @@ class MagStepsPage(QWidget):
             self.list.clear()
             # From the saved steps, not the live stack: building that reads the
             # file, which may be gone or unreadable (#306).
-            for entry in self.session.mag_steps(grid_id) if grid_id is not None else []:
+            for entry in self.session.mag.mag_steps(grid_id) if grid_id is not None else []:
                 name, enabled = str(entry["step"]), bool(entry.get("enabled", True))
                 item = QListWidgetItem(step_title(name))
                 item.setToolTip(name)
@@ -222,7 +222,7 @@ class MagStepsPage(QWidget):
         if grid_id is None:
             self.label.setText("")
             return
-        mag = self.session.mag_file_on(grid_id)
+        mag = self.session.mag.mag_file_on(grid_id)
         if mag is None:
             self.label.setText(escape(NO_FILE_TEXT.format(id=grid_id)))
         else:
@@ -238,7 +238,7 @@ class MagStepsPage(QWidget):
         try:
             note = self._paint_rows_unguarded(grid_id)
         except OSError as exc:  # the file is gone or unreadable: the rows stay plain titles
-            mag = self.session.mag_file_on(grid_id) if grid_id is not None else None
+            mag = self.session.mag.mag_file_on(grid_id) if grid_id is not None else None
             name = mag.path.name if mag is not None else "the file"
             self.status.setText(f"Could not read {name}: {exc.strerror or exc}")
         except Exception as exc:  # noqa: BLE001
@@ -248,7 +248,7 @@ class MagStepsPage(QWidget):
     def _paint_rows_unguarded(self, grid_id: str | None) -> str:
         if grid_id is None or not self._has_file(grid_id):
             return ""
-        stack = self.session.mag_stack_for(grid_id)
+        stack = self.session.mag.mag_stack_for(grid_id)
         entries = stack.entries
         refusal: StepRefused | None = None
         notes: dict[int, str] = {}
@@ -294,8 +294,8 @@ class MagStepsPage(QWidget):
             return []
         return [
             g.id
-            for g in self.session.mag_grids()
-            if g.id != grid_id and self.session.mag_file_on(g.id) is not None
+            for g in self.session.mag.mag_grids()
+            if g.id != grid_id and self.session.mag.mag_file_on(g.id) is not None
         ]
 
     # ---- the View menu (#306) ---------------------------------------------
@@ -337,7 +337,7 @@ class MagStepsPage(QWidget):
                 self._shown, self._shown_params = None, None
                 self.form.clear()
             return
-        entries = self.session.mag_steps(grid_id)
+        entries = self.session.mag.mag_steps(grid_id)
         if row >= len(entries):
             return
         name, params = entries[row]["step"], entries[row]["params"]
@@ -352,7 +352,7 @@ class MagStepsPage(QWidget):
             row = self.list.currentRow()
             if grid_id is None or row < 0 or self.form.step_name is None:
                 return
-            saved = self.session.mag_steps(grid_id)[row]
+            saved = self.session.mag.mag_steps(grid_id)[row]
             if self._shown != (grid_id, row, saved["step"]) or saved["params"] == params:
                 return
             before = self._shown_params
@@ -360,7 +360,7 @@ class MagStepsPage(QWidget):
             # into `_show_form`, which must see these values as already on screen.
             self._shown_params = dict(params)
             try:
-                self.session.set_mag_step_params(grid_id, row, params)
+                self.session.mag.set_mag_step_params(grid_id, row, params)
             except ValueError as exc:
                 self._shown_params = before
                 self.status.setText(f"Not saved: {exc}")
@@ -378,8 +378,8 @@ class MagStepsPage(QWidget):
                 return
             row = self.list.row(item)
             flag = item.checkState() == Qt.CheckState.Checked
-            if self.session.mag_steps(grid_id)[row]["enabled"] != flag:
-                self.session.set_mag_step_enabled(grid_id, row, flag)
+            if self.session.mag.mag_steps(grid_id)[row]["enabled"] != flag:
+                self.session.mag.set_mag_step_enabled(grid_id, row, flag)
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             _log(f"MagStepsPage._on_item_changed: {exc}")
             self.status.setText(f"Could not change the step: {exc}")
@@ -406,7 +406,7 @@ class MagStepsPage(QWidget):
                 return
             dst = dest_index(start, row)
             if dst != start:
-                self.session.move_mag_step(grid_id, start, dst)
+                self.session.mag.move_mag_step(grid_id, start, dst)
                 if self.diff_action.isChecked():
                     self._emit_difference(True)
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
@@ -419,7 +419,7 @@ class MagStepsPage(QWidget):
             grid_id = self.grid_id()
             if grid_id is None:
                 return
-            self.session.append_mag_step(grid_id, name)
+            self.session.mag.append_mag_step(grid_id, name)
             self.list.setCurrentRow(self.list.count() - 1)
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             _log(f"MagStepsPage.add_step: {exc}")
@@ -430,7 +430,7 @@ class MagStepsPage(QWidget):
             grid_id, row = self.grid_id(), self.list.currentRow()
             if grid_id is None or row < 0:
                 return
-            self.session.remove_mag_step(grid_id, row)
+            self.session.mag.remove_mag_step(grid_id, row)
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             _log(f"MagStepsPage.remove_selected: {exc}")
             self.status.setText(f"Could not remove the step: {exc}")
@@ -440,7 +440,9 @@ class MagStepsPage(QWidget):
             grid_id = self.grid_id()
             if grid_id is not None:
                 move_selected(
-                    self.list, delta, lambda src, dst: self.session.move_mag_step(grid_id, src, dst)
+                    self.list,
+                    delta,
+                    lambda src, dst: self.session.mag.move_mag_step(grid_id, src, dst),
                 )
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             _log(f"MagStepsPage.move_selected: {exc}")
@@ -461,7 +463,7 @@ class MagStepsPage(QWidget):
                 )
                 if answer != QMessageBox.StandardButton.Yes:
                     return []
-            changed = self.session.apply_mag_steps_to(grid_id, others)
+            changed = self.session.mag.apply_mag_steps_to(grid_id, others)
             # After the change signals, which clear the status line.
             self.status.setText(f"Applied to {len(changed)} magnetometer grid(s).")
             return changed
@@ -477,7 +479,7 @@ class MagStepsPage(QWidget):
             self._apply_presets_menu.clear()
             self._delete_presets_menu.clear()
             self.presets_menu.addAction("Save as preset…", self._save_preset_prompt)
-            names = self.session.mag_preset_names() if self.session.is_open else []
+            names = self.session.mag.mag_preset_names() if self.session.is_open else []
             self.presets_menu.addMenu(self._apply_presets_menu)
             self.presets_menu.addMenu(self._delete_presets_menu)
             self._apply_presets_menu.setEnabled(bool(names))
@@ -506,10 +508,10 @@ class MagStepsPage(QWidget):
             if grid_id is None:
                 return
             if confirm and not confirm_overwrite(
-                self, name, self.session.mag_preset_names(), "steps"
+                self, name, self.session.mag.mag_preset_names(), "steps"
             ):
                 return
-            self.session.save_mag_preset(name, grid_id)
+            self.session.mag.save_mag_preset(name, grid_id)
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             _log(f"MagStepsPage.save_preset_named: {exc}")
             self.status.setText(f"Could not save the preset: {exc}")
@@ -518,14 +520,14 @@ class MagStepsPage(QWidget):
         try:
             grid_id = self.grid_id()
             if grid_id is not None:
-                self.session.apply_mag_preset(name, grid_id)
+                self.session.mag.apply_mag_preset(name, grid_id)
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             _log(f"MagStepsPage.apply_preset_named: {exc}")
             self.status.setText(f"Could not apply the preset: {exc}")
 
     def delete_preset_named(self, name: str) -> None:
         try:
-            self.session.delete_mag_preset(name)
+            self.session.mag.delete_mag_preset(name)
         except Exception as exc:  # noqa: BLE001 -- a slot on a Qt signal
             _log(f"MagStepsPage.delete_preset_named: {exc}")
             self.status.setText(f"Could not delete the preset: {exc}")

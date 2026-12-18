@@ -180,7 +180,7 @@ def test_a_survey_click_on_a_mag_grid_leaves_a_closed_map_panel_closed_and_the_s
     assert shown_plugin.map_dock.instrument() == "mag"
     assert shown_plugin.mag_dock.grid_combo.currentData() == "M2"
     assert not shown_plugin.session.dirty
-    assert shown_plugin.session.mag_view() == {}
+    assert shown_plugin.session.mag.mag_view() == {}
 
 
 def _mag_behind_processing(plugin, root, grid_id):
@@ -316,14 +316,14 @@ def test_a_section_click_turns_an_open_map_panel_and_leaves_processing_alone(
     _mag_behind_processing(shown_plugin, root, "M2")
     shown_plugin.survey_dock.mag_grid_selected.emit("M1")
     QCoreApplication.processEvents()
-    steps = shown_plugin.session.current_mag_grid
+    steps = shown_plugin.session.mag.current_mag_grid
     assert steps is not None
     assert shown_plugin.processing_dock.stack.currentIndex() == 1
     shown_plugin.survey_dock.section_clicked.emit("gpr")
     QCoreApplication.processEvents()
     assert shown_plugin.map_dock.instrument() == "gpr"
     assert _in_front(shown_plugin.processing_dock)
-    assert shown_plugin.session.current_mag_grid == steps
+    assert shown_plugin.session.mag.current_mag_grid == steps
     assert shown_plugin.processing_dock.stack.currentIndex() == 1
 
 

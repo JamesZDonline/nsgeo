@@ -1794,7 +1794,7 @@ def test_a_mag_grid_shows_its_file_as_one_row(mag_dock):
     assert "magnetometer" not in grids["G1"].text(0)
     # Missing readings are counted in the file row.
     path = synthetic_grad601(session.root / "raw" / "mag", "m2.dat", missing=((0, 4, 8),))
-    session.set_mag_file(MagFile.open(path, "M2", MagSetup()))
+    session.mag.set_mag_file(MagFile.open(path, "M2", MagSetup()))
     grids = _mag_items(dock)
     assert grids["M2"].text(0) == "M2 · 4 × 4 m"
     assert grids["M2"].child(0).text(0) == "m2.dat · 8 traverses × 32 readings · 8 missing"
@@ -1875,8 +1875,8 @@ def test_removing_a_mag_grid_takes_its_file_after_asking(mag_dock, answer_modal)
     calls = answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Yes)
     dock.remove_grid_action("M1")
     assert calls[0][0][2] == "Remove grid M1 and its magnetometer file m1.dat?"
-    assert session.mag_files() == []
-    assert [g.id for g in session.mag_grids()] == ["M2"]
+    assert session.mag.mag_files() == []
+    assert [g.id for g in session.mag.mag_grids()] == ["M2"]
     session.save()
     assert [g.id for g in load_site(session.json_path).grids] == ["G1", "M2"]
 
@@ -1885,7 +1885,7 @@ def test_declining_keeps_the_mag_grid_and_its_file(mag_dock, answer_modal):
     session, dock = mag_dock
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.No)
     dock.remove_grid_action("M1")
-    assert session.mag_file_on("M1") is not None
+    assert session.mag.mag_file_on("M1") is not None
 
 
 def test_a_file_row_removes_only_the_file(mag_dock, answer_modal):
@@ -1896,8 +1896,8 @@ def test_a_file_row_removes_only_the_file(mag_dock, answer_modal):
     item.setSelected(True)
     dock.remove_selected_action()
     assert "m1.dat" in calls[0][0][2]
-    assert session.mag_files() == []
-    assert "M1" in [g.id for g in session.mag_grids()]
+    assert session.mag.mag_files() == []
+    assert "M1" in [g.id for g in session.mag.mag_grids()]
 
 
 def _add_tape_line(session, tmp_path):
@@ -2810,7 +2810,7 @@ def test_a_section_click_names_its_instrument_and_does_nothing_else(
     assert named == ["gpr", "mag"]
     assert picked == [] and heard == [] and opened == []
     assert questions == [] and exec_calls == []
-    assert len(session.mag_grids()) == 2 and session.mag_files() != []
+    assert len(session.mag.mag_grids()) == 2 and session.mag.mag_files() != []
     assert message_log == []
 
 
@@ -2860,7 +2860,7 @@ def test_selection_removal_and_follow_current_work_inside_sections(mag_dock, ans
     item = _mag_items(dock)["M2"]
     _select(dock, item)
     dock.remove_selected_action()
-    assert [g.id for g in session.mag_grids()] == ["M1"]
+    assert [g.id for g in session.mag.mag_grids()] == ["M1"]
 
 
 def test_removing_the_last_mag_grid_drops_the_section_quietly(mag_dock, answer_modal, message_log):
