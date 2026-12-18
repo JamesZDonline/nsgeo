@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: steps 1–9 of 19 done (2,966) |
+| 1 | plugin.py | 4,668 | splitting: steps 1–10 of 19 done (2,709) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -634,7 +634,7 @@ test files to run besides the smoke set and the real-data tests.
   and the smoke set (611 passed, about 3m30s); real_data (70 passed,
   2 skipped).
 
-- [ ] **Step 10. `AddDataFlow`** (~270 lines). Move the twelve Add data
+- [x] **Step 10. `AddDataFlow`** (~270 lines). Move the twelve Add data
   and mag-import methods listed above, `show_mag_panel`,
   `_add_data_dialog` (→ `add_data_dialog`) and `_mag_import_dialog`
   (→ `mag_import_dialog`) to `plugin_parts/add_data_flow.py`, class
@@ -657,7 +657,56 @@ test files to run besides the smoke set and the real-data tests.
   (`grid_dialog`, `owner`, `open_grid_dialog`), so the moved
   `_new_gpr_grid` and `_new_mag_grid` use `self.grid_dialog_flow.…`; the
   plugin.py comments that now say `GridDialogFlow.open_grid_dialog()` move
-  with the Add data code as they are. Lines after: —
+  with the Add data code as they are. Lines after: **2,709**
+  (add_data_flow.py 347). Done 2026-12-18: the plugin's attribute is
+  `add_data_flow`. Moved in source order (`show_mag_panel`, then
+  `_add_data_from_toolbar` … `open_add_data_dialog`), word for word apart
+  from `_add_data_from_toolbar`, `_add_mag_from_toolbar` and
+  `_add_data_from_survey` losing their underscore (the plugin connects
+  them), `self._add_data_dialog` → `self.add_data_dialog` and
+  `self._mag_import_dialog` → `self.mag_import_dialog` (also in one comment)
+  and `self.message` → `self._reporter.message` (eighteen places); a diff
+  against HEAD shows only those and ruff's rewrapping of eight calls.
+  `open_add_data_dialog`, `open_mag_import_dialog`, `open_mag_setup_dialog`
+  and `show_mag_panel` had no underscore; `_open_mag_import_dialog`,
+  `_new_mag_grid`, `_new_gpr_grid`, `_reshow_add_data`, `_adopt_new_grid`
+  and `_on_mag_imported` are called only inside the class and kept their
+  names. The part is built on the line after the Survey click connections
+  (`mag_dock.grid_chosen`), before `PanelLayout`, under one new comment
+  line; it creates no QObject. The five planned connections moved down to
+  it, in their old order: GPR… and Magnetometer… (out of
+  `_build_add_data_button`, which still builds the menu and the
+  Magnetometer… tooltip), then Survey's `import_requested`,
+  `mag_import_requested` and `mag_setup_requested`. A grep of each
+  `\.<signal>\.connect` across `nsgeo_qgis` found each connected only
+  there. The Mag page's `setup_requested` stays on its line, pointed at the
+  part. `unload` rejects `add_data_flow.add_data_dialog` and
+  `add_data_flow.mag_import_dialog` where it rejected the plugin's, comment
+  kept, each behind `self.add_data_flow is not None`, and calls
+  `add_data_flow.dispose()` right after `survey_clicks.dispose()` (call 25).
+  Three imports plugin.py no longer uses were dropped (`AddDataDialog` and
+  `opening_mode`, `MagImportDialog`, `MagSetupDialog`); no test patched any
+  of them on the plugin module. Tests repointed (how they reach the code
+  only): `plugin._add_data_dialog`, `plugin._mag_import_dialog`,
+  `plugin.open_add_data_dialog`, `plugin.open_mag_import_dialog`,
+  `plugin.open_mag_setup_dialog` and `plugin.show_mag_panel` /
+  `shown_plugin.show_mag_panel` → `….add_data_flow.…` (154 places in
+  `test_plugin_add_data_dialog.py`, `_gps_formats`, `_gps_import_dialog`,
+  `_import_dialog`, `_mag_import_dialog`, `_mag_setup_dialog`,
+  `_panels_menu` and `_slot_guards`; ruff rewrapped some lines in the
+  first). Pointer comments renamed (call 16, call 25): `ui/add_data_dialog.py`'s
+  and `ui/mag_import_dialog.py`'s module docstrings,
+  `test_no_orphan_signals.py`'s note on `new_grid_requested`, and three
+  plugin.py comments on code that stays (Edit lines' "open_add_data_dialog()'s
+  shape", and two in Choose… lines). Not renamed: plugin.py's module
+  docstring (`self._add_data_dialog`, step 19). Greps, bare, across
+  `packages/` and `docs/` outside `docs/superpowers/` for every moved name
+  and every dropped import found nothing else left at the old home; no test
+  replaces `plugin.session`, `iface`, `survey_dock`, `map_dock`, `mag_dock`
+  or `grid_dialog_flow` after `initGui`. Run: the eight files above,
+  `test_plugin_mag_dock.py` (its Change setup… reaches the part),
+  `test_plugin_grid_dialog.py` and the smoke set (679 passed, about 3m40s);
+  real_data (70 passed, 2 skipped).
 
 - [ ] **Step 11. `LineEditsFlow`** (~135 lines). Move
   `open_edit_lines_dialog`, `_open_edit_lines_dialog`, `move_lines`,
@@ -1036,3 +1085,31 @@ the old home) was added after the review.
     now also renames those pointers (and `self._add_data_dialog`, which
     step 10 moves) and nothing else in the notes. If you would rather keep
     the notes exactly as they were, step 19 can skip that part.
+
+25. **Step 10's small choices.** (a) Five connections moved down about
+    eighty lines in `initGui` (call 4): GPR… and Magnetometer… from the
+    toolbar build, and Survey's import, mag import and mag setup requests
+    from just after the Survey panel is built, to just after the Map panel
+    and the Survey click connections. Each is its signal's only
+    connection, and nothing runs an event loop in between. (b)
+    `AddDataFlow.dispose()` runs right after `survey_clicks.dispose()` (just
+    after `self.map_dock = None`) and drops the Survey, Map and Mag panels
+    and the session there. Before, `unload` dropped the plugin's
+    `survey_dock` about twenty lines earlier and its session at the end.
+    Between those points only user input reaches the part (the Add data
+    menu, Survey's menus, an import dialog's Import button), and both
+    import dialogs were rejected earlier in `unload`; their `finished` reads
+    no session. So I judged it unobservable, as calls 18–22. The part keeps
+    `grid_dialog_flow`, which `unload` never clears. (c) The part's panels
+    are typed (`SurveyDock`, `MapDock`, `MagDock`), where `SurveyClicks` uses
+    `Any`; the plugin already types them so. (d) `ui/add_data_dialog.py`'s
+    docstring said "plugin.py's open_add_data_dialog is the pattern; its
+    module docstring says why every slot guards its own body". It now names
+    plugin_parts/add_data_flow.py for the pattern and says "plugin.py's
+    module docstring" instead of "its", so it stays true, rewrapped. (e)
+    The three plugin.py comments in the Edit lines and Choose… lines code
+    now say `AddDataFlow.open_add_data_dialog`; one was rewrapped to stay
+    under 100 characters. They move with that code in steps 11 and 13. (f)
+    A test helper's docstring in `test_plugin_import_dialog.py` says "Call
+    open_add_data_dialog()" by its bare name; still the method's name, so
+    left alone.

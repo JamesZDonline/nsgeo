@@ -155,12 +155,12 @@ def test_show_mag_panel_opens_the_map_panel_on_the_magnetometer_page(shown_plugi
     _open_mag_site(shown_plugin, root)
     _choose(shown_plugin, "Map")  # shut: the entry was ticked, so this closes it
     assert shown_plugin.map_dock.isHidden()
-    shown_plugin.show_mag_panel("M2")
+    shown_plugin.add_data_flow.show_mag_panel("M2")
     assert not shown_plugin.map_dock.isHidden()
     assert _in_front(shown_plugin.map_dock)
     assert shown_plugin.map_dock.instrument() == "mag"
     assert shown_plugin.mag_dock.grid_combo.currentData() == "M2"
-    shown_plugin.show_mag_panel("M1")
+    shown_plugin.add_data_flow.show_mag_panel("M1")
     assert shown_plugin.mag_dock.grid_combo.currentData() == "M1"
 
 
@@ -187,7 +187,7 @@ def _mag_behind_processing(plugin, root, grid_id):
     """The Map panel open on the Magnetometer page at `grid_id`, tabbed with
     Processing, Processing in front."""
     _open_mag_site(plugin, root)
-    plugin.show_mag_panel(grid_id)
+    plugin.add_data_flow.show_mag_panel(grid_id)
     _wait_for(lambda: _bar_of(plugin.map_dock) is not None, "Map tabbed onto Processing")
     plugin.processing_dock.raise_()
     _wait_for(lambda: _in_front(plugin.processing_dock), "Processing in front")
@@ -234,7 +234,7 @@ def test_a_survey_click_gives_a_closed_map_panel_the_grid_without_opening_it(
 
     _, root = mag_site
     _open_mag_site(shown_plugin, root)
-    shown_plugin.show_mag_panel("M2")  # M2 holds no file: nothing drawn
+    shown_plugin.add_data_flow.show_mag_panel("M2")  # M2 holds no file: nothing drawn
     _choose(shown_plugin, "Map")
     assert shown_plugin.map_dock.isHidden()
     assert shown_plugin.map_dock.instrument() == "mag"
@@ -264,7 +264,7 @@ def test_a_gpr_click_turns_a_closed_map_panel_to_gpr_and_leaves_it_closed(shown_
     not, so it opens on what was clicked last."""
     _, root = mag_site
     _open_mag_site(shown_plugin, root)
-    shown_plugin.show_mag_panel("M2")
+    shown_plugin.add_data_flow.show_mag_panel("M2")
     _choose(shown_plugin, "Map")
     assert shown_plugin.map_dock.isHidden()
     shown_plugin.survey_dock.gpr_item_clicked.emit()
@@ -293,7 +293,7 @@ def test_a_section_click_turns_a_closed_map_panel_and_leaves_it_closed(shown_plu
     instrument's page, on the grid the page showed last, and never opens it."""
     _, root = mag_site
     _open_mag_site(shown_plugin, root)
-    shown_plugin.show_mag_panel("M2")
+    shown_plugin.add_data_flow.show_mag_panel("M2")
     _choose(shown_plugin, "Map")
     assert shown_plugin.map_dock.isHidden()
     shown_plugin.survey_dock.section_clicked.emit("gpr")
@@ -350,7 +350,7 @@ def test_the_mag_panel_draws_its_layer_through_the_plugin_and_closing_the_site_c
 
     _, root = mag_site
     _open_mag_site(shown_plugin, root)
-    shown_plugin.show_mag_panel("M1")
+    shown_plugin.add_data_flow.show_mag_panel("M1")
     assert shown_plugin.map_dock.instrument() == "mag"
     _wait_for(lambda: shown_plugin.mag_dock.isVisible(), "the Mag panel showing")
     shown_plugin.mag_dock.refresh()
@@ -394,7 +394,7 @@ def test_switching_to_gpr_leaves_the_mag_layer_as_it_was(shown_plugin, mag_site)
 
     _, root = mag_site
     _open_mag_site(shown_plugin, root)
-    shown_plugin.show_mag_panel("M1")
+    shown_plugin.add_data_flow.show_mag_panel("M1")
     shown_plugin.mag_dock.refresh()
     assert len(QgsProject.instance().mapLayersByName(MAG_LAYER_NAME)) == 1
     serial = shown_plugin.mag_layer._serial

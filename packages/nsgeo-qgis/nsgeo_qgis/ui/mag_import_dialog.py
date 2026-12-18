@@ -1,6 +1,6 @@
 """Import Grad601 files onto magnetometer grids.
 
-Modeless, like `ImportDialog` (`plugin.open_mag_import_dialog` is the owner):
+Modeless, like `ImportDialog` (`AddDataFlow.open_mag_import_dialog` is the owner):
 the toolbar and the Survey panel stay clickable, so the site can be closed or
 replaced while this dialog is open. `accept()` therefore checks it is still the
 same `Site` object before it writes anything, and every slot guards its own

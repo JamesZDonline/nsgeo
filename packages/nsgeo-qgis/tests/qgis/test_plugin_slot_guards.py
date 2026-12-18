@@ -85,26 +85,26 @@ def test_a_grid_dialog_destroyed_outside_finished_reports_a_failing_overlay(
 
 
 def test_the_add_data_dialogs_close_reports_an_unexpected_failure(plugin, monkeypatch, message_log):
-    plugin.open_add_data_dialog()
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog()
+    dialog = plugin.add_data_flow.add_data_dialog
     monkeypatch.setattr(dialog, "dispose_overlay", _boom)
     dialog.reject()
     assert _reported(message_log)
-    assert plugin._add_data_dialog is None
+    assert plugin.add_data_flow.add_data_dialog is None
 
 
 def test_the_add_data_dialog_destroyed_outside_finished_reports_a_failing_overlay(
     plugin, monkeypatch, message_log
 ):
-    plugin.open_add_data_dialog()
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog()
+    dialog = plugin.add_data_flow.add_data_dialog
     assert dialog.overlay is not None
     monkeypatch.setattr(dialog.overlay, "dispose", _boom)
     dialog.setParent(None)
     dialog.deleteLater()
     QApplication.sendPostedEvents(dialog, QEvent.Type.DeferredDelete)
     assert _reported(message_log)
-    assert plugin._add_data_dialog is None
+    assert plugin.add_data_flow.add_data_dialog is None
 
 
 def test_edit_lines_ok_reports_an_unexpected_failure(plugin, message_log):

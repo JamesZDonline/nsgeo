@@ -121,6 +121,7 @@ from nsgeo_qgis.paraview_scene import (
     how_to_open_message,
     launch_failed_message,
 )
+from nsgeo_qgis.plugin_parts.add_data_flow import AddDataFlow
 from nsgeo_qgis.plugin_parts.corner_picks import CornerPicks
 from nsgeo_qgis.plugin_parts.cut_drawing import CutDrawing
 from nsgeo_qgis.plugin_parts.gain_curve_link import GainCurveLink
@@ -171,7 +172,6 @@ from nsgeo_qgis.surface_plan import (
     write_failure_text,
 )
 from nsgeo_qgis.surfaces import Surfaces
-from nsgeo_qgis.ui.add_data_dialog import AddDataDialog, opening_mode
 from nsgeo_qgis.ui.busy import busy_cursor
 from nsgeo_qgis.ui.edit_lines_dialog import EditLinesDialog
 from nsgeo_qgis.ui.export_dialog import ExportDialog
@@ -179,8 +179,6 @@ from nsgeo_qgis.ui.fit_review import FitReview
 from nsgeo_qgis.ui.input_gate import InputGate
 from nsgeo_qgis.ui.line_choice_dialog import LineChoiceDialog
 from nsgeo_qgis.ui.mag_dock import MagDock
-from nsgeo_qgis.ui.mag_import_dialog import MagImportDialog
-from nsgeo_qgis.ui.mag_setup_dialog import MagSetupDialog
 from nsgeo_qgis.ui.map_dock import MapDock
 from nsgeo_qgis.ui.new_surface_dialog import NewSurfaceDialog
 from nsgeo_qgis.ui.paraview_dialog import ParaViewExportDialog
@@ -347,8 +345,9 @@ class NsgeoPlugin:
         #: Add grid…, Edit grid… and Fit a grid to tracks: the one grid dialog
         #: (plugin_parts/grid_dialog_flow.py).
         self.grid_dialog_flow: GridDialogFlow | None = None
-        self._add_data_dialog: AddDataDialog | None = None
-        self._mag_import_dialog: MagImportDialog | None = None
+        #: Add data ▸ GPR… and Magnetometer…, and mag Change setup…
+        #: (plugin_parts/add_data_flow.py).
+        self.add_data_flow: AddDataFlow | None = None
         self._edit_lines_dialogs: dict[str, EditLinesDialog] = {}
         self._line_choice_dialog: LineChoiceDialog | None = None
         #: The open Set velocity… / Set velocity override… dialog (#185).
@@ -447,10 +446,7 @@ class NsgeoPlugin:
             lambda: self.grid_dialog_flow.open_grid_dialog(None)
         )
         self.survey_dock.edit_grid_requested.connect(self.grid_dialog_flow.open_grid_dialog)
-        self.survey_dock.import_requested.connect(self._add_data_from_survey)
         self.survey_dock.grid_velocity_requested.connect(self.open_grid_velocity_dialog)
-        self.survey_dock.mag_import_requested.connect(self.open_mag_import_dialog)
-        self.survey_dock.mag_setup_requested.connect(self.open_mag_setup_dialog)
         self.survey_dock.line_velocity_requested.connect(self.open_velocity_dialog)
         self.survey_dock.edit_lines_requested.connect(self.open_edit_lines_dialog)
         self.survey_dock.move_lines_requested.connect(self.move_lines)
@@ -529,6 +525,21 @@ class NsgeoPlugin:
         # M19b: choosing a mag grid (in Survey, or This grid) points the Processing panel at it.
         self.survey_dock.mag_grid_selected.connect(self.survey_clicks.open_mag_grid)
         self.mag_dock.grid_chosen.connect(self.survey_clicks.open_mag_grid)
+        # Add data ▸ GPR… and Magnetometer…, and Survey's import, mag import and mag setup.
+        self.add_data_flow = AddDataFlow(
+            self.session,
+            self.iface,
+            self.grid_dialog_flow,
+            self.survey_dock,
+            self.map_dock,
+            self.mag_dock,
+            self,
+        )
+        self.act_add_gpr.triggered.connect(self.add_data_flow.add_data_from_toolbar)
+        self.act_add_mag.triggered.connect(self.add_data_flow.add_mag_from_toolbar)
+        self.survey_dock.import_requested.connect(self.add_data_flow.add_data_from_survey)
+        self.survey_dock.mag_import_requested.connect(self.add_data_flow.open_mag_import_dialog)
+        self.survey_dock.mag_setup_requested.connect(self.add_data_flow.open_mag_setup_dialog)
         # The Panels menu and its layouts (#84); Map and Surfaces tabbed onto Processing once.
         self.panel_layout = PanelLayout(
             self.iface,
@@ -573,7 +584,7 @@ class NsgeoPlugin:
         # The mag raster is opaque: the GPR slice always draws directly over it.
         self.slice_layer.above = self.mag_layer
         self.mag_dock.symbology_requested.connect(self.map_drawing.open_mag_symbology)
-        self.mag_dock.setup_requested.connect(self.open_mag_setup_dialog)
+        self.mag_dock.setup_requested.connect(self.add_data_flow.open_mag_setup_dialog)
         self.mag_dock.export_requested.connect(self._export_mag)
         self.mag_dock.map_changed.connect(self.map_drawing.on_mag_map_changed)
         self.session.site_closed.connect(self.map_drawing.clear_mag_layer)
@@ -666,10 +677,8 @@ class NsgeoPlugin:
         Magnetometer… (M17b decision 14, M19a)."""
         menu = QMenu(self.iface.mainWindow())
         self.act_add_gpr = menu.addAction("GPR…")
-        self.act_add_gpr.triggered.connect(self._add_data_from_toolbar)
         self.act_add_mag = menu.addAction("Magnetometer…")
         self.act_add_mag.setToolTip("Bartington Grad601 grid files, onto magnetometer grids.")
-        self.act_add_mag.triggered.connect(self._add_mag_from_toolbar)
         self.act_add_data = self._toolbar_menu_button("Add data", ADD_DATA_TIP, menu)
         self.add_data_menu = menu
 
@@ -764,10 +773,10 @@ class NsgeoPlugin:
         # the same hidden-dialog reason) is what runs its finished-signal
         # cleanup instead of leaving it dangling with a reference to a
         # session this method is about to tear down.
-        if self._add_data_dialog is not None:
-            self._add_data_dialog.reject()
-        if self._mag_import_dialog is not None:
-            self._mag_import_dialog.reject()
+        if self.add_data_flow is not None and self.add_data_flow.add_data_dialog is not None:
+            self.add_data_flow.add_data_dialog.reject()
+        if self.add_data_flow is not None and self.add_data_flow.mag_import_dialog is not None:
+            self.add_data_flow.mag_import_dialog.reject()
         # Find moved data files is modeless too (#317): reject() runs its
         # finished-signal cleanup, which opens nothing.
         if self.site_files is not None and self.site_files.relocate_dialog is not None:
@@ -868,6 +877,8 @@ class NsgeoPlugin:
         self.map_dock = None
         if self.survey_clicks is not None:
             self.survey_clicks.dispose()
+        if self.add_data_flow is not None:
+            self.add_data_flow.dispose()
         self.surfaces_dock = None
         for action in self.menu_actions:
             self.iface.removePluginMenu(MENU, action)
@@ -1039,20 +1050,6 @@ class NsgeoPlugin:
             self.slices_dock.reannounce_window()
         except Exception as exc:  # noqa: BLE001 -- a slot on a pyqtSignal
             self.message(f"could not redraw the slice band: {exc}", Qgis.MessageLevel.Warning)
-
-    def show_mag_panel(self, grid_id: str) -> None:
-        """Open the Map panel, in front, on the Magnetometer page at `grid_id` (an
-        import calls this)."""
-        try:
-            panel, dock = self.map_dock, self.mag_dock
-            if panel is None or dock is None:
-                return
-            panel.set_instrument("mag")
-            dock.show_grid(grid_id)
-            panel.setUserVisible(True)
-            panel.raise_()
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(f"could not show the Map panel: {exc}", Qgis.MessageLevel.Warning)
 
     # ---- Task 6: what leaves the plugin -----------------------------------
     def save_cube(self) -> None:
@@ -2311,261 +2308,6 @@ class NsgeoPlugin:
         else:
             self.layers.project.layerTreeRoot().insertLayer(0, layer)
 
-    def _add_data_from_toolbar(self, *_: Any) -> None:
-        # A slot (triggered). The Grid page opens on no grid ("—", the user
-        # picks or makes one with New GPR grid…); GPS lines start on New grid
-        # (walkthrough W5); the mode is the remembered one. #61's Survey-panel
-        # default (SurveyDock.target_grid_id) is no longer used here.
-        try:
-            self.open_add_data_dialog(None)
-        except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            self.message(f"could not open Add data: {exc}", Qgis.MessageLevel.Warning)
-
-    def _add_mag_from_toolbar(self, *_: Any) -> None:
-        # Add data ▸ Magnetometer…: into the mag grid the Survey panel points
-        # at; None falls back to the first free one.
-        try:
-            dock = self.survey_dock
-            self.open_mag_import_dialog(dock.target_mag_grid_id() if dock is not None else None)
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(
-                f"could not open the magnetometer import: {exc}", Qgis.MessageLevel.Warning
-            )
-
-    def open_mag_import_dialog(self, grid_id: str | None) -> None:
-        """Modeless and single-instance, as `open_add_data_dialog` is. A slot."""
-        try:
-            self._open_mag_import_dialog(grid_id)
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(
-                f"could not open the magnetometer import: {exc}", Qgis.MessageLevel.Warning
-            )
-
-    def _open_mag_import_dialog(self, grid_id: str | None) -> None:
-        assert self.session is not None
-        if not self.session.is_open:
-            return
-        if self._mag_import_dialog is not None:
-            self._mag_import_dialog.retarget(grid_id)
-            self._mag_import_dialog.show()
-            self._mag_import_dialog.raise_()
-            self._mag_import_dialog.activateWindow()
-            return
-        dialog = MagImportDialog(self.session, grid_id=grid_id, parent=self.iface.mainWindow())
-
-        def finished(_result: int) -> None:
-            dialog.deleteLater()
-            self._mag_import_dialog = None
-
-        def clear_if_current() -> None:
-            if self._mag_import_dialog is dialog:
-                self._mag_import_dialog = None
-
-        dialog.finished.connect(finished)
-        dialog.destroyed.connect(clear_if_current)
-        dialog.imported.connect(self._on_mag_imported)
-        dialog.new_grid_requested.connect(self._new_mag_grid)
-        self._mag_import_dialog = dialog
-        dialog.show()
-        dialog.raise_()
-        dialog.activateWindow()
-
-    def open_mag_setup_dialog(self, grid_id: str) -> None:
-        """Change setup… for a mag grid's file: modal, one decision. A slot."""
-        try:
-            assert self.session is not None
-            if not self.session.is_open or self.session.mag_file_on(grid_id) is None:
-                return
-            dialog = MagSetupDialog(self.session, grid_id, parent=self.iface.mainWindow())
-            try:
-                accepted = dialog.exec() == QDialog.DialogCode.Accepted
-                if accepted and dialog.changed_grids:
-                    if dialog.every_file:
-                        self.message(
-                            f"Setup changed for {len(dialog.changed_grids)} magnetometer files."
-                        )
-                    else:
-                        name = self.session.mag_file_on(grid_id)
-                        self.message(f"{name.path.name if name else grid_id}: setup changed.")
-            finally:
-                dialog.deleteLater()
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(f"could not change the setup: {exc}", Qgis.MessageLevel.Warning)
-
-    def _new_mag_grid(self) -> None:
-        """The import dialog's New mag grid…: the grid dialog as a magnetometer. A slot."""
-        try:
-            self.grid_dialog_flow.open_grid_dialog(None, instrument="mag")
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(f"could not open the grid dialog: {exc}", Qgis.MessageLevel.Warning)
-
-    def _new_gpr_grid(self) -> None:
-        """Add data's New GPR grid…: the grid dialog as GPR, sized from the files,
-        and the new grid becomes the import's target. A slot."""
-        try:
-            d = self._add_data_dialog
-            if d is None:
-                return
-            open_one = self.grid_dialog_flow.grid_dialog
-            if open_one is not None and self.grid_dialog_flow.owner is d:
-                # Its own grid dialog is already open (perhaps hidden for a
-                # corner pick or behind Add data): bring it forward, quietly.
-                open_one.show()
-                open_one.raise_()
-                open_one.activateWindow()
-                return
-            self.grid_dialog_flow.open_grid_dialog(
-                None,
-                instrument="gpr",
-                suggested=d.size_suggestion(),
-                lock_instrument=True,
-                on_added=lambda gid, d=d: self._adopt_new_grid(d, gid),
-                on_closed=lambda d=d: self._reshow_add_data(d),
-            )
-            if open_one is None and self.grid_dialog_flow.grid_dialog is not None:
-                self.grid_dialog_flow.owner = d
-                # Owner's decision: Add data steps aside while its grid dialog
-                # is open (hide, not close: it keeps its files and preview).
-                d.hide()
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(f"could not open the grid dialog: {exc}", Qgis.MessageLevel.Warning)
-
-    def _reshow_add_data(self, dialog: AddDataDialog) -> None:
-        """Bring Add data back once its grid dialog is gone, however it ended,
-        and only while it is still the open Add data dialog. A slot."""
-        try:
-            if self._add_data_dialog is dialog:
-                dialog.show()
-                dialog.raise_()
-                dialog.activateWindow()
-        except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            self.message(f"could not show Add data again: {exc}", Qgis.MessageLevel.Warning)
-
-    def _adopt_new_grid(self, dialog: AddDataDialog, grid_id: str) -> None:
-        """Select the grid just made on the dialog that asked for it, and only
-        while that dialog is still the open one."""
-        try:
-            if self._add_data_dialog is dialog:
-                dialog.adopt_grid(grid_id)
-        except Exception as exc:  # noqa: BLE001 -- must not read as a failed save
-            self.message(
-                f"grid {grid_id} was added, but Add data could not switch to it: {exc}",
-                Qgis.MessageLevel.Warning,
-            )
-
-    def _on_mag_imported(self, done: list) -> None:
-        """After an import: one message naming every file, kept until the user
-        closes it (they are easy to miss otherwise), then the Map panel (Magnetometer page) on the
-        first grid. A slot."""
-        try:
-            assert self.session is not None
-            lines = [
-                f"{self.session.mag_for_key(key).path.name}: {summary}"
-                for key, _grid_id, summary in done
-            ]
-            if done:
-                self.message(" ".join(lines), duration=0)
-                self.show_mag_panel(done[0][1])
-        except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-            self.message(f"could not report the import: {exc}", Qgis.MessageLevel.Warning)
-
-    def _add_data_from_survey(self, grid_id: str) -> None:
-        # A slot (the Survey panel's import_requested): that grid, in the mode
-        # its lines point to (decision 15).
-        try:
-            assert self.session is not None
-            self.open_add_data_dialog(grid_id, opening_mode(self.session, grid_id))
-        except Exception as exc:  # noqa: BLE001 -- see the module docstring
-            self.message(f"could not open Add data: {exc}", Qgis.MessageLevel.Warning)
-
-    def open_add_data_dialog(
-        self, grid_id: str | None = None, mode: str | None = None, *, gps_on_grid: bool = True
-    ) -> None:
-        """Add data ▸ GPR…: modeless and single-instance, GridDialogFlow.open_grid_dialog()'s
-        shape. An open dialog is raised, retargeted (only while its page has no
-        files) and switched to `mode` when one is asked for. `gps_on_grid`
-        False keeps `grid_id` off the GPS page; the toolbar no longer uses it
-        (it opens with no grid at all: AddDataDialog's docstring)."""
-        # Modeless -- see the module docstring and GridDialogFlow.open_grid_dialog():
-        # single-instance tracking on self._add_data_dialog, lifecycle on
-        # dialog.finished rather than after a blocking exec(), deleteLater()
-        # plus a destroyed() guard against a dialog torn down some other way.
-        assert self.session is not None
-        if not self.session.is_open:
-            return
-        if self._add_data_dialog is not None:
-            if grid_id is not None:
-                self._add_data_dialog.retarget(grid_id, gps=gps_on_grid)
-            if mode is not None:
-                self._add_data_dialog.set_mode(mode)
-            self._add_data_dialog.show()
-            self._add_data_dialog.raise_()
-            self._add_data_dialog.activateWindow()
-            return
-        dialog = AddDataDialog(
-            self.session,
-            grid_id=grid_id,
-            mode=mode,
-            gps_on_grid=gps_on_grid,
-            canvas=self.iface.mapCanvas(),
-            parent=self.iface.mainWindow(),
-        )
-
-        def imported(batch: list[tuple[str, bool]]) -> None:
-            # A slot on dialog.imported (a pyqtSignal): see the module
-            # docstring. The first item of a batch is plain news; the rest are
-            # warnings when flagged.
-            try:
-                for i, (text, warning) in enumerate(batch):
-                    warn = warning and i > 0
-                    self.message(
-                        text, Qgis.MessageLevel.Warning if warn else Qgis.MessageLevel.Info
-                    )
-            except Exception as exc:  # noqa: BLE001 -- see the module docstring
-                self.message(f"could not report the import: {exc}", Qgis.MessageLevel.Warning)
-
-        def finished(result: int) -> None:
-            # A slot on dialog.finished: see the module docstring. The page
-            # already did the session write (and its own identity re-checks).
-            try:
-                dialog.dispose_overlay()  # the preview leaves the map, however it closed
-            except Exception as exc:  # noqa: BLE001 -- see the module docstring
-                self.message(
-                    f"could not take the preview off the map: {exc}", Qgis.MessageLevel.Warning
-                )
-            finally:
-                dialog.deleteLater()
-                self._add_data_dialog = None
-
-        def clear_if_current() -> None:
-            # Same reasoning as GridDialogFlow.open_grid_dialog()'s clear_if_current: only
-            # compare identity, never touch `dialog` (already gone by the
-            # time destroyed() fires), and only clear the tracker if it
-            # still points at *this* dialog.
-            if self._add_data_dialog is dialog:
-                self._add_data_dialog = None
-            # The preview's canvas item belongs to the canvas: a dialog
-            # destroyed without finished() still gives it back (idempotent,
-            # held by a local reference since `dialog` is gone).
-            if overlay is not None:
-                try:
-                    overlay.dispose()
-                except Exception as exc:  # noqa: BLE001 -- a slot on destroyed
-                    self.message(
-                        f"could not take the preview off the map: {exc}",
-                        Qgis.MessageLevel.Warning,
-                    )
-
-        overlay = dialog.overlay
-        dialog.imported.connect(imported)
-        dialog.new_grid_requested.connect(self._new_gpr_grid)
-        dialog.finished.connect(finished)
-        dialog.destroyed.connect(clear_if_current)
-        self._add_data_dialog = dialog
-        dialog.show()
-        dialog.raise_()
-        dialog.activateWindow()
-
     def open_edit_lines_dialog(self, grid_id: str, keys: Sequence[str] = ()) -> None:
         # A slot of the Survey panel's edit_lines_requested: guarded, so a
         # failure reaches the message bar and never the swallowing signal.
@@ -2575,7 +2317,7 @@ class NsgeoPlugin:
             self.message(f"could not open Edit lines: {exc}", Qgis.MessageLevel.Critical)
 
     def _open_edit_lines_dialog(self, grid_id: str, keys: Sequence[str] = ()) -> None:
-        # Modeless, one table per grid -- open_add_data_dialog()'s shape: a
+        # Modeless, one table per grid -- AddDataFlow.open_add_data_dialog()'s shape: a
         # second request for the same grid raises the open table and selects
         # the lines asked for (line editing spec §4.1).
         assert self.session is not None
@@ -2878,7 +2620,7 @@ class NsgeoPlugin:
         dialog on top of the first; the result is committed on `finished`
         rather than after a blocking call, and the dock is re-read then
         rather than captured now, because the site can change while this
-        is open. Follows `open_add_data_dialog` exactly -- fix round 1, M4:
+        is open. Follows `AddDataFlow.open_add_data_dialog` exactly -- fix round 1, M4:
         an earlier version of this method omitted `destroyed.connect(...)`
         (a dialog destroyed some other way then leaves
         `self._line_choice_dialog` pointing at a dead wrapper, wedging the
@@ -2949,10 +2691,11 @@ class NsgeoPlugin:
                     self._line_choice_dialog = None
 
             def clear_if_current() -> None:
-                # Same reasoning as GridDialogFlow.open_grid_dialog()/open_add_data_dialog()'s
-                # own clear_if_current: only compare identity, never touch
-                # `dialog` (already gone by the time destroyed() fires), and
-                # only clear the tracker if it still points at THIS dialog.
+                # Same reasoning as GridDialogFlow.open_grid_dialog()/
+                # AddDataFlow.open_add_data_dialog()'s own clear_if_current: only
+                # compare identity, never touch `dialog` (already gone by the time
+                # destroyed() fires), and only clear the tracker if it still points
+                # at THIS dialog.
                 if self._line_choice_dialog is dialog:
                     self._line_choice_dialog = None
 

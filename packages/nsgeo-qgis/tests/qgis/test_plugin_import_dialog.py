@@ -463,8 +463,8 @@ def _open(plugin: Any, grid_id: str | None = None) -> AddDataDialog:
     monkeypatch never runs a real event loop, so it cannot observe an
     application-modal dialog freezing the toolbar/dock).
     """
-    plugin.open_add_data_dialog(grid_id, MODE_GRID)
-    dialog = plugin._add_data_dialog
+    plugin.add_data_flow.open_add_data_dialog(grid_id, MODE_GRID)
+    dialog = plugin.add_data_flow.add_data_dialog
     assert dialog is not None
     return dialog
 
@@ -484,7 +484,7 @@ def test_open_import_dialog_accepts_and_reports_through_the_message_bar(
     dialog.add_files(files)
     dialog.accept()
 
-    assert plugin._add_data_dialog is None  # finished() cleared it
+    assert plugin.add_data_flow.add_data_dialog is None  # finished() cleared it
     item = fake_iface.messageBar().currentItem()
     assert item is not None and "imported 2 line(s)" in item.text()
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
@@ -504,7 +504,7 @@ def test_open_import_dialog_cancel_leaves_the_session_untouched(fake_iface, tmp_
     dialog.reject()
 
     assert plugin.session.keys() == []
-    assert plugin._add_data_dialog is None
+    assert plugin.add_data_flow.add_data_dialog is None
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
     plugin.unload()
 
@@ -535,8 +535,8 @@ def test_open_import_dialog_does_not_open_a_second_dialog_while_one_is_open(
     plugin.session.add_grid(GRID)
 
     first = _open(plugin, "A")
-    plugin.open_add_data_dialog("A", MODE_GRID)
-    assert plugin._add_data_dialog is first  # no second dialog created
+    plugin.add_data_flow.open_add_data_dialog("A", MODE_GRID)
+    assert plugin.add_data_flow.add_data_dialog is first  # no second dialog created
 
     first.reject()
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
@@ -555,7 +555,7 @@ def test_unload_closes_a_visible_import_dialog(fake_iface, tmp_path, answer_moda
     assert dialog.isVisible()
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
     plugin.unload()
-    assert plugin._add_data_dialog is None
+    assert plugin.add_data_flow.add_data_dialog is None
 
 
 def test_unload_closes_a_hidden_import_dialog(fake_iface, tmp_path, answer_modal):
@@ -581,7 +581,7 @@ def test_unload_closes_a_hidden_import_dialog(fake_iface, tmp_path, answer_modal
     assert dialog.isHidden()
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
     plugin.unload()
-    assert plugin._add_data_dialog is None  # only true if finished() actually ran
+    assert plugin.add_data_flow.add_data_dialog is None  # only true if finished() actually ran
 
 
 def test_open_import_dialog_recovers_from_a_dialog_destroyed_outside_finished(
@@ -608,11 +608,14 @@ def test_open_import_dialog_recovers_from_a_dialog_destroyed_outside_finished(
     dialog.deleteLater()
     QApplication.sendPostedEvents(dialog, QEvent.Type.DeferredDelete)
 
-    assert plugin._add_data_dialog is None  # cleared by destroyed(), not finished()
+    assert plugin.add_data_flow.add_data_dialog is None  # cleared by destroyed(), not finished()
 
     # And a later open/unload must not raise or wedge.
-    plugin.open_add_data_dialog("A", MODE_GRID)
-    assert plugin._add_data_dialog is not None and plugin._add_data_dialog is not dialog
+    plugin.add_data_flow.open_add_data_dialog("A", MODE_GRID)
+    assert (
+        plugin.add_data_flow.add_data_dialog is not None
+        and plugin.add_data_flow.add_data_dialog is not dialog
+    )
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
     plugin.unload()  # must not raise
 
@@ -640,7 +643,7 @@ def test_accept_refuses_when_the_site_closed_under_the_dialog(fake_iface, tmp_pa
 
     assert "no site is open" in dialog.grid_page.status.text().lower()
     assert dialog.result() != dialog.DialogCode.Accepted
-    assert plugin._add_data_dialog is dialog  # still open -- nothing to clean up yet
+    assert plugin.add_data_flow.add_data_dialog is dialog  # still open -- nothing to clean up yet
     dialog.reject()
     plugin.unload()
 
@@ -740,8 +743,8 @@ def three_grids(fake_iface, tmp_path, answer_modal):
         lines.append(Line.open(p, GridPlacement(grid_id, "y", i * 0.5, 0.0, 1, p.stem)))
     plugin.session.add_lines(lines)
     yield plugin
-    if plugin._add_data_dialog is not None:
-        plugin._add_data_dialog.reject()
+    if plugin.add_data_flow.add_data_dialog is not None:
+        plugin.add_data_flow.add_data_dialog.reject()
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Discard)
     plugin.unload()
 
@@ -761,7 +764,7 @@ def _select(plugin, *rows):
 
 def _import_from_toolbar(plugin) -> AddDataDialog:
     plugin.act_add_gpr.trigger()
-    dialog = plugin._add_data_dialog
+    dialog = plugin.add_data_flow.add_data_dialog
     assert dialog is not None
     return dialog
 
