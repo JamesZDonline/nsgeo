@@ -172,7 +172,7 @@ def _gpr_export(plugin, root, name="gpr.tif"):
     ds = gdal.GetDriverByName("GTiff").Create(str(gpr), 4, 4, 1, gdal.GDT_Float32)
     ds.SetGeoTransform((500.0, 0.5, 0.0, 700.0, 0.0, -0.5))
     ds.Close()
-    problem = plugin._add_export_layer(
+    problem = plugin.exported_layers.add_export_layer(
         gpr, limit=1.0, palette="amp_heat", unipolar=False, temporal=None
     )
     assert problem is None

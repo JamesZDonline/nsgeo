@@ -72,11 +72,11 @@ def test_a_counts_file_is_left_alone(plugin, tmp_path):
 
 
 def test_other_files_and_providers_are_not_read(plugin, tmp_path, monkeypatch):
-    from nsgeo_qgis import plugin as plugin_module
+    from nsgeo_qgis.plugin_parts import exported_layers
 
     seen: list[str] = []
     monkeypatch.setattr(
-        plugin_module, "restore_band_times", lambda layer, path: seen.append(str(path)) or "set"
+        exported_layers, "restore_band_times", lambda layer, path: seen.append(str(path)) or "set"
     )
     path = _write(tmp_path / "x.png")
     QgsProject.instance().addMapLayer(QgsRasterLayer(str(path), "png", "gdal"))
@@ -89,12 +89,12 @@ def test_other_files_and_providers_are_not_read(plugin, tmp_path, monkeypatch):
 def test_a_failure_while_wiring_is_logged_and_the_layer_is_still_added(
     plugin, tmp_path, monkeypatch, message_log
 ):
-    from nsgeo_qgis import plugin as plugin_module
+    from nsgeo_qgis.plugin_parts import exported_layers
 
     def broken(layer, path):
         raise RuntimeError("the file went away")
 
-    monkeypatch.setattr(plugin_module, "restore_band_times", broken)
+    monkeypatch.setattr(exported_layers, "restore_band_times", broken)
     layer = QgsRasterLayer(str(_write(tmp_path / "x.tif")), "x", "gdal")
     QgsProject.instance().addMapLayer(layer)
     assert QgsProject.instance().mapLayer(layer.id()) is not None
@@ -213,7 +213,8 @@ def test_a_repaired_layer_is_timed_when_the_project_is_next_opened(plugin, tmp_p
     (bad,) = QgsProject.instance().mapLayersByName("x")
     assert not bad.isValid()
     bad.setDataSource(str(moved), "x", "gdal")
-    assert bad.isValid() and not plugin._timed_layer_ids  # not wired by the repair itself
+    # not wired by the repair itself
+    assert bad.isValid() and not plugin.band_times._timed_layer_ids
     assert QgsProject.instance().write(project_file)
     QgsProject.instance().clear()
     assert QgsProject.instance().read(project_file)

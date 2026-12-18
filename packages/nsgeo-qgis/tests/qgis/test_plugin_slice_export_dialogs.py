@@ -593,7 +593,7 @@ def test_the_half_written_message_reads_cleanly_with_a_style_note(
     plugin, tmp_path, drive_dialog, monkeypatch
 ):
     from nsgeo_qgis import export_task
-    from nsgeo_qgis import plugin as plugin_module
+    from nsgeo_qgis.plugin_parts import exported_layers
 
     plugin, s = plugin
     _prepare(plugin)
@@ -612,7 +612,7 @@ def test_the_half_written_message_reads_cleanly_with_a_style_note(
         raise OSError("read-only folder")
 
     monkeypatch.setattr(export_task, "commit_partial", commit)
-    monkeypatch.setattr(plugin_module, "write_style", broken)
+    monkeypatch.setattr(exported_layers, "write_style", broken)
     levels, disconnect = _levels()
     try:
         _export(plugin, drive_dialog, target, replace=True)
@@ -628,7 +628,7 @@ def test_the_half_written_message_reads_cleanly_with_a_style_note(
 def test_a_style_file_that_cannot_be_written_is_not_left_stale(
     plugin, tmp_path, drive_dialog, monkeypatch
 ):
-    from nsgeo_qgis import plugin as plugin_module
+    from nsgeo_qgis.plugin_parts import exported_layers
 
     plugin, s = plugin
     _prepare(plugin)
@@ -640,7 +640,7 @@ def test_a_style_file_that_cannot_be_written_is_not_left_stale(
     def broken(*args, **kwargs):
         raise OSError("read-only folder")
 
-    monkeypatch.setattr(plugin_module, "write_style", broken)
+    monkeypatch.setattr(exported_layers, "write_style", broken)
     levels, disconnect = _levels()
     try:
         _export(plugin, drive_dialog, target, replace=True)
@@ -692,14 +692,14 @@ def test_a_re_add_that_raises_still_restores_the_other_layer(
     plugin, tmp_path, drive_dialog, monkeypatch
 ):
     plugin, target, coverage = _held_replace(plugin, drive_dialog, monkeypatch, tmp_path)
-    real = plugin._add_exported_layer
+    real = plugin.exported_layers.add_exported_layer
 
     def picky(layer):
         if layer.name() == "cube":
             raise RuntimeError("the group is gone")
         return real(layer)
 
-    monkeypatch.setattr(plugin, "_add_exported_layer", picky)
+    monkeypatch.setattr(plugin.exported_layers, "add_exported_layer", picky)
     levels, disconnect = _levels()
     try:
         running_export().cancel()
@@ -758,7 +758,7 @@ def test_a_cancelled_replace_fits_the_temporal_controller_to_the_restored_layer(
 def test_a_controller_that_cannot_be_fitted_does_not_stop_the_layer(
     plugin, tmp_path, drive_dialog, monkeypatch, message_log
 ):
-    from nsgeo_qgis import plugin as plugin_module
+    from nsgeo_qgis.plugin_parts import exported_layers
 
     plugin, s = plugin
     _prepare(plugin)
@@ -767,7 +767,7 @@ def test_a_controller_that_cannot_be_fitted_does_not_stop_the_layer(
     def broken(navigation, layer):
         raise RuntimeError("the controller is gone")
 
-    monkeypatch.setattr(plugin_module, "fit_temporal_navigation", broken)
+    monkeypatch.setattr(exported_layers, "fit_temporal_navigation", broken)
     target = tmp_path / "slices" / "cube.tif"
     _export(plugin, drive_dialog, target)
     layer = _layer_for(plugin, target)
@@ -829,14 +829,14 @@ def test_a_failed_coverage_companion_does_not_report_the_main_export_as_failed(
     _prepare(plugin)
     dock = plugin.slices_dock
     dock.coverage_check.setChecked(True)
-    real = plugin._add_export_layer
+    real = plugin.exported_layers.add_export_layer
 
     def fail_for_the_companion(path, **kwargs):
         if path.name.endswith("_coverage.tif"):
             raise OSError("disk full")
         return real(path, **kwargs)
 
-    monkeypatch.setattr(plugin, "_add_export_layer", fail_for_the_companion)
+    monkeypatch.setattr(plugin.exported_layers, "add_export_layer", fail_for_the_companion)
     target = tmp_path / "slices" / "cube.tif"
     _export(plugin, drive_dialog, target)
 

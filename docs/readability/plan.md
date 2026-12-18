@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: steps 1–13 of 19 done (2,331) |
+| 1 | plugin.py | 4,668 | splitting: steps 1–14 of 19 done (2,182) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -871,7 +871,7 @@ test files to run besides the smoke set and the real-data tests.
   changed only in comments, so their own QGIS tests were not run (as in
   step 4).
 
-- [ ] **Step 14. `BandTimes` and `ExportedLayers`** (~150 lines). Move
+- [x] **Step 14. `BandTimes` and `ExportedLayers`** (~150 lines). Move
   `_on_layers_added`, `_forget_timed_layers`, `_on_project_read`,
   `_refit_after_open`, `_fit_temporal_controller` and `_timed_layer_ids`
   to `plugin_parts/exported_layers.py`, class `BandTimes(iface)`, built
@@ -888,7 +888,56 @@ test files to run besides the smoke set and the real-data tests.
   `_add_exported_layer`, patches `write_style` and
   `fit_temporal_navigation`), `test_plugin_mag_export.py`,
   `test_plugin_site_scope.py` (`_add_export_layer`). Run: those five,
-  `test_plugin_temporal_navigation.py`. Lines after: —
+  `test_plugin_temporal_navigation.py`. Lines after: **2,182**
+  (exported_layers.py 221). Done 2026-12-18: the plugin's attributes are
+  `band_times` and `exported_layers`. Names that cross the class
+  boundary lost their underscore: `on_layers_added`, `on_project_read`,
+  `forget_timed_layers`, `fit_temporal_controller` (the plugin's
+  `_restore_layers` calls it), `add_export_layer`, `add_exported_layer`
+  and `norm_path`; `_refit_after_open` and `_timed_layer_ids` stay
+  private. The code moved word for word apart from those renames and
+  `self._fit_temporal_controller` → `self.band_times.fit_temporal_controller`
+  in `add_export_layer`; a line-by-line check against HEAD shows only
+  those and the one docstring pointer below. `BandTimes` replaces the
+  `self._timed_layer_ids = []` line in `initGui`, right after the
+  session, so the three `QgsProject` connections and the first call stay
+  on their lines, pointed at it; it creates no QObject, holds only
+  `iface` and has no `dispose()`. `unload`'s disconnect loop now sits
+  behind `self.band_times is not None` (call 29). `ExportedLayers` is
+  built on the line after `MapDrawing(...)` under one new comment line;
+  it has no connections. Its `dispose()` drops the site's layers and the
+  mag layer right after `self.layers = None` (call 29). The plugin's
+  export code (`_export_mag`, `_export_dialog`, `_finish_export`,
+  `_finish_half_written`, `_restore_layers`) now calls
+  `self.exported_layers.…`, `self.band_times.fit_temporal_controller` and
+  `norm_path`. Eight imports plugin.py no longer uses were dropped
+  (`QTimer`, `QgsTemporalNavigationObject`, `write_style`,
+  `is_mag_export`, `fit_temporal_navigation`, `apply_smooth_resampling`,
+  `insert_above`, `insert_below`); `restore_band_times` and
+  `QgsRasterLayer` stay for `_restore_layers`. The empty "dialogs
+  (provided by later tasks)" section comment that headed
+  `_add_exported_layer` was dropped (call 29). Tests repointed (how they
+  reach the code only): `plugin_module.restore_band_times` (two tests in
+  `test_plugin_band_times_on_add.py`) and `plugin_module.write_style` /
+  `fit_temporal_navigation` (three in
+  `test_plugin_slice_export_dialogs.py`) now patch
+  `nsgeo_qgis.plugin_parts.exported_layers`, which is where the moved code
+  looks them up; `plugin._timed_layer_ids` →
+  `plugin.band_times._timed_layer_ids` (its trailing comment moved word for
+  word onto the line above, as in call 27(d)); `plugin._add_export_layer`
+  and `_add_exported_layer` → `plugin.exported_layers.…` in
+  `test_plugin_slice_export_dialogs.py`, `test_plugin_site_scope.py` and
+  `test_plugin_mag_export.py`. `test_plugin_site_zoom.py`'s
+  `_on_project_read` is `SiteLayers`' (layers.py), not the plugin's, so it
+  needed nothing. Greps across `packages/` and `docs/` outside
+  `docs/superpowers/` for each moved name (and each import dropped) as
+  `plugin_module.<name>`, `setattr(plugin_module, "<name>"` (also split
+  over two lines), `"nsgeo_qgis.plugin.<name>"`, `plugin.<name>`,
+  `plugin._<name>` and `self._<name>` found nothing left at the old home.
+  Run: those five, `test_plugin_temporal_navigation.py` and the smoke set
+  (484 passed, about 2m20s, `test_plugin_site_scope.py` apart);
+  `test_plugin_site_scope.py` (203 passed, about 10m25s, in the background
+  with a 30-minute limit); real_data (70 passed, 2 skipped).
 
 - [ ] **Step 15. `MagExportFlow`** (~90 lines). Move `_export_mag` to
   `plugin_parts/mag_export_flow.py`, class `MagExportFlow(session, iface,
@@ -910,7 +959,12 @@ test files to run besides the smoke set and the real-data tests.
   Tests that reach in: `test_plugin_mag_export.py` (`_restore_layers`),
   `test_plugin_slice_export_dialogs.py` (`_export_epoch`). Run: those
   two, `test_plugin_export_task.py`, `test_plugin_site_export.py`,
-  `test_plugin_site_scope.py`. Lines after: —
+  `test_plugin_site_scope.py`. Since step 14, `_restore_layers` reaches
+  `self.exported_layers.add_exported_layer` and
+  `self.band_times.fit_temporal_controller`, and is the last user of
+  plugin.py's `restore_band_times` and `QgsRasterLayer` imports; also
+  rename the `_restore_layers` pointer in `BandTimes.on_layers_added`'s
+  docstring to its new home (call 29). Lines after: —
 
 - [ ] **Step 17. `SliceExportFlow`** (~400 lines). Move `save_cube`,
   `export_geotiff`, `_export_grid`, `_export_site`, `_export_dialog`,
@@ -1306,3 +1360,32 @@ the old home) was added after the review.
     ticked lines to the Slices panel for that grid, not when the panel
     prepares again: that rule lives in `SlicesDock.set_included` and the
     site scope, and differs between This grid and Whole site.
+29. **Step 14's small choices.** (a) `unload`'s loop that disconnects
+    `QgsProject`'s three signals now sits behind `self.band_times is not
+    None`, one indent deeper. Before `initGui` nothing was connected, so the
+    old loop's disconnects all failed quietly then; it does nothing then
+    either. `band_times` is never set back to `None`: it holds only `iface`,
+    which `unload` never drops, and a second `unload` (one test calls it
+    twice) must still find it to disconnect nothing. (b)
+    `ExportedLayers.dispose()` runs right after `self.layers = None`, near
+    the end of `unload`, and drops both the site's layers and the mag layer.
+    Before, the plugin dropped `mag_layer` about ten lines earlier. In
+    between only `surface_layers.dispose()` and `layers.detach()` run;
+    neither reaches the part, and the export that could (through
+    `_finish_export`) was cancelled at the top of `unload`, where its
+    epoch moved, so a late `on_done` returns before adding anything. (c)
+    `BandTimes.on_layers_added`'s docstring said "(`_add_export_layer`,
+    `_restore_layers`)"; it now names `ExportedLayers.add_export_layer`, and
+    the sentence was rewrapped over three lines. `_restore_layers` is still
+    the plugin's; step 16 renames that pointer when it moves. (d) The
+    plugin's last section comment, "# ---- dialogs (provided by later
+    tasks) ----", headed only `_add_exported_layer`; with that method gone
+    it headed nothing, so it was dropped rather than moved (it did not
+    describe the method either). (e) `norm_path` lives in exported_layers.py
+    as the plan said, though no code in that module calls it: the three
+    export flows that compare a layer's source with an export's path
+    (`_export_mag`, `_export_dialog`, `_finish_half_written`) move to
+    three different parts in steps 15–17, and exported_layers.py is the
+    module all three already import. (f) `BandTimes._timed_layer_ids`
+    gained a two-line `#:` comment saying what the list is for; the old
+    line in `initGui` had none.

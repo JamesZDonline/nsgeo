@@ -1775,14 +1775,14 @@ def test_the_coverage_companion_is_written_styled_and_a_failure_of_it_is_its_own
     counts_palette = palette if palette in colormap_names(unipolar=True) else "amp_black_high"
     assert_styled_as(layers["with_coverage_coverage"], counts_palette, most, True)
 
-    real = plugin._add_export_layer
+    real = plugin.exported_layers.add_export_layer
 
     def broken(path, **kwargs):
         if path.name.endswith("_coverage.tif"):
             raise OSError("disk full")
         return real(path, **kwargs)
 
-    monkeypatch.setattr(plugin, "_add_export_layer", broken)
+    monkeypatch.setattr(plugin.exported_layers, "add_export_layer", broken)
     second = tmp_path / "second.tif"
     export_via_dialog(plugin, drive_dialog, second)
     assert second.exists()

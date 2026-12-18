@@ -81,9 +81,8 @@ from qgis.core import (
     QgsProject,
     QgsRasterLayer,
     QgsSettings,
-    QgsTemporalNavigationObject,
 )
-from qgis.PyQt.QtCore import QCoreApplication, QProcess, QProcessEnvironment, Qt, QTimer
+from qgis.PyQt.QtCore import QCoreApplication, QProcess, QProcessEnvironment, Qt
 from qgis.PyQt.QtWidgets import (
     QAction,
     QDialog,
@@ -97,7 +96,6 @@ from qgis.PyQt.QtWidgets import (
 from nsgeo_qgis import build_label, plugin_version
 from nsgeo_qgis.cut_sections import CutSections
 from nsgeo_qgis.export_flow import CountsClip, grid_preview, plain_export_error, site_preview
-from nsgeo_qgis.export_style import write_style
 from nsgeo_qgis.export_task import (
     ExportResult,
     ExportTask,
@@ -109,7 +107,7 @@ from nsgeo_qgis.instruments import LABELS
 from nsgeo_qgis.layers import SiteLayers
 from nsgeo_qgis.loader import LineLoader
 from nsgeo_qgis.log import log as _log
-from nsgeo_qgis.mag_export import is_mag_export, write_mag_geotiff
+from nsgeo_qgis.mag_export import write_mag_geotiff
 from nsgeo_qgis.map_link import MapLink
 from nsgeo_qgis.paraview_export import ParaViewExport, ParaViewExportCancelled
 from nsgeo_qgis.paraview_scene import (
@@ -121,6 +119,7 @@ from nsgeo_qgis.paraview_scene import (
 from nsgeo_qgis.plugin_parts.add_data_flow import AddDataFlow
 from nsgeo_qgis.plugin_parts.corner_picks import CornerPicks
 from nsgeo_qgis.plugin_parts.cut_drawing import CutDrawing
+from nsgeo_qgis.plugin_parts.exported_layers import BandTimes, ExportedLayers, norm_path
 from nsgeo_qgis.plugin_parts.gain_curve_link import GainCurveLink
 from nsgeo_qgis.plugin_parts.grid_dialog_flow import GridDialogFlow
 from nsgeo_qgis.plugin_parts.line_choice_flow import LineChoiceFlow
@@ -146,18 +145,12 @@ from nsgeo_qgis.slice_export import (
     apply_temporal_properties,
     coverage_path,
     cube_record,
-    fit_temporal_navigation,
     grid_export_job,
     restore_band_times,
     save_cube_npz,
     window_ns,
 )
-from nsgeo_qgis.slice_layer import (
-    SliceLayer,
-    apply_smooth_resampling,
-    insert_above,
-    insert_below,
-)
+from nsgeo_qgis.slice_layer import SliceLayer
 from nsgeo_qgis.slices_plan import name_list, smallest_safe_cell
 from nsgeo_qgis.surface_layers import SurfaceLayers
 from nsgeo_qgis.surface_plan import (
@@ -229,10 +222,6 @@ class _ExportJob:
     temporal: Callable[[Any], None]
     #: Included grids the site file does not hold, named in the success message.
     left_out: list[str]
-
-
-def _norm_path(path: str | Path) -> str:
-    return os.path.normcase(os.path.abspath(str(path)))
 
 
 def launch_paraview(paraview: str, folder: Path) -> bool:
@@ -355,6 +344,12 @@ class NsgeoPlugin:
         #: The Profile panel's gain strip kept on the curve step selected in
         #: Processing (plugin_parts/gain_curve_link.py).
         self.gain_curve_link: GainCurveLink | None = None
+        #: Band times and the Temporal Controller for every GeoTIFF added to the
+        #: project (plugin_parts/exported_layers.py).
+        self.band_times: BandTimes | None = None
+        #: An export's file added to the map with its style
+        #: (plugin_parts/exported_layers.py).
+        self.exported_layers: ExportedLayers | None = None
         #: Moves when the site closes or the plugin unloads, so an export that
         #: started on an earlier site knows it ended on another (`_finish_export`).
         self._export_epoch = 0
@@ -362,16 +357,16 @@ class NsgeoPlugin:
     # ---- QGIS entry points ------------------------------------------------
     def initGui(self) -> None:  # noqa: N802
         self.session = SiteSession()
-        self._timed_layer_ids: list[str] = []
+        self.band_times = BandTimes(self.iface)
         # Every raster layer added to the project, whoever adds it (an export, a restore,
         # a project being opened, Layer > Add Raster Layer), gets its band times from its
         # own file; a project's own saved band times are whole seconds and lose bands.
         project = QgsProject.instance()
-        project.layersAdded.connect(self._on_layers_added)
-        project.readProject.connect(self._on_project_read)
-        project.cleared.connect(self._forget_timed_layers)
+        project.layersAdded.connect(self.band_times.on_layers_added)
+        project.readProject.connect(self.band_times.on_project_read)
+        project.cleared.connect(self.band_times.forget_timed_layers)
         # The plugin enabled with a project already open: its layers are not "added" again.
-        self._on_layers_added(list(project.mapLayers().values()))
+        self.band_times.on_layers_added(list(project.mapLayers().values()))
         # Constructed now, before any new_site()/open_site() the user could
         # ever trigger, so it is connected before the first site_opened
         # fires (Task 8's requirement) rather than missing it.
@@ -586,6 +581,8 @@ class NsgeoPlugin:
             self.mag_layer,
             self,
         )
+        # An export's file added to the map with its style, beside the Mag layer.
+        self.exported_layers = ExportedLayers(self.layers, self.mag_layer, self.band_times)
         # #180: the user's own colours, their edits remembered by the dock,
         # their "Current canvas" min/max read from this map view.
         self.slice_layer.own_style_changed.connect(self.map_drawing.on_own_style_changed)
@@ -732,13 +729,14 @@ class NsgeoPlugin:
 
     def unload(self) -> None:
         project = QgsProject.instance()
-        for signal, slot in (
-            (project.layersAdded, self._on_layers_added),
-            (project.readProject, self._on_project_read),
-            (project.cleared, self._forget_timed_layers),
-        ):
-            with contextlib.suppress(Exception):
-                signal.disconnect(slot)
+        if self.band_times is not None:
+            for signal, slot in (
+                (project.layersAdded, self.band_times.on_layers_added),
+                (project.readProject, self.band_times.on_project_read),
+                (project.cleared, self.band_times.forget_timed_layers),
+            ):
+                with contextlib.suppress(Exception):
+                    signal.disconnect(slot)
         # An export in flight is cancelled and waited for (bounded): a reloaded module
         # starts with no held task, while the old one could still be writing the same
         # partial file.
@@ -966,6 +964,8 @@ class NsgeoPlugin:
         if self.layers is not None:
             self.layers.detach()
             self.layers = None
+        if self.exported_layers is not None:
+            self.exported_layers.dispose()
         # Not cancelled: a QgsTask has no way to interrupt a blocking disk
         # read partway through. Dropping this reference CAN abandon a load
         # still in flight (#19): it is the loader's last strong reference,
@@ -1650,7 +1650,7 @@ class NsgeoPlugin:
             shown = [
                 layer
                 for layer in project.mapLayers().values()
-                if _norm_path(layer.source().split("|")[0]) == _norm_path(path)
+                if norm_path(layer.source().split("|")[0]) == norm_path(path)
             ]
             if shown:
                 answer = QMessageBox.question(
@@ -1684,7 +1684,7 @@ class NsgeoPlugin:
                 self.message(f"Could not export the mag map: {exc}", Qgis.MessageLevel.Critical)
                 return
             notes: list[str] = []
-            problem = self._add_export_layer(
+            problem = self.exported_layers.add_export_layer(
                 path,
                 limit=mosaic.limit(),
                 palette=dock.palette(),
@@ -1770,16 +1770,16 @@ class NsgeoPlugin:
         # their style files) go; the others stay. What goes is remembered by name and file
         # (never held as a layer: a held layer keeps its file open) so a cancel or a
         # failure can add it back from the unchanged file.
-        written = {_norm_path(p) for p in (target, target.with_suffix(".qml"))}
+        written = {norm_path(p) for p in (target, target.with_suffix(".qml"))}
         if coverage_target is not None:
             written |= {
-                _norm_path(coverage_target),
-                _norm_path(coverage_target.with_suffix(".qml")),
+                norm_path(coverage_target),
+                norm_path(coverage_target.with_suffix(".qml")),
             }
         removed: list[tuple[str, Path]] = []
         for layer in replaced:
             source = layer.source().split("|")[0]
-            if _norm_path(source) in written:
+            if norm_path(source) in written:
                 removed.append((layer.name(), Path(source)))
                 self.layers.project.removeMapLayer(layer.id())
         epoch = self._export_epoch
@@ -1926,7 +1926,7 @@ class NsgeoPlugin:
                 f"({cell:g} m cell, {pixel:g} m pixels)"
             ]
             style_notes: list[str] = []
-            problem = self._add_export_layer(
+            problem = self.exported_layers.add_export_layer(
                 result.target,
                 limit=float(result.limit or 1.0),
                 palette=palette,
@@ -1940,7 +1940,7 @@ class NsgeoPlugin:
             if result.coverage_target is not None:
                 # Ruling AH: the companion in its own try, reported on its own terms.
                 try:
-                    problem = self._add_export_layer(
+                    problem = self.exported_layers.add_export_layer(
                         result.coverage_target,
                         limit=float(result.coverage_limit or 1.0),
                         palette=counts_palette,
@@ -1996,9 +1996,9 @@ class NsgeoPlugin:
         QgsMessageLog.logMessage(
             f"export half written: {result.error}", "nsgeo", Qgis.MessageLevel.Warning
         )
-        written = _norm_path(result.target)
+        written = norm_path(result.target)
         note = self._restore_note(
-            *self._restore_layers([r for r in removed if _norm_path(r[1]) != written], epoch)
+            *self._restore_layers([r for r in removed if norm_path(r[1]) != written], epoch)
         )
         text = (
             f"the GeoTIFF was written to {result.target}, but the coverage file could not be: "
@@ -2011,7 +2011,7 @@ class NsgeoPlugin:
             and self.session.is_open
             and self.slices_dock is not None
         ):
-            problem = self._add_export_layer(
+            problem = self.exported_layers.add_export_layer(
                 result.target,
                 limit=float(result.limit or 1.0),
                 palette=palette,
@@ -2056,13 +2056,13 @@ class NsgeoPlugin:
                 layer = QgsRasterLayer(str(path), name, "gdal") if path.exists() else None
                 if layer is None or not layer.isValid():
                     raise OSError(f"{path} is missing or cannot be read as a layer")
-                self._add_exported_layer(layer)
+                self.exported_layers.add_exported_layer(layer)
                 back.append(name)
                 restored = restore_band_times(layer, path)
                 if restored == "missing":
                     untimed.append(name)
                 elif restored == "set":
-                    self._fit_temporal_controller(layer)
+                    self.band_times.fit_temporal_controller(layer)
             except Exception as exc:  # noqa: BLE001 -- the others still go back
                 QgsMessageLog.logMessage(
                     f"could not put the layer {name} back from {path}: {exc}",
@@ -2086,137 +2086,6 @@ class NsgeoPlugin:
                 "the time slider setting, which this older file does not record"
             )
         return "; ".join(parts)
-
-    def _add_export_layer(
-        self,
-        path: Path,
-        *,
-        limit: float,
-        palette: str,
-        unipolar: bool,
-        temporal: Callable[[Any], None] | None,
-        notes: list[str] | None = None,
-        own_style: str | None = None,
-        centre: float = 0.0,
-    ) -> str | None:
-        """Style file, then the layer, then its temporal properties; None when it worked.
-
-        The `.qml` is written first, so QGIS picks it up as the file's default
-        style when the layer is made. The temporal properties go on after the layer
-        is added (the style file stores them switched off). When the style file cannot be
-        written, the previous export's one is removed (QGIS would apply its stretch to
-        this file) and a sentence about it is appended to `notes`.
-        """
-        try:
-            write_style(
-                path,
-                limit=limit,
-                colormap_name=palette,
-                unipolar=unipolar,
-                own_style=own_style,
-                centre=centre,
-            )
-        except Exception as exc:  # noqa: BLE001 -- the file is good; QGIS just draws it plainly
-            QgsMessageLog.logMessage(
-                f"could not write the style file for {path}: {exc}",
-                "nsgeo",
-                Qgis.MessageLevel.Warning,
-            )
-            stale_gone = True
-            try:
-                path.with_suffix(".qml").unlink(missing_ok=True)
-            except OSError as unlink_exc:
-                stale_gone = False
-                QgsMessageLog.logMessage(
-                    f"could not remove the old style file beside {path}: {unlink_exc}",
-                    "nsgeo",
-                    Qgis.MessageLevel.Warning,
-                )
-            if notes is not None:
-                notes.append(
-                    f"The style file for {path.name} could not be written, so it is drawn "
-                    "in QGIS's own colours."
-                    + ("" if stale_gone else " An older style file beside it could not be removed.")
-                )
-        layer = QgsRasterLayer(str(path), path.stem, "gdal")
-        if not layer.isValid():
-            return f"the exported GeoTIFF at {path} could not be reopened as a layer"
-        self._add_exported_layer(layer)
-        if temporal is not None:
-            temporal(layer)
-            self._fit_temporal_controller(layer)
-        return None
-
-    def _on_layers_added(self, layers: Sequence[Any]) -> None:
-        """Wire the band times of an added nsgeo export from its own file, and fit the
-        Temporal Controller to it. Never raises: it is a slot, where exceptions vanish.
-
-        Only `gdal` layers on an existing local `.tif`/`.tiff` are read (one GDAL metadata
-        read each); a file with no recorded band windows, or a counts file, is left alone.
-        An export or restore also wires and fits directly after adding (`_add_export_layer`,
-        `_restore_layers`): the second pass gives the same result, so it is harmless.
-        """
-        for layer in layers:
-            try:
-                if not isinstance(layer, QgsRasterLayer) or layer.providerType() != "gdal":
-                    continue
-                path = Path(layer.source().split("|")[0])
-                if path.suffix.lower() not in (".tif", ".tiff") or not path.is_file():
-                    continue
-                if restore_band_times(layer, path) != "set":
-                    continue
-                self._timed_layer_ids.append(layer.id())
-                self._fit_temporal_controller(layer)
-            except Exception as exc:  # noqa: BLE001 -- a slot must never raise
-                QgsMessageLog.logMessage(
-                    f"could not set the band times of an added layer: {exc}",
-                    "nsgeo",
-                    Qgis.MessageLevel.Warning,
-                )
-
-    def _forget_timed_layers(self) -> None:
-        self._timed_layer_ids.clear()
-
-    def _on_project_read(self, *_args: Any) -> None:
-        """A project was opened: QGIS's Temporal Controller panel restores its own mode from
-        the project once the layers are read, which undoes a fit made while they loaded.
-        Fit again, after that, to the last timed nsgeo layer."""
-        QTimer.singleShot(0, self._refit_after_open)
-
-    def _refit_after_open(self) -> None:
-        try:
-            project = QgsProject.instance()
-            for layer_id in reversed(self._timed_layer_ids):
-                layer = project.mapLayer(layer_id)
-                if isinstance(layer, QgsRasterLayer):
-                    self._fit_temporal_controller(layer)
-                    return
-        except Exception as exc:  # noqa: BLE001 -- a timer slot must never raise
-            QgsMessageLog.logMessage(
-                f"could not set up the Temporal Controller after opening: {exc}",
-                "nsgeo",
-                Qgis.MessageLevel.Warning,
-            )
-
-    def _fit_temporal_controller(self, layer: QgsRasterLayer) -> None:
-        """Set QGIS's Temporal Controller to step through `layer`'s bands, one per frame.
-
-        Overrides whatever the controller held: the file was just made, put back, added or
-        reopened, and a GPR project has no other timed layers. Skipped when the canvas has no
-        navigation object (no canvas, or a test stub). Never raises: it runs where an exception
-        would vanish, and the layer is already added.
-        """
-        try:
-            canvas = self.iface.mapCanvas()
-            navigation = canvas.temporalController() if canvas is not None else None
-            if isinstance(navigation, QgsTemporalNavigationObject):
-                fit_temporal_navigation(navigation, layer)
-        except Exception as exc:  # noqa: BLE001 -- the layer is added; only the stepping is lost
-            QgsMessageLog.logMessage(
-                f"could not set up the Temporal Controller for {layer.name()}: {exc}",
-                "nsgeo",
-                Qgis.MessageLevel.Warning,
-            )
 
     def _toggle_pick_mode(self, checked: bool) -> None:
         """The Pick toolbar toggle. Drives the dock, never the view
@@ -2311,21 +2180,3 @@ class NsgeoPlugin:
             self.message(f"could not read the version: {exc}", Qgis.MessageLevel.Warning)
             return
         self.message(text)
-
-    # ---- dialogs (provided by later tasks) --------------------------------
-    def _add_exported_layer(self, layer: Any) -> None:
-        """Show an exported GeoTIFF in the site's group: a GPR export directly above
-        the Mag layer, a mag export directly below it (the Mag panel's changes stay
-        visible), else below the tables; the live slice stays above both. With the group deleted
-        by the user, on top of the Layers panel instead: never in the project
-        with no place in the panel (#68)."""
-        apply_smooth_resampling(layer)
-        self.layers.project.addMapLayer(layer, False)
-        group = self.layers.group
-        if group is not None:
-            anchor = self.mag_layer.layer if self.mag_layer is not None else None
-            # A mag export (read from the file) goes under the Mag layer, on every path.
-            place = insert_below if is_mag_export(layer.source().split("|")[0]) else insert_above
-            place(group, layer, anchor)
-        else:
-            self.layers.project.layerTreeRoot().insertLayer(0, layer)
