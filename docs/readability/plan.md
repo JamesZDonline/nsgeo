@@ -20,7 +20,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 
 | # | File | Lines | Status |
 |---|------|------:|--------|
-| 1 | plugin.py | 4,668 | splitting: steps 1–5 of 19 done (3,735) |
+| 1 | plugin.py | 4,668 | splitting: steps 1–6 of 19 done (3,547) |
 | 2 | session.py | 2,625 | not started |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
@@ -406,7 +406,7 @@ test files to run besides the smoke set and the real-data tests.
   `open_mag_grid`) and the smoke set (306 passed, about 2 minutes),
   real_data (70 passed, 2 skipped).
 
-- [ ] **Step 6. `MapInstruction` and `CutDrawing`** (~195 lines). Move
+- [x] **Step 6. `MapInstruction` and `CutDrawing`** (~195 lines). Move
   `_say_pick`, `_pop_pick_message` and `_pick_message` to
   `plugin_parts/map_instruction.py`, class `MapInstruction(iface)`
   (`say_pick`, `pop_pick_message`); the corner-pick code still in the
@@ -430,7 +430,50 @@ test files to run besides the smoke set and the real-data tests.
   `plugin._pop_pick_message` → `plugin.map_instruction`). Run: those
   three, `test_plugin_map_link_cuts.py`, `test_cut_tool.py`,
   `test_plugin_grid_dialog.py`, `test_plugin_analysis3d_menu.py`. Lines
-  after: —
+  after: **3,547** (cut_drawing.py 243, map_instruction.py 51). Done
+  2026-12-18: the plugin's attributes are `map_instruction` and
+  `cut_drawing`, and `CutDrawing` takes and keeps `map_instruction` (not
+  `instruction`), so the name is the same in the plugin, the part and the
+  module (call 21). `say_pick`, `pop_pick_message`, `toggle_cut_tool`,
+  `drop_cut_tool`, `on_map_tool_set`, `on_current_layer_changed` and
+  `sync_cut_mode` lost their underscore, since the plugin connects or calls
+  each; `_on_cut_drawn`, `_on_cut_failed`, `_cut_grid_and_vertices`,
+  `_set_cut_mode_for`, `_cut_tool` and `_pick_message` kept their names,
+  the last two with their `#:` comments moved into the constructors. Code
+  moved word for word apart from those renames (in one comment too),
+  `self.message` → `self._reporter.message`, the two `self._say_pick`/
+  `self._pop_pick_message` calls → `self.map_instruction.…`, and
+  `on_map_tool_set`'s `self.act_cut` → `self.action`. Both parts are
+  built on the lines after `SiteFiles`, before the toolbar, under one new
+  comment line; neither creates a QObject there (the `CutTool` is still
+  made when the toggle goes on). The Cut action connects to
+  `cut_drawing.toggle_cut_tool` on its old line and `initGui` then sets
+  `cut_drawing.action`; the four cut-mode connections stay on their lines,
+  in their order. `unload` disconnects the part's two slots and calls
+  `cut_drawing.drop_cut_tool()` where it did, and calls
+  `cut_drawing.dispose()` right after `self.map_link = None` (call 21).
+  `_update_enabled` and the four corner-pick call sites call the parts.
+  Seven imports plugin.py no longer used were dropped (`math`, `np`,
+  `QgsCoordinateReferenceSystem`, `QgsCsException`, `QgsMessageBarItem`,
+  `crs_transform`, `CutTool`), so a stale `crs_transform` patch on the
+  plugin module would now raise. Tests repointed: the six cut texts
+  imported from `nsgeo_qgis.plugin_parts.cut_drawing`
+  (`test_plugin_cut_drawing.py`, and `OUTSIDE_TEXT` in
+  `test_plugin_mag_grids_apart.py`); `plugin._on_cut_drawn`/`_cut_tool`/
+  `_cut_grid_and_vertices` → `plugin.cut_drawing.…`; the two
+  `crs_transform` patches and the `real = …` read in
+  `test_plugin_cut_drawing.py` now use
+  `nsgeo_qgis.plugin_parts.cut_drawing`; `test_plugin_slot_guards.py`
+  patches `plugin.map_instruction`'s `pop_pick_message`. Pointer comments
+  changed (call 16): `maptools/cut_tool.py`'s module docstring and
+  `tests/pure/test_no_orphan_signals.py`'s note on `failed` (call 21).
+  Greps for every moved name, bare (so every form), across
+  `packages/` and `docs/` outside `docs/superpowers/`, found no other
+  reference, and no test replaces `plugin.session`, `layers`, `map_link`,
+  `act_cut` or `iface` after `initGui`. Run: the seven files above,
+  `test_pick_tool.py` and `test_plugin_add_data_dialog.py` (corner picks
+  show their instruction through the new part) and the smoke set (530
+  passed, about 2.5 minutes), real_data (70 passed, 2 skipped).
 
 - [ ] **Step 7. `ProfilePicks`** (~65 lines). Move `_on_pick_requested`,
   `_on_pick_delete_requested`, `_on_pick_undo_requested`,
@@ -448,8 +491,11 @@ test files to run besides the smoke set and the real-data tests.
 - [ ] **Step 8. `CornerPicks`** (~200 lines). Move `_start_pick`,
   `_start_pick_polygon`, `_arm_pick` and the module function
   `_finish_with_pick_tool` (→ `finish_with_pick_tool`) to
-  `plugin_parts/corner_picks.py`, class `CornerPicks(iface, instruction,
-  reporter)`, built beside `MapInstruction`. The grid dialog code still
+  `plugin_parts/corner_picks.py`, class `CornerPicks(iface,
+  map_instruction, reporter)`, built beside `MapInstruction`. Then point
+  map_instruction.py's module docstring, which names plugin.py's
+  `_arm_pick`, at `CornerPicks` (its moved `#:` comment says "see
+  `_arm_pick`" and stays word for word). The grid dialog code still
   in the plugin connects the dialog's pick requests to it and imports
   `finish_with_pick_tool`. Tests that reach in: none by name. Run:
   `test_plugin_grid_dialog.py`, `test_pick_tool.py`,
@@ -459,7 +505,7 @@ test files to run besides the smoke set and the real-data tests.
   `_open_grid_dialog`, `_edited_grid_velocity`, `fit_tracks`,
   `_moved_into`, `_grid_dialog` (→ `grid_dialog`) and
   `_grid_dialog_owner` (→ `owner`) to `plugin_parts/grid_dialog_flow.py`,
-  class `GridDialogFlow(session, iface, corner_picks, instruction,
+  class `GridDialogFlow(session, iface, corner_picks, map_instruction,
   reporter)`, built before the toolbar (Add grid…'s lambda and Survey's
   add/edit grid and fit-tracks requests connect to it on their current
   lines). The Add data code still in the plugin opens grid dialogs
@@ -772,3 +818,37 @@ the old home) was added after the review.
     changes the combo; the panels are deleted only once the event loop
     runs, after `unload` has dropped the plugin's session as well. So I
     judged the earlier drop unobservable, as calls 18 and 19.
+
+21. **Step 6's small choices.** (a) The Cut toggle is `CutDrawing.action`,
+    as planned (call 7), so `on_map_tool_set`'s two `self.act_cut` became
+    `self.action`. Convention 1 would have kept `act_cut`, but the plan
+    named it `action`, and `cut_drawing.action` reads better than
+    `cut_drawing.act_cut`. (b) The constructor argument is
+    `map_instruction`, not the plan's `instruction`, so the plugin, the
+    part and the module share one name; steps 8 and 9 now say so too.
+    (c) `CutDrawing.dispose()` runs right after `self.map_link = None`, and
+    drops the layers, the session and the toggle there too. Before, the
+    plugin's `layers` went a few lines later, its session at the end of
+    `unload`, and `act_cut` a few lines earlier. In between, nothing can
+    reach the part: `unload` disconnects `mapToolSet` and
+    `currentLayerChanged` and drops the tool at its top, the Cut action is
+    only `deleteLater()`'d, and `site_opened`/`site_closed` are never
+    emitted in `unload`. So I judged the change unobservable, as calls
+    18–20. (d) `MapInstruction` has no `dispose()`: `unload` never cleared
+    `_pick_message`, and the part holds only `iface`, which outlives the
+    plugin. (e) `unload`'s two disconnects and `drop_cut_tool()` stay
+    inside their `contextlib.suppress(Exception)` blocks with no
+    `is not None` guard: if `initGui` never built the part, the
+    AttributeError is suppressed, as the error from disconnecting a slot
+    that was never connected was before. `_update_enabled` calls
+    `cut_drawing.toggle_cut_tool(False)` unguarded, since `act_cut` exists
+    only once the part does and the plugin never sets the part back to
+    `None`. (f) Two comments outside the moved code changed as pointers
+    (call 16). `maptools/cut_tool.py`'s module docstring said "`plugin.py`
+    builds one tool" and named `NsgeoPlugin._on_cut_drawn`; it now says
+    `plugin_parts/cut_drawing.py` and `CutDrawing._on_cut_drawn`, rewrapped.
+    `tests/pure/test_no_orphan_signals.py`'s note on `failed` said
+    "plugin.py connects each tool's `failed`"; it now names plugin.py for
+    `_arm_pick` and cut_drawing.py for `toggle_cut_tool`, reworded so it is
+    true. map_link.py's "the plugin sets it from `iface.currentLayerChanged`"
+    names no method, so it stays.

@@ -63,7 +63,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import math
 import os
 import sys
 from collections.abc import Callable, Sequence
@@ -72,7 +71,6 @@ from pathlib import Path
 from typing import Any
 
 import nsgeo
-import numpy as np
 from nsgeo.geometry import Grid, fit_frame, measure_spacing
 from nsgeo.model import is_cut_key
 from nsgeo.processing import time_base_of
@@ -83,8 +81,6 @@ from nsgeo.velocity import VelocityModel
 from nsgeo.velocity_display import VELOCITY_DECIMALS, velocity_number
 from qgis.core import (
     Qgis,
-    QgsCoordinateReferenceSystem,
-    QgsCsException,
     QgsMessageLog,
     QgsPointXY,
     QgsProject,
@@ -92,7 +88,6 @@ from qgis.core import (
     QgsSettings,
     QgsTemporalNavigationObject,
 )
-from qgis.gui import QgsMessageBarItem
 from qgis.PyQt import sip
 from qgis.PyQt.QtCore import QCoreApplication, QProcess, QProcessEnvironment, Qt, QTimer
 from qgis.PyQt.QtWidgets import (
@@ -123,8 +118,7 @@ from nsgeo_qgis.loader import LineLoader
 from nsgeo_qgis.log import log as _log
 from nsgeo_qgis.lookup import CORNER_ROLES, CORNER_TABLE_ORDER, SizeSuggestion
 from nsgeo_qgis.mag_export import is_mag_export, write_mag_geotiff
-from nsgeo_qgis.map_link import MapLink, crs_transform
-from nsgeo_qgis.maptools.cut_tool import CutTool
+from nsgeo_qgis.map_link import MapLink
 from nsgeo_qgis.maptools.pick_tool import PickPointTool
 from nsgeo_qgis.paraview_export import ParaViewExport, ParaViewExportCancelled
 from nsgeo_qgis.paraview_scene import (
@@ -133,8 +127,10 @@ from nsgeo_qgis.paraview_scene import (
     how_to_open_message,
     launch_failed_message,
 )
+from nsgeo_qgis.plugin_parts.cut_drawing import CutDrawing
 from nsgeo_qgis.plugin_parts.gain_curve_link import GainCurveLink
 from nsgeo_qgis.plugin_parts.map_drawing import MapDrawing
+from nsgeo_qgis.plugin_parts.map_instruction import MapInstruction
 from nsgeo_qgis.plugin_parts.panel_layout import PanelLayout
 from nsgeo_qgis.plugin_parts.site_files import SiteFiles
 from nsgeo_qgis.plugin_parts.survey_clicks import SurveyClicks
@@ -225,18 +221,6 @@ VELOCITY_ON_CUT_TIP = (
     "and would give a wrong velocity."
 )
 
-OUTSIDE_TEXT = "Start a cut inside a grid."
-TOO_FEW_TEXT = "A cut needs two different points."
-CUT_REFUSED_TEXT = "The cut could not be added: {reason}"
-CUT_OPEN_FAILED_TEXT = "{name} was added but could not be opened: {reason}"
-NO_GRID_REACHABLE_TEXT = (
-    "The map's coordinate system cannot be transformed to any grid's, so a cut cannot be "
-    "placed. Check the project's coordinate system."
-)
-CUT_HINT_TEXT = (
-    "Cut: click to add points; right-click or Enter to finish; "
-    "Backspace removes the last point; Esc cancels."
-)
 CUT_TIP = "Cut tool: draw a path on the map to see the cube's vertical section beneath it."
 
 #: The ParaView program the export dialog last used (profile settings, like the tabbing
@@ -378,8 +362,9 @@ class NsgeoPlugin:
         self.act_paraview: QAction | None = None
         #: QGIS's 3-D view of the Slices panel's grid (M16 C).
         self.scene3d: Scene3D | None = None
-        #: The Cut map tool while the toggle is on (cut spec §4.1).
-        self._cut_tool: CutTool | None = None
+        #: The toolbar's Cut tool, and cut mode following the current layer
+        #: (plugin_parts/cut_drawing.py).
+        self.cut_drawing: CutDrawing | None = None
         #: The toolbar's Panels button (the toolbar's own action for it).
         self.act_panels: QAction | None = None
         #: The menu the Panels button drops down, its layouts, and tabbing Map
@@ -389,9 +374,9 @@ class NsgeoPlugin:
         # The Add data dialog whose New GPR grid… opened self._grid_dialog, so a
         # second click raises it instead of refusing. Cleared with _grid_dialog.
         self._grid_dialog_owner: AddDataDialog | None = None
-        #: The running map pick's instruction in the message bar, if any.
-        #: Only one pick runs at a time (see `_arm_pick`).
-        self._pick_message: QgsMessageBarItem | None = None
+        #: The one instruction on the message bar while a map pick or the Cut
+        #: tool runs (plugin_parts/map_instruction.py).
+        self.map_instruction: MapInstruction | None = None
         self._add_data_dialog: AddDataDialog | None = None
         self._mag_import_dialog: MagImportDialog | None = None
         self._edit_lines_dialogs: dict[str, EditLinesDialog] = {}
@@ -447,6 +432,11 @@ class NsgeoPlugin:
         main = self.iface.mainWindow()
 
         self.site_files = SiteFiles(self.session, self.iface, self)
+        # The message bar's one instruction during a map pick or Cut, and the Cut tool.
+        self.map_instruction = MapInstruction(self.iface)
+        self.cut_drawing = CutDrawing(
+            self.iface, self.session, self.layers, self.map_link, self.map_instruction, self
+        )
         self.toolbar = self.iface.addToolBar("nsgeo")
         self.toolbar.setObjectName("nsgeoToolBar")
         self.act_new = self._toolbar_action("New site…", self.site_files.new_site)
@@ -462,9 +452,10 @@ class NsgeoPlugin:
         self.act_velocity = self._toolbar_action("Velocity", self._toggle_velocity_fit_mode)
         self.act_velocity.setCheckable(True)
         self.act_velocity.setToolTip(VELOCITY_TIP)
-        self.act_cut = self._toolbar_action("Cut", self._toggle_cut_tool)
+        self.act_cut = self._toolbar_action("Cut", self.cut_drawing.toggle_cut_tool)
         self.act_cut.setCheckable(True)
         self.act_cut.setToolTip(CUT_TIP)
+        self.cut_drawing.action = self.act_cut
         self.toolbar.addSeparator()
         self._build_analysis3d_button()
 
@@ -676,10 +667,10 @@ class NsgeoPlugin:
         # plan call 10): the cuts layer current means "work on cuts". Synced
         # when a site opens or closes too, since the layer objects are
         # replaced then.
-        self.iface.currentLayerChanged.connect(self._on_current_layer_changed)
-        self.session.site_opened.connect(self._sync_cut_mode)
-        self.session.site_closed.connect(self._sync_cut_mode)
-        self.iface.mapCanvas().mapToolSet.connect(self._on_map_tool_set)
+        self.iface.currentLayerChanged.connect(self.cut_drawing.on_current_layer_changed)
+        self.session.site_opened.connect(self.cut_drawing.sync_cut_mode)
+        self.session.site_closed.connect(self.cut_drawing.sync_cut_mode)
+        self.iface.mapCanvas().mapToolSet.connect(self.cut_drawing.on_map_tool_set)
 
         # #205: a New site or Open site... with nothing to show yet moves the
         # map once its first grid or GPS line is added.
@@ -762,11 +753,11 @@ class NsgeoPlugin:
             with contextlib.suppress(Exception):
                 self.iface.initializationCompleted.disconnect(self.panel_layout.tabify_slices_dock)
         with contextlib.suppress(Exception):
-            self.iface.currentLayerChanged.disconnect(self._on_current_layer_changed)
+            self.iface.currentLayerChanged.disconnect(self.cut_drawing.on_current_layer_changed)
         with contextlib.suppress(Exception):
-            self.iface.mapCanvas().mapToolSet.disconnect(self._on_map_tool_set)
+            self.iface.mapCanvas().mapToolSet.disconnect(self.cut_drawing.on_map_tool_set)
         with contextlib.suppress(Exception):
-            self._drop_cut_tool()
+            self.cut_drawing.drop_cut_tool()
         # Fix round 4, Finding 1: GridDialog is modeless (see
         # open_grid_dialog()), so -- unlike the old application-modal
         # exec() it replaced -- unload() can now run while one is still
@@ -940,6 +931,8 @@ class NsgeoPlugin:
             # is still connected to.
             self.map_link.dispose()
             self.map_link = None
+        if self.cut_drawing is not None:
+            self.cut_drawing.dispose()
         if self.slice_layer is not None:
             # Same ordering as map_link just above: outside-in, before
             # layers.detach() removes the group this layer would otherwise
@@ -1030,7 +1023,7 @@ class NsgeoPlugin:
                 self.act_cut.setEnabled(is_open)
                 if not is_open and self.act_cut.isChecked():
                     self.act_cut.setChecked(False)
-                    self._toggle_cut_tool(False)
+                    self.cut_drawing.toggle_cut_tool(False)
             # A fit needs a recorded line: a cut at a slant widens hyperbolas (cut spec §4.3).
             can_fit = has_line and not is_cut_key(self.session.current_key or "")
             if self.act_velocity is not None:
@@ -2290,162 +2283,6 @@ class NsgeoPlugin:
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self.message(f"could not change the velocity mode: {exc}", Qgis.MessageLevel.Warning)
 
-    # ---- the Cut tool (cut spec §4.1, decision 11) --------------------------
-    def _toggle_cut_tool(self, checked: bool) -> None:
-        """The Cut toolbar toggle: on sets the map tool and makes the cuts
-        layer current (so the map works on cuts); off unsets the tool."""
-        try:
-            if self.layers is None or self.session is None:
-                return
-            if not checked:
-                self._drop_cut_tool()
-                return
-            if self._cut_tool is not None:
-                return
-            canvas = self.iface.mapCanvas()
-            tool = CutTool(canvas)
-            tool.drawn.connect(self._on_cut_drawn)
-            tool.failed.connect(self._on_cut_failed)
-            self._cut_tool = tool  # before setMapTool: _on_map_tool_set compares against it
-            canvas.setMapTool(tool)
-            # Esc and Enter reach the tool only through the canvas's key events.
-            canvas.setFocus()
-            self._say_pick(CUT_HINT_TEXT)
-            cuts = self.layers.layers.get("cuts")
-            if cuts is not None and not sip.isdeleted(cuts):
-                self.iface.setActiveLayer(cuts)
-        except Exception as exc:  # noqa: BLE001 -- a QAction.triggered slot
-            self.message(f"could not start the Cut tool: {exc}", Qgis.MessageLevel.Warning)
-
-    def _drop_cut_tool(self) -> None:
-        """Unset and release the Cut tool, if there is one. Safe to repeat."""
-        tool, self._cut_tool = self._cut_tool, None
-        if tool is None or sip.isdeleted(tool):
-            return
-        try:
-            canvas = self.iface.mapCanvas()
-            if not sip.isdeleted(canvas) and canvas.mapTool() is tool:
-                canvas.unsetMapTool(tool)
-        finally:
-            self._pop_pick_message()
-            tool.dispose()
-            tool.deleteLater()
-
-    def _on_map_tool_set(self, new_tool: Any, _old_tool: Any = None) -> None:
-        """Another map tool took the canvas: the Cut toggle follows."""
-        try:
-            if self._cut_tool is None or new_tool is self._cut_tool:
-                return
-            if self.act_cut is not None:
-                self.act_cut.setChecked(False)
-            self._drop_cut_tool()
-        except Exception as exc:  # noqa: BLE001 -- a signal slot: see the module docstring
-            self.message(f"could not follow the map tool: {exc}", Qgis.MessageLevel.Warning)
-
-    def _on_cut_failed(self, reason: str) -> None:
-        self.message(f"drawing a cut failed: {reason}", Qgis.MessageLevel.Critical)
-
-    def _cut_grid_and_vertices(self, points: Sequence[QgsPointXY]) -> tuple[str, list[Any]] | str:
-        """The grid the FIRST point is inside (the first in survey order when
-        several are), and all the points as that grid's metres; else the reason
-        there is none to show: `OUTSIDE_TEXT` when the first point is in no grid
-        (cut spec call 6), `NO_GRID_REACHABLE_TEXT` when no grid's CRS can be
-        reached from the canvas at all, so nothing could be inside (#171 §4).
-
-        Only the first point chooses the grid; the rest are transformed after,
-        so a later point that will not transform cannot pass over the grid the
-        first click is in (that raises, and the caller says so). Points are in
-        the canvas CRS, the grid's metres are in the grid's own CRS.
-        """
-        assert self.session is not None and self.layers is not None
-        site = self.session.site
-        assert site is not None
-        canvas_crs = self.iface.mapCanvas().mapSettings().destinationCrs()
-        first = points[0]
-        reached = False
-        for grid in self.session.gpr_grids():
-            try:
-                transform = crs_transform(
-                    canvas_crs, QgsCoordinateReferenceSystem(grid.crs), self.layers.project
-                )
-                head = transform.transform(first) if transform else first
-            except (RuntimeError, QgsCsException):
-                continue  # this grid's CRS cannot be reached from the click: it is not in this grid
-            reached = True
-            x, y = grid.to_local(np.array([[head.x(), head.y()]], dtype=float))[0]
-            if not (0.0 <= x <= grid.size_x and 0.0 <= y <= grid.size_y):
-                continue
-            try:
-                mapped = [transform.transform(p) if transform else p for p in points]
-            except QgsCsException as exc:
-                raise RuntimeError(
-                    f"part of the path cannot be placed on {grid.id}'s coordinate system: {exc}"
-                ) from exc
-            world = np.array([(q.x(), q.y()) for q in mapped], dtype=float)
-            return grid.id, [(float(a), float(b)) for a, b in grid.to_local(world)]
-        return OUTSIDE_TEXT if reached or not self.session.gpr_grids() else NO_GRID_REACHABLE_TEXT
-
-    def _on_cut_drawn(self, points: list[QgsPointXY]) -> None:
-        """A finished path: add the cut to the first grid its first point is
-        in, and open it. The tool stays on for the next one."""
-        try:
-            if self.session is None or not self.session.is_open:
-                return
-            found = self._cut_grid_and_vertices(points)
-            if isinstance(found, str):
-                self.message(found, Qgis.MessageLevel.Warning)
-                return
-            grid_id, vertices = found
-            try:
-                key = self.session.add_cut(grid_id, vertices)
-            except ValueError as exc:
-                # `Cut.new` refuses a non-finite vertex with a ValueError too (#171 §4).
-                finite = all(math.isfinite(c) for vertex in vertices for c in vertex)
-                text = TOO_FEW_TEXT if finite else CUT_REFUSED_TEXT.format(reason=exc)
-                self.message(text, Qgis.MessageLevel.Warning)
-                return
-        except Exception as exc:  # noqa: BLE001 -- a signal slot: see the module docstring
-            self.message(f"could not add the cut: {exc}", Qgis.MessageLevel.Critical)
-            return
-        try:
-            self.session.open_line(key)
-        except Exception as exc:  # noqa: BLE001 -- the cut is in the survey: say so (#171 §4)
-            try:
-                name = self.session.cut_for_key(key).name
-            except KeyError:
-                name = key
-            self.message(
-                CUT_OPEN_FAILED_TEXT.format(name=name, reason=exc), Qgis.MessageLevel.Critical
-            )
-
-    # ---- the current layer (plan call 10) -----------------------------------
-    def _on_current_layer_changed(self, layer: Any) -> None:
-        try:
-            self._set_cut_mode_for(layer)
-        except Exception as exc:  # noqa: BLE001 -- a signal slot: see the module docstring
-            self.message(f"could not follow the current layer: {exc}", Qgis.MessageLevel.Warning)
-
-    def _sync_cut_mode(self, *_: Any) -> None:
-        try:
-            self._set_cut_mode_for(self.iface.activeLayer())
-        except Exception as exc:  # noqa: BLE001 -- a signal slot: see the module docstring
-            self.message(f"could not follow the current layer: {exc}", Qgis.MessageLevel.Warning)
-
-    def _set_cut_mode_for(self, layer: Any) -> None:
-        """Cut mode is on exactly while the cuts layer is current. Layer ids
-        are compared, not objects: a CRS rebuild replaces the layer object."""
-        if self.map_link is None or self.layers is None or self.session is None:
-            return
-        cuts = self.layers.layers.get("cuts")
-        on = (
-            self.session.is_open
-            and layer is not None
-            and cuts is not None
-            and not sip.isdeleted(cuts)
-            and layer.id() == cuts.id()
-        )
-        self.map_link.set_cut_mode(bool(on))
-
     def _on_pick_requested(self, key: str, trace: int, time_ns: float) -> None:
         """Relay a pick from the profile to the session.
 
@@ -2736,7 +2573,7 @@ class NsgeoPlugin:
                         # lean on the pick's own ending for the disposal or
                         # the message: those are suppressed here on purpose.
                         _finish_with_pick_tool(tool)
-                    self._pop_pick_message()
+                    self.map_instruction.pop_pick_message()
                 except Exception as exc:  # noqa: BLE001 -- see the module docstring
                     self.message(
                         f"could not close the grid dialog cleanly: {exc}",
@@ -2846,7 +2683,7 @@ class NsgeoPlugin:
             def next_corner() -> None:
                 queue.pop(0)
                 if queue:
-                    self._say_pick(prompt())
+                    self.map_instruction.say_pick(prompt())
                 else:
                     end()
 
@@ -2941,7 +2778,7 @@ class NsgeoPlugin:
                     if unset and canvas.mapTool() is tool:
                         canvas.unsetMapTool(tool)
                 finally:
-                    self._pop_pick_message()
+                    self.map_instruction.pop_pick_message()
                     _finish_with_pick_tool(tool)
             except Exception as exc:  # noqa: BLE001 -- reached from slots: see the module docstring
                 self.message(f"could not finish picking cleanly: {exc}", Qgis.MessageLevel.Warning)
@@ -2979,36 +2816,11 @@ class NsgeoPlugin:
             canvas.setMapTool(tool)
             # Esc reaches the tool only through the canvas's key events.
             canvas.setFocus()
-            self._say_pick(text)
+            self.map_instruction.say_pick(text)
         except Exception:
             end()
             raise
         return end
-
-    def _say_pick(self, text: str) -> None:
-        """Show `text` as the running pick's instruction, replacing the last.
-
-        One message for the whole pick, its text updated corner by corner.
-        If the user closed it, a fresh one is pushed.
-        """
-        bar = self.iface.messageBar()
-        item = self._pick_message
-        if item is not None and not sip.isdeleted(item) and item in bar.items():
-            item.setText(text)
-            return
-        item = bar.createMessage("nsgeo", text)
-        bar.pushWidget(item, Qgis.MessageLevel.Info)
-        self._pick_message = item
-
-    def _pop_pick_message(self) -> None:
-        """Take the running pick's instruction off the message bar, if it is
-        still there. Safe to call with no pick running."""
-        item, self._pick_message = self._pick_message, None
-        if item is None or sip.isdeleted(item):
-            return
-        bar = self.iface.messageBar()
-        if item in bar.items():
-            bar.popWidget(item)
 
     def _add_exported_layer(self, layer: Any) -> None:
         """Show an exported GeoTIFF in the site's group: a GPR export directly above

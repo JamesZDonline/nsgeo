@@ -164,7 +164,7 @@ def test_the_grid_dialogs_clean_up_reports_a_failure_and_still_lets_go(
 ):
     plugin.open_grid_dialog(None)
     dialog = plugin._grid_dialog
-    monkeypatch.setattr(plugin, "_pop_pick_message", _boom)
+    monkeypatch.setattr(plugin.map_instruction, "pop_pick_message", _boom)
     dialog.reject()
     assert _reported(message_log)
     assert plugin._grid_dialog is None  # a later Add grid is not wedged on it

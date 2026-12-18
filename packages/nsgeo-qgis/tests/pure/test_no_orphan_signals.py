@@ -98,8 +98,9 @@ SHADOWED = {
     # All three are consumed.
     "new_grid_requested": {"declared": 3, "connects": 3},
     # M15 Task 4: PickPointTool.failed and CutTool.failed (a Qt-invoked method
-    # raised). plugin.py connects each tool's `failed` where it builds the tool
-    # (`_arm_pick` and `_toggle_cut_tool`), so both declarations are consumed.
+    # raised). plugin.py (`_arm_pick`) and plugin_parts/cut_drawing.py
+    # (`toggle_cut_tool`) connect each tool's `failed` where they build the
+    # tool, so both declarations are consumed.
     "failed": {"declared": 2, "connects": 2},
     # M17b Task 4: GridImportPage.changed and GpsImportPage.changed (title,
     # Import text or enabled state moved). AddDataDialog connects each. #183:
