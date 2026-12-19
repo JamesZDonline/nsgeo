@@ -26,41 +26,53 @@ from nsgeo.processing.base import ParamSpec, Radargram, register
 TIME_BASE_TIME_ZERO = "time_zero"
 TIME_BASE_RADAR = "radar"
 
+#: The fraction of the peak average |amplitude| that marks the first break:
+#: Time zero's default threshold, and how its `zero_crossing` mode tells which
+#: arrival is the direct wave.
+_FIRST_BREAK_THRESHOLD = 0.2
 
-def first_break_row(rg: Radargram, threshold: float = 0.2) -> int:
-    """Row of the first arrival: the first where the trace-mean absolute
-    amplitude reaches `threshold` of its peak. 0 when there is no signal.
 
-    NaN and inf are left out of each row's mean, so one bad sample does not
+def first_break_row(rg: Radargram, threshold: float = _FIRST_BREAK_THRESHOLD) -> int:
+    """Row of the first arrival: the first where the average |amplitude| across
+    traces reaches `threshold` of its peak. 0 when there is no signal.
+
+    NaN and inf are left out of each row's average, so one bad sample does not
     move the pick (#42)."""
-    row = _first_break_or_none(rg, threshold)
+    row = first_break_row_or_none(rg, threshold)
     return 0 if row is None else row
 
 
-def first_break_row_or_none(rg: Radargram, threshold: float = 0.2) -> int | None:
-    """`first_break_row`, but None when there is no signal, so a front end can
-    tell "row 0" from "nothing found"."""
-    return _first_break_or_none(rg, threshold)
-
-
-def _first_break_or_none(rg: Radargram, threshold: float) -> int | None:
-    """`first_break_row`, but None when there is no signal: no row holds a
-    finite sample, or every finite sample is zero."""
+def first_break_row_or_none(rg: Radargram, threshold: float = _FIRST_BREAK_THRESHOLD) -> int | None:
+    """`first_break_row`, but None when there is no signal (no row holds a
+    finite sample, or every finite sample is zero), so a caller can tell
+    "row 0" from "nothing found"."""
     # Averaging across traces first means leading all-zero traces (recording
-    # before the cart moves) dilute rather than dominate the pick. Each row's
-    # mean is over its finite samples only: one NaN used to make the peak NaN
-    # and cancel the crop, and one inf made its own row the peak.
-    finite = np.isfinite(rg.data)
-    total = np.where(finite, np.abs(rg.data), 0.0).sum(axis=1)
+    # before the cart moves) dilute rather than dominate the pick.
+    return _first_row_reaching(_average_trace(rg.data, absolute=True), threshold)
+
+
+def _average_trace(data: np.ndarray, absolute: bool) -> np.ndarray:
+    """Each row's average across traces, of |amplitude| or signed, over its
+    finite samples only: one NaN would otherwise spoil its row, and one inf
+    make its row the peak. NaN on a row with no finite sample."""
+    finite = np.isfinite(data)
+    values = np.abs(data) if absolute else data
+    total = np.where(finite, values, 0.0).sum(axis=1)
     with np.errstate(invalid="ignore", divide="ignore"):
-        envelope = total / finite.sum(axis=1)  # NaN on a row with no finite sample
-    usable = np.isfinite(envelope)
-    if not usable.any():
+        return total / finite.sum(axis=1)
+
+
+def _first_row_reaching(abs_average_trace: np.ndarray, threshold: float) -> int | None:
+    """The first row where `abs_average_trace` reaches `threshold` of its
+    peak, skipping rows with no finite sample (NaN). None when no row has one,
+    or the peak is 0."""
+    has_data = np.isfinite(abs_average_trace)
+    if not has_data.any():
         return None
-    peak = envelope[usable].max()
+    peak = abs_average_trace[has_data].max()
     if peak <= 0:
         return None
-    above = np.flatnonzero(usable & (envelope >= threshold * peak))
+    above = np.flatnonzero(has_data & (abs_average_trace >= threshold * peak))
     return int(above[0]) if above.size else 0
 
 
@@ -73,43 +85,41 @@ def _why_no_first_arrival(data: np.ndarray) -> str:
     return "every sample on this line is zero or not a finite number"
 
 
-def first_break_ns(rg: Radargram, threshold: float = 0.2) -> float:
+def first_break_ns(rg: Radargram, threshold: float = _FIRST_BREAK_THRESHOLD) -> float:
     """Time of the first arrival (the row `first_break_row` picks) on `rg`'s own
     axis: radar time only when `rg.zero_ns == 0`."""
     return float(rg.t0_ns + first_break_row(rg, threshold) * rg.dt_ns)
 
 
 #: A trace counts as clipped when this many neighbouring samples in a row sit
-#: at the line's largest |amplitude|: the recorder's limit, cut flat.
+#: at the largest |amplitude| around the direct wave: the recorder's limit,
+#: cut flat.
 _CLIP_RUN = 2
 #: The direct wave is clipped when at least this fraction of the traces that
-#: carry it are. No real line measured on 2026-12-04 (the campus, GPS, Grid 2
-#: and Sunnyside lines) had a single such trace.
+#: carry it are.
 _CLIPPED_TRACES = 0.1
-#: The traces must agree on the direct wave: its peak on their mean (signed)
-#: must reach this fraction of the peak of their mean |amplitude|. On every real
-#: line measured on 2026-12-04 it is 0.99-1.00; traces of random polarity give
-#: about 1/sqrt(n_traces).
+#: The traces must agree on the direct wave: its peak on their signed average
+#: must reach this fraction of the peak of their average |amplitude|.
 _COHERENT = 0.5
 #: The direct wave's peak is sought this many dominant periods after its first
-#: break. On every real line measured on 2026-12-04 it lies 0.43-1.07 periods
-#: after; a deeper arrival is not the direct wave.
+#: break; a deeper arrival is not the direct wave.
 _DIRECT_WAVE_PERIODS = 2.0
 
-
-def _mean_trace(data: np.ndarray, absolute: bool) -> np.ndarray:
-    """The mean across traces of each row's finite samples (NaN on a row with
-    none), signed or of |amplitude|."""
-    finite = np.isfinite(data)
-    values = np.abs(data) if absolute else data
-    total = np.where(finite, values, 0.0).sum(axis=1)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        return total / finite.sum(axis=1)
+_CLIPPED_DIRECT_WAVE = (
+    "Time zero cannot read the zero crossing: the direct wave is clipped (cut flat "
+    "at the recorder's limit), so its strong lobe cannot be told from the faint "
+    "one ahead of it. Use first_break, or set the row."
+)
+_NO_CLEAR_DIRECT_WAVE = (
+    "Time zero found no clear direct wave: the traces do not agree on a strong lobe "
+    "to read the zero crossing into. Use first_break, or set the row."
+)
 
 
 def _clipped_fraction(data: np.ndarray) -> float:
     """The fraction of the traces carrying signal that hold ``_CLIP_RUN``
-    neighbouring samples at the largest |amplitude| in `data`."""
+    neighbouring samples at the largest |amplitude| in `data` (the rows
+    around the direct wave)."""
     magnitude = np.abs(np.where(np.isfinite(data), data, 0.0))
     at_top = magnitude >= magnitude.max()
     n = data.shape[0] - _CLIP_RUN + 1
@@ -118,58 +128,49 @@ def _clipped_fraction(data: np.ndarray) -> float:
     return float(run.any(axis=0)[carrying].mean()) if carrying.any() else 0.0
 
 
-def _zero_crossing_or_reason(rg: Radargram) -> tuple[float | None, str]:
-    """(time on `rg`'s own axis of the zero crossing into the direct wave's
-    first strong lobe, ""), or (None, why there is none).
+def zero_crossing_ns(rg: Radargram) -> float:
+    """Time, on `rg`'s own axis, of the zero crossing into the direct wave's
+    first strong lobe: where the `zero_crossing` mode puts 0 ns. Read on the
+    signed average trace, between samples, with the hyperbola tracer's rule
+    (``nsgeo._lobes._STRONG_LOBE`` of the peak). Raises ``ValueError`` saying
+    why when the line has no direct wave to read, or a weak or clipped one.
 
-    The direct wave is the arrival `first_break` finds (0.2 of the peak mean
-    |amplitude|), so the two modes agree on which arrival it is. Its peak is
+    The direct wave is the arrival `first_break` finds at its default
+    threshold, so the two modes agree on which arrival it is. Its peak is
     sought only within ``_DIRECT_WAVE_PERIODS`` after that: a flat reflector
     stronger than the direct wave, or gain ahead of Time zero, otherwise put
     0 ns tens of nanoseconds down the record."""
     data = rg.data
-    fb = _first_break_or_none(rg, 0.2)
-    if fb is None:
-        return None, f"Time zero found no direct wave: {_why_no_first_arrival(data)}."
-    finite = np.isfinite(_mean_trace(data, absolute=True))
-    stack = np.where(finite, _mean_trace(data, absolute=False), 0.0)
-    envelope = np.where(finite, _mean_trace(data, absolute=True), 0.0)
-    period = _dominant_period_ns(stack[:, None], rg.dt_ns)
-    reach = int(np.ceil(_DIRECT_WAVE_PERIODS * period / rg.dt_ns))
-    lo = max(0, fb - int(np.ceil(period / rg.dt_ns)))
-    hi = min(rg.n_samples, fb + reach + 1)
-    if _clipped_fraction(data[lo:hi]) >= _CLIPPED_TRACES:
-        return None, (
-            "Time zero cannot read the zero crossing: the direct wave is clipped (cut flat "
-            "at the recorder's limit), so its strong lobe cannot be told from the faint "
-            "one ahead of it. Use first_break, or set the row."
-        )
-    if np.abs(stack[fb:hi]).max() < _COHERENT * envelope[fb:hi].max():
-        return None, _NO_CLEAR_DIRECT_WAVE
+    abs_average_trace = _average_trace(data, absolute=True)
+    first_break = _first_row_reaching(abs_average_trace, _FIRST_BREAK_THRESHOLD)
+    if first_break is None:
+        raise ValueError(f"Time zero found no direct wave: {_why_no_first_arrival(data)}.")
+    # Rows with no finite sample read 0 from here on.
+    has_data = np.isfinite(abs_average_trace)
+    abs_average_trace = np.where(has_data, abs_average_trace, 0.0)
+    signed_average_trace = np.where(has_data, _average_trace(data, absolute=False), 0.0)
+
+    period_ns = _dominant_period_ns(signed_average_trace[:, None], rg.dt_ns)
+    window_start = max(0, first_break - int(np.ceil(period_ns / rg.dt_ns)))
+    window_end = min(
+        rg.n_samples, first_break + int(np.ceil(_DIRECT_WAVE_PERIODS * period_ns / rg.dt_ns)) + 1
+    )
+    if _clipped_fraction(data[window_start:window_end]) >= _CLIPPED_TRACES:
+        raise ValueError(_CLIPPED_DIRECT_WAVE)
+    below_break = signed_average_trace[first_break:window_end]
+    if np.abs(below_break).max() < _COHERENT * abs_average_trace[first_break:window_end].max():
+        raise ValueError(_NO_CLEAR_DIRECT_WAVE)
+
     times = rg.times_ns()
-    top = fb + int(np.argmax(np.abs(stack[fb:hi])))
-    lobe = _first_strong_lobe(times - times[top], stack, period)
+    peak_row = first_break + int(np.argmax(np.abs(below_break)))
+    # The lobe rule is shared with the hyperbola tracer, which reads times
+    # relative to a curve: give it times relative to the peak, and add the
+    # peak's time back to its answer.
+    lobe = _first_strong_lobe(times - times[peak_row], signed_average_trace, period_ns)
     if lobe is None:
-        return None, _NO_CLEAR_DIRECT_WAVE
-    return float(times[top] + lobe[0]), ""
-
-
-_NO_CLEAR_DIRECT_WAVE = (
-    "Time zero found no clear direct wave: the traces do not agree on a strong lobe "
-    "to read the zero crossing into. Use first_break, or set the row."
-)
-
-
-def zero_crossing_ns(rg: Radargram) -> float:
-    """Time, on `rg`'s own axis, of the zero crossing into the direct wave's
-    first strong lobe: where the `zero_crossing` mode puts 0 ns. Read on the
-    mean of the traces, between samples, with the hyperbola tracer's rule
-    (``nsgeo._lobes._STRONG_LOBE`` of the peak). Raises ``ValueError`` saying why when the
-    line has no direct wave to read, or a weak or clipped one."""
-    edge, why = _zero_crossing_or_reason(rg)
-    if edge is None:
-        raise ValueError(why)
-    return edge
+        raise ValueError(_NO_CLEAR_DIRECT_WAVE)
+    crossing_before_peak_ns, _polarity = lobe
+    return float(times[peak_row] + crossing_before_peak_ns)
 
 
 def zero_crossing_row(rg: Radargram) -> int:
@@ -196,7 +197,9 @@ class TimeZero:
     group = "Time"
     order = 1
 
-    def __init__(self, mode: str = "first_break", sample: int = 0, threshold: float = 0.2) -> None:
+    def __init__(
+        self, mode: str = "first_break", sample: int = 0, threshold: float = _FIRST_BREAK_THRESHOLD
+    ) -> None:
         self.mode = mode
         self.sample = sample
         self.threshold = threshold
@@ -235,7 +238,7 @@ class TimeZero:
                 name="threshold",
                 kind="float",
                 label="Threshold",
-                default=0.2,
+                default=_FIRST_BREAK_THRESHOLD,
                 min=0.0,
                 max=1.0,
                 when=("mode", ("first_break",)),
@@ -247,7 +250,7 @@ class TimeZero:
         if self.mode == "sample":
             return int(self.sample)
         if self.mode == "first_break":
-            row = _first_break_or_none(rg, self.threshold)
+            row = first_break_row_or_none(rg, self.threshold)
             if row is None:
                 # Cropping nothing would pass silently for a time zero.
                 raise ValueError(
