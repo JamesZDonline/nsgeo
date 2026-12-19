@@ -15,7 +15,7 @@ REPO = Path(__file__).resolve().parents[4]
 METADATA = REPO / "packages" / "nsgeo-qgis" / "nsgeo_qgis" / "metadata.txt"
 README = REPO / "README.md"
 GUIDE = REPO / "docs" / "guide" / "getting-started.md"
-ISSUES = ("#22", "#23", "#40")
+ISSUES = ("#169", "#73")
 
 # An inline `[text](target)` / `![alt](target)` link, its target bare or in
 # angle brackets (which may hold spaces), with an optional "title", 'title'

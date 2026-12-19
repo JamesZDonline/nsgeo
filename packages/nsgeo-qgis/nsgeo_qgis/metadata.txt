@@ -4,9 +4,20 @@ qgisMinimumVersion=3.40
 qgisMaximumVersion=4.99
 supportsQt6=True
 description=Near-surface geophysics: GPR profiles in map context
-about=Process GPR surveys in their map context. Import GSSI DZT files into grids placed from corners typed, picked on the map or read from a polygon, and fix, fit and destagger a line's placement afterwards, measuring the destagger from the data. Hover a line on the map to see its profile, with the profile cursor drawn back onto the map. Process each profile with steps you choose (time-zero, dewow, background removal, bandpass, gains, migration); nothing runs unless you add it. Pick reflections into a point layer, and build time and depth slices across a grid, shown on the map and exportable as a GeoTIFF. Cut a vertical section along any line you draw on a grid. The plugin is GPL-2.0-or-later; the bundled nsgeo core library is MIT.
-version=0.4.0
-changelog=0.4.0 - experimental
+about=Process GPR and magnetometer surveys in their map context. Import GSSI DZT, Sensors & Software DT1, MALÅ and SEG-Y radar lines into grids placed from corners typed, picked on the map or read from a polygon, or along the GPS track they were walked; fix, fit and destagger a line's placement afterwards, measuring the destagger from the data. Hover a line on the map to see its profile, with the profile cursor drawn back onto the map. Process each profile with steps you choose (time-zero, dewow, background removal, bandpass, gains, migration); nothing runs unless you add it. Measure velocity from diffraction hyperbolas. Pick reflections into a point layer, build surfaces from them, and see picks and surfaces in QGIS's 3-D view or export them for ParaView. Build time and depth slices across a grid or the whole site, shown on the map and exportable as a GeoTIFF, and cut a vertical section along any line you draw. Map Bartington Grad601 magnetometer grids beside the radar, with their own cleanup steps. The plugin is GPL-2.0-or-later; the bundled nsgeo core library is MIT.
+version=0.5.0
+changelog=0.5.0 - experimental
+    - Magnetometer: Bartington Grad601 grids on the map beside the radar, with Zero the grid, Destripe and Despike, Measure for the destagger, and a GeoTIFF export in nT
+    - GPS lines: lines placed along their RTK track, profiles at true distance with gaps where the cart was carried, and Trim traces for the spin filler
+    - Radar formats: Sensors & Software DT1, MALÅ rd3/rd7 and SEG-Y lines; 16- and 8-bit DZT files now read correctly
+    - 3-D: surfaces built from picks, QGIS's 3-D view of picks and surfaces, and Export for ParaView, on a new 3D Analysis menu
+    - Panels: one nsgeo Map panel in place of Slices and Mag, Panels > Default layout, New GPR grid from your files, and a reorganised Edit lines
+    - Velocity: a grid velocity from its fits, a box tracer for hyperbolas, RDP and Apex in the dialogs, antenna separation, and the wavelength beside the velocity
+    - Profile and slices: clickable axes and one-axis zoom, a Spectrum view, your own slice colours with a live ramp, and Whole site that never freezes QGIS
+    - Fixes: a saved QGIS project no longer doubles the site's layers or crashes on save; unsaved picks survive a change of CRS; Find moved data files
+    - A site that uses something new in 0.5.0 no longer opens in 0.4.0 (see the release notes)
+    - Release notes: https://github.com/JamesZDonline/nsgeo/blob/v0.5.0/docs/releases/0.5.0.md
+    0.4.0 - experimental
     - Cut: draw a line anywhere on a grid and see the vertical section beneath it, with picks; cuts move with their grid
     - Edit lines: fit lines to the grid's edges, destagger them, and Measure the destagger from the data
     - Time zero now sets the clock: the first break reads 0 ns, and picks, fits, cubes and GeoTIFFs record the zero they used
