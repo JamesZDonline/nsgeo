@@ -190,6 +190,10 @@ def time_base_of(steps: Iterable[Mapping[str, Any]]) -> str:
     return TIME_BASE_TIME_ZERO if sets_time_zero(steps) else TIME_BASE_RADAR
 
 
+#: Time zero's modes, in the order the dialog offers them.
+_MODES = ("first_break", "zero_crossing", "sample")
+
+
 @register
 class TimeZero:
     name = "time_zero"
@@ -216,13 +220,13 @@ class TimeZero:
                 kind="choice",
                 label="Mode",
                 default="first_break",
-                choices=("first_break", "zero_crossing", "sample"),
+                choices=_MODES,
                 help=(
-                    "Where 0 ns goes. first_break: where the mean amplitude first reaches "
-                    "the threshold. zero_crossing: the zero crossing into the direct wave's "
-                    "first strong lobe; choose it so the clock starts at the edge the "
-                    "hyperbola tracer and your clicks mark, and fitted velocities read "
-                    "true. sample: the row you give."
+                    "Where 0 ns goes. first_break: where the average |amplitude| across "
+                    "traces first reaches the threshold. zero_crossing: the zero crossing "
+                    "into the direct wave's first strong lobe; choose it so the clock starts "
+                    "at the edge the hyperbola tracer and your clicks mark, and fitted "
+                    "velocities read true. sample: the row you give."
                 ),
             ),
             ParamSpec(
@@ -242,13 +246,17 @@ class TimeZero:
                 min=0.0,
                 max=1.0,
                 when=("mode", ("first_break",)),
-                help="Fraction of the peak mean amplitude.",
+                help="Fraction of the peak average |amplitude| across traces.",
             ),
         )
 
-    def _pick(self, rg: Radargram) -> int:
-        if self.mode == "sample":
-            return int(self.sample)
+    def apply(self, rg: Radargram) -> Radargram:
+        if self.mode == "zero_crossing":
+            zero_at_ns = zero_crossing_ns(rg)
+            # The crossing falls between rows: keep the row just before it, so a
+            # second such step finds the same crossing.
+            k = int(np.clip(np.floor((zero_at_ns - rg.t0_ns) / rg.dt_ns), 0, rg.n_samples - 1))
+            return _crop(rg, k, zero_at_ns)
         if self.mode == "first_break":
             row = first_break_row_or_none(rg, self.threshold)
             if row is None:
@@ -256,34 +264,29 @@ class TimeZero:
                 raise ValueError(
                     f"Time zero found no first arrival: {_why_no_first_arrival(rg.data)}."
                 )
-            return row
-        raise ValueError(
-            f"unknown time_zero mode {self.mode!r}; use 'first_break', 'zero_crossing' or 'sample'"
-        )
-
-    def apply(self, rg: Radargram) -> Radargram:
-        if self.mode == "zero_crossing":
-            return self._at_crossing(rg)
-        k = self._pick(rg)
-        if k >= rg.n_samples:
+            k = row
+        elif self.mode == "sample":
+            k = int(self.sample)
+            if k >= rg.n_samples:
+                raise ValueError(
+                    f"time_zero at sample {k} would leave no samples (radargram has {rg.n_samples})"
+                )
+        else:
+            *rest, last = (repr(m) for m in _MODES)
             raise ValueError(
-                f"time_zero at sample {k} would leave no samples (radargram has {rg.n_samples})"
+                f"unknown time_zero mode {self.mode!r}; use {', '.join(rest)} or {last}"
             )
-        return rg.replace(
-            data=rg.data[k:, :].copy(),
-            t0_ns=0.0,
-            zero_ns=rg.zero_ns + rg.t0_ns + k * rg.dt_ns,
-            zero_set=True,
-        )
+        return _crop(rg, k, rg.t0_ns + k * rg.dt_ns)
 
-    def _at_crossing(self, rg: Radargram) -> Radargram:
-        """0 ns at the crossing itself; the row just before it is kept, so a
-        second such step finds the same crossing."""
-        edge = zero_crossing_ns(rg)
-        k = int(np.clip(np.floor((edge - rg.t0_ns) / rg.dt_ns), 0, rg.n_samples - 1))
-        return rg.replace(
-            data=rg.data[k:, :].copy(),
-            t0_ns=rg.t0_ns + k * rg.dt_ns - edge,
-            zero_ns=rg.zero_ns + edge,
-            zero_set=True,
-        )
+
+def _crop(rg: Radargram, k: int, zero_at_ns: float) -> Radargram:
+    """`rg` from row `k` down, with 0 ns at `zero_at_ns` (a time on `rg`'s own
+    axis, at or below row `k`'s). Every kept row keeps its radar time:
+    `zero_ns` gains `zero_at_ns`, and row `k` reads its distance from it, 0
+    when the zero is on the row itself."""
+    return rg.replace(
+        data=rg.data[k:, :].copy(),
+        t0_ns=rg.t0_ns + k * rg.dt_ns - zero_at_ns,
+        zero_ns=rg.zero_ns + zero_at_ns,
+        zero_set=True,
+    )
