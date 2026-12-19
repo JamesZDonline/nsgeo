@@ -35,6 +35,7 @@ from plugin_testing import (
     connect_message_log,
     drag_in_layers_panel,
     needs_real_data,
+    spin_until,
     synthetic_dzt,
 )
 from qgis.core import (
@@ -58,7 +59,7 @@ from qgis.core import (
     QgsWkbTypes,
 )
 from qgis.PyQt import sip
-from qgis.PyQt.QtCore import QMetaType, Qt
+from qgis.PyQt.QtCore import QMetaType, Qt, QTimer
 from qgis.PyQt.QtGui import QColor
 
 GRID = Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, "EPSG:32616", 0.5)
@@ -3095,19 +3096,31 @@ def test_taking_over_a_project_read_leaves_it_unmodified(populated, tmp_path, qg
     assert project.read(str(saved))
     assert not project.isDirty()
 
-    # QGIS desktop marks the project modified when a layer is added; QGIS
-    # without its app never does. It held that off while the takeover ran
-    # inside the read, but not once the read has returned (#326).
-    def as_the_desktop_does(*_args):
+    # QGIS desktop marks the project modified when layers change, at once and
+    # again a turn later, when its map canvas follows them on a queued call;
+    # QGIS without its app never does (measured on 3.44.7). It held both off
+    # while the takeover ran inside the read, but not once the read has
+    # returned (#326).
+    marks: list[str] = []
+
+    def mark(when):
+        marks.append(when)
         project.setDirty(True)
+
+    def as_the_desktop_does(*_args):
+        mark("at once")
+        QTimer.singleShot(0, lambda: mark("a turn later"))
 
     project.layersAdded.connect(as_the_desktop_does)
     try:
+        qgis_app.processEvents()  # the takeover
+        assert spin_until(lambda: "a turn later" in marks, 2_000)
         qgis_app.processEvents()
     finally:
         project.layersAdded.disconnect(as_the_desktop_does)
 
     _assert_one_live_copy(project, session, layers)
+    assert "at once" in marks
     assert not project.isDirty()
 
 

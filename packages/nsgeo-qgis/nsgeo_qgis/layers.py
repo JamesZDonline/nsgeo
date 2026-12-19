@@ -571,9 +571,18 @@ class SiteLayers(QObject):
             self.refresh()
         except Exception as exc:  # noqa: BLE001 -- a timer slot must never raise
             _log(f"could not refresh the site's tables after reading the project: {exc}")
+        self.tables_reopened.emit()
         if clean:
             self.project.setDirty(False)
-        self.tables_reopened.emit()
+            # QGIS desktop moves its map canvas onto the new layers on a
+            # queued call, and marks the project modified as it does: clean
+            # it again once that has run (measured on 3.44.7). If QGIS ever
+            # does it later still, the project shows as modified, nothing worse.
+            QTimer.singleShot(0, self._still_unmodified)
+
+    def _still_unmodified(self) -> None:
+        if not self._detached:
+            self.project.setDirty(False)
 
     def _on_layers_removed(self, ids: list[str]) -> None:
         gone = {
