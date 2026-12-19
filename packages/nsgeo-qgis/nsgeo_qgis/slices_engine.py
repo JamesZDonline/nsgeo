@@ -134,7 +134,13 @@ import nsgeo
 import numpy as np
 from nsgeo.geometry import GridPlacement, TrackPlacement
 from nsgeo.model import line_record
-from nsgeo.processing import Radargram, StepStack, build_step, step_title
+from nsgeo.processing import (
+    Radargram,
+    StepStack,
+    build_step,
+    first_break_row_or_none,
+    step_title,
+)
 from nsgeo.slices import (
     CubeFrame,
     CurvaturePlan,
@@ -219,14 +225,14 @@ def _ignore() -> None:
 
 
 def _raw_first_break(record: Radargram) -> float | None:
-    """The radar-clock time of a raw record's first arrival, picked by the Time
-    zero step itself at its default threshold, or None for a record with no
-    signal, which the step refuses ("Time zero found no first arrival").
-    Called on the preparation worker, before the preset runs."""
-    try:
-        return float(build_step("time_zero").apply(record).zero_ns)
-    except ValueError:
+    """The radar-clock time of a raw record's first arrival, at Time zero's
+    default threshold, or None for a record with no signal, which the step
+    refuses ("Time zero found no first arrival"). Called on the preparation
+    worker, before the preset runs."""
+    row = first_break_row_or_none(record)
+    if row is None:
         return None
+    return float(record.to_radar_ns(record.t0_ns + row * record.dt_ns))
 
 
 class PendingSolve:
