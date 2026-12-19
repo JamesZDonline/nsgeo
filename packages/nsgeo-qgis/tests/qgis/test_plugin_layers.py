@@ -3095,7 +3095,17 @@ def test_taking_over_a_project_read_leaves_it_unmodified(populated, tmp_path, qg
     assert project.read(str(saved))
     assert not project.isDirty()
 
-    qgis_app.processEvents()
+    # QGIS desktop marks the project modified when a layer is added; QGIS
+    # without its app never does. It held that off while the takeover ran
+    # inside the read, but not once the read has returned (#326).
+    def as_the_desktop_does(*_args):
+        project.setDirty(True)
+
+    project.layersAdded.connect(as_the_desktop_does)
+    try:
+        qgis_app.processEvents()
+    finally:
+        project.layersAdded.disconnect(as_the_desktop_does)
 
     _assert_one_live_copy(project, session, layers)
     assert not project.isDirty()
@@ -3275,9 +3285,7 @@ def test_a_restored_picks_copy_whose_edits_cannot_be_saved_is_left_in_place(
     stale.rollBack()
 
 
-def test_a_restored_copy_at_the_root_is_dropped_and_a_group_is_made(
-    populated, tmp_path, qgis_app
-):
+def test_a_restored_copy_at_the_root_is_dropped_and_a_group_is_made(populated, tmp_path, qgis_app):
     """A table the user dragged out of the group onto the root: dropped, but
     the root is no group to take over."""
     session, layers, project = populated
