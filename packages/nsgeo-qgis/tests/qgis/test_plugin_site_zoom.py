@@ -177,7 +177,7 @@ def test_a_site_opened_other_than_by_open_site_keeps_the_view(plugin, tmp_path):
     assert plugin.canvas.extent() == before
 
 
-def test_a_qgis_project_read_keeps_its_saved_view(plugin, tmp_path, monkeypatch):
+def test_a_qgis_project_read_keeps_its_saved_view(plugin, tmp_path, monkeypatch, qgis_app):
     import nsgeo_qgis.plugin_parts.site_files as site_files_module
 
     plugin.choose(_site(tmp_path / "a", GRID_A))
@@ -195,6 +195,7 @@ def test_a_qgis_project_read_keeps_its_saved_view(plugin, tmp_path, monkeypatch)
     # whole test run, depends on other tests' canvases still alive); what is
     # ours is that nothing of ours moves the map onto the site.
     assert project.read(str(saved))
+    qgis_app.processEvents()  # #326: the refresh runs once the read has returned
 
     assert zooms == []
     assert not _holds(plugin.canvas.extent(), _footprint(GRID_A, plugin.canvas))

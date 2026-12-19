@@ -68,7 +68,7 @@ from qgis.core import (
     QgsWkbTypes,
 )
 from qgis.PyQt import sip
-from qgis.PyQt.QtCore import QMetaType, QObject, Qt, pyqtSignal
+from qgis.PyQt.QtCore import QMetaType, QObject, Qt, QTimer, pyqtSignal
 from qgis.PyQt.QtGui import QColor
 
 from nsgeo_qgis.qtcompat import without_layer_flag
@@ -521,7 +521,8 @@ class SiteLayers(QObject):
         # carries the token, but it is the file's snapshot, not the live
         # group: the next `ensure_tables` takes it over instead (#78, see
         # `_take_over_restored_copies`), and with a site open that happens
-        # on the read itself, so the file's stale copies never linger.
+        # as soon as the read has returned (#326), so the file's stale
+        # copies never linger.
         self.project.cleared.connect(self._forget_group)
         self.project.readProject.connect(self._on_project_read)
         # Registered here, in the constructor, for the same reason the
@@ -546,13 +547,32 @@ class SiteLayers(QObject):
 
     def _on_project_read(self, *_args: Any) -> None:
         """#78: a QGIS project read with a site open. Its copies of the
-        site's tables are taken over now, not on the next site change."""
+        site's tables are taken over straight after, not on the next site
+        change.
+
+        #326: not inside the read itself, which is still running when it
+        emits `readProject`. QGIS leaves a layer removed then in the
+        project's snapping config, pointing at the deleted layer, and the
+        next project save crashed QGIS on it. Once `read()` has returned, a
+        removal takes the layer out of the snapping config as usual."""
         if self.session.site is None or self._detached:
             return
+        QTimer.singleShot(0, self._take_over_after_read)
+
+    def _take_over_after_read(self) -> None:
+        # The site may have closed, or the plugin unloaded, since the read.
+        if self.session.site is None or self._detached:
+            return
+        # Swapping the file's copies for the same tables changes nothing the
+        # user would save: a project that was unmodified stays so, as it did
+        # when the read's own end marked it clean after the takeover.
+        clean = not self.project.isDirty()
         try:
             self.refresh()
-        except Exception as exc:  # noqa: BLE001 -- a Qt slot must never raise
+        except Exception as exc:  # noqa: BLE001 -- a timer slot must never raise
             _log(f"could not refresh the site's tables after reading the project: {exc}")
+        if clean:
+            self.project.setDirty(False)
         self.tables_reopened.emit()
 
     def _on_layers_removed(self, ids: list[str]) -> None:
