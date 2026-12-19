@@ -125,7 +125,7 @@ release's notes list everything in it.
 | | Slice interpolation (kriging, IDW, minimum curvature) and line editing | 0.3.0 |
 | M15 | Cut anywhere: the vertical section beneath any line drawn on the map | [0.4.0](https://github.com/JamesZDonline/nsgeo/releases/tag/v0.4.0) (2026-11-12) |
 | | Faster, sturdier slices at fine cells; time zero sets the clock; line placement corrections (stretch to fit, destagger); grid velocity is optional | 0.4.0 |
-| M16 | 3-D: surfaces built from picks, shown in QGIS's own 3-D view and exported for ParaView with the grid's volume, picks and lines; picks made on cuts join them; a 3D Analysis ▾ drop-down on the toolbar | [0.5.0](https://github.com/JamesZDonline/nsgeo/releases/tag/v0.5.0) |
+| M16 | 3-D: surfaces built from picks, shown in QGIS's own 3-D view and exported for ParaView with the grid's volume, picks and lines; picks made on cuts join them; a 3D Analysis ▾ drop-down on the toolbar | [0.5.0](https://github.com/JamesZDonline/nsgeo/releases/tag/v0.5.0) (2026-12-19) |
 | M17 | GPS lines: placed along the track they were walked, into a grid or one fitted around them; true-distance profiles, with carries and spin filler trimmed; a line that lost its RTK fix handed on to Grid | 0.5.0 |
 | M18 | Issue cleanup: unsaved picks kept through a change of coordinate system; a saved QGIS project no longer doubles the site's layers or crashes on save; a site whose data files have moved opens once you point nsgeo at them; plugin.py and the site session split into modules that each do one job | 0.5.0 |
 | M19a, M19b | Magnetometer grids, M19's first parts: Bartington Grad601 files on the map beside the radar; Zero the grid, Destripe and Despike as processing steps; a destagger per traverse, with Measure | 0.5.0 |
