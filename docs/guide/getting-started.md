@@ -1,12 +1,14 @@
 # Getting started with nsgeo
 
 nsgeo is a QGIS plugin for processing GPR surveys in their map context. You import
-GSSI DZT files into a grid placed on the map, then view and process each profile
-while the map shows where you are on the line. You can also pick reflections and
-build time and depth slices across a grid. It also maps magnetometer grids from
-Bartington Grad601 files.
+radar files (GSSI DZT, Sensors & Software DT1, MALÅ or SEG-Y) into a grid placed
+on the map, or along the GPS track they were walked, then view and process each
+profile while the map shows where you are on the line. You can also pick
+reflections, build time and depth slices across a grid, and see surfaces built
+from your picks in 3-D. It also maps magnetometer grids from Bartington Grad601
+files.
 
-This guide covers nsgeo 0.4.0. It is **experimental**, so keep
+This guide covers nsgeo 0.5.0. It is **experimental**, so keep
 backups of your site folders. You need QGIS 3.40 to 3.44, or QGIS 4.x. You do not
 need to install anything else.
 
@@ -14,7 +16,7 @@ need to install anything else.
 2. [The toolbar and the panels](#2-the-toolbar-and-the-panels)
 3. [A first session](#3-a-first-session)
 4. [Where your data lives](#4-where-your-data-lives)
-5. [Known issues in 0.4.0](#5-known-issues-in-040)
+5. [Known issues in 0.5.0](#5-known-issues-in-050)
 6. [Reporting a problem](#6-reporting-a-problem)
 
 ---
@@ -23,7 +25,7 @@ need to install anything else.
 
 ### Windows
 
-1. Download `nsgeo_qgis-0.4.0.zip` from the
+1. Download `nsgeo_qgis-0.5.0.zip` from the
    [Releases page](https://github.com/JamesZDonline/nsgeo/releases). It is listed
    under **Assets**. Download that file, not the *Source code* downloads listed
    beside it, which will not install. Do not unzip it, because QGIS installs the
@@ -40,7 +42,7 @@ need to install anything else.
 5. When QGIS reports *Plugin installed successfully*, close the Plugins window
    and **restart QGIS**: close it completely and open it again.
 6. To check the install, choose **Plugins → nsgeo → About nsgeo**. The message
-   bar above the map should show `plugin 0.4.0 · core 0.4.0 · build`, followed by
+   bar above the map should show `plugin 0.5.0 · core 0.5.0 · build`, followed by
    a 12-character code.
 
 Restarting matters. Until QGIS restarts, it can keep parts of an earlier nsgeo
@@ -55,7 +57,7 @@ Install Plugins… → Installed** and tick **nsgeo**.
 The steps are the same, from the **Plugins** menu inside QGIS. Safari unzips
 downloads by itself, leaving a folder where QGIS needs the zip file, so turn off
 **Open "safe" files after downloading** in Safari's **Settings → General** before
-you download, or use another browser. nsgeo 0.4.0 has not been tried on a Mac.
+you download, or use another browser. nsgeo 0.5.0 has not been tried on a Mac.
 If you try it, please report what happens, whether it works or not (see
 [Reporting a problem](#6-reporting-a-problem)).
 
@@ -68,20 +70,32 @@ QGIS 3.40, QGIS 3.44 and QGIS 4.2 on Linux.
 
 Install the new zip exactly as above. QGIS replaces the old version. Then
 **restart QGIS** and check **Plugins → nsgeo → About nsgeo** for the new
-version number. Upgrading does not touch your site folders. The first time
-nsgeo 0.4.0 opens a site, the picks table gains a `zero_ns` column. Nothing is
-converted: a pick with no zero was measured on the radar's clock, and keeps
-reading that way. If the site has picks, it also puts any pick that had drifted
-off its line back onto it, with its depth at the line's current velocity, and
-the message bar says how many picks it updated.
+version number. Upgrading does not touch your site folders: nsgeo 0.5.0 opens
+a site made with any earlier version, and converts nothing in it.
 
-Two things stop an older version reading a site that 0.4.0 has saved:
+**A site that uses something new in 0.5.0 does not open in 0.4.0.** nsgeo saves
+such a site with a newer schema version in `survey.nsgeo.json`, and 0.4.0
+refuses to open it rather than drop what it cannot read the next time it saves.
+A site that uses none of these still saves as before, and still opens in 0.4.0:
 
-- **After you open a site in 0.4.0, do not reopen it in 0.3.0.** 0.3.0 drops
-  the picks table's `zero_ns` column. A pick made or moved on a profile that
-  Time zero relabelled would then read 0.5 to 1.5 ns off.
-- **A site with cuts saves as schema version 2, and 0.3.0 refuses to open it.**
-  A site without cuts still saves as version 1.
+- a grid velocity worked out from saved fits (schema version 3);
+- GPS lines, or trimmed traces (4);
+- magnetometer grids or files (5);
+- GPS lines placed without RTK, or smoothed (6);
+- a velocity average applied by 0.5.0 (7);
+- an antenna separation on a line or a fit (8).
+
+So update nsgeo on every computer that opens the site. In the same way, a site
+with cuts saves as schema version 2, and 0.3.0 refuses to open it.
+
+**Coming from 0.3.0 or earlier?** The first time nsgeo opens such a site, the
+picks table gains a `zero_ns` column. Nothing is converted: a pick with no zero
+was measured on the radar's clock, and keeps reading that way. If the site has
+picks, nsgeo also puts any pick that had drifted off its line back onto it, with
+its depth at the line's current velocity, and the message bar says how many
+picks it updated. Do not reopen the site in 0.3.0 afterwards: 0.3.0 drops the
+`zero_ns` column, and a pick made or moved on a profile that Time zero
+relabelled would then read 0.5 to 1.5 ns off.
 
 A cube saved before 0.4.0, whose preset has a Time zero step, comes back
 shifted by the median line zero when you restore it, so its slices sit at the
@@ -905,9 +919,8 @@ line, the depth and the velocity.
 - Select a pick on the map, and its line opens with the cursor on the pick's
   trace.
 - The picks layer can be edited with QGIS's ordinary editing tools, to add a
-  note or delete a pick. Read
-  [#22](https://github.com/JamesZDonline/nsgeo/issues/22) under
-  [Known issues](#5-known-issues-in-040) before you do.
+  note or delete a pick. If a grid command has to rebuild the picks layer while
+  it holds edits you have not saved, nsgeo saves them first.
 - To delete a pick, right-click it on the profile with **Pick** on, or
   Shift+right-click it with **Pick** off. While the pointer is close enough to a
   pick to delete it, that pick is outlined in orange. The message bar names the
@@ -1688,8 +1701,11 @@ A few things to know:
 - **Keep DZT files inside the site folder.** If they are elsewhere, **Save site**
   asks whether to record them by their full path, and the site will then open
   only on a computer where that path exists.
-- **A site with magnetometer data saves in a newer survey-file version.** nsgeo
-  0.4.0 and earlier cannot open it. A site with only GPR data saves as before.
+- **A site that uses something new in 0.5.0 saves in a newer survey-file
+  version,** and nsgeo 0.4.0 and earlier cannot open it: magnetometer data, GPS
+  lines, trimmed traces, a velocity worked out from saved fits, or an antenna
+  separation (see [Upgrading](#upgrading)). A site that uses none of these
+  saves as before.
 - **A pick follows its line.** Editing a grid or a line moves its picks too, and
   dragging a pick on the map does not move it.
 - **A cut follows its grid.** Move or turn a grid and its cuts move with it, and
@@ -1705,10 +1721,17 @@ A few things to know:
   A site with no cuts still opens in them. Update nsgeo on every computer that
   opens the site.
 - **Move, copy or back up the whole site folder, with QGIS closed.** Never move
-  `site.nsgeo.gpkg` on its own (see
-  [#23](https://github.com/JamesZDonline/nsgeo/issues/23) below). Renaming the
-  site folder is fine, because nsgeo finds its files inside it by their fixed
-  names.
+  `site.nsgeo.gpkg` on its own
+  ([#23](https://github.com/JamesZDonline/nsgeo/issues/23)). While QGIS has a
+  site open, the most recent changes to the GeoPackage can sit in companion
+  files beside it, ending in `-wal` and `-shm`. Those files belong to the
+  GeoPackage's current name and place: move or rename the `.gpkg` alone, and
+  the changes they hold are lost, and the GeoPackage may not open at all.
+  Closing QGIS writes those changes back into the GeoPackage itself. A
+  cloud-synced folder copies files one at a time while you work, so either keep
+  active sites outside one, or let it sync only while QGIS is closed. Renaming
+  the site folder is fine, because nsgeo finds its files inside it by their
+  fixed names.
 
 ### Moving a site and its data
 
@@ -1742,10 +1765,10 @@ instead of refusing to open the site:
   used, and the dialog says why, and a wrong file you locate does not bring
   the rest of its folder with it. The check can't tell two files of the same
   kind and size apart, so point at the right folder. (A site last saved
-  before this version did not record these sizes; for it, nsgeo asks only
+  before 0.5.0 did not record these sizes; for it, nsgeo asks only
   for every trace the site uses, in its trims, fits and GPS, and every
   traverse its corrections name, so a line with none of those takes any
-  readable file of its name. Save the site once with this version, before
+  readable file of its name. Save the site once with 0.5.0, before
   you move its data, to have the sizes checked.)
 - **Open** turns on once every file is found. **Cancel** changes nothing: the
   site file is not touched, and the site you had open stays open.
@@ -1775,70 +1798,53 @@ again whether to record it by its full path.
 
 ---
 
-## 5. Known issues in 0.4.0
+## 5. Known issues in 0.5.0
 
-These three can lose work or give a wrong-looking result without a warning. Each
-has a simple way around it.
+These two are slow rather than wrong, and each has a way around it.
 
-### Unsaved edits in the picks layer can be lost (#22)
+The three known issues of 0.4.0 are gone. Before a grid command rebuilds the
+picks layer, nsgeo now saves your unsaved edits in it rather than throwing them
+away ([#22](https://github.com/JamesZDonline/nsgeo/issues/22)).
+A step refuses a window too narrow to work, and names the shortest one that
+does ([#40](https://github.com/JamesZDonline/nsgeo/issues/40)). Moving the
+GeoPackage on its own is still unsafe, and is now a rule in
+[Where your data lives](#4-where-your-data-lives)
+([#23](https://github.com/JamesZDonline/nsgeo/issues/23)).
 
-[Issue #22](https://github.com/JamesZDonline/nsgeo/issues/22). nsgeo keeps its
-map layers in the CRS of the site's first grid. When that CRS changes, nsgeo
-rebuilds the **picks** layer. Editing, removing or adding a grid can each do
-this, including adding a grid in a new CRS after you have removed the last one.
-If you have the picks layer in editing mode with changes not yet saved (a note
-typed in its attribute table, say), the rebuild throws those changes away without
-a warning. Picks that were already saved are kept.
+### A cut under minimum curvature is slow to finish (#169)
 
-**Workaround:** save or discard your picks-layer edits before you use any grid
-command: **Add grid…**, **Edit grid…**, **Set velocity…** or **Remove grid**. If
-**picks** shows a pencil icon in the Layers panel, select it, choose
-**Layer → Toggle Editing**, and then **Save** (or **Discard**) when QGIS asks.
+[Issue #169](https://github.com/JamesZDonline/nsgeo/issues/169). With
+**Section from** set to **Slice** and **Minimum curvature** chosen under
+**Interpolation**, a cut on a fine cell takes a while to finish: about 100 s for
+a 12 m cut at a 0.05 m cell, and longer when **Max distance to data** is more
+than half the line spacing. The kriging preview shows at once, and the solved
+section replaces it a depth at a time, starting at the slice you are looking at
+(see [Step 8](#step-8-draw-a-cut)). The first time a cut is shown, the profile
+can also pause for about a second.
 
-### Moving the GeoPackage on its own can lose data (#23)
+**Workaround:** keep **Section from** on **Lines**, the first choice, which reads
+the lines the cut crosses and solves nothing. If you want the section to look
+like the slice, choose **Slice** with **Kriging** or **Inverse distance (IDW)**,
+and keep **Minimum curvature** for the cut you settle on.
 
-[Issue #23](https://github.com/JamesZDonline/nsgeo/issues/23). While QGIS has a
-site open, the most recent changes to `site.nsgeo.gpkg` can sit in companion
-files beside it, ending in `-wal` and `-shm`. Those files belong to the
-GeoPackage's current name and place. Move or rename the `.gpkg` alone, and the
-changes they hold are lost. The GeoPackage may then not open at all. Closing QGIS
-writes those changes back into the GeoPackage itself.
+### The Whole site depth slider can lag (#73)
 
-**Workaround:** close QGIS first. Then move, rename, copy or back up the **whole
-site folder**, never `site.nsgeo.gpkg` on its own. A cloud-synced folder copies
-files one at a time while you work, so either keep active sites outside one, or
-let it sync only while QGIS is closed.
+[Issue #73](https://github.com/JamesZDonline/nsgeo/issues/73). On a large site,
+dragging the depth slider in **Whole site** can fall behind the pointer, and the
+map catches up after you stop. It is worst when the grids are laid at a bearing
+other than north: on a ten-grid site laid at a bearing, the slider keeps up only
+if you drag it slowly.
 
-### A one-sample window blanks the profile (#40)
-
-[Issue #40](https://github.com/JamesZDonline/nsgeo/issues/40). **Dewow** and
-**Background removal (sliding)** subtract a running mean. If the window is one sample (or
-one trace) wide, they subtract each value from itself, and the profile goes
-blank. With **Difference** on, the whole profile then shows as removed. **Automatic gain control**
-has the same edge case with a different symptom. At a one-sample window, every
-value becomes plus or minus the **Target RMS**, so all the amplitude information
-is lost. Nothing warns you in either case.
-
-**Workaround:** keep each window at least two samples wide.
-
-- **Dewow**: **Window (ns)** at least twice the sample interval.
-- **Background removal (sliding)**: **Window (traces)** at least 2.
-- **Automatic gain control**: **Window (ns)** at least twice the sample interval.
-
-The sample interval is the time range divided by the samples per trace. For
-example, 512 samples over 50 ns is about 0.1 ns, so the shortest safe window is
-about 0.2 ns. The default windows (4 ns for Dewow, 200 traces for
-Background removal (sliding) and 20 ns for Automatic gain control) are safe unless your sample
-interval is longer than 2 ns. If a profile goes blank, select the step and widen
-its window. Your DZT files are untouched. Versions after 0.4.0 refuse such a
-window and name the shortest one that works.
+**Workaround:** drag the slider slowly, or hold Shift and use the mouse wheel
+over the map to step one slice at a time. A coarser **Cell size** for Whole site
+also makes each step quicker.
 
 ---
 
 ## 6. Reporting a problem
 
-1. Choose **Plugins → nsgeo → About nsgeo**. A line like `plugin 0.4.0 · core
-   0.4.0 · build` followed by a 12-character code appears on the message bar
+1. Choose **Plugins → nsgeo → About nsgeo**. A line like `plugin 0.5.0 · core
+   0.5.0 · build` followed by a 12-character code appears on the message bar
    above the map. If it says `development checkout` instead of a build code,
    the copy you are running did not come from a release zip.
 2. The message bar clears itself after a few seconds. To copy the text, open
