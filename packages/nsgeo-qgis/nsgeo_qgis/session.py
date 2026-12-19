@@ -203,26 +203,26 @@ class SiteSession(QObject):
         self.slice_choices = SliceChoices(
             self,
             require_site=self._require_site,
-            mark_dirty=lambda: self._set_dirty(True),
+            mark_dirty=self._mark_dirty,
         )
         self.line_corrections = LineCorrections(
             self,
             require_site=self._require_site,
-            mark_dirty=lambda: self._set_dirty(True),
+            mark_dirty=self._mark_dirty,
             replace_line=self._replace_line,
             reattach_gps_sources=self._reattach_gps_sources,
         )
         self.line_velocity = LineVelocity(
             self,
             require_site=self._require_site,
-            mark_dirty=lambda: self._set_dirty(True),
+            mark_dirty=self._mark_dirty,
             replace_line=self._replace_line,
             find_line=lambda key: self._lines_by_key.get(key),
         )
         self.mag = MagGrids(
             self,
             require_site=self._require_site,
-            mark_dirty=lambda: self._set_dirty(True),
+            mark_dirty=self._mark_dirty,
         )
 
     # ---- state ------------------------------------------------------------
@@ -320,6 +320,11 @@ class SiteSession(QObject):
         if flag != self._dirty:
             self._dirty = flag
             self.dirty_changed.emit(flag)
+
+    def _mark_dirty(self) -> None:
+        """Mark the survey unsaved. Passed to the parts as `mark_dirty`; it looks
+        `_set_dirty` up on each call, so a test that patches that is still heard."""
+        self._set_dirty(True)
 
     # ---- lifecycle --------------------------------------------------------
     def new_site(self, folder: str | Path) -> None:

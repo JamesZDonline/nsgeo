@@ -23,6 +23,7 @@ Three conventions every part follows:
   attributes. Where the session lends it a private method, the session
   passes it in by keyword, named without the underscore (`require_site`,
   `mark_dirty`), and the part calls it where the code once called the
-  session's own method. `mark_dirty` is a lambda, so a test that patches
-  `_set_dirty` on a session after it is built is still heard.
+  session's own method. `mark_dirty` is `SiteSession._mark_dirty`, which
+  looks `_set_dirty` up on each call, so a test that patches `_set_dirty`
+  on a session after it is built is still heard.
 """

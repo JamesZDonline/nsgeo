@@ -1425,11 +1425,12 @@ Considered and not planned (call 37 has the details):
    session passes it in as a keyword argument, named without the
    underscore:
    - `require_site=self._require_site`;
-   - `mark_dirty=lambda: self._set_dirty(True)`. It is a lambda so that
-     each call looks `_set_dirty` up again:
+   - `mark_dirty=self._mark_dirty`, a one-line method that calls
+     `self._set_dirty(True)`. Each call looks `_set_dirty` up again:
      `test_set_travel_shift_is_one_change` patches `s._set_dirty` on the
      instance after it is built, and must still see the mark (step 4
-     moves `set_travel_shift`);
+     moves `set_travel_shift`). The run passed a lambda here; the review
+     on PR #325 made it a method, so four constructors don't repeat it;
    - `replace_line=self._replace_line` (steps 4 and 5): put a new `Line`
      where a key's line stood, with no dirty mark and no signal;
    - `reattach_gps_sources=self._reattach_gps_sources` (step 4);
