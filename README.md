@@ -145,7 +145,7 @@ release's notes list everything in it.
 | | Move the colour ramp's stops and watch the slice recolour: with my own colours on, Ramp… in the Slices panel keeps QGIS's Select Color Ramp open and live on the slice, its title giving the amplitudes at each end; Fewer stops cuts a ramp such as Turbo's 253 stops down to a handful to drag, and Ramp… does it by itself, to 7, on a ramp of more than 20 stops ([#183], [#294]) | next release |
 | | The slice's histogram in Ramp…: how many cells have each amplitude, drawn above the stops so each sits under the amplitude it colours, with log counts and the share outside the range; Min and Max boxes beside it recolour the slice live, a computed range becoming typed numbers until Reset range ([#239], [#240]) | next release |
 | | 3-D follow-ups: surfaces stay fresh after an untouched ParaView export and after a reopen without Save site; the 3-D view reports a line it can't read only once, and reads time zero from channel 0, as the volume does; a cut pick in the outlier list moves the profile's cursor to it ([#204], [#203], [#219], [#218], [#228], [#243]) | next release |
-| M18 | Issue cleanup, the batches so far: changing a grid's coordinate system keeps unsaved picks and your own picks style; a saved QGIS project takes over the site's restored layer group instead of doubling it; saved velocity fits follow a line's Scale; a grid velocity change keeps a cut's solve, and adding, renaming or deleting a cut refills only the cuts; clearer Whole site wording while it places grids or after a Cancel; closing a site tells the panels before it goes; a sturdier release build; the display stretch starts on “this slice”, and a change that rescales the values shows the slice's own range until the shared one lands; GPR slices binned in grid-local metres, so lines on cell boundaries of a rotated grid stay in one row; the grid velocity follow-ups; the cut code split into smaller modules; plugin.py's slot guards swept; a site whose data files have moved opens once you point nsgeo at where they are, a found file checked against the trace and sample counts saved for its line; plugin.py and the site session code split into modules that each do one job, behaviour unchanged; and tests and developer tools tightened from earlier reviews ([#245], [#246], [#247], [#248], [#249], [#250], [#251], [#253], [#254], [#255], [#256], [#257], [#258], [#259], [#265], [#266], [#271], [#273], [#274], [#286], [#317], [#318], [#324], [#325]) | next release |
+| M18 | Issue cleanup: changing a grid's coordinate system keeps unsaved picks and your own picks style; a saved QGIS project takes over the site's restored layer group instead of doubling it; saved velocity fits follow a line's Scale; a grid velocity change keeps a cut's solve, and adding, renaming or deleting a cut refills only the cuts; clearer Whole site wording while it places grids or after a Cancel; closing a site tells the panels before it goes; a sturdier release build; the display stretch starts on “this slice”, and a change that rescales the values shows the slice's own range until the shared one lands; GPR slices binned in grid-local metres, so lines on cell boundaries of a rotated grid stay in one row; the grid velocity follow-ups; the cut code split into smaller modules; plugin.py's slot guards swept; a site whose data files have moved opens once you point nsgeo at where they are, a found file checked against the trace and sample counts saved for its line; plugin.py and the site session code split into modules that each do one job, behaviour unchanged; saving the QGIS project no longer crashes after a project saved with the site open is read back in; and tests and developer tools tightened from earlier reviews. M18 is done ([#245], [#246], [#247], [#248], [#249], [#250], [#251], [#253], [#254], [#255], [#256], [#257], [#258], [#259], [#265], [#266], [#271], [#273], [#274], [#286], [#317], [#318], [#324], [#325], [#326], [#327]) | next release |
 | M19a | Magnetometer grids on the map, M19's first part: Bartington Grad601 files added onto magnetometer grids with Add data ▾ ▸ Magnetometer…, mapped in a new Mag panel one grid at a time or the whole site beside the GPR; missing readings left blank; a typed destagger and stretch per traverse in Edit lines; a file's setup changed after import; the mag map exported as a GeoTIFF in nT. A site with magnetometer data saves as schema 5, which 0.4.0 cannot open ([#267]) | next release |
 | | Lines cuts: a cut shows a signed section by default, read from the lines it crosses: a column at each crossing with the slice preset's steps but not AGC or an amplitude transform, and one smooth gain shared by the grid's lines, drawn like a line; a **Section from** choice on the profile goes back to what the slice shows ([#215], [#284]) | next release |
 | | The profile and velocity: delete a pick with a right-click and undo with Ctrl+Z ([#36], [#292]); show velocity or relative permittivity (RDP), chosen by clicking the velocity ([#289], [#290]); a Spectrum view of each trace's frequency content, from the Processing panel's View menu ([#34], [#293]); a zero-crossing Time zero mode on the tracer's edge ([#210], [#282]); a fit's curve drawn smooth, its points crowded at the bend ([#278], [#279]); the tracer says when a box reaches into the direct wave instead of returning a wrong fit ([#297], [#298]); selecting a fit in a velocity dialog shows it on the profile, previewing its line ([#185], [#291]); the wavelength λ beside the velocity, from the centre of the line's raw record and its bandpass, as a yardstick for the smallest thing you can resolve ([#315], [#321]) | next release |
@@ -165,26 +165,20 @@ release's notes list everything in it.
 
 ### In progress
 
-- **M18: issue cleanup**, in small batches, each its own pull request (the
-  batches so far are in Done above). Open now, the last before release
-  0.5.0: saving the QGIS project crashed QGIS after a project saved with
-  the site open was read back in, a bug since early December that 0.4.0
-  does not have; the fix, on a branch, takes over the project's copies of
-  the site's tables once the read has finished ([#326]).
+- **Release 0.5.0:** the release notes, version and guide are being
+  written; the hand checks run on the release zip before it is tagged.
 - **Readability:** the largest source files split into modules that each
   do one job, with no change in behaviour, by the plan in
   [`docs/readability/plan.md`](docs/readability/plan.md). Two of seventeen
-  files are done (plugin.py and the site session, above).
+  files are done (plugin.py and the site session, above); paused until 0.5.0
+  is released.
 
 ### Next, in order
 
 Most are things the next milestones build on, so doing them now is cheaper
 than reworking M16–M17 afterwards.
 
-1. **M18: issue cleanup.** Work through the backlog of open bugs and review
-   follow-ups in the [issues](https://github.com/JamesZDonline/nsgeo/issues).
-   In progress (above).
-2. **M19: magnetometer data.** The first instrument other than GPR:
+1. **M19: magnetometer data.** The first instrument other than GPR:
    Bartington Grad601 grids placed on the map with the GPR, cleaned up in
    the Processing panel (zero, destripe, despike) and Edit lines (destagger),
    joined into one map with the grids levelled to each other, and a mag strip
@@ -442,6 +436,7 @@ Grouped by area. The order within a group is not a priority.
 [#324]: https://github.com/JamesZDonline/nsgeo/pull/324
 [#325]: https://github.com/JamesZDonline/nsgeo/pull/325
 [#326]: https://github.com/JamesZDonline/nsgeo/issues/326
+[#327]: https://github.com/JamesZDonline/nsgeo/pull/327
 
 ## Why
 
