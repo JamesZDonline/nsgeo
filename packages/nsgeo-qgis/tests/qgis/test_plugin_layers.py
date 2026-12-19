@@ -35,6 +35,7 @@ from plugin_testing import (
     connect_message_log,
     drag_in_layers_panel,
     needs_real_data,
+    spin_until,
     synthetic_dzt,
 )
 from qgis.core import (
@@ -58,7 +59,7 @@ from qgis.core import (
     QgsWkbTypes,
 )
 from qgis.PyQt import sip
-from qgis.PyQt.QtCore import QMetaType, Qt
+from qgis.PyQt.QtCore import QMetaType, Qt, QTimer
 from qgis.PyQt.QtGui import QColor
 
 GRID = Grid("A", (500.0, 700.0), 12.0, 5.0, 11.0, "EPSG:32616", 0.5)
@@ -3005,12 +3006,15 @@ def _assert_one_live_copy(project, session, layers):
     assert layers.feature_count("lines") == 3
 
 
-def test_a_project_read_while_the_site_is_open_holds_the_live_tables_at_once(populated, tmp_path):
+def test_a_project_read_while_the_site_is_open_holds_the_live_tables_at_once(
+    populated, tmp_path, qgis_app
+):
     session, layers, project = populated
     saved = tmp_path / "map.qgs"
     _save_with_the_site_below_imagery(project, layers, saved)
 
     assert project.read(str(saved))
+    qgis_app.processEvents()  # #326: the takeover runs once the read has returned
 
     _assert_one_live_copy(project, session, layers)
 
@@ -3028,6 +3032,115 @@ def test_a_project_read_while_the_site_is_open_leaves_one_group_after_a_refresh(
     _assert_one_live_copy(project, session, layers)
 
 
+def _read_noting_late_removals(project, saved):
+    """Read `saved` and return the ids of the layers removed while `read()`
+    was still running, after it cleared the project.
+
+    #326: QGIS keeps such a layer in the project's snapping config, so the
+    next save of the project crashes QGIS on it."""
+    removed: list[str] = []
+    cleared: list[bool] = []
+
+    def on_cleared():
+        cleared.append(True)
+
+    def on_removed(ids):
+        if cleared:
+            removed.extend(ids)
+
+    project.cleared.connect(on_cleared)
+    project.layersWillBeRemoved.connect(on_removed)
+    try:
+        assert project.read(str(saved))
+    finally:
+        project.cleared.disconnect(on_cleared)
+        project.layersWillBeRemoved.disconnect(on_removed)
+    return removed
+
+
+def _snapping_layer_ids(saved):
+    """The layer ids a written project's snapping config names."""
+    import xml.etree.ElementTree as ET
+
+    settings = ET.parse(saved).getroot().find(".//snapping-settings/individual-layer-settings")
+    assert settings is not None
+    return {node.get("id") for node in settings.findall("layer-setting")}
+
+
+def test_a_project_read_while_the_site_is_open_can_be_saved_again(populated, tmp_path, qgis_app):
+    """#326: the file's copies are dropped once `read()` has returned, so the
+    project saves again and its snapping config names only live layers."""
+    session, layers, project = populated
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+
+    # Checked before the save below: with a layer removed inside the read,
+    # that save would crash the whole test run rather than fail this test.
+    assert _read_noting_late_removals(project, saved) == []
+    qgis_app.processEvents()
+
+    _assert_one_live_copy(project, session, layers)
+    again = tmp_path / "again.qgs"
+    assert project.write(str(again))
+    named = _snapping_layer_ids(again)
+    assert {layers.layers[n].id() for n in _SITE_ORDER} <= named
+    assert named <= set(project.mapLayers())
+
+
+def test_taking_over_a_project_read_leaves_it_unmodified(populated, tmp_path, qgis_app):
+    """The takeover swaps the file's copies for the same tables, so a project
+    just read is not marked as having unsaved changes."""
+    session, layers, project = populated
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+    assert project.read(str(saved))
+    assert not project.isDirty()
+
+    # QGIS desktop marks the project modified when layers change, at once and
+    # again a turn later, when its map canvas follows them on a queued call;
+    # QGIS without its app never does (measured on 3.44.7). It held both off
+    # while the takeover ran inside the read, but not once the read has
+    # returned (#326).
+    marks: list[str] = []
+
+    def mark(when):
+        marks.append(when)
+        project.setDirty(True)
+
+    def as_the_desktop_does(*_args):
+        mark("at once")
+        QTimer.singleShot(0, lambda: mark("a turn later"))
+
+    project.layersAdded.connect(as_the_desktop_does)
+    try:
+        qgis_app.processEvents()  # the takeover
+        assert spin_until(lambda: "a turn later" in marks, 2_000)
+        qgis_app.processEvents()
+    finally:
+        project.layersAdded.disconnect(as_the_desktop_does)
+
+    _assert_one_live_copy(project, session, layers)
+    assert "at once" in marks
+    assert not project.isDirty()
+
+
+def test_a_site_closed_before_the_takeover_runs_gets_no_tables(populated, tmp_path, qgis_app):
+    """The takeover waits for the event loop; a site closed before then is
+    left closed, with the file's copies where the file put them."""
+    session, layers, project = populated
+    saved = tmp_path / "map.qgs"
+    _save_with_the_site_below_imagery(project, layers, saved)
+    assert project.read(str(saved))
+    files = set(project.mapLayers())  # the file's copies and its imagery
+
+    session.close_site()
+    qgis_app.processEvents()
+
+    assert layers.layers == {}
+    assert layers.group is None
+    assert set(project.mapLayers()) == files
+
+
 def test_a_project_read_before_the_site_is_opened_is_taken_over(populated, tmp_path):
     """Across sessions: QGIS opens the .qgz, then the user opens the site."""
     session, layers, project = populated
@@ -3043,7 +3156,7 @@ def test_a_project_read_before_the_site_is_opened_is_taken_over(populated, tmp_p
     _assert_one_live_copy(project, session, layers)
 
 
-def test_a_project_read_over_a_reopened_site_is_taken_over(populated, tmp_path):
+def test_a_project_read_over_a_reopened_site_is_taken_over(populated, tmp_path, qgis_app):
     """The issue's second sequence: clear, open the site again, then read the file."""
     session, layers, project = populated
     session.save()
@@ -3054,6 +3167,7 @@ def test_a_project_read_over_a_reopened_site_is_taken_over(populated, tmp_path):
     session.open_site(tmp_path / SURVEY_FILE)
 
     assert project.read(str(saved))
+    qgis_app.processEvents()  # #326: the takeover runs once the read has returned
 
     _assert_one_live_copy(project, session, layers)
 
@@ -3081,7 +3195,9 @@ def _write_geotiff(path):
     ds = None
 
 
-def test_an_exported_geotiff_in_the_restored_group_survives_the_takeover(populated, tmp_path):
+def test_an_exported_geotiff_in_the_restored_group_survives_the_takeover(
+    populated, tmp_path, qgis_app
+):
     session, layers, project = populated
     tif = tmp_path / "slice_0p5m.tif"
     _write_geotiff(tif)
@@ -3093,6 +3209,7 @@ def test_an_exported_geotiff_in_the_restored_group_survives_the_takeover(populat
     _save_with_the_site_below_imagery(project, layers, saved)
 
     assert project.read(str(saved))
+    qgis_app.processEvents()  # #326: the takeover runs once the read has returned
 
     _assert_one_live_copy(project, session, layers)
     assert _names(layers.group) == [*_SITE_ORDER, "slice_0p5m"]
@@ -3181,7 +3298,7 @@ def test_a_restored_picks_copy_whose_edits_cannot_be_saved_is_left_in_place(
     stale.rollBack()
 
 
-def test_a_restored_copy_at_the_root_is_dropped_and_a_group_is_made(populated, tmp_path):
+def test_a_restored_copy_at_the_root_is_dropped_and_a_group_is_made(populated, tmp_path, qgis_app):
     """A table the user dragged out of the group onto the root: dropped, but
     the root is no group to take over."""
     session, layers, project = populated
@@ -3191,6 +3308,7 @@ def test_a_restored_copy_at_the_root_is_dropped_and_a_group_is_made(populated, t
     saved = tmp_path / "map.qgs"
     assert project.write(str(saved))
     assert project.read(str(saved))
+    qgis_app.processEvents()  # #326: the takeover runs once the read has returned
 
     name = f"nsgeo · {session.site_name}"
     assert [g.name() for g in _site_groups(root)] == [name]
