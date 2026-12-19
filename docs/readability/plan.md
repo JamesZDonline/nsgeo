@@ -2759,3 +2759,21 @@ the old home) was added after the review.
     gained one sentence for the open site, naming five of the jobs that
     are now parts and two attributes as examples. The bullet's first
     three sentences are as they were.
+
+    **Settled 2026-12-18, in review on PR #325.**
+    - Call 37: session.py stops at about 1,500 lines. No `SiteLines`,
+      `LoadedLines` or `Cuts` part.
+    - Call 44: the maintainer keeps `session.mag`. The #306 mixin stays
+      gone.
+    - Calls 38 and 45 (d), (e): a comment moved word for word can say
+      something untrue in its new place. The review fixed four such
+      comments in picks.py, among them "keeps numpy out of session.py's
+      imports". It also fixed one sentence in session.py's module
+      docstring (a mag grid's steps change through `session.mag`), and two
+      comments the plugin split left naming plugin.py (layers.py's and
+      picks.py's "`plugin.py`'s relay", and grid_dialog.py's
+      `clear_if_current`).
+    - Call 51 (a): the plugin's section of the code map now ends each line
+      with a checked → pointer, like the session's.
+    - `mark_dirty` is `SiteSession._mark_dirty` rather than four copies of
+      a lambda (convention 3).

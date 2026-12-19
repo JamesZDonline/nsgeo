@@ -82,7 +82,8 @@ NOTHING_TO_UNDO = (
 
 
 class Picks:
-    """The open site's picks: made, deleted and undone from the profile, and read back.
+    """The open site's picks (spec §4): made, deleted and undone from the profile, and
+    read back.
 
     One per session, held as `session.picks`; see the module docstring.
     """
@@ -102,7 +103,6 @@ class Picks:
         calls it."""
         self._pick_history = []
 
-    # ---- picks (spec §4) --------------------------------------------------
     @property
     def pick_store(self) -> Any | None:
         # The read half of set_pick_store. Observed by tests, no production
@@ -116,12 +116,13 @@ class Picks:
         """Register the object that actually writes picks.
 
         Spec §4.1 names `session.add_pick`, and the invariant it enforces
-        (a pick targets the WORKING line) belongs here beside
-        `set_trace`'s and `set_selection`'s identical guards. The *write*
-        cannot be here: this object holds no `QgsVectorLayer`, and the
-        parent spec §4.3 rule 2 forbids opening a second OGR handle on a
-        GeoPackage QGIS already has open. `SiteLayers` holds the loaded
-        layer and registers itself from its own constructor.
+        (a pick targets the WORKING line) belongs in the session, as
+        `set_trace`'s and `set_selection`'s identical guards do in
+        session.py. The *write* cannot be here: this object holds no
+        `QgsVectorLayer`, and the parent spec §4.3 rule 2 forbids opening a
+        second OGR handle on a GeoPackage QGIS already has open.
+        `SiteLayers` holds the loaded layer and registers itself from its
+        own constructor.
 
         This makes the reference cycle session <-> layers explicit.
         Deliberate: neither class defines `__del__`, so Python's cycle
@@ -149,7 +150,8 @@ class Picks:
         Unlike `set_trace`, this RAISES rather than returning silently. A
         trace that does not move is invisible and harmless; a pick that
         does not appear is authored data lost with no message. The caller
-        is `plugin.py`'s relay, which puts the reason on the message bar.
+        is plugin_parts/profile_picks.py, which puts the reason on the
+        message bar.
 
         `picks_changed` is emitted only after the store's write returns:
         announcing a pick that is not on disk is the worst report
@@ -231,8 +233,8 @@ class Picks:
         line = self._session.line_for_key(key)
         model = self._session.resolved_velocity(key)
         # A plain list, not a numpy array: `depth_at`/`velocity_at` both
-        # call `np.asarray` on whatever they are handed, so this keeps
-        # numpy out of session.py's imports entirely for one scalar.
+        # call `np.asarray` on whatever they are handed, so this module
+        # needs no numpy import for one scalar.
         times = [time_ns]
         return (
             self._pick_distance(line, trace),

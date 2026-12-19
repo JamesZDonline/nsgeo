@@ -2240,7 +2240,7 @@ class SiteLayers(QObject):
         `survey.nsgeo.json` cannot regenerate, so a write that fails must
         say so loudly enough to reach the user -- `Picks.add_pick`
         deliberately does not emit `picks_changed` if this raises, and
-        `plugin.py`'s relay puts the message on the bar.
+        plugin_parts/profile_picks.py puts the message on the bar.
         """
         layer = self._writable_picks_layer()
         # `_writable_picks_layer` mirrors `_refill`'s identical guard, and for the identical

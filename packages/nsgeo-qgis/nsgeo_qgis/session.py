@@ -3,8 +3,9 @@
 Every widget reads from the session and connects to its signals; no widget
 holds survey state or talks to another widget directly. Every signal fires
 only when a value actually changed, which is the loop guard for the
-map<->profile link. Stack mutation goes through the methods here and nowhere
-else, so the core's no-in-place-mutation rule stays true.
+map<->profile link. Stack mutation goes through the methods here (a mag
+grid's through `session.mag`) and nowhere else, so the core's
+no-in-place-mutation rule stays true.
 
 Main-thread only: every method call and every signal handler is expected to
 run on the Qt main thread. A background loader (a QgsTask worker) must marshal
