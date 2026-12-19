@@ -255,7 +255,7 @@ def test_a_destagger_redraws_on_the_same_ruler(shown):
     (key,) = _add(session, _down(raw))
     _show(session, key)
     before, ruler_key = _drawn(dock), dock.view.ruler.key
-    session.set_travel_shift([key], 0.3)
+    session.line_corrections.set_travel_shift([key], 0.3)
     QCoreApplication.processEvents()
     assert dock.view.ruler is not None and dock.view.ruler.key == ruler_key
     after = _drawn(dock)
@@ -269,7 +269,7 @@ def test_a_pick_on_a_ruled_gps_line_records_the_ruler_metre(shown):
     (key,) = _add(session, _down(raw))
     ruled = _ruled(session, key)
     t = 20
-    assert session.derived_pick_fields(key, t, 10.0)[0] == ruled.distance[t]
+    assert session.picks.derived_pick_fields(key, t, 10.0)[0] == ruled.distance[t]
     walked = session.line_for_key(key).distance_along()[t]
     assert abs(ruled.distance[t] - walked) > 1.0  # the ruler's metre, not the walked one
 
@@ -279,7 +279,7 @@ def test_a_pick_off_a_ruler_records_the_walked_metre(shown):
     (key,) = _add(session, _down(raw, grid_id=None))
     t = 20
     walked = session.line_for_key(key).distance_along()[t]
-    assert session.derived_pick_fields(key, t, 10.0)[0] == walked
+    assert session.picks.derived_pick_fields(key, t, 10.0)[0] == walked
 
 
 # ---- the ruled-line cache (spec §5 Speed) --------------------------------------------------
@@ -320,7 +320,7 @@ def test_a_placement_change_recomputes_that_line_only(shown, counted):
     keys = _four(session, raw)
     _show(session, keys[0])
     counted.clear()
-    session.set_travel_shift([keys[1]], 0.3)
+    session.line_corrections.set_travel_shift([keys[1]], 0.3)
     QCoreApplication.processEvents()
     assert counted == ["FILE__002.DZT"]
     np.testing.assert_allclose(
@@ -367,7 +367,7 @@ def test_picks_on_a_ruled_line_read_it_once(shown, counted):
     session, dock, raw = shown
     (key,) = _add(session, _down(raw))
     counted.clear()
-    got = [session.derived_pick_fields(key, t, 10.0)[0] for t in (5, 20, 40)]
+    got = [session.picks.derived_pick_fields(key, t, 10.0)[0] for t in (5, 20, 40)]
     assert counted == ["FILE__002.DZT"]
     np.testing.assert_allclose(got, _ruled(session, key).distance[[5, 20, 40]])
 
@@ -391,6 +391,6 @@ def test_the_cache_does_not_grow_with_every_edit(shown):
     session, dock, raw = shown
     (key,) = _add(session, _down(raw))
     for i in range(40):
-        session.set_travel_shift([key], 0.01 * (i + 1))
+        session.line_corrections.set_travel_shift([key], 0.01 * (i + 1))
         assert session.ruled_for(session.line_for_key(key)) is not None
     assert len(session._ruled) <= 2 * len(session.keys()) + 8

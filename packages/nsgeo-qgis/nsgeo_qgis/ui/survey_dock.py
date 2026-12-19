@@ -333,7 +333,7 @@ class SurveyDock(QgsDockWidget):
     def _mag_grid_item(self, grid: Any) -> QTreeWidgetItem:
         """A magnetometer grid row, with its one file (if any) beneath it. It
         always sits in the Magnetometer section, so it has no instrument suffix."""
-        mag = self.session.mag_file_on(grid.id)
+        mag = self.session.mag.mag_file_on(grid.id)
         text = f"{grid.id} · {grid.size_x:g} × {grid.size_y:g} m"
         if mag is None:
             text += " · empty"
@@ -354,7 +354,7 @@ class SurveyDock(QgsDockWidget):
                 file_text += f" · {missing} missing"
             row = QTreeWidgetItem([file_text])
             row.setData(0, ROLE_KIND, "magfile")
-            row.setData(0, ROLE_ID, self.session.mag_key(mag))
+            row.setData(0, ROLE_ID, self.session.mag.mag_key(mag))
             row.setToolTip(0, str(mag.path))
             item.addChild(row)
         return item
@@ -535,7 +535,7 @@ class SurveyDock(QgsDockWidget):
             return self.grid_id_of(item)
         key = self.mag_key_of(item)
         if key is not None:
-            return self.session.mag_for_key(key).grid_id
+            return self.session.mag.mag_for_key(key).grid_id
         return None
 
     def target_mag_grid_id(self) -> str | None:
@@ -809,7 +809,7 @@ class SurveyDock(QgsDockWidget):
                 gid = self.grid_id_of(item) or ""
                 menu.addAction("Edit grid…", lambda: self.edit_grid_requested.emit(gid))
                 edit_lines = menu.addAction("Edit lines…", lambda: self._request_edit(gid, []))
-                edit_lines.setEnabled(self.session.mag_file_on(gid) is not None)
+                edit_lines.setEnabled(self.session.mag.mag_file_on(gid) is not None)
                 menu.addAction(
                     "Add magnetometer data…", lambda: self.mag_import_requested.emit(gid)
                 )
@@ -818,7 +818,7 @@ class SurveyDock(QgsDockWidget):
             elif kind == "magfile":
                 mag_key = self.mag_key_of(item) or ""
                 # Worked out here, inside the guard, not when the action fires.
-                file_grid = self.session.mag_for_key(mag_key).grid_id
+                file_grid = self.session.mag.mag_for_key(mag_key).grid_id
                 menu.addAction("Edit lines…", lambda: self._request_edit(file_grid, []))
                 menu.addAction("Change setup…", lambda: self.mag_setup_requested.emit(file_grid))
                 menu.addAction(
@@ -866,7 +866,7 @@ class SurveyDock(QgsDockWidget):
 
     def _is_mag_key(self, key: str) -> bool:
         try:
-            self.session.mag_for_key(key)
+            self.session.mag.mag_for_key(key)
         except KeyError:
             return False
         return True
@@ -1161,7 +1161,7 @@ class SurveyDock(QgsDockWidget):
                     text += "\n\n" + CLEAR_VELOCITY_FITS_TEXT.format(n=n_src)
                 if not self._ask(CLEAR_VELOCITY_TITLE, text):
                     return []
-            changed = self.session.set_lines_velocity(having, None)
+            changed = self.session.line_velocity.set_lines_velocity(having, None)
             self.report.emit(CLEAR_VELOCITY_REPORT.format(lines=self._lines_phrase(len(changed))))
             return changed
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
@@ -1220,7 +1220,7 @@ class SurveyDock(QgsDockWidget):
             mag_keys = [k for k in keys if self._is_mag_key(k)]
             line_keys = [k for k in keys if not is_cut_key(k) and k not in mag_keys]
             for mag_key in mag_keys:
-                self.session.remove_mag_file(mag_key)
+                self.session.mag.remove_mag_file(mag_key)
             if line_keys:
                 self.session.remove_lines(line_keys)
             for cut_key in (k for k in keys if is_cut_key(k)):
@@ -1261,7 +1261,7 @@ class SurveyDock(QgsDockWidget):
             mag_key = self.mag_key_of(item)
             try:
                 if mag_key is not None:
-                    self.session.mag_for_key(mag_key)
+                    self.session.mag.mag_for_key(mag_key)
                     mag_keys.append(mag_key)
                 if key is not None:
                     self.session.line_for_key(key)
@@ -1300,7 +1300,7 @@ class SurveyDock(QgsDockWidget):
         """`Delete {name}?`, then what happens to the cut's picks: they stay."""
         text = DELETE_CUT_TEXT.format(name=self.session.cut_for_key(key).name)
         try:
-            n = len(self.session.picks_for(key))
+            n = len(self.session.picks.picks_for(key))
         except Exception as exc:  # noqa: BLE001 -- the count is only a courtesy
             _log(f"could not count the cut's picks: {exc}", Qgis.MessageLevel.Warning)
             n = 0
@@ -1322,7 +1322,7 @@ class SurveyDock(QgsDockWidget):
             GRID_CUTS_ONE_TEXT.format(its=its) if n == 1 else GRID_CUTS_TEXT.format(its=its, n=n)
         )
         try:
-            m = sum(len(self.session.picks_for(k)) for k in cut_keys)
+            m = sum(len(self.session.picks.picks_for(k)) for k in cut_keys)
         except Exception as exc:  # noqa: BLE001 -- the count is only a courtesy
             _log(f"could not count the cuts' picks: {exc}", Qgis.MessageLevel.Warning)
             m = 0
@@ -1409,7 +1409,7 @@ class SurveyDock(QgsDockWidget):
             grid_cut_keys += self.session.cut_keys_on_grid(grid_id)
             n = len(self.session.keys_on_grid(grid_id))
             n_lines += n
-            mag = self.session.mag_file_on(grid_id)
+            mag = self.session.mag.mag_file_on(grid_id)
             if mag is not None:
                 if len(grid_ids) == 1 and not keys and not cut_keys and not mag_keys:
                     return MAG_GRID_REMOVAL_TEXT.format(id=grid_id, name=mag.path.name)
@@ -1423,7 +1423,9 @@ class SurveyDock(QgsDockWidget):
         elif keys:
             things.append(f"{len(keys)} lines")
         if len(mag_keys) == 1:
-            things.append(f"magnetometer file {self.session.mag_for_key(mag_keys[0]).path.name}")
+            things.append(
+                f"magnetometer file {self.session.mag.mag_for_key(mag_keys[0]).path.name}"
+            )
         elif mag_keys:
             things.append(f"{len(mag_keys)} magnetometer files")
         if len(cut_keys) == 1:

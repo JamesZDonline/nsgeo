@@ -52,14 +52,14 @@ def _add(session, tmp_path, name, offset, *, converted=True, unset=False) -> str
     key = session.keys()[-1]
     session.set_profiles(key, line.load())
     if unset:
-        session.set_antenna_sep([key], None)
+        session.line_velocity.set_antenna_sep([key], None)
     session._set_dirty(False)
     return key
 
 
 def _fit(session, key) -> str:
     """A shallow saved fit on `key`, at 18 ns, 0.10 m/ns at 0 m."""
-    return session.add_velocity_fit(
+    return session.line_velocity.add_velocity_fit(
         key, hyperbola_stored_fit(synthetic_metres(), 18.0, 0.10, 0.002)
     )
 
@@ -166,7 +166,7 @@ def test_enter_in_the_separation_field_sets_it_and_never_closes_the_dialog(
     session, tmp_path, key_name
 ):
     key = _add(session, tmp_path, "FILE__001.DZT", 1.0, converted=False)
-    session.apply_line_velocity(key, VelocityModel.constant(0.0777), None)
+    session.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.0777), None)
     dialog = VelocityDialog(session, key)
     dialog.show()
     try:
@@ -216,7 +216,7 @@ def test_an_applied_velocity_keeps_its_number_and_says_what_its_fit_now_measures
     fit_id = _fit(session, key)
     first = VelocityDialog(session, key)
     first.select_fit(fit_id)
-    session.apply_line_velocity(key, first.velocity(), first.chosen_source())
+    session.line_velocity.apply_line_velocity(key, first.velocity(), first.chosen_source())
     applied = session.line_for_key(key).velocity
     dialog = VelocityDialog(session, key)
 
@@ -255,7 +255,7 @@ def test_the_grid_shows_mixed_when_its_lines_differ(session, tmp_path):
 def test_an_unset_line_counts_as_0_m_against_a_line_set_to_0(session, tmp_path):
     a = _add(session, tmp_path, "FILE__001.DZT", 1.0, converted=False)
     _add(session, tmp_path, "FILE__002.DZT", 2.0, converted=False)
-    session.set_antenna_sep([a], 0.0)
+    session.line_velocity.set_antenna_sep([a], 0.0)
     dialog = VelocityDialog(session, grid_id="A")
     assert dialog.antsep_spin.text() != "mixed"
     assert dialog.antsep_spin.value() == 0.0
@@ -266,8 +266,8 @@ def test_lines_alike_to_the_millimetre_shown_are_not_mixed(session, tmp_path):
     anything to do at the same precision."""
     a = _add(session, tmp_path, "FILE__001.DZT", 1.0, converted=False)
     b = _add(session, tmp_path, "FILE__002.DZT", 2.0, converted=False)
-    session.set_antenna_sep([a], 0.2286)
-    session.set_antenna_sep([b], 0.229)
+    session.line_velocity.set_antenna_sep([a], 0.2286)
+    session.line_velocity.set_antenna_sep([b], 0.229)
     dialog = VelocityDialog(session, grid_id="A")
     assert dialog.antsep_spin.text() != "mixed"
     assert dialog.antsep_spin.value() == pytest.approx(0.229)
@@ -390,7 +390,7 @@ def test_set_in_the_plugin_s_dialog_is_kept_when_it_is_cancelled(plugin, drive_d
 def test_an_untouched_apply_keeps_the_velocity_after_a_set(plugin, drive_dialog):
     s = plugin.session
     key = s.keys()[0]
-    s.apply_line_velocity(key, VelocityModel.constant(0.0777), None)
+    s.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.0777), None)
 
     def _drive(d):
         d.antsep_spin.setValue(0.23)

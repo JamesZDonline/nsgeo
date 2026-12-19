@@ -127,7 +127,7 @@ def test_cancel_puts_back_a_label_the_line_never_had(table, tmp_path):
 def test_cancel_puts_back_the_grids_remembered_slice_lines(table):
     session, dialog = table
     keys = dialog.keys()
-    session.remember_slice_source("Grid5", preset="p", lines=tuple(keys[:3]))
+    session.slice_choices.remember_slice_source("Grid5", preset="p", lines=tuple(keys[:3]))
     dialog2 = EditLinesDialog(session, "Grid5")
     dialog2.select_keys([keys[0]])
     dialog2.move_to("B")
@@ -284,16 +284,16 @@ def test_a_box_typed_after_apply_is_not_written_by_cancel(table):
 
 def test_cancel_after_apply_on_a_mag_grid_puts_the_traverses_back(mag_site):
     session, root = mag_site
-    before = session.mag_file_on("M1")
+    before = session.mag.mag_file_on("M1")
     dlg = EditLinesDialog(session, "M1")
     dlg.select_keys(dlg.keys()[:2])
     dlg.set_scale(1.1)
     dlg.set_destagger(0.2)
     dlg.apply()
-    now = session.mag_file_on("M1")
+    now = session.mag.mag_file_on("M1")
     assert now.scales[0] == 1.1 and now.shifts[1] == 0.2
     dlg.reject()
-    back = session.mag_file_on("M1")
+    back = session.mag.mag_file_on("M1")
     assert back.scales == before.scales and back.shifts == before.shifts
     assert dlg.put_back_outcome.changed
     dlg.deleteLater()
@@ -429,7 +429,7 @@ def test_a_line_moved_away_and_back_keeps_its_tick_in_the_slice_lines(table):
     remembered slice lines, and one that was not ticked stays unticked (#299 walk, Q2)."""
     session, dialog = table
     keys = dialog.keys()
-    session.remember_slice_source("Grid5", preset="p", lines=tuple(keys[:3]))
+    session.slice_choices.remember_slice_source("Grid5", preset="p", lines=tuple(keys[:3]))
     d = EditLinesDialog(session, "Grid5")
     d.select_keys([keys[0], keys[4]])
     d.move_to("B")

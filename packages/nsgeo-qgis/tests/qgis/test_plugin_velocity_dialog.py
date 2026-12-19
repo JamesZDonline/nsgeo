@@ -106,7 +106,10 @@ def _save_fits(plugin, spec):
     """Save one fit per (v, sigma) on the first line, and return their ids and
     the dialog."""
     s, key = plugin.session, plugin.session.keys()[0]
-    ids = [s.add_velocity_fit(key, _stored(12.0 + 9 * i, v, sg)) for i, (v, sg) in enumerate(spec)]
+    ids = [
+        s.line_velocity.add_velocity_fit(key, _stored(12.0 + 9 * i, v, sg))
+        for i, (v, sg) in enumerate(spec)
+    ]
     return ids, _dialog(plugin)
 
 
@@ -124,8 +127,8 @@ def test_the_dialog_lists_every_saved_fit_for_the_line(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
     shallow = _stored(18.0, 0.0900, 0.0021, n=5)
     deep = _stored(41.0, 0.1200, 0.0034, n=7)
-    s.add_velocity_fit(key, shallow)
-    s.add_velocity_fit(key, deep)
+    s.line_velocity.add_velocity_fit(key, shallow)
+    s.line_velocity.add_velocity_fit(key, deep)
 
     dialog = _dialog(plugin)
 
@@ -138,23 +141,23 @@ def test_the_dialog_lists_every_saved_fit_for_the_line(plugin):
 
 def test_fits_of_another_line_are_not_listed(plugin):
     s = plugin.session
-    s.add_velocity_fit(s.keys()[1], _stored(18.0, 0.09))
+    s.line_velocity.add_velocity_fit(s.keys()[1], _stored(18.0, 0.09))
     assert _dialog(plugin, s.keys()[0]).table.rowCount() == 0
 
 
 def test_rows_are_sorted_by_t0_whatever_order_they_were_saved_in(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    late = s.add_velocity_fit(key, _stored(60.0, 0.11))
-    early = s.add_velocity_fit(key, _stored(12.0, 0.09))
-    mid = s.add_velocity_fit(key, _stored(35.0, 0.10))
+    late = s.line_velocity.add_velocity_fit(key, _stored(60.0, 0.11))
+    early = s.line_velocity.add_velocity_fit(key, _stored(12.0, 0.09))
+    mid = s.line_velocity.add_velocity_fit(key, _stored(35.0, 0.10))
     dialog = _dialog(plugin)
     assert [dialog.fit_id_at_row(r) for r in range(3)] == [early, mid, late]
 
 
 def test_selecting_a_fit_and_accepting_applies_its_velocity(plugin, drive_dialog):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.add_velocity_fit(key, _stored(18.0, 0.0900))
-    wanted = s.add_velocity_fit(key, _stored(41.0, 0.1200))
+    s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.0900))
+    wanted = s.line_velocity.add_velocity_fit(key, _stored(41.0, 0.1200))
     calls = drive_dialog(VelocityDialog, "show", lambda d: (d.select_fit(wanted), d.accept()))
 
     plugin.velocity_flow.open_velocity_dialog(key)
@@ -168,7 +171,7 @@ def test_selecting_a_fit_and_accepting_applies_its_velocity(plugin, drive_dialog
 
 def test_the_dialog_opens_seeded_with_the_resolved_velocity(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.apply_line_velocity(key, VelocityModel.constant(0.0777), None)
+    s.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.0777), None)
     assert _dialog(plugin).spin.value() == pytest.approx(0.0777, abs=5e-4)
 
 
@@ -202,7 +205,7 @@ def test_typing_a_velocity_with_no_fit_selected_still_applies_and_leaves_no_poin
     plugin, drive_dialog
 ):
     s, key = plugin.session, plugin.session.keys()[0]
-    fit_id = s.add_velocity_fit(key, _stored(18.0, 0.09))
+    fit_id = s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09))
     apply_fit(s, key, fit_id)  # the override came from the fit...
     drive_dialog(VelocityDialog, "show", lambda d: (d.spin.setValue(0.0850), d.accept()))
 
@@ -215,7 +218,7 @@ def test_typing_a_velocity_with_no_fit_selected_still_applies_and_leaves_no_poin
 
 def test_typing_over_a_selected_fit_drops_the_fit_as_the_source(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    fit_id = s.add_velocity_fit(key, _stored(18.0, 0.0900))
+    fit_id = s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.0900))
     dialog = _dialog(plugin)
     dialog.select_fit(fit_id)
     assert dialog.selected_fit_id() == fit_id
@@ -226,7 +229,7 @@ def test_typing_over_a_selected_fit_drops_the_fit_as_the_source(plugin):
 
 def test_retyping_the_selected_fits_own_velocity_keeps_the_fit_as_the_source(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    fit_id = s.add_velocity_fit(key, _stored(18.0, 0.0900))
+    fit_id = s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.0900))
     dialog = _dialog(plugin)
     dialog.select_fit(fit_id)
     dialog.spin.setValue(0.0950)
@@ -238,8 +241,8 @@ def test_a_measured_line_velocity_names_the_fit_it_came_from(plugin):
     from nsgeo_qgis.ui.profile_dock import velocity_source
 
     s, key = plugin.session, plugin.session.keys()[0]
-    fit_id = s.add_velocity_fit(key, _stored(18.4, 0.09))
-    s.apply_line_velocity(key, VelocityModel.constant(0.09), None)
+    fit_id = s.line_velocity.add_velocity_fit(key, _stored(18.4, 0.09))
+    s.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.09), None)
     assert velocity_source(s, key) == "line override"  # typed: no pointer yet
     apply_fit(s, key, fit_id)
     assert velocity_source(s, key) == "line override (fit at 18.4 ns)"
@@ -253,7 +256,7 @@ def test_a_pointer_to_a_fit_that_is_gone_leaves_the_bare_source(plugin):
     from nsgeo_qgis.ui.profile_dock import velocity_source
 
     s, key = plugin.session, plugin.session.keys()[0]
-    s.apply_line_velocity(key, VelocityModel.constant(0.09), None)
+    s.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.09), None)
     line = s.line_for_key(key)
     # A record whose member names a fit id the line does not have, as a hand-edited file leaves it.
     stored = _stored(18.4, 0.09)
@@ -269,7 +272,7 @@ def test_clear_override_removes_the_line_velocity_and_the_pointer(plugin, drive_
     from nsgeo_qgis.ui.profile_dock import velocity_source
 
     s, key = plugin.session, plugin.session.keys()[0]
-    fit_id = s.add_velocity_fit(key, _stored(18.0, 0.09))
+    fit_id = s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09))
     apply_fit(s, key, fit_id)
     assert velocity_source(s, key) == "line override (fit at 18.0 ns)"
     drive_dialog(VelocityDialog, "show", lambda d: d.clear_button.click())
@@ -331,7 +334,7 @@ def test_a_zero_velocity_cannot_be_applied(plugin):
 
 def test_applying_a_fit_stores_its_exact_velocity_not_the_spin_boxs_rounding(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    fit_id = s.add_velocity_fit(key, _stored(18.0, 0.09004))
+    fit_id = s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09004))
     dialog = _dialog(plugin)
     dialog.select_fit(fit_id)
     exact = s.line_for_key(key).velocity_fits[fit_id].v_m_ns
@@ -389,7 +392,7 @@ def test_the_table_has_no_plus_minus(plugin):
 
 def test_a_single_fit_is_never_flagged(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.add_velocity_fit(key, _stored(10.0, 0.09))
+    s.line_velocity.add_velocity_fit(key, _stored(10.0, 0.09))
     assert _dialog(plugin).flagged_fit_ids() == frozenset()
 
 
@@ -399,8 +402,8 @@ def test_a_single_fit_is_never_flagged(plugin):
 def test_each_saved_fit_reaches_the_view_as_a_curve_separate_from_the_working_fit(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
     view = plugin.profile_dock.view
-    s.add_velocity_fit(key, _stored(18.0, 0.09))
-    s.add_velocity_fit(key, _stored(41.0, 0.12, apex=20))
+    s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09))
+    s.line_velocity.add_velocity_fit(key, _stored(41.0, 0.12, apex=20))
 
     assert len(view._saved_velocity_curves) == 2
     assert all(len(c) >= 2 for c in view._saved_velocity_curves)
@@ -412,7 +415,7 @@ def test_each_saved_fit_reaches_the_view_as_a_curve_separate_from_the_working_fi
 
 def test_saved_curves_follow_the_open_line(plugin):
     s = plugin.session
-    s.add_velocity_fit(s.keys()[0], _stored(18.0, 0.09))
+    s.line_velocity.add_velocity_fit(s.keys()[0], _stored(18.0, 0.09))
     view = plugin.profile_dock.view
     assert len(view._saved_velocity_curves) == 1
 
@@ -459,7 +462,7 @@ def test_a_saved_curve_is_drawn_differently_from_the_working_fit_over_the_same_g
 def test_drawing_the_saved_curves_changes_the_picture(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
     view = plugin.profile_dock.view
-    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09))
     with_curve = view.grab().toImage()
     view.set_saved_velocity_fits([])
     assert view.grab().toImage() != with_curve
@@ -476,7 +479,7 @@ def _answer_delete(answer_modal, button):
 
 def test_delete_is_enabled_only_while_a_fit_is_selected(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    fit_id = s.add_velocity_fit(key, _stored(18.0, 0.09))
+    fit_id = s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09))
     dialog = _dialog(plugin)
     assert not dialog.delete_button.isEnabled()
 
@@ -489,8 +492,8 @@ def test_delete_is_enabled_only_while_a_fit_is_selected(plugin):
 
 def test_delete_asks_which_fit_then_removes_it_from_the_line_and_the_list(plugin, answer_modal):
     s, key = plugin.session, plugin.session.keys()[0]
-    keep = s.add_velocity_fit(key, _stored(18.0, 0.0900))
-    bad = s.add_velocity_fit(key, _stored(41.0, 0.1500, 0.0040))
+    keep = s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.0900))
+    bad = s.line_velocity.add_velocity_fit(key, _stored(41.0, 0.1500, 0.0040))
     asked = _answer_delete(answer_modal, QMessageBox.StandardButton.Yes)
     dialog = _dialog(plugin)
     dialog.select_fit(bad)
@@ -507,7 +510,7 @@ def test_delete_asks_which_fit_then_removes_it_from_the_line_and_the_list(plugin
 
 def test_answering_no_keeps_the_fit(plugin, answer_modal):
     s, key = plugin.session, plugin.session.keys()[0]
-    fit_id = s.add_velocity_fit(key, _stored(18.0, 0.09))
+    fit_id = s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09))
     _answer_delete(answer_modal, QMessageBox.StandardButton.No)
     dialog = _dialog(plugin)
     dialog.select_fit(fit_id)
@@ -520,7 +523,7 @@ def test_answering_no_keeps_the_fit(plugin, answer_modal):
 
 def test_delete_asks_without_sigma(plugin, answer_modal):
     s, key = plugin.session, plugin.session.keys()[0]
-    fit_id = s.add_velocity_fit(key, _stored(6.0, 0.128))
+    fit_id = s.line_velocity.add_velocity_fit(key, _stored(6.0, 0.128))
     asked = _answer_delete(answer_modal, QMessageBox.StandardButton.No)
     dialog = _dialog(plugin)
     dialog.select_fit(fit_id)
@@ -548,7 +551,7 @@ def test_deleting_the_fit_behind_the_velocity_says_the_velocity_stays(plugin, an
     from nsgeo_qgis.ui.profile_dock import velocity_source
 
     s, key = plugin.session, plugin.session.keys()[0]
-    fit_id = s.add_velocity_fit(key, _stored(18.0, 0.0900))
+    fit_id = s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.0900))
     apply_fit(s, key, fit_id)
     asked = _answer_delete(answer_modal, QMessageBox.StandardButton.Yes)
     dialog = _dialog(plugin)  # opens with the applied fit selected
@@ -565,7 +568,7 @@ def test_the_prompt_for_a_fit_not_behind_the_velocity_does_not_mention_the_veloc
     plugin, answer_modal
 ):
     s, key = plugin.session, plugin.session.keys()[0]
-    fit_id = s.add_velocity_fit(key, _stored(18.0, 0.0900))
+    fit_id = s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.0900))
     asked = _answer_delete(answer_modal, QMessageBox.StandardButton.Yes)
     dialog = _dialog(plugin)
     dialog.select_fit(fit_id)
@@ -578,8 +581,8 @@ def test_the_prompt_for_a_fit_not_behind_the_velocity_does_not_mention_the_veloc
 
 def test_after_a_delete_the_spin_box_shows_the_lines_own_velocity_again(plugin, answer_modal):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.apply_line_velocity(key, VelocityModel.constant(0.0777), None)
-    bad = s.add_velocity_fit(key, _stored(41.0, 0.1500))
+    s.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.0777), None)
+    bad = s.line_velocity.add_velocity_fit(key, _stored(41.0, 0.1500))
     _answer_delete(answer_modal, QMessageBox.StandardButton.Yes)
     dialog = _dialog(plugin)
     dialog.select_fit(bad)
@@ -593,7 +596,7 @@ def test_after_a_delete_the_spin_box_shows_the_lines_own_velocity_again(plugin, 
 
 def test_a_delete_stands_even_when_the_dialog_is_then_cancelled(plugin, answer_modal, drive_dialog):
     s, key = plugin.session, plugin.session.keys()[0]
-    bad = s.add_velocity_fit(key, _stored(41.0, 0.15))
+    bad = s.line_velocity.add_velocity_fit(key, _stored(41.0, 0.15))
     _answer_delete(answer_modal, QMessageBox.StandardButton.Yes)
     drive_dialog(
         VelocityDialog, "show", lambda d: (d.select_fit(bad), d.delete_button.click(), d.reject())
@@ -619,9 +622,9 @@ def _highlighted_apex(view):
 def test_the_fit_selected_in_the_dialog_is_lit_on_the_profile_until_it_closes(plugin, drive_dialog):
     s, key = plugin.session, plugin.session.keys()[0]
     view = plugin.profile_dock.view
-    s.add_velocity_fit(key, _stored(18.0, 0.09, apex=30))
-    shallow_left = s.add_velocity_fit(key, _stored(12.0, 0.12, apex=20))
-    deep = s.add_velocity_fit(key, _stored(41.0, 0.10, apex=40))
+    s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09, apex=30))
+    shallow_left = s.line_velocity.add_velocity_fit(key, _stored(12.0, 0.12, apex=20))
+    deep = s.line_velocity.add_velocity_fit(key, _stored(41.0, 0.10, apex=40))
     seen = []
 
     def _drive(d):
@@ -643,8 +646,8 @@ def test_the_fit_selected_in_the_dialog_is_lit_on_the_profile_until_it_closes(pl
 def test_the_fit_behind_the_velocity_is_lit_as_the_dialog_opens(plugin, drive_dialog):
     s, key = plugin.session, plugin.session.keys()[0]
     view = plugin.profile_dock.view
-    s.add_velocity_fit(key, _stored(18.0, 0.09, apex=30))
-    applied = s.add_velocity_fit(key, _stored(41.0, 0.12, apex=20))
+    s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09, apex=30))
+    applied = s.line_velocity.add_velocity_fit(key, _stored(41.0, 0.12, apex=20))
     apply_fit(s, key, applied)
     seen = []
     drive_dialog(
@@ -659,8 +662,8 @@ def test_the_fit_behind_the_velocity_is_lit_as_the_dialog_opens(plugin, drive_di
 def test_a_deleted_fit_is_no_longer_lit(plugin, answer_modal, drive_dialog):
     s, key = plugin.session, plugin.session.keys()[0]
     view = plugin.profile_dock.view
-    s.add_velocity_fit(key, _stored(18.0, 0.09, apex=30))
-    bad = s.add_velocity_fit(key, _stored(41.0, 0.15, apex=20))
+    s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09, apex=30))
+    bad = s.line_velocity.add_velocity_fit(key, _stored(41.0, 0.15, apex=20))
     _answer_delete(answer_modal, QMessageBox.StandardButton.Yes)
     seen = []
 
@@ -681,8 +684,8 @@ def test_a_dialog_for_a_line_the_profile_is_not_showing_lights_nothing(plugin, d
     s = plugin.session
     other = s.keys()[1]
     view = plugin.profile_dock.view
-    s.add_velocity_fit(s.keys()[0], _stored(18.0, 0.09))
-    fit_id = s.add_velocity_fit(other, _stored(41.0, 0.12))
+    s.line_velocity.add_velocity_fit(s.keys()[0], _stored(18.0, 0.09))
+    fit_id = s.line_velocity.add_velocity_fit(other, _stored(41.0, 0.12))
     seen = []
     drive_dialog(
         VelocityDialog,
@@ -726,8 +729,8 @@ def test_deleting_another_fit_leaves_the_applied_fit_selected_so_apply_keeps_it(
     plugin, answer_modal, drive_dialog
 ):
     s, key = plugin.session, plugin.session.keys()[0]
-    applied = s.add_velocity_fit(key, _stored(18.0, 0.09123456))
-    other = s.add_velocity_fit(key, _stored(41.0, 0.15))
+    applied = s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09123456))
+    other = s.line_velocity.add_velocity_fit(key, _stored(41.0, 0.15))
     apply_fit(s, key, applied)
     _answer_delete(answer_modal, QMessageBox.StandardButton.Yes)
     drive_dialog(
@@ -748,7 +751,7 @@ def test_apply_after_deleting_the_fit_behind_the_velocity_keeps_the_velocity_exa
     plugin, answer_modal, drive_dialog
 ):
     s, key = plugin.session, plugin.session.keys()[0]
-    applied = s.add_velocity_fit(key, _stored(18.0, 0.09123456))
+    applied = s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09123456))
     apply_fit(s, key, applied)
     _answer_delete(answer_modal, QMessageBox.StandardButton.Yes)
     drive_dialog(VelocityDialog, "show", lambda d: (d.delete_button.click(), d.accept()))
@@ -787,7 +790,7 @@ def test_an_untouched_apply_on_a_line_with_no_override_creates_none(
 def test_an_untouched_apply_writes_nothing(plugin, drive_dialog, message_log):
     s, key = plugin.session, plugin.session.keys()[0]
     for override in (None, VelocityModel.constant(0.09123456)):
-        s.apply_line_velocity(key, override, None)
+        s.line_velocity.apply_line_velocity(key, override, None)
         s._set_dirty(False)
         changed, dirtied = [], []
         s.lines_changed.connect(lambda changed=changed: changed.append(1))
@@ -815,7 +818,7 @@ def test_a_number_typed_on_a_line_with_no_override_sets_one(plugin, drive_dialog
 
 def test_a_number_typed_over_the_untouched_override_still_applies(plugin, drive_dialog):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.apply_line_velocity(key, VelocityModel.constant(0.09123456), None)
+    s.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.09123456), None)
     drive_dialog(VelocityDialog, "show", lambda d: (d.spin.setValue(0.0950), d.accept()))
 
     plugin.velocity_flow.open_velocity_dialog(key)
@@ -886,7 +889,7 @@ def test_the_dialog_lists_each_fit_at_the_lines_current_scale(plugin, message_lo
     # Scale stretches every distance alike, so the velocity stretches with it.
     s, key = plugin.session, plugin.session.keys()[0]
     stored = _hyperbola_fit(plugin)
-    s.add_velocity_fit(key, stored)
+    s.line_velocity.add_velocity_fit(key, stored)
     _rescale(s, key, 1.05)
 
     dialog = _dialog(plugin)
@@ -900,7 +903,7 @@ def test_a_saved_curve_stays_on_its_points_after_a_scale_change(plugin, message_
     # must still pass through them once the traces sit further apart.
     s, key = plugin.session, plugin.session.keys()[0]
     stored = _hyperbola_fit(plugin)
-    s.add_velocity_fit(key, stored)
+    s.line_velocity.add_velocity_fit(key, stored)
     _rescale(s, key, 1.05)
 
     (curve,) = plugin.profile_dock.view._saved_velocity_curves
@@ -917,7 +920,7 @@ def test_an_applied_velocity_stays_put_and_is_flagged_after_a_scale_change(
     # the user applies again; the dialog says the fit now measures otherwise.
     s, key = plugin.session, plugin.session.keys()[0]
     stored = _hyperbola_fit(plugin)
-    fit_id = s.add_velocity_fit(key, stored)
+    fit_id = s.line_velocity.add_velocity_fit(key, stored)
     apply_fit(s, key, fit_id)
     before = s.line_for_key(key)
     _rescale(s, key, 1.05)
@@ -947,7 +950,7 @@ def test_an_applied_velocity_stays_put_and_is_flagged_after_a_scale_change(
 def test_the_dialog_lists_each_fit_at_the_lines_current_zero(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
     stored = _hyperbola_fit(plugin)
-    s.add_velocity_fit(key, stored)
+    s.line_velocity.add_velocity_fit(key, stored)
     s.append_step(key, build_step("time_zero", mode="sample", sample=80))
     distance = s.line_for_key(key).distance_along()
     moved = fit_at_zero(stored, distance, s.line_zero(key))
@@ -967,7 +970,7 @@ def test_the_dialog_flags_an_applied_velocity_its_fit_no_longer_measures(
     # the re-measured number takes a deliberate click on the row.
     s, key = plugin.session, plugin.session.keys()[0]
     stored = _hyperbola_fit(plugin)
-    fit_id = s.add_velocity_fit(key, stored)
+    fit_id = s.line_velocity.add_velocity_fit(key, stored)
     apply_fit(s, key, fit_id)
     before = s.line_for_key(key)
     s.append_step(key, build_step("time_zero", mode="sample", sample=80))
@@ -1056,14 +1059,14 @@ def test_a_pick_is_kept_when_an_unusable_row_is_then_selected(plugin, message_lo
     import dataclasses
 
     s, key = plugin.session, plugin.session.keys()[0]
-    good = s.add_velocity_fit(key, _stored(18.0, 0.0912))
+    good = s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.0912))
     bad = dataclasses.replace(
         _hyperbola_fit(plugin),
         points=tuple(
             (tr, 0.1 + 0.01 * i) for i, (tr, _) in enumerate(_hyperbola_fit(plugin).points)
         ),
     )
-    bad_id = s.add_velocity_fit(key, bad)
+    bad_id = s.line_velocity.add_velocity_fit(key, bad)
     s.append_step(key, build_step("time_zero", mode="sample", sample=51))
     dialog = _dialog(plugin)
     assert (key, bad_id) in dialog._unusable  # keyed by line too: every line has a fit-1
@@ -1157,7 +1160,10 @@ def test_a_real_click_on_the_tick_columns_header_leaves_the_sort_indicator(
 def test_use_average_after_a_time_zero_change_records_the_remeasured_numbers(plugin, message_log):
     s, key = plugin.session, plugin.session.keys()[0]
     stored = _hyperbola_fit(plugin)
-    ids = [s.add_velocity_fit(key, stored), s.add_velocity_fit(key, stored)]
+    ids = [
+        s.line_velocity.add_velocity_fit(key, stored),
+        s.line_velocity.add_velocity_fit(key, stored),
+    ]
     s.append_step(key, build_step("time_zero", mode="sample", sample=51))
     zero = s.line_zero(key)
     moved = fit_at_zero(stored, s.line_for_key(key).distance_along(), zero)
@@ -1183,7 +1189,7 @@ def test_the_dialog_shows_stored_values_when_the_line_cannot_be_read(plugin):
     disconnect = connect_message_log(lambda msg, tag, level: logged.append((msg, level)))
     s, key = plugin.session, plugin.session.keys()[0]
     stored = _hyperbola_fit(plugin)
-    s.add_velocity_fit(key, stored)
+    s.line_velocity.add_velocity_fit(key, stored)
     s.append_step(key, build_step("time_zero", mode="sample", sample=80))
     moved = fit_at_zero(stored, s.line_for_key(key).distance_along(), s.line_zero(key))
     assert not same_velocity(moved.v_m_ns, stored.v_m_ns)
@@ -1202,7 +1208,7 @@ def test_the_dialog_shows_stored_values_when_the_line_cannot_be_read(plugin):
 def test_a_line_with_no_cached_profiles_is_read_for_the_refit(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
     stored = _hyperbola_fit(plugin)
-    s.add_velocity_fit(key, stored)
+    s.line_velocity.add_velocity_fit(key, stored)
     s.append_step(key, build_step("time_zero", mode="sample", sample=80))
     distance = s.line_for_key(key).distance_along()
     moved = fit_at_zero(stored, distance, s.line_zero(key))
@@ -1226,7 +1232,7 @@ def test_an_unrefittable_fit_is_listed_but_never_applied(plugin, drive_dialog):
     bad = dataclasses.replace(
         good, points=tuple((tr, 0.1 + 0.01 * i) for i, (tr, _) in enumerate(good.points))
     )
-    fit_id = s.add_velocity_fit(key, bad)
+    fit_id = s.line_velocity.add_velocity_fit(key, bad)
     s.append_step(key, build_step("time_zero", mode="sample", sample=51))
 
     dialog = _dialog(plugin)
@@ -1242,7 +1248,7 @@ def test_an_unrefittable_fit_is_listed_but_never_applied(plugin, drive_dialog):
     assert dialog.selected_fit_id() is None
     assert dialog.spin.value() == seeded  # its stored v was not loaded
 
-    s.apply_line_velocity(key, VelocityModel.constant(0.09), None)
+    s.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.09), None)
     drive_dialog(VelocityDialog, "show", lambda d: (d.select_fit(fit_id), d.accept()))
     plugin.velocity_flow.open_velocity_dialog(key)
     line = s.line_for_key(key)
@@ -1257,7 +1263,7 @@ _THREE = ((9.8, 0.0900, 0.002), (15.0, 0.0910, 0.002), (22.4, 0.0920, 0.003))
 
 def _save_three(plugin, fits=_THREE):
     s, key = plugin.session, plugin.session.keys()[0]
-    return [s.add_velocity_fit(key, _stored(t0, v, sg)) for t0, v, sg in fits]
+    return [s.line_velocity.add_velocity_fit(key, _stored(t0, v, sg)) for t0, v, sg in fits]
 
 
 def _refs(plugin, ids, key=None):
@@ -1267,7 +1273,7 @@ def _refs(plugin, ids, key=None):
 
 def _apply(plugin, dialog, key=None):
     key = key or plugin.session.keys()[0]
-    plugin.session.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
+    plugin.session.line_velocity.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
 
 
 def _expected_mean(fits=_THREE):
@@ -1294,7 +1300,7 @@ def test_an_unusable_fit_cannot_be_ticked(plugin, message_log):
     bad = dataclasses.replace(
         good, points=tuple((tr, 0.1 + 0.01 * i) for i, (tr, _) in enumerate(good.points))
     )
-    fit_id = s.add_velocity_fit(key, bad)
+    fit_id = s.line_velocity.add_velocity_fit(key, bad)
     s.append_step(key, build_step("time_zero", mode="sample", sample=51))
 
     dialog = _dialog(plugin)
@@ -1450,7 +1456,7 @@ def test_the_columns_say_apex_and_rdp(plugin):
 
 def test_a_fit_shows_its_velocity_and_rdp_at_display_precision(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.add_velocity_fit(key, _stored(20.0, 0.1, 0.002))
+    s.line_velocity.add_velocity_fit(key, _stored(20.0, 0.1, 0.002))
     dialog = _dialog(plugin)
     assert dialog.table.item(0, 1).text() == "20.0"
     assert dialog.table.item(0, 2).text() == "0.100"
@@ -1460,7 +1466,7 @@ def test_a_fit_shows_its_velocity_and_rdp_at_display_precision(plugin):
 def test_a_header_click_sorts_by_rdp(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
     for i, v in enumerate((0.08, 0.10, 0.09)):
-        s.add_velocity_fit(key, _stored(15.0 + 12 * i, v))
+        s.line_velocity.add_velocity_fit(key, _stored(15.0 + 12 * i, v))
     dialog = _dialog(plugin)
     dialog.table.horizontalHeader().sectionClicked.emit(3)
     shown = [dialog.table.item(r, 2).text() for r in range(3)]
@@ -1469,7 +1475,7 @@ def test_a_header_click_sorts_by_rdp(plugin):
 
 def test_a_picked_fit_is_applied_unrounded_at_three_decimals(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    fit_id = s.add_velocity_fit(key, _stored(20.0, 0.10234, 0.002))
+    fit_id = s.line_velocity.add_velocity_fit(key, _stored(20.0, 0.10234, 0.002))
     dialog = _dialog(plugin)
     dialog.select_fit(fit_id)
     assert dialog.spin.value() == pytest.approx(0.102)
@@ -1479,11 +1485,11 @@ def test_a_picked_fit_is_applied_unrounded_at_three_decimals(plugin):
 
 def test_an_untouched_apply_keeps_a_velocity_with_more_decimals_than_the_box(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    fit_id = s.add_velocity_fit(key, _stored(20.0, 0.08, 0.002))
+    fit_id = s.line_velocity.add_velocity_fit(key, _stored(20.0, 0.08, 0.002))
     first = _dialog(plugin)
     first.select_fit(fit_id)
     record = first.chosen_source()
-    s.apply_line_velocity(key, VelocityModel.constant(0.08012345678), record)
+    s.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.08012345678), record)
 
     dialog = _dialog(plugin)
     _apply(plugin, dialog)
@@ -1562,7 +1568,7 @@ def _record_of(plugin, ids, applied_at="2026-11-01T00:00:00Z"):
     line = s.line_for_key(key)
     members = [SourceFit.of(key, i, line.path.stem, line.velocity_fits[i]) for i in ids]
     record = VelocitySource.from_fits(members, applied_at=applied_at)
-    s.apply_line_velocity(key, VelocityModel.constant(record.v_m_ns), record)
+    s.line_velocity.apply_line_velocity(key, VelocityModel.constant(record.v_m_ns), record)
     return record
 
 
@@ -1622,11 +1628,11 @@ def test_reopening_ticks_the_records_members(plugin, message_log):
 def test_the_note_names_a_deleted_member_and_a_time_zero_change(plugin, message_log):
     s, key = plugin.session, plugin.session.keys()[0]
     stored = _hyperbola_fit(plugin)
-    first = s.add_velocity_fit(key, stored)
-    second = s.add_velocity_fit(key, stored)
+    first = s.line_velocity.add_velocity_fit(key, stored)
+    second = s.line_velocity.add_velocity_fit(key, stored)
     _record_of(plugin, [first, second])
     assert "(applied 2026-11-01)" in _dialog(plugin).source_note_text()
-    s.remove_velocity_fit(key, second)
+    s.line_velocity.remove_velocity_fit(key, second)
     s.append_step(key, build_step("time_zero", mode="sample", sample=80))
     moved = fit_at_zero(stored, s.line_for_key(key).distance_along(), s.line_zero(key))
 
@@ -1655,7 +1661,7 @@ def _old_weighted_record(plugin, ids, v):
     line = s.line_for_key(key)
     members = tuple(SourceFit.of(key, i, line.path.stem, line.velocity_fits[i]) for i in ids)
     record = VelocitySource(METHOD_WEIGHTED_MEAN, members, v, 0.001, "2026-11-01T00:00:00Z")
-    s.apply_line_velocity(key, VelocityModel.constant(v), record)
+    s.line_velocity.apply_line_velocity(key, VelocityModel.constant(v), record)
     return record
 
 
@@ -1682,7 +1688,7 @@ def test_an_untouched_apply_on_an_old_record_keeps_it_and_the_site_version(plugi
     record = _old_weighted_record(plugin, ids, 0.0911)
     dialog = _dialog(plugin)
     dialog.accept()  # Apply, touching nothing
-    s.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
+    s.line_velocity.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
 
     s.save(allow_absolute=True)
 
@@ -1708,7 +1714,7 @@ def test_old_record_with_no_members_left(plugin, message_log):
     ids = _save_three(plugin)
     _old_weighted_record(plugin, ids, 0.0911)
     for i in ids:
-        s.remove_velocity_fit(key, i)
+        s.line_velocity.remove_velocity_fit(key, i)
     note = _dialog(plugin).source_note_text()
     first = note.split("\n")[0]
     assert first == (
@@ -1727,7 +1733,7 @@ def test_a_new_mean_record_note_is_unchanged(plugin, message_log):
 
 def _dialog_without_record(plugin):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.apply_line_velocity(key, VelocityModel.constant(0.09), None)
+    s.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.09), None)
     dialog = _dialog(plugin)
     assert dialog.source_note_text() == ""
     return dialog
@@ -1829,7 +1835,7 @@ def test_a_gps_fit_is_listed_at_its_wheel_velocity(gps_site, even, message_log):
     key = add(SQUEEZED_WALK, even=even)
     old = fit_saved_on(session.line_for_key(key).distance_along())  # measured by the GPS
     assert old.v_m_ns == pytest.approx(0.04, rel=0.05)  # the squeeze made it slow
-    session.add_velocity_fit(key, old)
+    session.line_velocity.add_velocity_fit(key, old)
 
     dialog = _gps_dialog(session, key)
 
@@ -1846,9 +1852,9 @@ def test_an_applied_velocity_whose_fit_changed_is_flagged_not_changed(gps_site, 
     session, add = gps_site
     key = add(SQUEEZED_WALK)
     old = fit_saved_on(session.line_for_key(key).distance_along())
-    fit_id = session.add_velocity_fit(key, old)
+    fit_id = session.line_velocity.add_velocity_fit(key, old)
     record = _member_record(session, key, fit_id)
-    session.apply_line_velocity(key, VelocityModel.constant(old.v_m_ns), record)
+    session.line_velocity.apply_line_velocity(key, VelocityModel.constant(old.v_m_ns), record)
     before = session.line_for_key(key)
 
     dialog = _gps_dialog(session, key)
@@ -1864,7 +1870,7 @@ def test_an_applied_velocity_whose_fit_changed_is_flagged_not_changed(gps_site, 
     )
     assert "time zero" not in dialog.flag_text(0)
     dialog.accept()  # untouched: the applied velocity is flagged, never rewritten
-    session.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
+    session.line_velocity.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
     line = session.line_for_key(key)
     assert line.velocity == before.velocity == VelocityModel.constant(old.v_m_ns)
     assert line.velocity_source == record
@@ -1878,7 +1884,7 @@ def test_a_fit_across_a_carry_is_listed_and_cannot_be_applied(gps_site, message_
     key = add(CARRIED_WALK)
     line = session.line_for_key(key)
     old = fit_saved_on(np.arange(WALK_N) / WALK_TPM)
-    fit_id = session.add_velocity_fit(key, old)
+    fit_id = session.line_velocity.add_velocity_fit(key, old)
     assert line.measuring_axis().crosses_carry(min(WALK_CLICKS), max(WALK_CLICKS))
 
     dialog = _gps_dialog(session, key)
@@ -1897,7 +1903,7 @@ def test_a_fit_across_a_carry_is_listed_and_cannot_be_applied(gps_site, message_
     assert dialog.highlighted_fit_id() == fit_id  # selectable, for Delete
     assert dialog.selected_fit_id() is None
     assert dialog.spin.value() == seeded  # its stored v is not loaded
-    session.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
+    session.line_velocity.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
     assert session.line_for_key(key).velocity is None
     assert list(session.line_for_key(key).velocity_fits) == [fit_id]  # kept
     assert message_log == []
@@ -1914,16 +1920,20 @@ def test_an_old_average_note_counts_only_the_usable_members(gps_site, message_lo
     key = add(CARRIED_WALK)
     wheel = np.arange(WALK_N) / WALK_TPM
     odd = dataclasses.replace(fit_saved_on(wheel), v_m_ns=0.2)  # far from the others' 0.100
-    across = session.add_velocity_fit(key, odd)
-    left_a = session.add_velocity_fit(key, fit_saved_on(wheel, traces=(50, 40, 30, 20, 10)))
-    left_b = session.add_velocity_fit(key, fit_saved_on(wheel, traces=(55, 45, 35, 25, 15)))
+    across = session.line_velocity.add_velocity_fit(key, odd)
+    left_a = session.line_velocity.add_velocity_fit(
+        key, fit_saved_on(wheel, traces=(50, 40, 30, 20, 10))
+    )
+    left_b = session.line_velocity.add_velocity_fit(
+        key, fit_saved_on(wheel, traces=(55, 45, 35, 25, 15))
+    )
     line = session.line_for_key(key)
     members = tuple(
         SourceFit.of(key, i, line.path.stem, line.velocity_fits[i])
         for i in (across, left_a, left_b)
     )
     record = VelocitySource(METHOD_WEIGHTED_MEAN, members, 0.07, 0.001, "2026-11-01T00:00:00Z")
-    session.apply_line_velocity(key, VelocityModel.constant(0.07), record)
+    session.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.07), record)
 
     dialog = _gps_dialog(session, key)
 
@@ -1949,8 +1959,10 @@ def test_poorly_constrained_is_not_shown_on_a_fit_that_cannot_be_measured(
     session, add = gps_site
     key = add(CARRIED_WALK)
     wheel = np.arange(WALK_N) / WALK_TPM
-    across = session.add_velocity_fit(key, fit_saved_on(wheel))
-    beside = session.add_velocity_fit(key, fit_saved_on(wheel, traces=(50, 40, 30, 20, 10)))
+    across = session.line_velocity.add_velocity_fit(key, fit_saved_on(wheel))
+    beside = session.line_velocity.add_velocity_fit(
+        key, fit_saved_on(wheel, traces=(50, 40, 30, 20, 10))
+    )
 
     dialog = _gps_dialog(session, key)
 
@@ -1964,9 +1976,9 @@ def test_an_applied_fit_now_across_a_carry_is_named_in_the_note(gps_site, messag
     session, add = gps_site
     key = add(CARRIED_WALK)
     old = fit_saved_on(np.arange(WALK_N) / WALK_TPM)
-    fit_id = session.add_velocity_fit(key, old)
+    fit_id = session.line_velocity.add_velocity_fit(key, old)
     record = _member_record(session, key, fit_id)
-    session.apply_line_velocity(key, VelocityModel.constant(old.v_m_ns), record)
+    session.line_velocity.apply_line_velocity(key, VelocityModel.constant(old.v_m_ns), record)
 
     dialog = _gps_dialog(session, key)
 
@@ -1985,9 +1997,9 @@ def test_the_profile_label_names_an_applied_fit_that_now_crosses_a_carry(gps_sit
     session, add = gps_site
     key = add(CARRIED_WALK)
     old = fit_saved_on(np.arange(WALK_N) / WALK_TPM)
-    fit_id = session.add_velocity_fit(key, old)
+    fit_id = session.line_velocity.add_velocity_fit(key, old)
     record = _member_record(session, key, fit_id)
-    session.apply_line_velocity(key, VelocityModel.constant(old.v_m_ns), record)
+    session.line_velocity.apply_line_velocity(key, VelocityModel.constant(old.v_m_ns), record)
 
     label = velocity_source(session, key)
 
@@ -2008,9 +2020,9 @@ def test_a_fit_across_a_carry_is_flagged_even_when_the_zero_is_unknown(gps_site)
     session, add = gps_site
     key = add(CARRIED_WALK)
     wheel = np.arange(WALK_N) / WALK_TPM
-    across = session.add_velocity_fit(key, fit_saved_on(wheel))
+    across = session.line_velocity.add_velocity_fit(key, fit_saved_on(wheel))
     one_side = fit_saved_on(wheel, traces=(50, 40, 30, 20, 10))
-    beside = session.add_velocity_fit(key, one_side)
+    beside = session.line_velocity.add_velocity_fit(key, one_side)
     _unknown_zero(session, key)
 
     dialog = _gps_dialog(session, key)
@@ -2029,7 +2041,7 @@ def test_a_fit_across_a_carry_is_flagged_even_when_the_zero_is_unknown(gps_site)
     dialog.select_fit(across)
     assert dialog.selected_fit_id() is None
     assert dialog.spin.value() == seeded
-    session.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
+    session.line_velocity.apply_line_velocity(key, dialog.velocity(), dialog.chosen_source())
     assert session.line_for_key(key).velocity is None
 
 
@@ -2039,9 +2051,9 @@ def test_the_profile_label_names_the_carry_when_the_zero_is_unknown(gps_site):
     session, add = gps_site
     key = add(CARRIED_WALK)
     old = fit_saved_on(np.arange(WALK_N) / WALK_TPM)
-    fit_id = session.add_velocity_fit(key, old)
+    fit_id = session.line_velocity.add_velocity_fit(key, old)
     record = _member_record(session, key, fit_id)
-    session.apply_line_velocity(key, VelocityModel.constant(old.v_m_ns), record)
+    session.line_velocity.apply_line_velocity(key, VelocityModel.constant(old.v_m_ns), record)
     session.append_step(key, build_step("time_zero"))
     assert session.line_zero(key) is None  # nothing attached: the label does not read the line
 
@@ -2064,7 +2076,7 @@ def _read_csv(path):
 def test_export_writes_every_fit_in_table_order(plugin, answer_modal, tmp_path, message_log):
     s, key = plugin.session, plugin.session.keys()[0]
     ids = [
-        s.add_velocity_fit(key, _stored(18.0 + 10 * i, v, apex=apex))
+        s.line_velocity.add_velocity_fit(key, _stored(18.0 + 10 * i, v, apex=apex))
         for i, (v, apex) in enumerate(((0.0900, 20), (0.1200, 30), (0.1000, 40)))
     ]
     dialog = _dialog(plugin)
@@ -2089,7 +2101,7 @@ def test_export_writes_every_fit_in_table_order(plugin, answer_modal, tmp_path, 
 
 def test_export_offers_the_line_name_in_the_site_folder(plugin, answer_modal, tmp_path):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09))
     calls = _save_as(answer_modal, tmp_path / "x.csv")
     dialog = _dialog(plugin)
 
@@ -2101,7 +2113,7 @@ def test_export_offers_the_line_name_in_the_site_folder(plugin, answer_modal, tm
 
 def test_export_adds_csv_to_a_bare_name(plugin, answer_modal, tmp_path):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09))
     _save_as(answer_modal, tmp_path / "fits")
     dialog = _dialog(plugin)
 
@@ -2112,7 +2124,7 @@ def test_export_adds_csv_to_a_bare_name(plugin, answer_modal, tmp_path):
 
 def test_export_adds_csv_to_a_name_with_a_dot(plugin, answer_modal, tmp_path):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09))
     _save_as(answer_modal, tmp_path / "PP v1.2")
     dialog = _dialog(plugin)
 
@@ -2124,8 +2136,8 @@ def test_export_adds_csv_to_a_name_with_a_dot(plugin, answer_modal, tmp_path):
 
 def test_export_changes_nothing(plugin, answer_modal, tmp_path):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.apply_line_velocity(key, VelocityModel.constant(0.0889), None)
-    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    s.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.0889), None)
+    s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09))
     line = s.line_for_key(key)
     before = (line.velocity, line.velocity_source, dict(line.velocity_fits))
     _save_as(answer_modal, tmp_path / "out.csv")
@@ -2143,7 +2155,7 @@ def test_export_changes_nothing(plugin, answer_modal, tmp_path):
 
 def test_export_cancelled_writes_nothing(plugin, answer_modal):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09))
     answer_modal(QFileDialog, "getSaveFileName", ("", ""))
     dialog = _dialog(plugin)
 
@@ -2154,7 +2166,7 @@ def test_export_cancelled_writes_nothing(plugin, answer_modal):
 
 def test_a_failed_export_says_why(plugin, answer_modal, tmp_path, message_log):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09))
     folder = tmp_path / "a folder.csv"
     folder.mkdir()
     _save_as(answer_modal, folder)
@@ -2173,7 +2185,7 @@ def test_a_failed_export_says_why(plugin, answer_modal, tmp_path, message_log):
 def test_export_needs_a_fit(plugin, answer_modal):
     s, key = plugin.session, plugin.session.keys()[0]
     assert not _dialog(plugin).export_button.isEnabled()
-    fit_id = s.add_velocity_fit(key, _stored(18.0, 0.09))
+    fit_id = s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09))
     dialog = _dialog(plugin)
     assert dialog.export_button.isEnabled()
 
@@ -2189,7 +2201,7 @@ def test_export_with_no_distance_calibration_leaves_distance_blank(
     plugin, answer_modal, tmp_path, monkeypatch, message_log
 ):
     s, key = plugin.session, plugin.session.keys()[0]
-    s.add_velocity_fit(key, _stored(18.0, 0.09))
+    s.line_velocity.add_velocity_fit(key, _stored(18.0, 0.09))
     dialog = _dialog(plugin)
 
     def _no_axis(self):

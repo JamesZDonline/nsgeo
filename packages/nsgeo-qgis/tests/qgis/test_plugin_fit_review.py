@@ -42,10 +42,10 @@ def plugin(fake_iface, tmp_path, answer_modal):
     for key, line in zip(s.keys()[:3], lines[:3], strict=True):
         s.set_profiles(key, line.load())
     k1, k2, _, k4 = s.keys()
-    s.add_velocity_fit(k1, _stored(15.0, 0.1, apex=100))
-    s.add_velocity_fit(k2, _stored(10.0, 0.095, apex=120))
-    s.add_velocity_fit(k2, _stored(20.0, 0.09, apex=200))
-    s.add_velocity_fit(k4, _stored(20.0, 0.09, apex=200))
+    s.line_velocity.add_velocity_fit(k1, _stored(15.0, 0.1, apex=100))
+    s.line_velocity.add_velocity_fit(k2, _stored(10.0, 0.095, apex=120))
+    s.line_velocity.add_velocity_fit(k2, _stored(20.0, 0.09, apex=200))
+    s.line_velocity.add_velocity_fit(k4, _stored(20.0, 0.09, apex=200))
     # A tall view, so 1:1 with the whole record down (about 5 m) is narrower
     # than the line; set before line 1's view is laid out.
     plugin.profile_dock.view.resize(300, 500)
@@ -159,7 +159,7 @@ def test_review_of_an_unmeasurable_fit_frames_its_points_with_no_curve(plugin, m
     # them on a trimmed trace (measured again, nothing is left to fit).
     s = plugin.session
     k2 = s.keys()[1]
-    s.trim(k2, Trim(190, 215))
+    s.line_corrections.trim(k2, Trim(190, 215))
     _preview(plugin, k2)
     dock, view = plugin.profile_dock, plugin.profile_dock.view
 
@@ -470,7 +470,7 @@ def test_a_review_begun_over_a_hover_preview_does_not_put_that_view_on_the_worki
 def test_an_unmeasurable_fit_is_framed_one_to_one_at_the_lines_velocity(plugin, message_log):
     s = plugin.session
     k2 = s.keys()[1]
-    s.trim(k2, Trim(190, 215))
+    s.line_corrections.trim(k2, Trim(190, 215))
     _preview(plugin, k2)
     view = plugin.profile_dock.view
 
@@ -623,7 +623,7 @@ def test_no_velocity_point_or_pick_is_made_on_the_profile_while_open(plugin, mes
     k1 = s.keys()[0]
     dock, view = plugin.profile_dock, plugin.profile_dock.view
     dock.set_velocity_fit_mode(True)
-    picks = list(s.picks_for(k1))
+    picks = list(s.picks.picks_for(k1))
     plugin.velocity_flow.open_velocity_dialog(k1)
     assert view.navigate_only
 
@@ -631,7 +631,7 @@ def test_no_velocity_point_or_pick_is_made_on_the_profile_while_open(plugin, mes
     _click(view, _middle_of(view), Qt.KeyboardModifier.ShiftModifier)  # a pick
 
     assert dock.velocity_points() == []
-    assert s.picks_for(k1) == picks
+    assert s.picks.picks_for(k1) == picks
     plugin.velocity_flow.velocity_dialog.reject()
     assert not view.navigate_only
     _click(view, _middle_of(view))

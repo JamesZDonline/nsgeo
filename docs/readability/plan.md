@@ -21,7 +21,7 @@ otherwise. Line counts measured 2026-12-17, on main at 677238d2.
 | # | File | Lines | Status |
 |---|------|------:|--------|
 | 1 | plugin.py | 4,668 | **done** (1,151 after the review commits); CI's whole QGIS tier is the check (call 35) |
-| 2 | session.py | 2,625 | not started |
+| 2 | session.py | 2,625 | **done** (1,481, plus six modules in `session_parts/`); whole QGIS tier passed under call 35's rule; code map written |
 | 3 | ui/slices_dock.py | 4,403 | not started |
 | 4 | ui/profile_dock.py | 4,277 | not started |
 | 5 | layers.py | 3,202 | not started |
@@ -1303,6 +1303,572 @@ finished, and the one failure is not the run's to fix.
 
 ---
 
+## 2. session.py: `SiteSession`
+
+### What the class does now
+
+`SiteSession` is the open site. Every panel reads it and follows its
+22 signals, and every change to the survey goes through one of its
+methods. session.py is 2,625 lines (measured 2026-12-18 at bcd827ce). The
+class also inherits `MagSessionMixin` from session_mag.py (311 lines,
+#306 item 8), so it really spans 2,936 lines in two files. It does these
+jobs:
+
+| Job | Methods and state now | Lines |
+|-----|------------------------|------:|
+| Signals, `__init__`, the state properties (`site`, `is_open`, `json_path`, `root`, `site_name`, `gpkg_path`, `dirty`, `current_key` … `display_key`) and the guards `_require_site`, `_require_path`, `_set_dirty` | | ~250 |
+| Opening, saving and closing a site | `new_site`, `open_site`, `_install`, `save`, `close_site`; `SURVEY_FILE` | ~95 |
+| Which file is the site's GeoPackage; adopting one named before I5 | `_sqlite_journals`, `_resolve_package`; `GPKG_FILE`, `_GPKG_SUFFIX`, `_SQLITE_JOURNALS` and their comments | ~170 |
+| Lookups: keys, lines, grids, a line's ruler; the site's CRS | `line_key`, `keys`, `gpr_grids`, `keys_on_grid`, `line_for_key`, `grid`, `grid_for_line`, `ruled_for`, `site_crs`, `set_site_crs`; `_lines_by_key`, `_ruled` | ~90 |
+| Grids: add; edit, with reversed and fitted lines following the edge; remove, with what hangs on the grid; a grid's velocity | `add_grid`, `replace_grid`, `_replace_line`, `remove_grid`, `apply_grid_velocity` | 143 |
+| Lines: add and remove, and the bookkeeping every line write shares | `add_lines`, `remove_line`, `remove_lines`, `is_gps_line`, `_reattach_gps_sources`, `_drop_lines`, `_announce_dropped` | ~135 |
+| Corrections to one line's own record: a GPS line's destagger, GPS carry rows (Not a carry, Real carry), trims and kept rows | `set_travel_shift`, `_carry_row_windows`, `set_not_a_carry`, `set_real_carry`, `trim`, `keep`, `undo_trim`, `undo_keep`, `move_trim`, `_edit_trims` | 172 |
+| Edit lines… and Move to grid: many placements, and a grid's survey order, as one change | `edit_lines`, `move_lines` | 176 |
+| A line's velocity and where it came from, its stored hyperbola fits, its antenna separation; where a velocity record's members stand | `set_lines_velocity`, `apply_line_velocity`, `add_velocity_fit`, `set_antenna_sep`, `remove_velocity_fit`, `member_state`, `member_fit` | 126 |
+| Which velocity a line or a cut uses | `resolved_velocity`, `grid_depth_velocity`, `grid_depth_line` | ~40 |
+| Cuts: look up, add, rename, remove; resetting the working item when one goes | `cut_keys`, `cut_keys_on_grid`, `_require_key`, `_reset_cuts`, `cut_for_key`, `add_cut`, `rename_cut`, `remove_cut` | ~80 |
+| Processing stacks and presets; a saved cube's recipe | `stack_for`, `line_zero`, `_attach_source`, `_touch_stack`, the six step methods (`append_step` … `set_step_enabled`), `apply_stack_to_grid`, `apply_stack_to`, `apply_preset_to`, `_replace_stacks`, `preset_names`, `save_preset`, `apply_preset`, `delete_preset`, `record_cube` | ~196 |
+| What the Slices page remembers: per grid (preset, lines, resolution, 3-D settings, view stretch, gain), for Whole site (grids, transform, normalisation, resolution), each scope's colours; the preset an import starts on | `slice_source`, `_update_source`, `set_slice_preset`, `import_preset`, `remember_import_preset`, `import_sets_slice_preset`, `remember_slice_source`, `slice_resolution`, `remember_slice_resolution`, `restore_slice_resolution`, `volume_record`, `remember_volume`, `view_stretch`, `set_view_stretch`, `grid_gain`, `set_grid_gain`, `site_view`, `set_site_view`, `slice_colours`, `set_slice_colours`, `site_resolution`, `remember_site_resolution`, `restore_site_resolution`; `COLOUR_SCOPES`, `_check_colour_scope`, `_merge_resolution` | ~290 |
+| The working line, its loaded samples and channel, the trace cursor and selection, the preview | `open_line`, `open_serial`, `profiles_for`, `set_profiles`, `channel`, `set_channel`, `set_trace`, `set_selection`, `clear_selection`, `set_preview`, `clear_preview`; `source_radargram`; `_profiles`, `_channel`, `_current_key`, `_previous_key`, `_preview_key`, … | ~190 |
+| The loaded lines' memory budget (#32) | `loaded_bytes`, `_line_bytes`, `_shown`, `_keep_to_budget`; `LOADED_LINES_BUDGET_BYTES`, `_records_nbytes`, `_radargram_arrays` | ~95 |
+| Picks: the `Pick` record; adding one on the working line or cut, deleting one, Ctrl+Z; reading a line's picks from the store | `Pick`, `_PickAction`, `NOTHING_TO_UNDO`, `pick_store`, `set_pick_store`, `add_pick`, `derived_pick_fields`, `add_cut_pick`, `derived_cut_pick_fields`, `_pick_distance`, `picks_for`, `picks_with_ids`, `delete_pick`, `undo_pick`, `_pick_place`; `_pick_store`, `_pick_history` | ~410 |
+| Magnetometer, in session_mag.py as a mixin: the Processing panel's mag target, mag grids and files, a file's setup and traverse edits, mag steps and presets | all of `MagSessionMixin`; `_mag_live`, `_current_mag_grid` (still set in `SiteSession.__init__`) | 311 |
+
+Homes that already exist and stay as they are: line_edit.py (`LineEdit`,
+`TrackEdit`, `EditOutcome`, the placement arithmetic `edit_lines` and
+`replace_grid` use), velocity_records.py, scene3d_plan.py
+(`scene_stretch`), and the core's project.py (`load_site`, `save_site`,
+`line_key`).
+
+### What can move, and what stays
+
+`SiteSession` is not a flow like the plugin's parts. It is the model that
+every panel reads, so two things decide what can leave it.
+
+1. **How far its names reach.** The session's core names are called all
+   over the plugin: `line_for_key` from 24 source files and 47 test files,
+   `grid` from 24 and 29, `keys` from 12 and 70. `add_grid`, `add_lines`,
+   `open_line`, `append_step`, `set_profiles` and `stack_for` are each
+   called from 24 to 81 test files (counts of calls on a session, made
+   2026-12-18). Moving any of them would ripple through most of the
+   plugin, so they stay on the class: the rules' one exception. All 22
+   signals stay too. Every panel connects to `session.<signal>`, and a
+   part emits the session's signal.
+2. **Which private state the job writes.** Three things are shared by
+   many jobs: the line index (`_lines_by_key`: built by `_install`,
+   replaced by `close_site`, reordered and rebuilt by `edit_lines`), the
+   loaded samples (`_profiles`, `_channel`) and the working item
+   (`_current_key`, `_previous_key`, `_preview_key`, the trace and
+   selection). A job that rebuilds the index or resets the working item
+   stays with them. A job that needs only the session's public names, the
+   open site and the dirty mark can move. Where a job also swaps one line
+   for another, re-attaches a GPS line's source or looks a line up
+   without raising, the session lends it just those primitives,
+   explicitly (convention 3).
+
+What moves: a new package, `nsgeo_qgis/session_parts/`, beside
+`plugin_parts/`.
+
+| Module (under `session_parts/`) | Class or functions | Held as | What it holds |
+|---|---|---|---|
+| `__init__.py` | | | The package docstring: what a part is, who builds it, conventions 1–3 below. |
+| `geopackage_file.py` | `resolve_package`, `sqlite_journals`; `GPKG_FILE` | (functions `_install` calls) | Which file is the site's GeoPackage, adopting one named before I5 when that is safe; the SQLite journals that make renaming one unsafe. |
+| `picks.py` | `Pick`, `Picks` | `session.picks` | The `Pick` record. Adding a pick on the working line or cut, deleting one, Ctrl+Z; reading a line's picks from the store (SiteLayers, which registers itself). |
+| `slice_choices.py` | `SliceChoices` | `session.slice_choices` | What the Slices page remembers per grid and for Whole site, each scope's colours, and the preset an import starts on. |
+| `line_corrections.py` | `LineCorrections` | `session.line_corrections` | Corrections to one line's own record: trims and kept rows, GPS carry rows (Not a carry, Real carry), a GPS line's destagger. |
+| `line_velocity.py` | `LineVelocity` | `session.line_velocity` | A line's velocity and where it came from, its stored hyperbola fits, its antenna separation, and where a velocity record's members stand now. |
+| `mag_grids.py` | `MagGrids` | `session.mag` | Everything magnetometer: the Processing panel's mag target, mag grids and files, a file's setup and traverse edits, mag steps and presets. This is session_mag.py's `MagSessionMixin`, made a part. |
+
+What stays in session.py: the signals; `__init__` (the session's own
+fields, then its parts); the state properties; opening, saving and
+closing; the lookups and the site's CRS; grids; adding and removing
+lines; Edit lines… and Move to grid; which velocity a line or cut uses;
+cuts; stacks, presets and `record_cube`; the working line, its samples,
+cursor, selection and preview; the memory budget. Expected size
+afterwards: about 1,500 lines, still well over the rough 800-line guide.
+Call 37 says why, and what a further split would take.
+
+Considered and not planned (call 37 has the details):
+
+- **Edit lines… and Move to grid** (`edit_lines`, `move_lines`, 176
+  lines). `edit_lines` reorders `site.lines`, rebuilds `_lines_by_key` in
+  place and reads the index throughout. A part would need the index
+  itself.
+- **The loaded samples and their memory budget** (#32, about 95 lines).
+  `_profiles` and `_channel` are written by `_install`, `close_site`,
+  `_drop_lines`, `set_profiles`, `set_channel` and `_keep_to_budget`, and
+  read by `_attach_source`. The budget never drops the working, preview
+  or previous line. A part would need about five new methods that exist
+  only for the session to call.
+- **Cuts** (about 80 lines). `remove_cut` and `remove_grid` reset the
+  working item through `_reset_cuts`. `cut_for_key` is one of the
+  session's own lookups: the picks, `resolved_velocity`, `_require_key`
+  and 8 source files call it.
+- **Stacks and presets** (about 196 lines). `stack_for` and `append_step`
+  are among the most-used names (236 test calls in 24 files, and 263 in
+  30). The presets share `_attach_source` and `_replace_stacks` with them.
+
+### Conventions for every step
+
+1. **A part is a plain Python object**, not a QObject: no parent, no
+   thread of its own, no signals of its own. `SiteSession.__init__` builds
+   each one after the session's own fields, in step order, and keeps it as
+   a public attribute. Like the session, a part is main-thread only.
+2. **Signals stay on `SiteSession`**, in their order. A part emits
+   `self._session.<signal>` where the moved code emitted
+   `self.<signal>`, in the same order. No signal moves and no `connect`
+   changes.
+3. **What a part is given.** Every part takes `session`, the
+   `SiteSession` (for its public names and its signals), and keeps it as
+   `self._session`. A part never reads the session's private attributes.
+   Where moved code used one of the session's private methods, the
+   session passes it in as a keyword argument, named without the
+   underscore:
+   - `require_site=self._require_site`;
+   - `mark_dirty=self._mark_dirty`, a one-line method that calls
+     `self._set_dirty(True)`. Each call looks `_set_dirty` up again:
+     `test_set_travel_shift_is_one_change` patches `s._set_dirty` on the
+     instance after it is built, and must still see the mark (step 4
+     moves `set_travel_shift`). The run passed a lambda here; the review
+     on PR #325 made it a method, so four constructors don't repeat it;
+   - `replace_line=self._replace_line` (steps 4 and 5): put a new `Line`
+     where a key's line stood, with no dirty mark and no signal;
+   - `reattach_gps_sources=self._reattach_gps_sources` (step 4);
+   - `find_line=lambda key: self._lines_by_key.get(key)` (step 5). It is
+     a lambda because `_install` and `close_site` replace the dict.
+
+   The part keeps each one as `self._<name>`, and the moved code calls it
+   where it called the session's method (`self._set_dirty(True)` →
+   `self._mark_dirty()`). Before each step, grep the tests for a patch of
+   any method passed as a bound method (`"_require_site"`,
+   `"_replace_line"`, `"_reattach_gps_sources"`). A part holding the
+   bound method would not see the patch. None exists on 2026-12-18.
+4. **Names.** Moved methods keep their names. A private one the session
+   now calls across the boundary loses its underscore (`_update_source`
+   → `update_source`, `_resolve_package` → `resolve_package`,
+   `_sqlite_journals` → `sqlite_journals`). Where the session wrote a
+   part's state directly (`self._pick_history = []`,
+   `self._mag_live.clear()`), the part gets a small method that holds
+   those lines, named for what it does, and the session calls it in the
+   same place. Each step names these methods. Nothing else is renamed.
+5. **Callers.** Every call `<a session>.<name>(` in the plugin and its
+   tests becomes `<a session>.<part>.<name>(`, and only calls on a
+   `SiteSession`. Several moved names are also fields of the core `Site`
+   (`site_view`, `slice_colours`, `mag_files`, `mag_setup`, `mag_view`);
+   `SiteLayers` has its own `picks_for`, and other classes may share a
+   name (`trim`, `keep`). A session appears as `session`, `s`,
+   `self.session`, `self._session`, `plugin.session`, and test fixtures
+   with other names (`site`, `two_lines`, `back`, `reopened`,
+   `populated`, …). So each step greps for every moved name as
+   `.<name>(`, and as `.<name>` for properties, and checks each hit by
+   eye. A missed caller raises `AttributeError`, so the tests catch the
+   paths they run; the grep is for the paths they don't.
+6. **Comments that point at a moved name** (`SiteSession.add_pick`,
+   "session.py's `add_pick`", `session.add_pick`) get the new home, and
+   nothing else in them changes (call 16). Comments in the moved code move
+   word for word, even where "here" now means the part (call 38).
+7. **Tests** change only in how they reach the code: the call path, an
+   import (`from nsgeo_qgis.session import Pick` → `from
+   nsgeo_qgis.session_parts.picks import Pick`), a monkeypatch target.
+   Never what they assert or how they set up. No test may be left reaching
+   the old home (plugin convention 10).
+8. **Each new module starts with a short docstring**: what it holds, that
+   `SiteSession.__init__` builds it (or `_install` calls it), and what to
+   open next.
+9. **Run**, for every step: the pure tier; the session's own test files
+   (`test_plugin_session.py`, `test_plugin_session_bulk.py`,
+   `test_plugin_session_budget.py`, `test_plugin_session_cuts.py`,
+   `test_plugin_session_gps_grids.py`, `test_plugin_session_mag.py`);
+   every test file that names a moved name; the test files for every
+   source module the step edits; the smoke set (see "Running the checks"
+   at the top), since the plugin builds a session and SiteLayers
+   registers itself with it; then
+   `qgis_tests.sh packages/nsgeo-qgis/tests/qgis -m real_data`. The file
+   lists below come from greps made on 2026-12-18. Grep again in the
+   step, because a grep for names misses callers under other names.
+
+### Steps
+
+- [x] **Step 1. `session_parts/` and `geopackage_file.py`** (~170
+  lines). Create `session_parts/__init__.py` (the docstring only). Move
+  `GPKG_FILE`, `_GPKG_SUFFIX` and `_SQLITE_JOURNALS` with their comments,
+  `_sqlite_journals` (a staticmethod, which becomes the function
+  `sqlite_journals(package)`) and `_resolve_package` (which becomes
+  `resolve_package(root)`) to `session_parts/geopackage_file.py`. The
+  moved code's `_log` calls use log.py's `log`, imported as `_log`: the
+  same tag and default level as session.py's own `_log` (call 39).
+  `_install` calls `resolve_package(self._root)` on the same line.
+  `SURVEY_FILE` stays in session.py. Pointers to update: the `GPKG_FILE`
+  comment's "See _resolve_package()" moves with it and names the
+  function; the `gpkg_path` docstring's two `_resolve_package()`;
+  layers.py's `SiteSession._resolve_package` and
+  `SiteSession._sqlite_journals` (lines 7–8 and 1530). Tests that reach
+  in: `test_plugin_session.py` and `test_plugin_layers.py` import
+  `GPKG_FILE` from session.py (→ the new module). No test calls either
+  function. Run: the session files, `test_plugin_layers.py`,
+  `test_plugin_relocate.py`, `test_plugin_site_zoom.py`. Lines after:
+  about 2,460.
+
+  **Done 2026-12-18: session.py 2,625 → 2,457 lines**;
+  `geopackage_file.py` is 187 and the package docstring 27. The
+  `gpkg_path` docstring had one `_resolve_package()`, not two; it now
+  reads `geopackage_file.resolve_package()`. `ruff format` joined one
+  two-piece f-string in the moved code (the "could not rename" message)
+  now that it sits four columns further left; the text is the same. The
+  package docstring names no part yet, only `geopackage_file.py`, so it
+  is true at every step; step 7 can add the parts' names. Checks: ruff;
+  the pure tier (681 passed, 4 skipped); the six session files,
+  `test_plugin_layers.py`, `test_plugin_relocate.py`,
+  `test_plugin_site_zoom.py` and the smoke set (619 passed); `-m
+  real_data` (70 passed, 2 skipped).
+
+- [x] **Step 2. `Picks`** (~410 lines). Move `Pick`, `_PickAction`,
+  `NOTHING_TO_UNDO` and the `# ---- picks (spec §4)` section
+  (`pick_store`, `set_pick_store`, `add_pick`, `derived_pick_fields`,
+  `add_cut_pick`, `derived_cut_pick_fields`, `_pick_distance`,
+  `picks_for`, `picks_with_ids`, `delete_pick`, `undo_pick`,
+  `_pick_place`) to `session_parts/picks.py`, class `Picks(session)`, held
+  as `session.picks`. `_pick_store` and `_pick_history` move into it with
+  their `__init__` comments. It needs only the session's public names:
+  `current_key`, `line_for_key`, `cut_for_key`, `line_zero`,
+  `resolved_velocity`, `grid_depth_velocity`, `ruled_for`, `stack_for` and
+  `picks_changed`. `close_site`'s `self._pick_history = []` becomes
+  `self.picks.clear_history()` on the same line. Source callers:
+  layers.py (`set_pick_store`, `derived_pick_fields` ×2,
+  `derived_cut_pick_fields`, and its `Pick` import), paraview_export.py
+  (`picks_for` ×4), plugin_parts/profile_picks.py (`add_pick`,
+  `delete_pick`, `undo_pick`, `add_cut_pick`), ui/profile_dock.py
+  (`picks_with_ids` ×2), ui/survey_dock.py (`picks_for` ×2),
+  ui/edit_lines_dialog.py (`picks_for`). Leave `layers.picks_for` and
+  the other `SiteLayers` calls alone: that is the store's own method.
+  Pointers in comments: layers.py (286, 2037, 2240),
+  plugin_parts/profile_picks.py (12, 54), ui/profile_dock.py (1822, 4207,
+  4241, 4253, 4265). Tests that reach in: the `Pick` import in conftest.py
+  and in test_plugin_layers, test_plugin_relocate,
+  test_plugin_surfaces_dock, test_plugin_surfaces_walk_site,
+  test_plugin_surfaces_membership, test_plugin_surface_build,
+  test_plugin_paraview_export, test_plugin_trim_products and
+  test_plugin_cut_picks; calls in test_plugin_session,
+  test_plugin_pick_editing, test_plugin_cut_picks, test_plugin_layers
+  (and `session.pick_store` at 2701), test_plugin_layers_gps,
+  test_plugin_edit_lines_dialog, test_plugin_fit_review,
+  test_plugin_map_link, test_plugin_map_link_cuts,
+  test_plugin_new_surface_dialog, test_plugin_paraview_export,
+  test_plugin_profile_dock, test_plugin_profile_shared_ruler,
+  test_plugin_profile_trims and test_plugin_trim_session. Run: those and
+  the session files. Lines after: about 2,050.
+
+  **Done 2026-12-18: session.py 2,457 → 2,039 lines**; `picks.py` is
+  457. `SiteSession.__init__` builds `self.picks = Picks(self)` where the
+  two pick fields were set, and they moved into `Picks.__init__` with
+  their comments. The moved code reads `self._session.current_key` where
+  it read `self._current_key`, and otherwise uses only the public names
+  and the signal the plan listed. Nothing else changed in it except one
+  message, now split into three f-string pieces (call 45). session.py
+  no longer imports `json`, `datetime` or `retime_ns`. More tests
+  reached in than the list above:
+  monkeypatches of `picks_for` on a session in test_plugin_paraview_export
+  (5), test_plugin_survey_dock (7) and test_plugin_paraview_dialog (1),
+  and two `picks_for` calls on `again`, a session, in test_plugin_layers;
+  all now go through `session.picks`. Checks: ruff; the pure tier (681
+  passed, 4 skipped); 40 QGIS test files (the session files, every
+  file that names a moved name, the files for each source module
+  edited, the surfaces files and the smoke set: 1,714 passed, 2
+  skipped); `-m real_data` (70 passed, 2 skipped).
+
+- [x] **Step 3. `SliceChoices`** (~290 lines). Move `COLOUR_SCOPES`,
+  `_check_colour_scope`, `_merge_resolution` and the `# ---- slice
+  sources and the site view` section (23 methods) to
+  `session_parts/slice_choices.py`, class `SliceChoices(session, *,
+  require_site, mark_dirty)`, held as `session.slice_choices`.
+  `_update_source` becomes `update_source`: `edit_lines` calls it (→
+  `self.slice_choices.update_source(...)`, on the same line), and so does
+  test_plugin_slices_dock.py:1185. `remove_grid`'s own edits of
+  `slice_sources`, `import_presets` and `site_view` stay where they are
+  (call 40). `record_cube` stays: its docstring places it beside
+  `save_preset`. Source callers: ui/slices_dock.py, ui/site_scope.py,
+  ui/import_dialog.py, ui/gps_import_dialog.py, ui/mag_dock.py,
+  ui/preset_box.py, ui/surfaces_dock.py, paraview_export.py,
+  plugin_parts/analysis3d_flow.py, scene3d.py, surfaces.py. Careful:
+  `site_view` and `slice_colours` are also `Site` fields
+  (`session.site.site_view`), and those reads do not change. Pointers:
+  ui/slices_dock.py (822, `SiteSession.slice_colours`; 1344,
+  `SiteSession.slice_source`). Tests that reach in: test_plugin_session,
+  test_plugin_session_bulk, test_plugin_session_mag,
+  test_plugin_site_scope, test_plugin_slices_dock, test_plugin_fill_flow,
+  test_plugin_import_dialog, test_plugin_surface_build,
+  test_plugin_paraview_dialog, test_plugin_paraview_export,
+  test_plugin_scene3d, test_plugin_preset_box, test_plugin_mag_dock,
+  test_plugin_mag_steps_page, test_plugin_mag_grids_apart,
+  test_plugin_edit_lines_apply, test_plugin_surface_layers,
+  test_plugin_surfaces_dock, test_plugin_surfaces_walk_site. Run: those
+  and the session files. Lines after: about 1,770.
+
+  **Done 2026-12-18: session.py 2,039 → 1,751 lines**;
+  `slice_choices.py` is 340. `SiteSession.__init__` builds
+  `self.slice_choices` right after `self.picks`, lending it
+  `require_site` and `mark_dirty` (convention 3). The moved code differs
+  from the original only there: eight `self._set_dirty(True)` became
+  `self._mark_dirty()`, the three `slice_sources_changed` emits and
+  `import_sets_slice_preset`'s `keys_on_grid` go through
+  `self._session`, and `_update_source` became `update_source`. The
+  section comment moved with it. session.py no longer imports `copy`,
+  `NORMALISATION_METHODS` or `scene_stretch`. No `Site` field read
+  needed care: outside session.py nothing reads `site.site_view` or
+  `site.slice_colours`, and no other class has a method of a moved name.
+  64 source calls in 11 files and 436 test calls in 19 files now go
+  through `session.slice_choices`. Two more tests reached in than the
+  list above, by name strings: the thread spies in
+  test_plugin_slice_export_dialogs and test_plugin_site_scope (call 46).
+  Checks: ruff; the pure tier (681 passed, 4 skipped); 50 QGIS test
+  files (the session files, every file that names a moved name, the
+  files for each source module edited and the smoke set: 2,275 passed, 2
+  skipped, 1 failed). The one failure is call 35's
+  `test_an_open_cut_shows_the_message_when_its_engine_goes_away`, with
+  the processor at its 2.2 GHz base speed; run alone, it failed the same
+  way at ee1173ed, the commit before this step. `-m real_data` (70
+  passed, 2 skipped).
+
+- [x] **Step 4. `LineCorrections`** (~175 lines). Move
+  `set_travel_shift`, `_carry_row_windows`, `set_not_a_carry`,
+  `set_real_carry`, `trim`, `keep`, `undo_trim`, `undo_keep`, `move_trim`
+  and `_edit_trims` to `session_parts/line_corrections.py`, class
+  `LineCorrections(session, *, require_site, mark_dirty, replace_line,
+  reattach_gps_sources)`, held as `session.line_corrections`.
+  `_reattach_gps_sources` stays on the session, since `edit_lines` uses it
+  too; the part is given it. The order of what happens stays the moved
+  code's: the dirty mark, the re-attach, `lines_changed` or
+  `trims_changed`, `stack_changed` for each key re-attached, then
+  `carries_changed`. Source callers: plugin_parts/line_edits_flow.py
+  (`set_travel_shift`, and the pointer in its docstring, lines 8–9),
+  ui/profile_dock.py (trims, kept rows, carries). Tests that reach in:
+  test_plugin_session (`test_set_travel_shift_is_one_change` patches
+  `_set_dirty`: see convention 3), test_plugin_session_gps_grids,
+  test_plugin_trim_session, test_plugin_trim_mode, test_plugin_trim_map,
+  test_plugin_trim_products, test_plugin_profile_trims,
+  test_plugin_profile_shared_ruler, test_plugin_edit_lines_gps,
+  test_plugin_fit_review, test_plugin_slices_dock,
+  test_plugin_surface_layers, test_plugin_survey_dock,
+  test_plugin_velocity_fit. Check every `.trim(` and `.keep(` hit is a
+  session. Run: those and the session files. Lines after: about 1,600.
+
+  **Done 2026-12-18: session.py 1,751 → 1,581 lines**;
+  `line_corrections.py` is 226. `SiteSession.__init__` builds
+  `self.line_corrections` right after `self.slice_choices`, lending it
+  `require_site`, `mark_dirty`, `replace_line` and `reattach_gps_sources`
+  (convention 3); `_reattach_gps_sources` stays on the session for
+  `edit_lines`. The moved code differs from the original only in four
+  `self.line_for_key` calls and the eight signal emits, which now go
+  through `self._session`, and four `self._set_dirty(True)`, now
+  `self._mark_dirty()`; the order of the dirty mark, the re-attach and
+  the signals is unchanged. Checked by undoing the renames and comparing
+  with the original block. session.py no longer imports `Callable`,
+  `Trim`, `add_trim_pieces`, `move_trim` or `remove_trim`. Every
+  `.trim(` and `.keep(` hit was a session, and no fake or other class
+  defines a moved name: 11 source calls in 2 files
+  (ui/profile_dock.py, plugin_parts/line_edits_flow.py) and 124 test
+  calls in 14 files now go through `session.line_corrections`. No test
+  reached in by a name string. Pointers: call 47. Checks: ruff; the pure
+  tier (681 passed, 4 skipped); 48 QGIS test files (the session files,
+  every file that names a moved name, the files for ui/profile_dock.py
+  and plugin_parts/line_edits_flow.py, and the smoke set: 2,298 passed);
+  `-m real_data` (70 passed, 2 skipped).
+
+- [x] **Step 5. `LineVelocity`** (~130 lines). Move
+  `set_lines_velocity`, `apply_line_velocity`, `add_velocity_fit`,
+  `set_antenna_sep`, `remove_velocity_fit`, `member_state` and
+  `member_fit` to `session_parts/line_velocity.py`, class
+  `LineVelocity(session, *, require_site, mark_dirty, replace_line,
+  find_line)`, held as `session.line_velocity`. `apply_line_velocity`,
+  `add_velocity_fit` and `remove_velocity_fit` swap the line by hand
+  (`site.lines[site.lines.index(line)] = new_line`, then
+  `self._lines_by_key[key] = new_line`). In the part, each pair becomes
+  `self._replace_line(key, new_line)`, which makes the same two writes for
+  the same line (call 41). `member_state` and `member_fit` read
+  `self._lines_by_key.get(...)`, which becomes `self._find_line(...)`.
+  `resolved_velocity`, `grid_depth_velocity` and `grid_depth_line` stay
+  on the session (call 41). Source callers:
+  plugin_parts/velocity_flow.py (and the pointer in its docstring, line
+  11), ui/velocity_dialog.py, ui/profile_dock.py, ui/survey_dock.py.
+  Tests that reach in: tests/plugin_testing.py, test_plugin_velocity_fit,
+  test_plugin_velocity_dialog, test_plugin_grid_velocity_dialog,
+  test_plugin_antsep_core, test_plugin_antsep_dialog,
+  test_plugin_antsep_profile, test_plugin_antsep_session,
+  test_plugin_session, test_plugin_session_bulk,
+  test_plugin_session_cuts, test_plugin_cut_picks,
+  test_plugin_fit_review, test_plugin_layers,
+  test_plugin_line_selection, test_plugin_map_link,
+  test_plugin_paraview_export, test_plugin_processing_dock,
+  test_plugin_profile_dock, test_plugin_profile_trims,
+  test_plugin_site_scope, test_plugin_slices_dock,
+  test_plugin_surface_build, test_plugin_survey_dock. Run: those and the
+  session files. Lines after: about 1,480.
+
+  **Done 2026-12-18: session.py 1,581 → 1,461 lines**;
+  `line_velocity.py` is 178. `SiteSession.__init__` builds
+  `self.line_velocity` right after `self.line_corrections`, lending it
+  `require_site`, `mark_dirty`, `replace_line` and `find_line`
+  (convention 3). The moved code differs from the original only in the
+  planned rewrites. The three hand swaps became `self._replace_line(key,
+  new_line)` (call 41), and in those three methods `site =
+  self._require_site()` became `self._require_site()`, since nothing
+  reads `site` any more (call 48). Two `self._lines_by_key.get(…)` became
+  `self._find_line(…)`. Five `self.line_for_key` calls and the five
+  `lines_changed` emits now go through `self._session`, and five
+  `self._set_dirty(True)` became `self._mark_dirty()`. Checked by undoing
+  those rewrites and comparing with the original block: identical.
+  session.py no longer imports `math`, `MAX_ANTSEP_M`, `StoredFit`,
+  `fit_number` or `SourceFit`. No fake or other class defines a moved
+  name, no test reaches in by a name string, and every caller was a
+  session (`session`, `s`, `self.session`, `plugin.session`, and once
+  `back`). 11 source calls in 4 files (plugin_parts/velocity_flow.py,
+  ui/velocity_dialog.py, ui/profile_dock.py, ui/survey_dock.py) and 292
+  test calls in tests/plugin_testing.py and 23 test files, the ones
+  listed above, now go through `session.line_velocity`. Each changed
+  file parses to the same syntax tree as before once `line_velocity.` is
+  taken out, apart from the two docstring pointers (call 48). Checks:
+  ruff; the pure tier (681 passed, 4 skipped); 58 QGIS test files (the
+  session files, every file that names a moved name or uses
+  plugin_testing's `apply_fit` or `override_every_line`, the files for
+  the four source modules edited, and the smoke set: 2,912 passed); `-m
+  real_data` (70 passed, 2 skipped).
+
+- [x] **Step 6. `MagGrids`** (session_mag.py, 311 lines, made a part).
+  `git mv` session_mag.py to `session_parts/mag_grids.py`.
+  `MagSessionMixin` becomes `MagGrids(session, *, require_site,
+  mark_dirty)`, held as `session.mag`, and `SiteSession` inherits only
+  `QObject`. `_mag_live` and `_current_mag_grid` move into the part with
+  their `__init__` comments. The session's own uses of them become calls
+  in the same places:
+  - `close_site`: `self.leave_mag_grid()` → `self.mag.leave_mag_grid()`,
+    and `self._mag_live.clear()` → `self.mag.clear_live_stacks()`;
+  - `remove_grid`: `self._mag_live.pop(grid_id, None)` and the
+    `leave_mag_grid` under it → `self.mag.forget_grid(grid_id)`, which
+    holds those three lines;
+  - `open_line`: `self.leave_mag_grid()` → `self.mag.leave_mag_grid()`.
+
+  In the moved code, `self.grid(…)` and `self.root` become
+  `self._session.…`, the signals `self._session.<signal>`, and the calls
+  among its own methods stay `self.…`. The module docstring is rewritten,
+  because it describes the mixin, which is gone. Careful: `mag_files`,
+  `mag_setup` and `mag_view` are also `Site` fields. Source callers:
+  plugin.py, plugin_parts/add_data_flow.py, plugin_parts/mag_export_flow.py,
+  plugin_parts/survey_clicks.py, ui/mag_dock.py, ui/mag_steps_page.py,
+  ui/mag_import_dialog.py, ui/mag_setup_dialog.py (and its docstring's
+  `SiteSession.change_mag_setup`, line 4), ui/edit_lines_dialog.py,
+  ui/survey_dock.py, ui/processing_dock.py. Tests that reach in:
+  conftest.py, test_plugin_session_mag, test_plugin_mag_steps_page,
+  test_plugin_mag_dock, test_plugin_mag_setup_dialog,
+  test_plugin_mag_import_dialog, test_plugin_edit_lines_mag,
+  test_plugin_edit_lines_mag_measure, test_plugin_edit_lines_apply,
+  test_plugin_survey_dock, test_plugin_panels_menu,
+  test_plugin_mag_export. Run: those and the session files. Lines after:
+  session.py about 1,485.
+
+  **Done 2026-12-18: session.py 1,461 → 1,456 lines**; session_mag.py
+  (311) is now `session_parts/mag_grids.py` (360), moved with `git mv`.
+  `SiteSession` inherits only `QObject`, and `__init__` builds
+  `self.mag = MagGrids(self, require_site=…, mark_dirty=…)` right after
+  `self.line_velocity`. `_mag_live` and `_current_mag_grid` moved into
+  `MagGrids.__init__` with their comments. Two new methods hold what the
+  session did to them (convention 4): `clear_live_stacks()`
+  (`close_site`, same place) and `forget_grid(grid_id)` (`remove_grid`'s
+  three lines, same place). `close_site` and `open_line` call
+  `self.mag.leave_mag_grid()` where they called `self.leave_mag_grid()`.
+  The moved class body differs from the mixin's only in the planned
+  rewrites: two `processing_target_changed`, three `mag_changed`, two
+  `mag_steps_changed` and two `presets_changed` emits now go through
+  `self._session`, as do `self.root` and two `self.grid(…)` calls, and
+  nine `self._set_dirty(True)` became `self._mark_dirty()`. Checked by
+  undoing those rewrites and comparing with the mixin's body: identical.
+  The module and class docstrings are new (call 49). session.py no longer
+  imports `MagFile` or `MagReadings`. Callers: plugin.py needed no change
+  (its two `open_mag_grid` hits are `SurveyClicks`' own slot, since plugin
+  step 5). The only other class defining a moved name is `SurveyClicks`
+  (`open_mag_grid`), and no call on it was touched. No `Site` field was
+  touched: `site.mag_files`, `site.mag_setup` and `site.mag_view` are read
+  without a call. 80 source calls in 10 files (plugin_parts/add_data_flow.py,
+  mag_export_flow.py, survey_clicks.py; ui/edit_lines_dialog.py,
+  mag_dock.py, mag_import_dialog.py, mag_setup_dialog.py,
+  mag_steps_page.py, processing_dock.py, survey_dock.py) and 332 test
+  calls in conftest.py and 11 test files now go through `session.mag`
+  (receivers `session`, `self.session`, `s`, `again`, `plugin.session`,
+  `world.session`, `shown_plugin.session`). By hand: the `World` fixture in
+  test_plugin_mag_steps_page.py connects `session.mag.open_mag_grid`, and
+  `test_a_gpr_click_still_turns_the_map_page_when_processing_cannot_follow`
+  patches `leave_mag_grid` on `session.mag` (call 49).
+  mag_setup_dialog.py's docstring now says `MagGrids.change_mag_setup`. Each changed file parses to the same
+  syntax tree as before once `mag.` is taken out, apart from those three
+  hand edits. Checks: ruff; the pure tier (681 passed, 4 skipped);
+  42 QGIS test files (the session files, every file that names a moved
+  name or uses conftest's `mag_site`, the files for the ten source modules
+  edited, and the smoke set: 1,807 passed); `-m real_data` (70 passed, 2
+  skipped).
+
+- [x] **Step 7. Tidy session.py.** Add a paragraph to the module
+  docstring saying which parts hold which jobs and what stays; the first
+  paragraph and the main-thread note stay word for word. Check that each
+  `# ----` section comment still names what is under it. Drop any import
+  nothing uses (ruff's F401 will have caught each one as its code moved).
+  Run: the session files and the smoke set. Lines after: about 1,500.
+
+  **Done 2026-12-18: session.py 1,456 → 1,481 lines.** The module
+  docstring has two new paragraphs after the main-thread note, which stays
+  word for word, as does the first paragraph. The first lists the five
+  parts by the attribute that holds each (`picks`, `slice_choices`,
+  `line_corrections`, `line_velocity`, `mag`), with its module and its
+  job. The second names `geopackage_file.py` and says what stays, in the
+  order of the section comments. session_parts/__init__.py's docstring
+  gains one clause saying that session.py's module docstring lists the
+  parts. Section comments: every `# ----` comment names what is under it
+  but one, and that one did before the split as well. `# ---- the loaded
+  lines' memory (#32)` sat over `channel`, `set_channel`, `set_trace`,
+  `set_selection` and `clear_selection` as well as the four budget
+  methods. The budget block (its heading, `loaded_bytes`, `_line_bytes`,
+  `_shown` and `_keep_to_budget`: 55 lines) now follows
+  `clear_selection`, just before `# ---- preview`, so `# ---- current
+  line, samples, cursor` heads the channel, cursor and selection methods
+  (call 50). No code changed: every method of the class parses to the
+  same syntax tree as before, and only their order moved.
+  `resolved_velocity` (under `# ---- lines`) and `grid_depth_velocity`
+  and `grid_depth_line` (under `# ---- cuts`) are where they stood before
+  the split. No import to drop: ruff's F401 finds none, and session.py's
+  own `_log` is still used by `line_zero` (call 39). Checks: ruff; the
+  pure tier (681 passed, 4 skipped); the six session files and the smoke
+  set (10 files: 459 passed); `-m real_data` (70 passed, 2
+  skipped).
+
+Then, as the rules say: the whole QGIS tier (`qgis_tests.sh full`), the
+session's section of `docs/code-map.md` (session.py and each
+`session_parts` module), "The big pieces"' line for the open site (it
+should then name `session_parts/`), and session.py marked done.
+
+**Done 2026-12-18: session.py is done, at 1,481 lines** (2,625 when the
+split started, plus the 311-line mixin in session_mag.py). The seven
+files in `session_parts/` (six modules and the package's `__init__.py`)
+hold 1,776 lines between them. The whole QGIS tier
+(`qgis_tests.sh full`, run alone, 56 min 46 s) gave 4,626 passed, 2
+skipped, 1 failed.
+The one failure is call 35's known test,
+`test_plugin_cut_sections.py::test_an_open_cut_shows_the_message_when_its_engine_goes_away`,
+and it failed the same way as before: no `slice_changed` reached the cut
+sections before the test looked. The suite's slow-fill calibration put
+the machine at 1.57–1.64 times its reference times, and the processor
+read 2.2 GHz partway through. Under "Running the checks", a whole-tier
+run where this is the only failure counts as passing. The counts are the
+same as plugin.py's whole-tier run (4,626 passed, 2 skipped, 1 failed),
+as they should be when tests change only in how they reach the code. The
+session's section of `docs/code-map.md` is written: session.py and
+`session_parts/__init__.py`, then the six modules under four `###`
+headings. Each line ends with where the work goes next, checked against
+the imports and the callers (call 51). "The big pieces"' line for the
+open site now names `session_parts/`, and the map's intro says it covers
+the plugin's area and the open site's. No other line of the map named
+session.py's moved code, so nothing else needed fixing. Checks: ruff;
+the pure tier; `qgis_tests.sh full`.
+
+---
+
 ## Calls to check
 
 Judgement calls made while planning, for the maintainer to review.
@@ -1896,3 +2462,318 @@ the old home) was added after the review.
       - a comment in `unload`;
       - "The big pieces" and `###` headings in `docs/code-map.md`, which
         settles (c).
+
+### session.py (calls 36–51)
+
+36. **Parts held as attributes, and callers changed to reach them.**
+    `session.add_pick(…)` becomes `session.picks.add_pick(…)`,
+    `session.slice_source(…)` becomes `session.slice_choices.slice_source(…)`,
+    and so on, in the source and the tests. The rules forbid methods that
+    only forward, so this is the only way to move a job out of a class
+    that the whole plugin calls. The parts go in a new package,
+    `session_parts/`, beside `plugin_parts/`, rather than as more
+    `session_*.py` modules at the top level. The signals stay on the
+    session, because every panel connects to them. The six moves change
+    about 27 source files and 58 test files, all of them only in how they
+    reach the code. The biggest is step 3 (about 430 test calls in 19
+    files); steps 2, 5 and 6 each touch 12 to 25 test files.
+37. **session.py stays at about 1,500 lines** after the plan, nearly
+    twice the 800-line guide; `SiteSession` would be about 1,300. What
+    stays shares three pieces of private state (the line index, the
+    loaded samples, the working item) or is read from most of the
+    plugin's files (`line_for_key`, `grid`, `keys`, `stack_for`,
+    `open_line`, `set_profiles`, …). Going further would take one of
+    these:
+    - a `SiteLines` part holding the line index with every line read and
+      write (about 650 lines with Edit lines…). Every call
+      to `line_for_key`, `keys`, `line_key`, `keys_on_grid`, `ruled_for`
+      and `grid_for_line` would then change: `line_for_key` alone has 107
+      source calls in 24 files and about 590 test calls in 47;
+    - a `LoadedLines` part for the samples and the memory budget (#32,
+      about 95 lines), with about five new methods that the session calls
+      back (store a line's profiles, forget one, forget all, keep to the
+      budget given the lines that must stay, choose a channel);
+    - a `Cuts` part, leaving `remove_cut` and `_reset_cuts` behind,
+      because they reset the working item.
+
+    I judged each of these a worse split than leaving the code where it
+    is. If you want any of them, say which, and it can be planned after
+    step 7.
+38. **Moved comments keep their words even where "here" changes
+    meaning.** For example, `set_pick_store`'s docstring says the
+    working-line guard "belongs here beside `set_trace`'s and
+    `set_selection`'s identical guards". After step 2 the guard is in
+    `Picks`, a part of the session, while `set_trace` stays in
+    session.py. The point the docstring makes (refuse in the session,
+    where no caller can forget) still holds, since `Picks` is the
+    session's part. The rules say to move comments word for word, so
+    they are not reworded; the module docstring says the part belongs to
+    the session.
+39. **geopackage_file.py logs through log.py's `log`** (imported as
+    `_log`, so the moved lines stay word for word). It uses the same tag
+    ("nsgeo") and default level (Warning) as session.py's own `_log`,
+    which stays for `line_zero`. The other choice was a third copy of the
+    same two-line function, which is what log.py exists to prevent.
+40. **`remove_grid` keeps its edits of the site's own fields**:
+    `slice_sources`, `import_presets`, `site_view`, `mag_files`,
+    `mag_stacks`, `mag_view` and `cuts`. Removing a grid is one change,
+    with one dirty mark and one set of signals at the end, and the method
+    reads as the list of what a grid takes with it. Only state a part
+    owns moves into a part's method (`MagGrids.forget_grid`: the live mag
+    stack and the Processing panel's mag target).
+41. **Step 5's small rewrites.** (a) `apply_line_velocity`,
+    `add_velocity_fit` and `remove_velocity_fit` write
+    `site.lines[site.lines.index(line)] = new_line` and
+    `self._lines_by_key[key] = new_line` themselves. `_replace_line`
+    writes exactly those two, for the line `line_for_key` returned a line
+    earlier. In the part, each pair becomes `self._replace_line(key,
+    new_line)`, because the part cannot reach `_lines_by_key`. Same
+    writes, same order, nothing emitted in between. (b)
+    `resolved_velocity`, `grid_depth_velocity` and `grid_depth_line`
+    stay on the session. They decide which velocity applies, including a
+    cut's from its grid. `Picks`, layers.py and five other modules call
+    them, and they need the cuts, which stay.
+42. **A part and the session refer to each other**, so a session is now
+    always freed by Python's cycle collector rather than the moment its
+    last reference goes. In the plugin it already was: SiteLayers
+    registers itself as the pick store, a cycle `set_pick_store`'s
+    docstring records, and `plugin_parts` hold the plugin the same way.
+    Nothing watches a session's destruction (no `weakref`, no `destroyed`
+    connection), and the test suite's `qgis_app` fixture collects cycles
+    before `exitQgis()`. So I judged it unobservable. Only tests that
+    build a session without layers see the change.
+43. **Names.** (a) `line_corrections.py` holds trims, kept rows, GPS
+    carry decisions and a GPS line's destagger: the fixes an operator
+    makes to one line's own record, most of them from the Profile panel's
+    Trim mode suggestions. "Kept rows" are not strictly corrections, but
+    they are decisions about the same suggestions. (b) `slice_choices.py`
+    also holds the preset an import starts on (`import_preset`,
+    `remember_import_preset`, `import_sets_slice_preset`): they sat in the
+    same section of session.py, and an import into an empty grid sets the
+    grid's Slices preset. (c) The mag part is `session.mag`, not
+    `session.mag_grids`, because `mag_grids()` is one of its own methods.
+    `session.mag.mag_grids()` stutters, but the rules keep method names.
+44. **Step 6 turns the mixin into a part although session_mag.py is not
+    in the list of big files.** The rules forbid mixins and spreading one
+    class's methods across files, and `MagSessionMixin` is exactly that.
+    It was your own move (#306 item 8, 2026-12-08), made so that "every
+    call stays on the session where its callers use it". Step 6 changes
+    about 80 calls in 11 source files and about 300 in 12 test files. If
+    you would rather keep the mixin, drop step 6; nothing else depends on
+    it.
+45. **Step 2's small choices.** (a) One moved message, "a pick is
+    deleted on the working line (…), not …; select the line on the map
+    to work on it", is now three f-string pieces instead of two, because
+    `self._session.current_key` took its first line past 100 columns.
+    The text is the same. `ruff format` also re-wrapped five test lines
+    that the longer `session.picks.…` path took past 100 columns. (b)
+    Comments that named the old home now name the new one:
+    `SiteSession.add_pick` became `Picks.add_pick` (three in layers.py,
+    two in tests), `session.add_pick` and `session.delete_pick` became
+    `session.picks.…` (five in ui/profile_dock.py, one in
+    plugin_parts/profile_picks.py, and test comments in
+    test_no_orphan_signals, test_plugin_loads and test_plugin_profile_view),
+    and profile_picks.py's module docstring now names
+    session_parts/picks.py. Two places say "Spec §4.1 names
+    `session.add_pick`" (the moved `set_pick_store` docstring and a test
+    docstring in test_plugin_layers.py). They quote the name the spec
+    used, so they stay as written. So do bare mentions such as "an
+    unrelated `add_pick`", which name no home. (c) `Picks` imports
+    `SiteSession` only for type checking (`if TYPE_CHECKING:`), as
+    velocity_records.py does, because session.py imports picks.py. (d)
+    The `# ---- picks (spec §4)` section comment moved into `Picks`,
+    above `pick_store`, so the spec pointer stays. In a class that holds
+    only picks it says less than it did; step 7 can drop it if you
+    prefer. (e) The moved `derived_pick_fields` comment says the plain
+    list "keeps numpy out of session.py's imports entirely". It was
+    already untrue (session.py imports numpy for the memory budget), and
+    it now sits in picks.py. It stays word for word, as call 38 says.
+46. **Step 3's small choices.** (a) Two tests spy on the session's
+    methods by name, to prove that an export reads nothing off the GUI
+    thread:
+    `test_a_real_export_touches_no_live_engine_or_session_off_the_gui_thread`
+    (test_plugin_slice_export_dialogs.py) and
+    `test_a_real_site_export_touches_no_live_engine_or_session_off_the_gui_thread`
+    (test_plugin_site_scope.py). Each looped over names on the session,
+    `grid_gain` among them. The first guards each name with `hasattr`,
+    so after the move it would have skipped `grid_gain` silently and
+    still passed, spying on less than before. Both loops now pair each
+    name with its owner (`s.slice_choices` for `grid_gain`), in the same
+    order and, in the first, with the same guard. What they assert is
+    unchanged. A spy on the part sees every call the spy on the session
+    saw, because every `grid_gain` call now goes through
+    `session.slice_choices`. (b) `ruff format` re-wrapped the lines that
+    the longer `session.slice_choices.…` path took past 100 columns, in
+    13 files, among them ui/slices_dock.py, ui/site_scope.py and the two
+    import dialogs. There a one-line conditional such as `entry = … if …
+    else None` now spans several lines. Layout only. (c) Comments that
+    name a moved method without naming its home stay as written, as in
+    call 45: `set_site_view` in ruling T2-c's notes (ui/site_scope.py and
+    its test), `slice_resolution` / `site_resolution` in
+    ui/fill_picture.py's docstring, and `remember_slice_resolution` in a
+    test docstring. The two that named `SiteSession.` (ui/slices_dock.py)
+    now name `SliceChoices.`. (d) The new module's docstring sends the
+    reader to ui/slices_dock.py and ui/site_scope.py, the two pages that
+    read and write most of these choices. The import dialogs, the mag
+    panel, the 3-D view, the surfaces and the ParaView export also call
+    it.
+47. **Step 4's small choices.** (a) Pointers that named the old home now
+    name the new one, and nothing else in them changed: `edit_lines`'
+    comment "re-attach before the signal (see `set_travel_shift`)" now
+    says `LineCorrections.set_travel_shift`; plugin_parts/line_edits_flow.py's
+    module docstring now says `set_travel_shift` is in
+    session_parts/line_corrections.py (its sentence re-wrapped); and two
+    test docstrings that began "`SiteSession.trim`" (test_plugin_trim_products,
+    test_plugin_surface_layers) now begin "`LineCorrections.trim`".
+    test_plugin_trim_session.py's module docstring, "the session's trim
+    edits", names no home and stays. (b) `is_gps_line` stays on the
+    session: it answers a question about a line and changes nothing, so
+    it is a lookup, not a correction. (c) The new
+    class has no `# ----` section comment. The moved methods sat inside
+    `# ---- lines`, which still heads the adding and removing that stay;
+    a class that holds one job needs no heading. (d) `ruff format`
+    re-wrapped the two test calls in test_plugin_trim_session.py that the
+    longer `session.line_corrections.…` path took past 100 columns. In
+    one the trailing comment "# nothing saved: silent" now follows the
+    closing parenthesis. Layout only. (e) The part holds
+    `require_site`, `replace_line` and `reattach_gps_sources` as bound
+    methods. No test patches any of them (grep, 2026-12-18). The one
+    patched method, `_set_dirty` in `test_set_travel_shift_is_one_change`,
+    is reached through the `mark_dirty` lambda, and that test passes.
+48. **Step 5's small choices.** (a) Beyond call 41's swap:
+    `apply_line_velocity`, `add_velocity_fit` and `remove_velocity_fit`
+    began `site = self._require_site()` and used `site` only for the
+    swap. With the swap gone, each now calls `self._require_site()`
+    without keeping the result; ruff's F841 refuses an unused name. The
+    check runs at the same point, and `_replace_line` checks again before
+    it writes. (b) Pointers that named the old home now name the new one,
+    and nothing else in them changed. plugin_parts/velocity_flow.py's
+    module docstring said the answers are written through "session.py's
+    `apply_grid_velocity`, `apply_line_velocity` and
+    `set_lines_velocity`"; it now names session.py's
+    `apply_grid_velocity` and session_parts/line_velocity.py's other two
+    (re-wrapped). test_plugin_antsep_session.py's module docstring began
+    "`SiteSession.set_antenna_sep`" and now begins
+    "`LineVelocity.set_antenna_sep`". A comment in test_plugin_session.py,
+    "apply_line_velocity swaps in a new Line object at the same key",
+    names no home and stays. (c) `resolved_velocity` now follows
+    `move_lines` directly, under `# ---- lines`, where the velocity
+    methods sat before; step 7 checks the section comments. The new class
+    has no `# ----` heading, as in call 47 (c). (d) `ruff format`
+    re-wrapped the lines that the longer `session.line_velocity.…` path
+    took past 100 columns: one call in ui/profile_dock.py
+    (`_apply_velocity_to_line`), one condition in ui/velocity_dialog.py
+    (`_applied_ref`, now `if (… or …):` over four lines), and calls in
+    test_plugin_layers, test_plugin_slices_dock, test_plugin_survey_dock,
+    test_plugin_velocity_dialog and test_plugin_velocity_fit. Layout
+    only. (e) The module docstring sends the reader to
+    ui/velocity_dialog.py, which lists the fits and their records and
+    calls four of the seven methods. It also names the other callers:
+    ui/profile_dock.py (a fit stored and applied), the Survey panel's Set
+    velocity… items in plugin_parts/velocity_flow.py, and its Clear
+    velocity override in ui/survey_dock.py. (f) `find_line` is a lambda
+    (convention 3), because `_install` and `close_site` replace
+    `_lines_by_key`. `require_site` and `replace_line` are bound methods,
+    and no test patches either (grep, 2026-12-18).
+49. **Step 6's small choices.** (a) `_mag_live` and `_current_mag_grid`
+    are now set in `MagGrids.__init__`, which runs after the session's
+    other parts are built, rather than beside `_site` and `_current_key`
+    in the session's own fields. Nothing reads them in between, so this
+    cannot be seen. Their comments moved word for word. (b) The two new
+    methods, `clear_live_stacks` and `forget_grid`, sit right after
+    `__init__`, as `Picks.clear_history` does, and their docstrings name
+    the session method that calls them. `forget_grid` holds the three
+    lines `remove_grid` had, in the same order, so the Processing panel
+    still leaves a removed mag grid at the same point of the removal.
+    (c) The module and class docstrings are new, because the old ones
+    described the mixin ("not usable on its own", the fields `SiteSession`
+    supplies). The module docstring keeps the main-thread note and says
+    that #306 first moved this code out of session.py as a mixin. It sends
+    the reader to ui/mag_dock.py and ui/mag_steps_page.py, and names the
+    import, Change setup… and Edit lines… dialogs. The three `# ----`
+    section comments moved word for word. (d) Two test lines changed by
+    hand. The `World` fixture in test_plugin_mag_steps_page.py connected
+    the Mag page's `grid_chosen` to `session.open_mag_grid`; it now
+    connects `session.mag.open_mag_grid`. The part is held by the session,
+    so the connection lives as long as before. The plugin itself connects
+    `grid_chosen` to `SurveyClicks.open_mag_grid`, which is unchanged.
+    `test_a_gpr_click_still_turns_the_map_page_when_processing_cannot_follow`
+    patched `leave_mag_grid` on the session; it now patches it on
+    `session.mag`, which is where `SurveyClicks` now reaches it. (e) `ruff
+    format` re-wrapped the lines that the longer `session.mag.…` path took
+    past 100 columns: one lambda call in ui/mag_steps_page.py
+    (`move_selected`'s `move_mag_step`), one f-string append in
+    ui/survey_dock.py (`magnetometer file …`), and calls in
+    test_plugin_mag_dock,
+    test_plugin_mag_steps_page and test_plugin_session_mag. Layout only.
+    (f) `require_site` is a bound method, as in steps 4 and 5; no test
+    patches `_require_site` (grep, 2026-12-18). The one `_set_dirty`
+    patch (test_plugin_session.py) is reached through the `mark_dirty`
+    lambda. (g) `session.mag.mag_grids()` and the like stutter, as call
+    43 (c) foresaw; the rules keep method names.
+50. **Step 7's small choices.** (a) The memory budget block moved
+    below the cursor methods. It was the one section comment in
+    session.py that misnamed what was under it, and it already did in
+    the session.py the split started from (bcd827ce, lines 2137–2236),
+    so the split did not cause it. I moved the block rather than add a
+    new heading over `channel`, because then the two headings that were
+    already there both say what is under them, with no new words. Only
+    the order changed; to undo it, move the 55 lines back above
+    `channel`. (b) The module docstring lists the parts by attribute,
+    with the module and the job, then says what stays, in section order.
+    The package docstring points at that list rather than repeating it,
+    so there is one list to keep true. (c) Two headings were left as
+    they stood before the split: `# ---- GPR grids` also heads
+    `line_for_key` and `ruled_for`, and `# ---- cuts` also heads
+    `grid_depth_velocity` and `grid_depth_line`, which hand a cut its
+    grid's velocity. Neither is wrong enough to need a move, and the
+    rules say not to rewrite comments on code that is not moving. (d)
+    session.py ends at 1,481 lines, near the plan's 1,500, for call 37's
+    reasons. The parts' own section comments were left as they moved,
+    including `# ---- picks (spec §4)` in `Picks` (call 45 (d)).
+51. **The session's section of the code map.** (a) It ends each line
+    with "→" and where the work goes next, as the run's rules ask. The
+    plugin's section, written and reviewed before, has no "→" pointers;
+    I left it as it is, because this step finishes session.py, not
+    plugin.py. Say if you want them added there too. (b) Each pointer
+    was checked against the code: session.py imports `load_site` and
+    `save_site` from the core's `project.py`, and `SiteLayers` connects
+    to its signals; `SiteLayers` reads `gpkg_path` and registers itself
+    with `session.picks.set_pick_store`; `plugin_parts/profile_picks.py`
+    calls `session.picks`; `ui/profile_dock.py` and
+    `plugin_parts/line_edits_flow.py` call `session.line_corrections`,
+    which imports its trim arithmetic from the core's `model/trim.py`;
+    `ui/velocity_dialog.py` calls `session.line_velocity`, which imports
+    `StoredFit` from the core's `velocity_fit.py`; `ui/slices_dock.py`
+    and `ui/site_scope.py` call `session.slice_choices`; `ui/mag_dock.py`
+    and `ui/mag_steps_page.py` call `session.mag`, which imports
+    `MagFile`, `MagReadings`, `MagSetup` and `default_mag_stack` from
+    the core's `mag/`. (c) Pointers that point backwards, to the code
+    that asks the part for something ("the requests come from …", "asked
+    for by …"), are used where nothing downstream is more useful to open
+    next. A part like `LineCorrections` mostly answers a panel. (d) The
+    four headings group the parts in the user's terms ("Opening a site",
+    "What you do on a profile", "What the Slices page remembers",
+    "Magnetometer"), with each part's attribute in brackets, so a reader
+    who sees `session.mag` in the code can find it. (e) "The big pieces"
+    gained one sentence for the open site, naming five of the jobs that
+    are now parts and two attributes as examples. The bullet's first
+    three sentences are as they were.
+
+    **Settled 2026-12-18, in review on PR #325.**
+    - Call 37: session.py stops at about 1,500 lines. No `SiteLines`,
+      `LoadedLines` or `Cuts` part.
+    - Call 44: the maintainer keeps `session.mag`. The #306 mixin stays
+      gone.
+    - Calls 38 and 45 (d), (e): a comment moved word for word can say
+      something untrue in its new place. The review fixed four such
+      comments in picks.py, among them "keeps numpy out of session.py's
+      imports". It also fixed one sentence in session.py's module
+      docstring (a mag grid's steps change through `session.mag`), and two
+      comments the plugin split left naming plugin.py (layers.py's and
+      picks.py's "`plugin.py`'s relay", and grid_dialog.py's
+      `clear_if_current`).
+    - Call 51 (a): the plugin's section of the code map now ends each line
+      with a checked → pointer, like the session's.
+    - `mark_dirty` is `SiteSession._mark_dirty` rather than four copies of
+      a lambda (convention 3).

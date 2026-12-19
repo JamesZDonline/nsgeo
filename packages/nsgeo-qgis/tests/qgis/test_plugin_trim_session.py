@@ -53,13 +53,13 @@ def test_trim_then_undo_restores_the_line(setup):
     session, key, _ = setup
     before = session.line_for_key(key)
     session._set_dirty(False)
-    session.trim(key, Trim(5, 9, "yours"))
+    session.line_corrections.trim(key, Trim(5, 9, "yours"))
     assert session.line_for_key(key).trims == (Trim(5, 9, "yours"),)
-    session.undo_trim(key, 0)
+    session.line_corrections.undo_trim(key, 0)
     assert (session.line_for_key(key).trims, session.line_for_key(key).kept) == ((), ())
-    session.keep(key, Trim(20, 30, "spin", "Spin filler"))
+    session.line_corrections.keep(key, Trim(20, 30, "spin", "Spin filler"))
     assert session.line_for_key(key).trims == ()
-    session.undo_keep(key, 0)
+    session.line_corrections.undo_keep(key, 0)
     assert (session.line_for_key(key).trims, session.line_for_key(key).kept) == ((), ())
     assert session.line_for_key(key).placement == before.placement
 
@@ -69,10 +69,10 @@ def test_trim_marks_the_site_dirty_and_emits(setup):
     session._set_dirty(False)
     seen = []
     session.trims_changed.connect(seen.append)
-    session.trim(key, Trim(5, 9, "yours"))
+    session.line_corrections.trim(key, Trim(5, 9, "yours"))
     assert session.dirty
     assert seen == [key]
-    session.move_trim(key, 0, 6, 10)
+    session.line_corrections.move_trim(key, 0, 6, 10)
     assert session.line_for_key(key).trims == (Trim(6, 10, "yours"),)
     assert seen == [key, key]
 
@@ -81,7 +81,7 @@ def test_trims_survive_edit_lines(setup):
     from nsgeo_qgis.line_edit import LineEdit
 
     session, key, _ = setup
-    session.trim(key, Trim(5, 9, "yours"))
+    session.line_corrections.trim(key, Trim(5, 9, "yours"))
     placement = session.line_for_key(key).placement
     session.edit_lines([LineEdit(key, placement, offset=1.75)])  # Move to grid / offset path
     assert session.line_for_key(key).trims == (Trim(5, 9, "yours"),)
@@ -89,8 +89,8 @@ def test_trims_survive_edit_lines(setup):
 
 def test_trims_survive_a_travel_shift(qgis_app, tmp_path):
     session, key = _gps_site(tmp_path)
-    session.trim(key, Trim(5, 9, "yours"))
-    session.set_travel_shift([key], 0.3)
+    session.line_corrections.trim(key, Trim(5, 9, "yours"))
+    session.line_corrections.set_travel_shift([key], 0.3)
     assert session.line_for_key(key).placement.travel_shift == 0.3
     assert session.line_for_key(key).trims == (Trim(5, 9, "yours"),)
 
@@ -101,7 +101,7 @@ def test_a_trim_re_attaches_the_stack_source_without_the_trimmed_traces(setup):
     session.set_profiles(key, line.load())
     stack = session.stack_for(key)
     assert stack.source is not None and stack.source.data.shape[1] == N
-    session.trim(key, Trim(5, 9, "yours"))
+    session.line_corrections.trim(key, Trim(5, 9, "yours"))
     source = session.stack_for(key).source
     assert source.data.shape[1] == N - 5
     assert not set(range(5, 10)) & set(source.trace_index.tolist())
@@ -122,18 +122,18 @@ def _gps_site(tmp_path):
 
 def test_no_op_edits_neither_emit_nor_dirty(setup):
     session, key, _ = setup
-    session.trim(key, Trim(10, 30, "yours"))
+    session.line_corrections.trim(key, Trim(10, 30, "yours"))
     session._set_dirty(False)
     seen = []
     session.trims_changed.connect(seen.append)
-    session.trim(key, Trim(12, 20, "yours"))  # wholly inside an existing trim
-    session.move_trim(key, 0, 10, 30)  # to where it is
+    session.line_corrections.trim(key, Trim(12, 20, "yours"))  # wholly inside an existing trim
+    session.line_corrections.move_trim(key, 0, 10, 30)  # to where it is
     assert not session.dirty
     assert seen == []
     with pytest.raises(IndexError):
-        session.undo_trim(key, 5)
+        session.line_corrections.undo_trim(key, 5)
     with pytest.raises(IndexError):
-        session.undo_keep(key, 0)
+        session.line_corrections.undo_keep(key, 0)
     assert not session.dirty and seen == []
 
 
@@ -144,8 +144,8 @@ def test_a_trimmed_suggestion_stays_hidden_after_its_trim_moves_inward(setup, mo
     )
     service.request([key])
     _wait(service, session, key)
-    session.trim(key, Trim(10, 29, "spin", "Spin filler"))
-    session.move_trim(key, 0, 12, 29)
+    session.line_corrections.trim(key, Trim(10, 29, "spin", "Spin filler"))
+    session.line_corrections.move_trim(key, 0, 12, 29)
     assert service.suggestions(key) == []
 
 
@@ -230,7 +230,7 @@ def test_a_travel_shift_recomputes_a_gps_line_but_not_a_tape_line(qgis_app, tmp_
     service.request([key])
     service.settle(20.0)
     assert len(calls) == 1
-    session.set_travel_shift([key], 0.3)
+    session.line_corrections.set_travel_shift([key], 0.3)
     assert service.suggestions(key) is None
     service.request([key])
     service.settle(20.0)
@@ -248,7 +248,7 @@ def test_keep_hides_a_suggestion_it_mostly_covers(setup, monkeypatch):
     service.request([key])
     found = _wait(service, session, key)
     assert [(s.first, s.last) for s in found] == [(10, 29), (40, 55)]
-    session.keep(key, Trim(10, 29, "spin", "Spin filler"))
+    session.line_corrections.keep(key, Trim(10, 29, "spin", "Spin filler"))
     assert [(s.first, s.last) for s in service.suggestions(key)] == [(40, 55)]
 
 
@@ -265,7 +265,7 @@ def test_suggestions_exclude_trimmed_ranges(setup, monkeypatch):
     service.request([key])
     _wait(service, session, key)
     assert ready == [key]
-    session.trim(key, Trim(10, 29, "spin", "Spin filler"))
+    session.line_corrections.trim(key, Trim(10, 29, "spin", "Spin filler"))
     assert [(s.first, s.last) for s in service.suggestions(key)] == [(40, 55)]
     assert session.line_for_key(key).trims == (Trim(10, 29, "spin", "Spin filler"),)
 
@@ -301,10 +301,10 @@ def test_a_suggestion_touched_by_a_spin_trim_is_decided(setup, monkeypatch):
     )
     service.request([key])
     _wait(service, session, key)
-    session.trim(key, Trim(10, 14, "yours"))
+    session.line_corrections.trim(key, Trim(10, 14, "yours"))
     assert service.suggestions(key) == [Suggestion(10, 29, "Spin filler")]
-    session.undo_trim(key, 0)
-    session.trim(key, Trim(10, 14, "spin", "Spin filler"))
+    session.line_corrections.undo_trim(key, 0)
+    session.line_corrections.trim(key, Trim(10, 14, "spin", "Spin filler"))
     assert service.suggestions(key) == []
 
 
@@ -318,9 +318,11 @@ def test_trimming_a_suggestion_that_straddles_a_trim_trims_both_sides(setup, mon
     )
     service.request([key])
     _wait(service, session, key)
-    session.trim(key, Trim(20, 24, "yours"))
+    session.line_corrections.trim(key, Trim(20, 24, "yours"))
     (suggestion,) = service.suggestions(key)
-    session.trim(key, Trim(suggestion.first, suggestion.last, "spin", suggestion.reason))
+    session.line_corrections.trim(
+        key, Trim(suggestion.first, suggestion.last, "spin", suggestion.reason)
+    )
     assert session.line_for_key(key).trims == (
         Trim(10, 19, "spin", "Spin filler"),
         Trim(20, 24, "yours"),
@@ -368,12 +370,12 @@ def test_not_a_carry_is_one_change_and_undo_puts_it_back(gps_session):
     session, tmp_path = gps_session
     key = _carried_in(session, tmp_path)
     changed = _Count(session.lines_changed)
-    session.set_not_a_carry(key, 39, 40, True)
+    session.line_corrections.set_not_a_carry(key, 39, 40, True)
     assert changed.n == 1 and session.dirty
     assert session.line_for_key(key).placement.not_carries == ((39, 40),)
-    session.set_not_a_carry(key, 39, 40, True)
+    session.line_corrections.set_not_a_carry(key, 39, 40, True)
     assert changed.n == 1
-    session.set_not_a_carry(key, 39, 40, False)
+    session.line_corrections.set_not_a_carry(key, 39, 40, False)
     assert changed.n == 2
     assert session.line_for_key(key).placement.not_carries == ()
 
@@ -388,25 +390,25 @@ def test_not_a_carry_refuses_a_tape_line_an_unknown_key_and_a_non_carry(gps_sess
     session.save()
     changed = _Count(session.lines_changed)
     with pytest.raises(KeyError):
-        session.set_not_a_carry("nope", 39, 40, True)
+        session.line_corrections.set_not_a_carry("nope", 39, 40, True)
     with pytest.raises(ValueError, match="FILE__009 is not a GPS line"):
-        session.set_not_a_carry(tape, 39, 40, True)
+        session.line_corrections.set_not_a_carry(tape, 39, 40, True)
     with pytest.raises(ValueError, match="traces 10\u201320 are not a carry of FILE__003"):
-        session.set_not_a_carry(key, 10, 20, True)
+        session.line_corrections.set_not_a_carry(key, 10, 20, True)
     assert changed.n == 0 and not session.dirty
     assert session.line_for_key(key).placement.not_carries == ()
-    session.set_not_a_carry(key, 10, 20, False)  # nothing saved: a no-op
+    session.line_corrections.set_not_a_carry(key, 10, 20, False)  # nothing saved: a no-op
     assert changed.n == 0 and not session.dirty
 
 
 def test_not_a_carry_leaves_trims_and_kept_rows_alone(gps_session):
     session, tmp_path = gps_session
     key = _carried_in(session, tmp_path)
-    session.trim(key, Trim(41, 45))
-    session.keep(key, Trim(30, 38))
+    session.line_corrections.trim(key, Trim(41, 45))
+    session.line_corrections.keep(key, Trim(30, 38))
     before = session.line_for_key(key)
-    session.set_not_a_carry(key, 39, 40, True)
-    session.set_not_a_carry(key, 39, 40, False)
+    session.line_corrections.set_not_a_carry(key, 39, 40, True)
+    session.line_corrections.set_not_a_carry(key, 39, 40, False)
     after = session.line_for_key(key)
     assert after.trims == before.trims and after.kept == before.kept
 
@@ -414,23 +416,23 @@ def test_not_a_carry_leaves_trims_and_kept_rows_alone(gps_session):
 def test_not_a_carry_with_numpy_ints_stores_plain_ints(gps_session):
     session, tmp_path = gps_session
     key = _carried_in(session, tmp_path)
-    session.set_not_a_carry(key, np.int64(39), np.int64(40), True)
+    session.line_corrections.set_not_a_carry(key, np.int64(39), np.int64(40), True)
     saved = session.line_for_key(key).placement.not_carries
     assert saved == ((39, 40),)
     assert all(type(t) is int for t in saved[0])
-    session.set_not_a_carry(key, np.int64(39), np.int64(40), False)
+    session.line_corrections.set_not_a_carry(key, np.int64(39), np.int64(40), False)
     assert session.line_for_key(key).placement.not_carries == ()
 
 
 def test_a_trim_inside_a_rejected_window_is_untouched_by_the_edit_and_its_undo(gps_session):
     session, tmp_path = gps_session
     key = _carried_in(session, tmp_path, first=34)
-    session.trim(key, Trim(36, 37))
+    session.line_corrections.trim(key, Trim(36, 37))
     before = session.line_for_key(key)
-    session.set_not_a_carry(key, 34, 40, True)
+    session.line_corrections.set_not_a_carry(key, 34, 40, True)
     rejected = session.line_for_key(key)
     assert rejected.trims == before.trims and rejected.kept == before.kept
-    session.set_not_a_carry(key, 34, 40, False)
+    session.line_corrections.set_not_a_carry(key, 34, 40, False)
     after = session.line_for_key(key)
     assert after.trims == before.trims and after.kept == before.kept
 
@@ -446,19 +448,19 @@ def test_a_pick_on_a_gps_line_follows_a_rejected_carry(gps_session):
     try:
         key = _carried_in(session, tmp_path, first=34)
         session.open_line(key)
-        session.add_pick(key, 37, 20.0)
+        session.picks.add_pick(key, 37, 20.0)
 
         def where():
             p = next(layers.layers["picks"].getFeatures()).geometry().asPoint()
             return p.x(), p.y()
 
         before = where()
-        session.set_not_a_carry(key, 34, 40, True)
+        session.line_corrections.set_not_a_carry(key, 34, 40, True)
         moved = where()
         line = session.line_for_key(key)
         assert moved == pytest.approx(tuple(line.trace_coords({})[37]), abs=1e-6)
         assert math.hypot(moved[0] - before[0], moved[1] - before[1]) > 0.1
-        session.set_not_a_carry(key, 34, 40, False)
+        session.line_corrections.set_not_a_carry(key, 34, 40, False)
         assert where() == pytest.approx(before, abs=1e-6)
     finally:
         layers.detach()
@@ -486,19 +488,21 @@ def test_not_a_carry_rejects_and_restores_every_window_of_a_row(gps_session):
     (row,) = session.line_for_key(key).carries()
     assert row.windows == ((39, 40), (40, 41))
     seen = _signals(session)
-    session.set_not_a_carry(key, row.first, row.last, True)
+    session.line_corrections.set_not_a_carry(key, row.first, row.last, True)
     assert session.line_for_key(key).placement.not_carries == ((39, 40), (40, 41))
     assert seen[-1] == "carries_changed" and seen.count("lines_changed") == 1
     (rejected,) = session.line_for_key(key).carries()
     assert rejected.rejected
     n = len(seen)
-    session.set_not_a_carry(key, row.first, row.last, True)  # again: nothing
+    session.line_corrections.set_not_a_carry(key, row.first, row.last, True)  # again: nothing
     assert len(seen) == n
-    session.set_not_a_carry(key, row.first, row.last, False)
+    session.line_corrections.set_not_a_carry(key, row.first, row.last, False)
     assert session.line_for_key(key).placement.not_carries == ()
     assert seen[n:].count("carries_changed") == 1
     n = len(seen)
-    session.set_not_a_carry(key, row.first, row.last, False)  # nothing saved: silent
+    session.line_corrections.set_not_a_carry(
+        key, row.first, row.last, False
+    )  # nothing saved: silent
     assert len(seen) == n
 
 
@@ -514,9 +518,9 @@ def test_a_partly_saved_row_reads_carry_and_rejects_fully(gps_session):
     )
     (row,) = session.line_for_key(key).carries()
     assert not row.rejected
-    session.set_not_a_carry(key, row.first, row.last, True)
+    session.line_corrections.set_not_a_carry(key, row.first, row.last, True)
     assert set(session.line_for_key(key).placement.not_carries) == {(39, 40), (40, 41)}
-    session.set_not_a_carry(key, row.first, row.last, False)
+    session.line_corrections.set_not_a_carry(key, row.first, row.last, False)
     assert session.line_for_key(key).placement.not_carries == ()
 
 
@@ -526,22 +530,22 @@ def test_real_carry_is_light_and_undo_puts_it_back(gps_session):
     session.save()
     placement = session.line_for_key(key).placement
     seen = _signals(session)
-    session.set_real_carry(key, 39, 41, True)
+    session.line_corrections.set_real_carry(key, 39, 41, True)
     assert seen == ["carries_changed"] and session.dirty
     line = session.line_for_key(key)
     assert line.placement is placement
     assert line.real_carries == ((39, 40), (40, 41))
     assert line.carries()[0].real
-    session.set_real_carry(key, 39, 41, True)
+    session.line_corrections.set_real_carry(key, 39, 41, True)
     assert seen == ["carries_changed"]
     session.save()
     reopened = SiteSession()
     reopened.open_site(session._require_path())
     assert reopened.line_for_key(reopened.keys()[-1]).real_carries == ((39, 40), (40, 41))
-    session.set_real_carry(key, 39, 41, False)
+    session.line_corrections.set_real_carry(key, 39, 41, False)
     assert seen == ["carries_changed", "carries_changed"]
     assert session.line_for_key(key).real_carries == ()
-    session.set_real_carry(key, 39, 41, False)
+    session.line_corrections.set_real_carry(key, 39, 41, False)
     assert len(seen) == 2
 
 
@@ -552,17 +556,17 @@ def test_real_carry_normalises_numpy_ints_and_refuses(gps_session):
     path = synthetic_dzt(tmp_path / "raw", "FILE__009.DZT", n_traces=N, traces_per_metre=10.0)
     session.add_lines([Line.open(path, GridPlacement("A", "y", 1.0, 0.0, 1, "one"))])
     tape = session.keys()[-1]
-    session.set_real_carry(key, np.int64(39), np.int64(41), True)
+    session.line_corrections.set_real_carry(key, np.int64(39), np.int64(41), True)
     saved = session.line_for_key(key).real_carries
     assert saved == ((39, 40), (40, 41))
     assert all(type(v) is int for pair in saved for v in pair)
     json.dumps(saved)
     with pytest.raises(KeyError):
-        session.set_real_carry("nope", 39, 41, True)
+        session.line_corrections.set_real_carry("nope", 39, 41, True)
     with pytest.raises(ValueError, match="FILE__009 is not a GPS line"):
-        session.set_real_carry(tape, 39, 41, True)
+        session.line_corrections.set_real_carry(tape, 39, 41, True)
     with pytest.raises(ValueError, match="traces 10\u201320 are not a carry of FILE__003"):
-        session.set_real_carry(key, 10, 20, True)
+        session.line_corrections.set_real_carry(key, 10, 20, True)
     assert session.line_for_key(key).real_carries == saved
-    session.set_real_carry(key, 10, 20, False)  # nothing saved for it: a no-op
+    session.line_corrections.set_real_carry(key, 10, 20, False)  # nothing saved for it: a no-op
     assert session.line_for_key(key).real_carries == saved

@@ -229,7 +229,7 @@ class Analysis3DFlow:
                 dialog.deleteLater()
             if not accepted:
                 return
-            session.remember_volume(grid_id, **choice.to_record())
+            session.slice_choices.remember_volume(grid_id, **choice.to_record())
             settings.setValue(_PARAVIEW_KEY, paraview)
             title = "Exporting for ParaView"
             progress, bar = self._export_progress(title, 0, show_now=True)

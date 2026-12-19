@@ -22,9 +22,9 @@ SHIFTS = (0.0, 0.1, -0.1, 0.0, 0.2, -0.2, 0.0, 0.05)
 
 
 def _correct(session, grid_id, scales=SCALES, shifts=SHIFTS):
-    mag = session.mag_file_on(grid_id)
-    session.set_mag_file(dataclasses.replace(mag, scales=scales, shifts=shifts))
-    return session.mag_file_on(grid_id)
+    mag = session.mag.mag_file_on(grid_id)
+    session.mag.set_mag_file(dataclasses.replace(mag, scales=scales, shifts=shifts))
+    return session.mag.mag_file_on(grid_id)
 
 
 @pytest.fixture
@@ -37,14 +37,14 @@ def dialog(mag_site):
 
 def _give_m2(session, root, **kw):
     path = synthetic_grad601(root / "raw" / "mag", "m2.dat", **kw)
-    session.set_mag_file(MagFile.open(path, "M2", MagSetup()))
-    return session.mag_file_on("M2")
+    session.mag.set_mag_file(MagFile.open(path, "M2", MagSetup()))
+    return session.mag.mag_file_on("M2")
 
 
 def test_the_dialog_opens_on_the_files_setup(mag_site):
     session, root = mag_site
     chosen = dataclasses.replace(MagSetup(), far_y=True, missing_run=7)
-    session.set_mag_file(dataclasses.replace(session.mag_file_on("M1"), setup=chosen))
+    session.mag.set_mag_file(dataclasses.replace(session.mag.mag_file_on("M1"), setup=chosen))
     d = MagSetupDialog(session, "M1")
     try:
         assert d.windowTitle() == "Change setup · m1.dat"
@@ -60,10 +60,10 @@ def test_the_dialog_opens_on_the_files_setup(mag_site):
 
 def test_changing_the_corner_moves_the_traverses(mag_site, dialog):
     session, _ = mag_site
-    before = session.mag_file_on("M1")
+    before = session.mag.mag_file_on("M1")
     dialog.form.set_setup(dataclasses.replace(before.setup, far_x=True))
     dialog.accept()
-    mag = session.mag_file_on("M1")
+    mag = session.mag.mag_file_on("M1")
     grid = session.grid("M1")
     assert mag.setup.far_x
     assert mag.traverses(grid)[0].placement.offset == pytest.approx(4 - 0.25)
@@ -76,7 +76,7 @@ def test_changing_the_setup_keeps_each_traverses_corrections(mag_site, dialog):
     before = _correct(session, "M1")
     dialog.form.set_setup(dataclasses.replace(before.setup, far_x=True))
     dialog.accept()
-    mag = session.mag_file_on("M1")
+    mag = session.mag.mag_file_on("M1")
     assert mag.setup.far_x
     assert mag.scales == before.scales == SCALES
     assert mag.shifts == before.shifts == SHIFTS
@@ -91,7 +91,7 @@ NOT_FITTING = (
 
 def test_a_setup_that_does_not_fit_asks_and_no_changes_nothing(mag_site, dialog, answer_modal):
     session, _ = mag_site
-    before = session.mag_file_on("M1")
+    before = session.mag.mag_file_on("M1")
     assert not session.dirty
     calls = answer_modal(QMessageBox, "question", NO)
     dialog.form.set_setup(dataclasses.replace(before.setup, spacing_m=1.0))
@@ -101,13 +101,13 @@ def test_a_setup_that_does_not_fit_asks_and_no_changes_nothing(mag_site, dialog,
     assert args[1] == "File does not fit its grid"
     assert args[2].startswith("m1.dat does not fit grid M1 with this setup:\n")
     assert args[2].endswith(NOT_FITTING.format("the"))
-    assert session.mag_file_on("M1") is before
+    assert session.mag.mag_file_on("M1") is before
     assert not session.dirty
     assert dialog.changed_grids == []
     # Yes applies it.
     answer_modal(QMessageBox, "question", YES)
     dialog.accept()
-    assert session.mag_file_on("M1").setup.spacing_m == 1.0
+    assert session.mag.mag_file_on("M1").setup.spacing_m == 1.0
     assert dialog.changed_grids == ["M1"]
 
 
@@ -117,22 +117,22 @@ def test_every_file_changes_each_and_is_remembered(mag_site, dialog):
     m1 = _correct(session, "M1")
     m2 = _correct(session, "M2", scales=(1.0,) * 4 + (0.9,) * 4, shifts=(0.0,) * 7 + (0.3,))
     new = dataclasses.replace(MagSetup(), far_x=True)
-    before_remembered = session.mag_setup()
+    before_remembered = session.mag.mag_setup()
     dialog.form.set_setup(new)
     dialog.every_box.setChecked(True)
     dialog.accept()
     assert sorted(dialog.changed_grids) == ["M1", "M2"]
     for grid_id, old in (("M1", m1), ("M2", m2)):
-        mag = session.mag_file_on(grid_id)
+        mag = session.mag.mag_file_on(grid_id)
         assert mag.setup == new
         assert (mag.scales, mag.shifts) == (old.scales, old.shifts)
-    assert session.mag_setup() == new
+    assert session.mag.mag_setup() == new
     assert before_remembered != new
 
 
 def test_every_file_asks_about_each_file_that_does_not_fit(mag_site, dialog, answer_modal):
     session, root = mag_site
-    m1 = session.mag_file_on("M1")
+    m1 = session.mag.mag_file_on("M1")
     m2 = _give_m2(session, root, readings=16)  # does not fit its grid
     new = dataclasses.replace(MagSetup(), far_x=True)
     assert dialog._problems(new) == []  # M1 itself fits
@@ -147,43 +147,43 @@ def test_every_file_asks_about_each_file_that_does_not_fit(mag_site, dialog, ans
     assert args[2].startswith("1 file(s) do not fit their grids:\nm2.dat: ")
     assert "m1.dat" not in args[2]
     assert args[2].endswith(NOT_FITTING.format("a"))
-    assert session.mag_file_on("M1") is m1 and session.mag_file_on("M2") is m2
+    assert session.mag.mag_file_on("M1") is m1 and session.mag.mag_file_on("M2") is m2
     assert dialog.changed_grids == []
     answer_modal(QMessageBox, "question", YES)
     dialog.accept()
     assert sorted(dialog.changed_grids) == ["M1", "M2"]
-    assert session.mag_file_on("M1").setup == new and session.mag_file_on("M2").setup == new
+    assert session.mag.mag_file_on("M1").setup == new and session.mag.mag_file_on("M2").setup == new
 
 
 def test_without_the_checkbox_only_this_file_changes(mag_site, dialog):
     session, root = mag_site
     m2 = _give_m2(session, root)
-    before_remembered = session.mag_setup()
+    before_remembered = session.mag.mag_setup()
     new = dataclasses.replace(MagSetup(), far_x=True)
     dialog.form.set_setup(new)
     dialog.accept()
-    assert session.mag_file_on("M1").setup == new
-    assert session.mag_file_on("M2") is m2
-    assert session.mag_setup() == before_remembered
+    assert session.mag.mag_file_on("M1").setup == new
+    assert session.mag.mag_file_on("M2") is m2
+    assert session.mag.mag_setup() == before_remembered
 
 
 def test_applying_the_unchanged_setup_changes_nothing(mag_site, dialog):
     session, _ = mag_site
-    before = session.mag_file_on("M1")
+    before = session.mag.mag_file_on("M1")
     changes = []
     session.mag_changed.connect(lambda: changes.append(1))
     dialog.accept()
     assert dialog.changed_grids == []
-    assert session.mag_file_on("M1") is before
+    assert session.mag.mag_file_on("M1") is before
     assert changes == [] and not session.dirty
 
 
 def test_change_mag_setup_refuses_a_grid_with_no_file(mag_site):
     session, _ = mag_site
     with pytest.raises(KeyError):
-        session.change_mag_setup("M2", MagSetup())
+        session.mag.change_mag_setup("M2", MagSetup())
     with pytest.raises(KeyError):
-        session.change_mag_setup("G1", MagSetup())
+        session.mag.change_mag_setup("G1", MagSetup())
 
 
 def test_change_mag_setup_signals_once_for_every_file(mag_site):
@@ -192,7 +192,7 @@ def test_change_mag_setup_signals_once_for_every_file(mag_site):
     changes = []
     session.mag_changed.connect(lambda: changes.append(1))
     new = dataclasses.replace(MagSetup(), far_y=True)
-    done = session.change_mag_setup("M1", new, every_file=True)
+    done = session.mag.change_mag_setup("M1", new, every_file=True)
     assert sorted(done) == ["M1", "M2"]
     assert changes == [1]
 
@@ -205,7 +205,7 @@ def test_apply_after_the_site_was_replaced_changes_nothing(mag_site, dialog):
     dialog.show()
     dialog.accept()
     assert dialog.status.text() == "The site changed; nothing was changed."
-    assert session.mag_file_on("M1").setup == MagSetup()
+    assert session.mag.mag_file_on("M1").setup == MagSetup()
     assert dialog.changed_grids == []
     # Not accepted: it stays open on its message.
     assert dialog.isVisible()
@@ -262,7 +262,7 @@ def test_change_setup_from_the_mag_panel_opens_the_dialog(plugin, mag_site, driv
     drive_dialog(QDialog, "exec", drive)
     plugin.mag_dock.setup_requested.emit("M1")
     assert len(shown) == 1 and isinstance(shown[0], MagSetupDialog)
-    assert plugin.session.mag_file_on("M1").setup.far_x
+    assert plugin.session.mag.mag_file_on("M1").setup.far_x
     assert plugin.messages[-1] == "m1.dat: setup changed."
 
 
@@ -298,7 +298,7 @@ def test_other_files_are_counted_by_path_not_name(mag_site, dialog, answer_modal
     session.add_grid(Grid("M3", (108.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32616", 0.5, instrument="mag"))
     for grid_id, folder in (("M2", "a"), ("M3", "b")):
         path = synthetic_grad601(root / "raw" / folder, "m.dat", readings=16)  # do not fit
-        session.set_mag_file(MagFile.open(path, grid_id, MagSetup()))
+        session.mag.set_mag_file(MagFile.open(path, grid_id, MagSetup()))
     new = dataclasses.replace(MagSetup(), far_x=True)
     dialog.form.set_setup(new)
     dialog.every_box.setChecked(True)

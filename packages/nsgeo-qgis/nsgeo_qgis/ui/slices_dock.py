@@ -819,7 +819,7 @@ class SlicesDock(QWidget):
 
         # #180: the plugin's palette and stretch, or the user's own QGIS
         # symbology on the slice layer. Each scope keeps its own choice, in
-        # the session (`SiteSession.slice_colours`); `_sync_colours` shows it.
+        # the session (`SliceChoices.slice_colours`); `_sync_colours` shows it.
         self.colours_combo = QComboBox()
         self.colours_combo.addItems(["nsgeo colours", "my own colours"])
         self.colours_combo.setToolTip(
@@ -1341,12 +1341,16 @@ class SlicesDock(QWidget):
 
     def _restore_remembered_source(self, grid_id: str | None) -> None:
         """M12 spec 4.2: bring back the preset and lines the user chose for
-        `grid_id` the last time (`SiteSession.slice_source`). A restore, not
+        `grid_id` the last time (`SliceChoices.slice_source`). A restore, not
         a choice: the preset is selected inside the `_updating` guard so it
         does not read as a user change, and nothing is remembered here. A
         remembered preset that no longer exists is skipped; remembered line
         keys are read by `_read_remembered_lines`."""
-        entry = self.session.slice_source(grid_id) if grid_id and self.session.is_open else None
+        entry = (
+            self.session.slice_choices.slice_source(grid_id)
+            if grid_id and self.session.is_open
+            else None
+        )
         if entry is None:
             return
         preset = entry.get("preset")
@@ -1375,7 +1379,7 @@ class SlicesDock(QWidget):
                 return
             if grid_id != self.grid_combo.currentText():
                 return
-            preset = (self.session.slice_source(grid_id) or {}).get("preset")
+            preset = (self.session.slice_choices.slice_source(grid_id) or {}).get("preset")
             if (
                 not preset
                 or preset == self.preset_combo.currentText()
@@ -1397,7 +1401,11 @@ class SlicesDock(QWidget):
         with nothing to prepare and no way back to the default. The record
         still stands, so a line of it imported again is the choice again
         (#100): `_sync_included`'s "still default" branch reads it here too."""
-        entry = self.session.slice_source(grid_id) if grid_id and self.session.is_open else None
+        entry = (
+            self.session.slice_choices.slice_source(grid_id)
+            if grid_id and self.session.is_open
+            else None
+        )
         lines = (entry or {}).get("lines")
         every = self._default_included(grid_id)
         if lines is None:
@@ -1425,7 +1433,7 @@ class SlicesDock(QWidget):
         if not grid_id or not preset or not self.session.is_open:
             return
         lines = None if every_line or self._included_is_default else self._included
-        self.session.remember_slice_source(grid_id, preset=preset, lines=lines)
+        self.session.slice_choices.remember_slice_source(grid_id, preset=preset, lines=lines)
 
     def _included_estimate(self) -> MemoryEstimate:
         """The memory the included lines will cost, before preparing them.
@@ -1621,7 +1629,7 @@ class SlicesDock(QWidget):
         existed was never remembered (`_remember_source`), and stands."""
         if not grid_id or not self.session.is_open:
             return False
-        return "lines" in (self.session.slice_source(grid_id) or {})
+        return "lines" in (self.session.slice_choices.slice_source(grid_id) or {})
 
     def _record_names_lines(self) -> bool:
         """Whether the selected grid's record names a line list. With every
@@ -1631,7 +1639,7 @@ class SlicesDock(QWidget):
         grid_id = self.grid_combo.currentText()
         if not grid_id or not self.session.is_open:
             return False
-        return bool((self.session.slice_source(grid_id) or {}).get("lines"))
+        return bool((self.session.slice_choices.slice_source(grid_id) or {}).get("lines"))
 
     def _live_preset_steps(self, preset_name: str) -> list[dict]:
         return list(self.session.site.presets.get(preset_name, [])) if self.session.is_open else []
@@ -1928,7 +1936,7 @@ class SlicesDock(QWidget):
         # (see `_clamp_z_to_prepared`), so the shown end may sit inside it.
         grid_id = self._last_grid_id
         if grid_id is not None:
-            self.session.remember_slice_resolution(
+            self.session.slice_choices.remember_slice_resolution(
                 grid_id, t0_ns=self.z0_spin.value(), t1_ns=self.z1_spin.value()
             )
         self._add_grid_note(
@@ -2215,7 +2223,7 @@ class SlicesDock(QWidget):
         # #180: This grid's colours; a cube is only ever saved from This grid.
         # The style only under own colours, so restoring a cube saved under
         # the plugin's never replaces a style refined since.
-        colours = self.session.slice_colours("grid") if self.session.is_open else {}
+        colours = self.session.slice_choices.slice_colours("grid") if self.session.is_open else {}
         style = colours.get("style") if colours.get("own") else None
         return ViewSettings(
             thickness_ns=self.thickness_spin.value(),
@@ -2294,7 +2302,9 @@ class SlicesDock(QWidget):
             self.coverage_check.setChecked(view.coverage)
             # #180: a record from before the colours were kept leaves them be.
             if view.colours is not None and self.session.is_open:
-                self.session.set_slice_colours("grid", own=view.colours == "own", style=view.style)
+                self.session.slice_choices.set_slice_colours(
+                    "grid", own=view.colours == "own", style=view.style
+                )
         finally:
             for widget in widgets:
                 widget.blockSignals(False)
@@ -2502,7 +2512,9 @@ class SlicesDock(QWidget):
                     smooth_y_m=finish.smooth_y_m,
                 )
             if remembered:
-                self.session.remember_slice_resolution(recipe.choice.grid_id, **remembered)
+                self.session.slice_choices.remember_slice_resolution(
+                    recipe.choice.grid_id, **remembered
+                )
             self._update_included_label()
             # A refusal belonged to the grid that was showing.
             self._grid_refusal = None
@@ -2714,7 +2726,7 @@ class SlicesDock(QWidget):
         that call this wait for This grid there (#71)."""
         if not grid_id or not self.session.is_open or self._scope == "site":
             return
-        remembered = self.session.slice_resolution(grid_id)
+        remembered = self.session.slice_choices.slice_resolution(grid_id)
         if not remembered:
             return
         self._seeding += 1
@@ -2755,16 +2767,20 @@ class SlicesDock(QWidget):
                     return
                 if field == "cell":
                     self.fill_picture.unlatch()
-                edited = self._edited_fields(field, value, self.session.site_resolution())
-                self.session.remember_site_resolution(**edited)
+                edited = self._edited_fields(
+                    field, value, self.session.slice_choices.site_resolution()
+                )
+                self.session.slice_choices.remember_site_resolution(**edited)
                 return
             grid_id = self.grid_combo.currentText()
             if not grid_id or not self.session.is_open:
                 return
             if field == "cell":
                 self.fill_picture.unlatch()
-            edited = self._edited_fields(field, value, self.session.slice_resolution(grid_id))
-            self.session.remember_slice_resolution(grid_id, **edited)
+            edited = self._edited_fields(
+                field, value, self.session.slice_choices.slice_resolution(grid_id)
+            )
+            self.session.slice_choices.remember_slice_resolution(grid_id, **edited)
         except Exception as exc:  # noqa: BLE001 -- a slot on valueChanged
             _log(f"could not remember the slice resolution: {exc}")
 
@@ -2879,7 +2895,7 @@ class SlicesDock(QWidget):
                     self.fill_picture.unlatch()
                 grid_id = self.grid_combo.currentText()
                 if grid_id and self.session.is_open:
-                    self.session.remember_slice_resolution(grid_id, **{field: value})
+                    self.session.slice_choices.remember_slice_resolution(grid_id, **{field: value})
             if field == "method":
                 self._update_included_label()  # the weights it counts follow the method (#148)
             self._finish_debounce.start()
@@ -3293,13 +3309,13 @@ class SlicesDock(QWidget):
         if self._scope == "site":
             return self._site.fill_record()
         grid_id = self.grid_combo.currentText()
-        return dict(self.session.slice_resolution(grid_id)) if grid_id else {}
+        return dict(self.session.slice_choices.slice_resolution(grid_id)) if grid_id else {}
 
     def _restore_fill_record(self, record: dict[str, Any] | None) -> None:
         if self._scope == "site":
-            self.session.restore_site_resolution(record)
+            self.session.slice_choices.restore_site_resolution(record)
             return
-        self.session.restore_slice_resolution(self.grid_combo.currentText(), record)
+        self.session.slice_choices.restore_slice_resolution(self.grid_combo.currentText(), record)
 
     def _fill_widgets(self) -> tuple[float, SliceFinish]:
         panel = self.site_finish if self._scope == "site" else self.grid_finish
@@ -3815,14 +3831,14 @@ class SlicesDock(QWidget):
         """Whether this scope's slice wears the user's own QGIS colours."""
         if not self.session.is_open:
             return False
-        return bool(self.session.slice_colours(self._scope).get("own", False))
+        return bool(self.session.slice_choices.slice_colours(self._scope).get("own", False))
 
     def own_style(self) -> str | None:
         """This scope's remembered own style (QGIS style XML), or None before
         one exists: the slice layer then starts one from the palette."""
         if not self.session.is_open:
             return None
-        style = self.session.slice_colours(self._scope).get("style")
+        style = self.session.slice_choices.slice_colours(self._scope).get("style")
         return style if isinstance(style, str) else None
 
     def set_own_style(self, text: str) -> None:
@@ -3830,7 +3846,7 @@ class SlicesDock(QWidget):
         seeded) style for the scope on screen. A slot: never raises."""
         try:
             if self.session.is_open and self.own_colours_on():
-                self.session.set_slice_colours(self._scope, style=text)
+                self.session.slice_choices.set_slice_colours(self._scope, style=text)
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             _log(f"could not remember the slice colours: {exc}")
 
@@ -3844,7 +3860,7 @@ class SlicesDock(QWidget):
         """`colours_combo`: remember the choice for this scope, then redraw."""
         try:
             if self.session.is_open:
-                self.session.set_slice_colours(self._scope, own=index == 1)
+                self.session.slice_choices.set_slice_colours(self._scope, own=index == 1)
             self._sync_colours()
             self.refresh_slice()
         except Exception as exc:  # noqa: BLE001 -- a slot on currentIndexChanged
@@ -4087,7 +4103,7 @@ class SlicesDock(QWidget):
         grid_id = self.grid_combo.currentText()
         if not grid_id or not self.session.is_open:
             return None
-        entry = self.session.slice_source(grid_id) or {}
+        entry = self.session.slice_choices.slice_source(grid_id) or {}
         # The preset and lines only: a gain edit is not a source change.
         return entry.get("preset"), entry.get("lines")
 

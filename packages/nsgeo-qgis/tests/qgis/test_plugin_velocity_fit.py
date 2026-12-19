@@ -548,7 +548,7 @@ def test_apply_after_the_saved_fit_was_deleted_applies_nothing_and_names_nothing
     _click_hyperbola(plugin)
     dock.save_fit_button.click()
     (fit_id,) = s.line_for_key(key).velocity_fits
-    s.remove_velocity_fit(key, fit_id)  # deleted from the velocity dialog meanwhile
+    s.line_velocity.remove_velocity_fit(key, fit_id)  # deleted from the velocity dialog meanwhile
 
     assert not dock.apply_line_button.isEnabled()  # the store is asked, not remembered
     assert not dock.apply_grid_button.isEnabled()
@@ -711,7 +711,7 @@ def test_profile_label_names_the_grids_source(plugin, message_log):
         StoredFit(20.0, 0.09, 0.004, 0.2, 30, ((30, 20.0), (15, 21.0)), "t"),
         StoredFit(41.0, 0.10, 0.004, 0.2, 20, ((20, 41.0), (10, 42.0)), "t"),
     ]
-    ids = [s.add_velocity_fit(key, f) for f in fits]
+    ids = [s.line_velocity.add_velocity_fit(key, f) for f in fits]
     members = [SourceFit.of(key, i, "FILE__001", f) for i, f in zip(ids, fits, strict=True)]
     average = VelocitySource.from_fits(members, applied_at=None)
     s.apply_grid_velocity("A", VelocityModel.constant(average.v_m_ns), average)
@@ -1077,16 +1077,18 @@ def test_add_velocity_fit_and_applying_it_dirty_and_announce(plugin):
     heard = []
     s.lines_changed.connect(lambda: heard.append(1))
 
-    fit_id = s.add_velocity_fit(key, stored)
+    fit_id = s.line_velocity.add_velocity_fit(key, stored)
 
     assert s.line_for_key(key).velocity_fits[fit_id] == stored
     assert s.dirty and heard == [1]
     heard.clear()
     apply_fit(s, key, fit_id)
     assert s.line_for_key(key).velocity_from_fit == fit_id and heard == [1]
-    s.apply_line_velocity(key, VelocityModel.constant(0.1), None)  # a typed number drops the record
+    s.line_velocity.apply_line_velocity(
+        key, VelocityModel.constant(0.1), None
+    )  # a typed number drops the record
     assert s.line_for_key(key).velocity_from_fit is None
-    assert s.add_velocity_fit(key, stored) != fit_id
+    assert s.line_velocity.add_velocity_fit(key, stored) != fit_id
 
 
 def test_a_velocity_click_on_a_previewed_line_is_refused_with_a_message(plugin):
@@ -1145,7 +1147,7 @@ def _two_saved_fits(s, key):
 
     a = StoredFit(20.0, 0.09, 0.004, 0.2, 30, ((30, 20.0), (15, 21.0)), "t")
     b = StoredFit(41.0, 0.12, 0.004, 0.2, 20, ((20, 41.0), (10, 42.0)), "t")
-    return s.add_velocity_fit(key, a), a, s.add_velocity_fit(key, b), b
+    return s.line_velocity.add_velocity_fit(key, a), a, s.line_velocity.add_velocity_fit(key, b), b
 
 
 def test_remove_velocity_fit_drops_only_that_fit_dirties_and_announces(plugin):
@@ -1156,7 +1158,7 @@ def test_remove_velocity_fit_drops_only_that_fit_dirties_and_announces(plugin):
     heard = []
     s.lines_changed.connect(lambda: heard.append(1))
 
-    s.remove_velocity_fit(key, id_b)
+    s.line_velocity.remove_velocity_fit(key, id_b)
 
     assert s.line_for_key(key).velocity_fits == {id_a: a}
     assert s.dirty and heard == [1]
@@ -1170,7 +1172,7 @@ def test_removing_the_fit_that_set_the_velocity_keeps_the_velocity_but_not_the_c
     id_a, _, _, _ = _two_saved_fits(s, key)
     apply_fit(s, key, id_a)
 
-    s.remove_velocity_fit(key, id_a)
+    s.line_velocity.remove_velocity_fit(key, id_a)
 
     line = s.line_for_key(key)
     assert line.velocity == VelocityModel.constant(0.09)
@@ -1184,7 +1186,7 @@ def test_removing_another_fit_leaves_the_pointer_alone(plugin):
     id_a, _, id_b, _ = _two_saved_fits(s, key)
     apply_fit(s, key, id_a)
 
-    s.remove_velocity_fit(key, id_b)
+    s.line_velocity.remove_velocity_fit(key, id_b)
 
     assert s.line_for_key(key).velocity_from_fit == id_a
 
@@ -1194,7 +1196,7 @@ def test_remove_velocity_fit_rejects_an_unknown_fit_id(plugin):
     key = s.keys()[0]
     id_a, a, id_b, b = _two_saved_fits(s, key)
     with pytest.raises(KeyError):
-        s.remove_velocity_fit(key, "no-such-fit")
+        s.line_velocity.remove_velocity_fit(key, "no-such-fit")
     assert s.line_for_key(key).velocity_fits == {id_a: a, id_b: b}
 
 
@@ -1344,10 +1346,12 @@ def test_one_update_builds_the_distance_axis_the_same_number_of_times_however_ma
         dock._update_velocity_fit()
         return len(calls)
 
-    s.add_velocity_fit(key, StoredFit(20.0, 0.1, 0.004, 0.2, 30, ((30, 20.0),), "t"))
+    s.line_velocity.add_velocity_fit(key, StoredFit(20.0, 0.1, 0.004, 0.2, 30, ((30, 20.0),), "t"))
     one = _count()
     for i in range(4):
-        s.add_velocity_fit(key, StoredFit(20.0 + i, 0.1, 0.004, 0.2, 20 + i, ((20, 20.0),), "t"))
+        s.line_velocity.add_velocity_fit(
+            key, StoredFit(20.0 + i, 0.1, 0.004, 0.2, 20 + i, ((20, 20.0),), "t")
+        )
     assert _count() == one
 
 
@@ -1591,11 +1595,11 @@ def test_the_remeasured_saved_fits_follow_a_new_fit_and_a_trim(plugin, monkeypat
     calls = _counting_fit_at_zero(monkeypatch)
     dock._update_velocity_fit()
     assert calls == []  # unchanged: nothing measured
-    s.trim(key, Trim(0, 6))  # leaves trace 5 out of the first fit
+    s.line_corrections.trim(key, Trim(0, 6))  # leaves trace 5 out of the first fit
     dock._update_velocity_fit()
     assert len(calls) == 2  # both fits measured again, once, for the new trimmed traces
     calls.clear()
-    s.add_velocity_fit(
+    s.line_velocity.add_velocity_fit(
         key, s.line_for_key(key).velocity_fits[next(iter(s.line_for_key(key).velocity_fits))]
     )
     dock._update_velocity_fit()

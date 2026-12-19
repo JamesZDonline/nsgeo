@@ -25,7 +25,9 @@ from nsgeo_qgis.layers import (
 )
 from nsgeo_qgis.line_edit import LineEdit
 from nsgeo_qgis.lookup import ImportOptions, plan_import, rows_to_lines
-from nsgeo_qgis.session import GPKG_FILE, SURVEY_FILE, Pick, SiteSession
+from nsgeo_qgis.session import SURVEY_FILE, SiteSession
+from nsgeo_qgis.session_parts.geopackage_file import GPKG_FILE
+from nsgeo_qgis.session_parts.picks import Pick
 from nsgeo_qgis.ui.profile_view import PICK_COLOUR
 from plugin_testing import (
     REAL_DZT,
@@ -1727,7 +1729,7 @@ def test_dropping_a_layer_with_buffered_edits_says_so_at_critical(populated):
 # visible in the profile until I made another pick in the profile, at
 # which time the deleted ones would disappear." The cause: nothing
 # watched the `picks` layer's OWN editing signals, so `session.picks_
-# changed` -- emitted only from `SiteSession.add_pick` -- never fired for
+# changed` -- emitted only from `Picks.add_pick` -- never fired for
 # an ordinary QGIS delete/move/add/rollback. These tests pin the
 # SiteLayers-level wiring, driven through REAL edit-buffer operations
 # (`startEditing`/`deleteFeature`/`commitChanges`), not by emitting the
@@ -1854,8 +1856,8 @@ def test_a_rollback_notifies_picks_changed_too(populated):
 
 def test_write_pick_does_not_double_emit_picks_changed(populated):
     """Hazard 3 from the brief: `write_pick` goes through the data
-    provider directly, bypassing the edit buffer, and `SiteSession.
-    add_pick` already emits `picks_changed` itself once the write
+    provider directly, bypassing the edit buffer, and `Picks.add_pick`
+    already emits `picks_changed` itself once the write
     returns -- none of the six edit-buffer/commit/rollback signals bound
     here may ALSO fire for an authored pick."""
     session, layers, _ = populated
@@ -2476,8 +2478,8 @@ def test_a_pre_time_zero_picks_table_migrates_with_its_rows_intact(qgis_app, tmp
     ]
     assert [f["zero_ns"] for f in got] == [NULL, NULL]
     assert not got[0].geometry().isNull()
-    assert [p.zero_ns for p in again.picks_for("raw/FILE__001.DZT")] == [None, None]
-    assert [p.time_ns for p in again.picks_for("raw/FILE__001.DZT")] == [11.0, 26.5]
+    assert [p.zero_ns for p in again.picks.picks_for("raw/FILE__001.DZT")] == [None, None]
+    assert [p.time_ns for p in again.picks.picks_for("raw/FILE__001.DZT")] == [11.0, 26.5]
     assert not again.dirty
     assert not _criticals(message_log)
     layers2.detach()
@@ -2495,7 +2497,7 @@ def _loaded_pick(session, key=KEY1, trace=30, time_ns=20.0):
     """Open `key`, load its profiles and author a pick on the radar clock."""
     session.open_line(key)
     session.set_profiles(key, session.line_for_key(key).load())
-    return session.add_pick(key, trace, time_ns)
+    return session.picks.add_pick(key, trace, time_ns)
 
 
 def test_adding_time_zero_moves_a_rows_time_but_not_its_sample(populated):
@@ -2632,7 +2634,7 @@ def test_a_channel_switch_moves_picks_to_the_new_channels_zero(populated):
     session.open_line(KEY1)
     session.set_profiles(KEY1, [p0, p1])
     session.append_step(KEY1, build_step("time_zero", mode="first_break", threshold=0.25))
-    pick = session.add_pick(KEY1, 30, 20.0)
+    pick = session.picks.add_pick(KEY1, 30, 20.0)
     radar = pick.radar_ns
     first = _rows(layers)[KEY1]["zero_ns"]
     session.set_channel(KEY1, 1)
@@ -2679,7 +2681,7 @@ def test_on_a_real_line_adding_time_zero_moves_a_pick_by_its_first_break(qgis_ap
         session.open_line(key)
         session.set_profiles(key, session.line_for_key(key).load())
         trace = session.line_for_key(key).n_traces // 2
-        session.add_pick(key, trace, 20.0)
+        session.picks.add_pick(key, trace, 20.0)
         old = _rows(layers)[key]
         old_depth = old["depth_m"]
         session.append_step(key, build_step("time_zero"))
@@ -2698,7 +2700,7 @@ def test_the_layers_register_themselves_as_the_sessions_pick_store(populated):
     QGIS already has open -- so the write is delegated. The registration
     must happen in the constructor, before any site_opened could fire."""
     session, layers, _ = populated
-    assert session.pick_store is layers
+    assert session.picks.pick_store is layers
 
 
 # ---- picks: fix round 1 (review findings) ----------------------------------
@@ -3317,12 +3319,12 @@ def test_a_pick_on_a_line_with_no_distance_axis_keeps_its_place_but_follows_the_
     assert rows[bad_key].geometry().isEmpty()
     # Decision 7 outranks the "untouched" wording, which was about position.
     for _ in range(2):  # after the grid move, then after a velocity change
-        depth, velocity = session.derived_pick_fields(bad_key, 3, 12.5)[1:]
+        depth, velocity = session.picks.derived_pick_fields(bad_key, 3, 12.5)[1:]
         row = _rows(layers)[bad_key]
         assert row.geometry().isEmpty()
         assert row["depth_m"] == pytest.approx(depth, abs=1e-12)
         assert row["velocity_m_ns"] == pytest.approx(velocity, abs=1e-12)
-        session.apply_line_velocity(bad_key, VelocityModel.constant(0.07), None)
+        session.line_velocity.apply_line_velocity(bad_key, VelocityModel.constant(0.07), None)
     assert _rows(layers)[bad_key]["velocity_m_ns"] == pytest.approx(0.07)
     assert layers.follow_lines() == 0
     pt = rows["raw/FILE__001.DZT"].geometry().asPoint()
@@ -3338,16 +3340,16 @@ def test_a_picks_depth_and_velocity_follow_the_lines_velocity(populated, source)
         session.apply_grid_velocity("A", VelocityModel.constant(0.07), None)
         expected = 0.07
     elif source == "override":
-        session.apply_line_velocity(key, VelocityModel.constant(0.11), None)
+        session.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.11), None)
         expected = 0.11
     else:
-        fit_id = session.add_velocity_fit(
+        fit_id = session.line_velocity.add_velocity_fit(
             key, StoredFit(20.0, 0.09, 0.004, 0.2, 30, ((30, 20.0), (15, 21.0)), "t")
         )
         apply_fit(session, key, fit_id)
         expected = 0.09
     f = _rows(layers)[key]
-    depth, velocity = session.derived_pick_fields(key, 7, 12.5)[1:]
+    depth, velocity = session.picks.derived_pick_fields(key, 7, 12.5)[1:]
     assert f["depth_m"] == pytest.approx(depth, abs=1e-12)
     assert f["velocity_m_ns"] == pytest.approx(velocity, abs=1e-12)
     assert f["velocity_m_ns"] == pytest.approx(expected)
@@ -3395,7 +3397,9 @@ def test_follow_lines_writes_only_the_picks_whose_fields_change(populated, monke
     real = layers.follow_lines
     counts: list[int] = []
     monkeypatch.setattr(layers, "follow_lines", lambda: counts.append(real()) or counts[-1])
-    session.apply_line_velocity("raw/FILE__002.DZT", VelocityModel.constant(0.12), None)
+    session.line_velocity.apply_line_velocity(
+        "raw/FILE__002.DZT", VelocityModel.constant(0.12), None
+    )
     assert counts == [1]
 
 
@@ -3520,7 +3524,7 @@ def test_real_lines_carry_their_picks_through_a_grid_move_a_flip_and_a_move_to_a
         session.add_lines(lines)
         key = session.keys_on_grid("A")[1]  # a reversed line
         trace = session.line_for_key(key).n_traces // 2
-        distance, depth, velocity = session.derived_pick_fields(key, trace, 20.0)
+        distance, depth, velocity = session.picks.derived_pick_fields(key, trace, 20.0)
         layers.write_pick(
             _a_pick(
                 key=key,
@@ -3537,7 +3541,7 @@ def test_real_lines_carry_their_picks_through_a_grid_move_a_flip_and_a_move_to_a
             pt = row.geometry().asPoint()
             want = _line_point(session, key, trace)
             assert (pt.x(), pt.y()) == pytest.approx(want, abs=1e-6), step
-            depth, velocity = session.derived_pick_fields(key, trace, 20.0)[1:]
+            depth, velocity = session.picks.derived_pick_fields(key, trace, 20.0)[1:]
             assert row["depth_m"] == pytest.approx(depth, abs=1e-9), step
             assert layers.follow_lines() == 0, step
 
@@ -3650,7 +3654,7 @@ def test_opening_a_cut_runs_no_time_zero_follow(populated, monkeypatch, message_
     session, layers, _ = populated
     key = session.add_cut("A", _CUT)
     session.open_line(key)
-    session.add_cut_pick(key, 3, 2.0, 12.0, '{"kind": "cut"}')
+    session.picks.add_cut_pick(key, 3, 2.0, 12.0, '{"kind": "cut"}')
     assert layers.feature_count("picks") == 1
     followed = []
     # Whatever the session says a cut's zero is, only the guard keeps `follow_zero` away.

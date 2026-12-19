@@ -91,15 +91,15 @@ def _fit() -> StoredFit:
 
 
 def test_set_lines_velocity_is_one_change_and_keeps_fits(session):
-    fit_id = session.add_velocity_fit(A[0], _fit())
+    fit_id = session.line_velocity.add_velocity_fit(A[0], _fit())
     member = SourceFit.of(A[0], fit_id, "FILE__001", _fit())
-    session.apply_line_velocity(
+    session.line_velocity.apply_line_velocity(
         A[0], VelocityModel.constant(0.09), VelocitySource.from_fits([member], None)
     )
-    session.apply_line_velocity(A[2], MODEL, None)  # already at the model, no record
+    session.line_velocity.apply_line_velocity(A[2], MODEL, None)  # already at the model, no record
     session.save()
     spy = Spy(session.lines_changed)
-    changed = session.set_lines_velocity(A, MODEL)
+    changed = session.line_velocity.set_lines_velocity(A, MODEL)
     assert len(spy.calls) == 1
     assert changed == [A[0], A[1]]
     for k in A:
@@ -111,18 +111,18 @@ def test_set_lines_velocity_is_one_change_and_keeps_fits(session):
 
 def test_set_lines_velocity_checks_every_key_first(session):
     with pytest.raises(KeyError):
-        session.set_lines_velocity([A[0], "raw/NOPE.DZT"], MODEL)
+        session.line_velocity.set_lines_velocity([A[0], "raw/NOPE.DZT"], MODEL)
     assert session.line_for_key(A[0]).velocity is None
     assert not session.dirty
 
 
 def test_set_lines_velocity_none_clears_and_is_silent_when_nothing_changes(session):
     spy = Spy(session.lines_changed)
-    assert session.set_lines_velocity(A, None) == []
+    assert session.line_velocity.set_lines_velocity(A, None) == []
     assert spy.calls == [] and not session.dirty
-    session.apply_line_velocity(A[1], MODEL, None)
+    session.line_velocity.apply_line_velocity(A[1], MODEL, None)
     spy.calls.clear()
-    assert session.set_lines_velocity(A, None) == [A[1]]
+    assert session.line_velocity.set_lines_velocity(A, None) == [A[1]]
     assert len(spy.calls) == 1
     assert session.line_for_key(A[1]).velocity is None
 
@@ -146,55 +146,55 @@ def test_migration_note_reads_the_first_enabled_migration_step():
 
 
 def test_import_preset_starting_value_rule(session):
-    assert session.import_preset("A") is None
-    session.remember_import_preset(None, "Plain")
-    assert session.import_preset("A") == "Plain"
-    session.remember_import_preset("A", "Migrate")
-    assert session.import_preset("A") == "Migrate"
-    assert session.import_preset("B") == "Migrate"  # the site's last choice
-    assert session.import_preset(None) == "Migrate"
-    session.remember_import_preset("A", None)
-    assert session.import_preset("A") is None  # a remembered None stays None
-    assert session.import_preset("B") is None  # and is now the site's last
-    session.remember_import_preset(None, "Plain")
+    assert session.slice_choices.import_preset("A") is None
+    session.slice_choices.remember_import_preset(None, "Plain")
+    assert session.slice_choices.import_preset("A") == "Plain"
+    session.slice_choices.remember_import_preset("A", "Migrate")
+    assert session.slice_choices.import_preset("A") == "Migrate"
+    assert session.slice_choices.import_preset("B") == "Migrate"  # the site's last choice
+    assert session.slice_choices.import_preset(None) == "Migrate"
+    session.slice_choices.remember_import_preset("A", None)
+    assert session.slice_choices.import_preset("A") is None  # a remembered None stays None
+    assert session.slice_choices.import_preset("B") is None  # and is now the site's last
+    session.slice_choices.remember_import_preset(None, "Plain")
     session.delete_preset("Plain")
-    assert session.import_preset("B") is None
+    assert session.slice_choices.import_preset("B") is None
 
 
 def test_remember_import_preset_is_dirty_only_when_it_changes(session):
-    session.remember_import_preset("A", "Plain")
+    session.slice_choices.remember_import_preset("A", "Plain")
     session.save()
-    session.remember_import_preset("A", "Plain")
+    session.slice_choices.remember_import_preset("A", "Plain")
     assert not session.dirty
-    session.remember_import_preset("A", "Migrate")
+    session.slice_choices.remember_import_preset("A", "Migrate")
     assert session.dirty
 
 
 def test_import_sets_slice_preset_only_for_no_lines_and_no_preset(session, tmp_path):
-    assert not session.import_sets_slice_preset("A")  # has lines
+    assert not session.slice_choices.import_sets_slice_preset("A")  # has lines
     session.add_grid(_grid("C"))
-    assert session.import_sets_slice_preset("C")
-    session.set_slice_preset("C", "Plain")
-    assert not session.import_sets_slice_preset("C")
+    assert session.slice_choices.import_sets_slice_preset("C")
+    session.slice_choices.set_slice_preset("C", "Plain")
+    assert not session.slice_choices.import_sets_slice_preset("C")
 
 
 def test_set_slice_preset_sets_and_undoes(session):
     session.add_grid(_grid("C"))
     spy = Spy(session.slice_sources_changed)
-    session.set_slice_preset("C", "Plain")
-    assert session.slice_source("C") == {"preset": "Plain"}
-    session.set_slice_preset("C", None)
-    assert session.slice_source("C") is None
+    session.slice_choices.set_slice_preset("C", "Plain")
+    assert session.slice_choices.slice_source("C") == {"preset": "Plain"}
+    session.slice_choices.set_slice_preset("C", None)
+    assert session.slice_choices.slice_source("C") is None
     assert [c[0] for c in spy.calls] == ["C", "C"]
-    session.remember_slice_source("C", preset="Plain", lines=None)
-    session.set_slice_preset("C", None)
-    assert "preset" not in session.slice_source("C")
-    assert session.slice_source("C") == {"lines": None}
+    session.slice_choices.remember_slice_source("C", preset="Plain", lines=None)
+    session.slice_choices.set_slice_preset("C", None)
+    assert "preset" not in session.slice_choices.slice_source("C")
+    assert session.slice_choices.slice_source("C") == {"lines": None}
 
 
 def test_remove_grid_drops_its_import_preset(session):
     session.add_grid(_grid("C"))
-    session.remember_import_preset("C", "Plain")
+    session.slice_choices.remember_import_preset("C", "Plain")
     session.remove_grid("C")
     assert "C" not in session.site.import_presets.get("grids", {})
     assert session.site.import_presets["site"] == "Plain"
@@ -202,10 +202,10 @@ def test_remove_grid_drops_its_import_preset(session):
 
 def test_a_grids_own_choice_beats_the_sites_last(session):
     session.add_grid(_grid("C"))
-    session.remember_import_preset("A", "Migrate")
-    session.remember_import_preset("B", "Plain")
-    assert session.import_preset("A") == "Migrate"
-    assert session.import_preset("C") == "Plain"
-    session.remember_import_preset("A", None)
-    session.remember_import_preset(None, "Plain")
-    assert session.import_preset("A") is None
+    session.slice_choices.remember_import_preset("A", "Migrate")
+    session.slice_choices.remember_import_preset("B", "Plain")
+    assert session.slice_choices.import_preset("A") == "Migrate"
+    assert session.slice_choices.import_preset("C") == "Plain"
+    session.slice_choices.remember_import_preset("A", None)
+    session.slice_choices.remember_import_preset(None, "Plain")
+    assert session.slice_choices.import_preset("A") is None

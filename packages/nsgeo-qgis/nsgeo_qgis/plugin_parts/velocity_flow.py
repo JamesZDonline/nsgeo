@@ -8,7 +8,8 @@ one at a time; while it is open the fit selected in it is shown on the
 profile (ui/fit_review.py, `FitReview`) and the rest of QGIS is blocked
 (ui/input_gate.py, `InputGate`). Set velocity for N lines… asks for one
 number and sets it on every line. The answers are written through the
-session (session.py's `apply_grid_velocity`, `apply_line_velocity` and
+session (session.py's `apply_grid_velocity`, and
+session_parts/line_velocity.py's `apply_line_velocity` and
 `set_lines_velocity`). The menus that ask for all three are in
 ui/survey_dock.py.
 
@@ -99,7 +100,7 @@ class VelocityFlow:
             )
             if not accepted:
                 return
-            session.set_lines_velocity(keys, VelocityModel.constant(value))
+            session.line_velocity.set_lines_velocity(keys, VelocityModel.constant(value))
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             what = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
             self._reporter.message(
@@ -136,7 +137,7 @@ class VelocityFlow:
             return
         self._run_velocity_dialog(
             dialog,
-            lambda: self.session.apply_line_velocity(
+            lambda: self.session.line_velocity.apply_line_velocity(
                 key, dialog.velocity(), dialog.chosen_source()
             ),
         )

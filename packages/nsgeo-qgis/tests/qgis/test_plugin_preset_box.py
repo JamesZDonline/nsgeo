@@ -93,7 +93,7 @@ def test_the_note_shows_the_slices_line_only_when_the_rule_holds(session):
     assert "Slices" not in box.note.text()
     box.set_grid("Empty")
     box.combo.setCurrentIndex(box.combo.findData("Plain"))
-    session.set_slice_preset("Empty", "Plain")
+    session.slice_choices.set_slice_preset("Empty", "Plain")
     assert "Slices" not in box.note.text()
     box.set_grid("Grid3")  # has lines
     box.combo.setCurrentIndex(box.combo.findData("Plain"))
@@ -102,7 +102,7 @@ def test_the_note_shows_the_slices_line_only_when_the_rule_holds(session):
 
 def test_a_new_grid_starts_on_the_sites_last_choice_and_always_shows_the_slices_line(session):
     _save(session, "Plain", ("dewow", {}))
-    session.remember_import_preset(None, "Plain")
+    session.slice_choices.remember_import_preset(None, "Plain")
     box = PresetBox(session)
     box.set_grid("G4", new=True)  # G4 is not in the site: no KeyError from the rule
     assert box.chosen() == "Plain"
@@ -162,7 +162,7 @@ def test_closing_the_site_greys_the_box_without_a_deleted_note(session):
 
 def test_opening_a_site_refills_the_box_and_moves_to_the_starting_value(session, tmp_path):
     _save(session, "Plain", ("dewow", {}))
-    session.remember_import_preset("Grid3", "Plain")
+    session.slice_choices.remember_import_preset("Grid3", "Plain")
     session.save()
     path = session.json_path
     box = PresetBox(session)
@@ -177,7 +177,7 @@ def test_opening_a_site_refills_the_box_and_moves_to_the_starting_value(session,
 
 def test_a_site_opening_keeps_a_new_grid_box_new(session):
     _save(session, "Plain", ("dewow", {}))
-    session.remember_import_preset(None, "Plain")
+    session.slice_choices.remember_import_preset(None, "Plain")
     box = PresetBox(session)
     box.set_grid("G4", new=True)
     box._on_site_opened()

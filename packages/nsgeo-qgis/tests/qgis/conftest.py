@@ -739,7 +739,7 @@ def mag_site(qgis_app, tmp_path):
         lines.append(Line.open(path, GridPlacement("G1", "y", offset, 0.05, 1, path.stem)))
     session.add_lines(lines)
     m1 = synthetic_grad601(root / "raw" / "mag", "m1.dat")
-    session.set_mag_file(MagFile.open(m1, "M1", MagSetup()))
+    session.mag.set_mag_file(MagFile.open(m1, "M1", MagSetup()))
     session.save()
     yield session, root
 
@@ -796,7 +796,7 @@ def surface_plugin(fake_iface, tmp_path, answer_modal):
     from nsgeo.geometry.placement import GridPlacement
     from nsgeo.model.survey import Line
     from nsgeo_qgis.plugin import NsgeoPlugin
-    from nsgeo_qgis.session import Pick
+    from nsgeo_qgis.session_parts.picks import Pick
     from plugin_testing import GRID, STEPS_ZERO, synthetic_dzt
     from qgis.core import QgsProject, QgsSettings
     from qgis.PyQt.QtWidgets import QMessageBox

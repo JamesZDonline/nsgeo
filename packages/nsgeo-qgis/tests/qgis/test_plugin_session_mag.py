@@ -16,47 +16,47 @@ from test_plugin_session import Spy
 
 def test_set_mag_file_replaces_the_grids_file_and_announces_it(mag_site):
     session, root = mag_site
-    old = session.mag_file_on("M1")
+    old = session.mag.mag_file_on("M1")
     assert old is not None
     new = MagFile.open(synthetic_grad601(root / "raw" / "mag", "m1b.dat"), "M1", MagSetup())
     session.save()
     changed = Spy(session.mag_changed)
-    assert session.set_mag_file(new) is old
+    assert session.mag.set_mag_file(new) is old
     assert len(changed.calls) == 1
     assert session.dirty
-    assert session.mag_file_on("M1") is new
-    assert session.mag_files() == [new]
-    assert session.mag_for_key(session.mag_key(new)) is new
+    assert session.mag.mag_file_on("M1") is new
+    assert session.mag.mag_files() == [new]
+    assert session.mag.mag_for_key(session.mag.mag_key(new)) is new
     with pytest.raises(KeyError):
-        session.mag_for_key(session.mag_key(old))
+        session.mag.mag_for_key(session.mag.mag_key(old))
 
 
 def test_set_mag_file_on_an_empty_grid_returns_none(mag_site):
     session, root = mag_site
     m2 = MagFile.open(synthetic_grad601(root / "raw" / "mag", "m2.dat"), "M2", MagSetup())
-    assert session.set_mag_file(m2) is None
-    assert [g.id for g in session.mag_grids()] == ["M1", "M2"]
+    assert session.mag.set_mag_file(m2) is None
+    assert [g.id for g in session.mag.mag_grids()] == ["M1", "M2"]
     assert [g.id for g in session.gpr_grids()] == ["G1"]
 
 
 def test_the_same_file_cannot_sit_on_two_grids(mag_site):
     session, root = mag_site
-    again = MagFile.open(session.mag_file_on("M1").path, "M2", MagSetup())
+    again = MagFile.open(session.mag.mag_file_on("M1").path, "M2", MagSetup())
     changed = Spy(session.mag_changed)
     with pytest.raises(ValueError):
-        session.set_mag_file(again)
-    assert changed.calls == [] and session.mag_file_on("M2") is None
+        session.mag.set_mag_file(again)
+    assert changed.calls == [] and session.mag.mag_file_on("M2") is None
 
 
 def test_a_mag_file_cannot_go_on_a_gpr_grid(mag_site):
     session, root = mag_site
     bad = MagFile.open(synthetic_grad601(root / "raw" / "mag", "x.dat"), "G1", MagSetup())
     with pytest.raises(ValueError):
-        session.set_mag_file(bad)
+        session.mag.set_mag_file(bad)
     ghost = dataclasses.replace(bad, grid_id="nope")
     with pytest.raises(ValueError):
-        session.set_mag_file(ghost)
-    assert len(session.mag_files()) == 1
+        session.mag.set_mag_file(ghost)
+    assert len(session.mag.mag_files()) == 1
 
 
 def test_dzt_lines_cannot_go_on_a_mag_grid(mag_site):
@@ -80,24 +80,24 @@ def test_moving_lines_onto_a_mag_grid_skips_and_names_each_one(mag_site):
 
 def test_removing_a_mag_grid_holding_a_file_needs_with_lines(mag_site):
     session, root = mag_site
-    session.set_mag_view(grid="M1")
+    session.mag.set_mag_view(grid="M1")
     session.save()
     changed = Spy(session.mag_changed)
     with pytest.raises(ValueError, match=r"^grid 'M1' still has its magnetometer file m1\.dat;"):
         session.remove_grid("M1")
-    assert changed.calls == [] and session.mag_file_on("M1") is not None
+    assert changed.calls == [] and session.mag.mag_file_on("M1") is not None
     session.remove_grid("M1", with_lines=True)
     assert len(changed.calls) == 1
-    assert session.mag_files() == []
-    assert "grid" not in session.mag_view()
-    assert [g.id for g in session.mag_grids()] == ["M2"]
+    assert session.mag.mag_files() == []
+    assert "grid" not in session.mag.mag_view()
+    assert [g.id for g in session.mag.mag_grids()] == ["M2"]
     session.save()  # still validates
 
 
 def test_removing_an_empty_mag_grid_needs_nothing_more(mag_site):
     session, _ = mag_site
     session.remove_grid("M2")
-    assert [g.id for g in session.mag_grids()] == ["M1"]
+    assert [g.id for g in session.mag.mag_grids()] == ["M1"]
 
 
 def test_a_grids_instrument_cannot_change(mag_site):
@@ -112,76 +112,78 @@ def test_a_grids_instrument_cannot_change(mag_site):
 def test_replacing_a_mag_grid_keeps_its_file(mag_site):
     session, _ = mag_site
     session.replace_grid(dataclasses.replace(session.grid("M1"), size_x=5.0))
-    assert session.mag_file_on("M1") is not None
+    assert session.mag.mag_file_on("M1") is not None
 
 
 def test_remove_mag_file_announces_and_dirties(mag_site):
     session, _ = mag_site
-    key = session.mag_key(session.mag_file_on("M1"))
+    key = session.mag.mag_key(session.mag.mag_file_on("M1"))
     session.save()
     changed = Spy(session.mag_changed)
-    session.remove_mag_file(key)
-    assert session.mag_files() == [] and session.dirty and len(changed.calls) == 1
+    session.mag.remove_mag_file(key)
+    assert session.mag.mag_files() == [] and session.dirty and len(changed.calls) == 1
     with pytest.raises(KeyError):
-        session.remove_mag_file(key)
+        session.mag.remove_mag_file(key)
 
 
 def test_mag_view_and_setup_merge_and_dirty_only_on_change(mag_site):
     session, _ = mag_site
     session.save()
-    assert session.mag_view() == {}
-    session.set_mag_view(scope="site", cell=0.25)
+    assert session.mag.mag_view() == {}
+    session.mag.set_mag_view(scope="site", cell=0.25)
     assert session.dirty
-    assert session.mag_view() == {"scope": "site", "cell": 0.25}
+    assert session.mag.mag_view() == {"scope": "site", "cell": 0.25}
     session.save()
-    session.set_mag_view(cell=0.25)
+    session.mag.set_mag_view(cell=0.25)
     assert not session.dirty
-    session.set_mag_view(palette="viridis")
-    assert session.mag_view() == {"scope": "site", "cell": 0.25, "palette": "viridis"}
-    session.mag_view()["cell"] = 9  # a copy
-    assert session.mag_view()["cell"] == 0.25
+    session.mag.set_mag_view(palette="viridis")
+    assert session.mag.mag_view() == {"scope": "site", "cell": 0.25, "palette": "viridis"}
+    session.mag.mag_view()["cell"] = 9  # a copy
+    assert session.mag.mag_view()["cell"] == 0.25
     session.save()
-    assert session.mag_setup() is None
-    session.remember_mag_setup(MagSetup())
-    assert session.dirty and session.mag_setup() == MagSetup()
+    assert session.mag.mag_setup() is None
+    session.mag.remember_mag_setup(MagSetup())
+    assert session.dirty and session.mag.mag_setup() == MagSetup()
     session.save()
-    session.remember_mag_setup(MagSetup())
+    session.mag.remember_mag_setup(MagSetup())
     assert not session.dirty
-    session.remember_mag_setup(MagSetup(spacing_m=0.25, first_offset_m=0.125))
+    session.mag.remember_mag_setup(MagSetup(spacing_m=0.25, first_offset_m=0.125))
     assert session.dirty
 
 
 def test_mag_colours_are_a_scope(mag_site):
     session, _ = mag_site
-    session.set_slice_colours("mag", own=True)
-    assert session.slice_colours("mag") == {"own": True}
+    session.slice_choices.set_slice_colours("mag", own=True)
+    assert session.slice_choices.slice_colours("mag") == {"own": True}
 
 
 def test_a_saved_mag_site_reopens_with_its_files(mag_site):
     session, root = mag_site
-    session.set_mag_view(grid="M1")
-    session.remember_mag_setup(MagSetup())
+    session.mag.set_mag_view(grid="M1")
+    session.mag.remember_mag_setup(MagSetup())
     session.save()
     again = SiteSession()
     again.open_site(session.json_path)
-    assert [g.id for g in again.mag_grids()] == ["M1", "M2"]
-    assert again.mag_file_on("M1").path == session.mag_file_on("M1").path
-    assert again.mag_file_on("M2") is None
-    assert again.mag_view() == {"grid": "M1"}
-    assert again.mag_setup() == MagSetup()
-    assert again.mag_key(again.mag_files()[0]) == session.mag_key(session.mag_files()[0])
+    assert [g.id for g in again.mag.mag_grids()] == ["M1", "M2"]
+    assert again.mag.mag_file_on("M1").path == session.mag.mag_file_on("M1").path
+    assert again.mag.mag_file_on("M2") is None
+    assert again.mag.mag_view() == {"grid": "M1"}
+    assert again.mag.mag_setup() == MagSetup()
+    assert again.mag.mag_key(again.mag.mag_files()[0]) == session.mag.mag_key(
+        session.mag.mag_files()[0]
+    )
 
 
 def test_a_gpr_site_has_no_mag(qgis_app, tmp_path):
     s = SiteSession()
     s.new_site(tmp_path)
     s.add_grid(Grid("A", (0.0, 0.0), 0.0, 5.0, 5.0, "EPSG:32616", 1.0))
-    assert s.mag_files() == [] and s.mag_grids() == [] and s.mag_setup() is None
+    assert s.mag.mag_files() == [] and s.mag.mag_grids() == [] and s.mag.mag_setup() is None
     assert [g.id for g in s.gpr_grids()] == ["A"]
 
 
 def _on_off(session, grid):
-    return [(d["step"], d["enabled"]) for d in session.mag_steps(grid)]
+    return [(d["step"], d["enabled"]) for d in session.mag.mag_steps(grid)]
 
 
 def test_a_new_mag_grid_has_the_default_steps(mag_site):
@@ -191,87 +193,87 @@ def test_a_new_mag_grid_has_the_default_steps(mag_site):
         ("mag_destripe", False),
         ("mag_despike", False),
     ]
-    assert session.mag_steps("M2") == default_mag_stack()
-    assert [e[1] for e in session.mag_stack_for("M1").entries] == [True, False, False]
-    assert session.mag_stack_for("M2").source is None
+    assert session.mag.mag_steps("M2") == default_mag_stack()
+    assert [e[1] for e in session.mag.mag_stack_for("M1").entries] == [True, False, False]
+    assert session.mag.mag_stack_for("M2").source is None
     with pytest.raises(KeyError):
-        session.mag_stack_for("G1")
+        session.mag.mag_stack_for("G1")
     with pytest.raises(KeyError):
-        session.mag_steps("nope")
+        session.mag.mag_steps("nope")
     assert not session.dirty
 
 
 def test_changing_a_step_dirties_and_announces(mag_site):
     session, _ = mag_site
     changed = Spy(session.mag_steps_changed)
-    session.set_mag_step_enabled("M1", 1, True)
+    session.mag.set_mag_step_enabled("M1", 1, True)
     assert changed.calls == [("M1",)] and session.dirty
     assert _on_off(session, "M1")[1] == ("mag_destripe", True)
-    session.set_mag_step_enabled("M1", 1, True)  # already on: nothing to say
+    session.mag.set_mag_step_enabled("M1", 1, True)  # already on: nothing to say
     assert len(changed.calls) == 1
-    session.set_mag_step_params("M1", 2, {"threshold": 8.0})
+    session.mag.set_mag_step_params("M1", 2, {"threshold": 8.0})
     assert len(changed.calls) == 2
-    assert session.mag_steps("M1")[2]["params"]["threshold"] == 8.0
+    assert session.mag.mag_steps("M1")[2]["params"]["threshold"] == 8.0
     with pytest.raises(ValueError):
-        session.set_mag_step_params("M1", 2, {"threshold": -1.0})
+        session.mag.set_mag_step_params("M1", 2, {"threshold": -1.0})
     assert len(changed.calls) == 2
-    assert session.mag_steps("M1")[2]["params"]["threshold"] == 8.0
+    assert session.mag.mag_steps("M1")[2]["params"]["threshold"] == 8.0
 
 
 def test_steps_can_be_added_repeated_moved_and_removed(mag_site):
     session, _ = mag_site
     changed = Spy(session.mag_steps_changed)
-    session.append_mag_step("M1", "mag_despike")
-    session.append_mag_step("M1", "mag_despike")
-    names = [d["step"] for d in session.mag_steps("M1")]
+    session.mag.append_mag_step("M1", "mag_despike")
+    session.mag.append_mag_step("M1", "mag_despike")
+    names = [d["step"] for d in session.mag.mag_steps("M1")]
     assert names == ["mag_zero", "mag_destripe", "mag_despike", "mag_despike", "mag_despike"]
-    assert session.mag_steps("M1")[-1]["enabled"] is True
-    session.set_mag_step_params("M1", 4, {"window_m": 1.25})
-    session.move_mag_step("M1", 4, 0)
-    assert session.mag_steps("M1")[0]["params"]["window_m"] == 1.25
-    stack = session.mag_stack_for("M1")
+    assert session.mag.mag_steps("M1")[-1]["enabled"] is True
+    session.mag.set_mag_step_params("M1", 4, {"window_m": 1.25})
+    session.mag.move_mag_step("M1", 4, 0)
+    assert session.mag.mag_steps("M1")[0]["params"]["window_m"] == 1.25
+    stack = session.mag.mag_stack_for("M1")
     assert len(stack) == 5
     before = len(changed.calls)
     for _ in range(5):
-        session.remove_mag_step("M1", 0)
+        session.mag.remove_mag_step("M1", 0)
     assert len(changed.calls) == before + 5
-    assert session.mag_steps("M1") == []
-    raw = session.mag_file_on("M1").readings()
-    assert session.mag_stack_for("M1").result().data.tolist() == raw.tolist()
+    assert session.mag.mag_steps("M1") == []
+    raw = session.mag.mag_file_on("M1").readings()
+    assert session.mag.mag_stack_for("M1").result().data.tolist() == raw.tolist()
     n = len(changed.calls)
     with pytest.raises(ValueError):
-        session.append_mag_step("M1", "dewow")
+        session.mag.append_mag_step("M1", "dewow")
     assert len(changed.calls) == n
 
 
 def test_steps_stay_when_the_file_is_replaced_or_its_setup_changes(mag_site):
     session, root = mag_site
-    session.set_mag_step_enabled("M1", 1, True)
-    saved = session.mag_steps("M1")
-    first = session.mag_stack_for("M1")
+    session.mag.set_mag_step_enabled("M1", 1, True)
+    saved = session.mag.mag_steps("M1")
+    first = session.mag.mag_stack_for("M1")
     new = MagFile.open(
         synthetic_grad601(root / "raw" / "mag", "m1b.dat", value=9.0), "M1", MagSetup()
     )
-    session.set_mag_file(new)
-    assert session.mag_steps("M1") == saved
-    stack = session.mag_stack_for("M1")
+    session.mag.set_mag_file(new)
+    assert session.mag.mag_steps("M1") == saved
+    stack = session.mag.mag_stack_for("M1")
     assert stack is not first
     assert stack.source.data is new.readings()
-    session.change_mag_setup("M1", MagSetup(zigzag=False))
-    assert session.mag_steps("M1") == saved
-    now = session.mag_file_on("M1")
-    assert session.mag_stack_for("M1").source.data is now.readings()
-    assert session.mag_stack_for("M1").source.setup == now.setup
+    session.mag.change_mag_setup("M1", MagSetup(zigzag=False))
+    assert session.mag.mag_steps("M1") == saved
+    now = session.mag.mag_file_on("M1")
+    assert session.mag.mag_stack_for("M1").source.data is now.readings()
+    assert session.mag.mag_stack_for("M1").source.setup == now.setup
 
 
 def test_removing_a_mag_grid_drops_its_steps(mag_site):
     session, _ = mag_site
-    session.set_mag_step_enabled("M1", 1, True)
-    session.set_mag_step_enabled("M2", 1, True)
+    session.mag.set_mag_step_enabled("M1", 1, True)
+    session.mag.set_mag_step_enabled("M2", 1, True)
     session.remove_grid("M1", with_lines=True)
     assert set(session.site.mag_stacks) == {"M2"}
     session.save()  # validates
-    session.set_mag_step_enabled("M2", 2, True)
+    session.mag.set_mag_step_enabled("M2", 2, True)
     session.remove_grid("M2")
     assert session.site.mag_stacks == {}
     session.save()
@@ -279,27 +281,27 @@ def test_removing_a_mag_grid_drops_its_steps(mag_site):
 
 def test_apply_mag_steps_to_and_presets_touch_only_mag_grids(mag_site):
     session, _ = mag_site
-    session.set_mag_step_enabled("M1", 2, True)
+    session.mag.set_mag_step_enabled("M1", 2, True)
     changed = Spy(session.mag_steps_changed)
     with pytest.raises(KeyError):
-        session.apply_mag_steps_to("M1", ["M2", "G1"])
+        session.mag.apply_mag_steps_to("M1", ["M2", "G1"])
     assert changed.calls == [] and "M2" not in session.site.mag_stacks
-    assert session.apply_mag_steps_to("M1", ["M1", "M2"]) == ["M2"]
+    assert session.mag.apply_mag_steps_to("M1", ["M1", "M2"]) == ["M2"]
     assert changed.calls == [("M2",)]
-    assert session.mag_steps("M2") == session.mag_steps("M1")
+    assert session.mag.mag_steps("M2") == session.mag.mag_steps("M1")
 
     presets = Spy(session.presets_changed)
-    session.save_mag_preset(" tidy ", "M1")
+    session.mag.save_mag_preset(" tidy ", "M1")
     assert presets.calls == [()]
-    assert session.mag_preset_names() == ["tidy"]
+    assert session.mag.mag_preset_names() == ["tidy"]
     assert session.preset_names() == []
-    session.remove_mag_step("M2", 0)
-    session.apply_mag_preset("tidy", "M2")
-    assert session.mag_steps("M2") == session.mag_steps("M1")
-    session.delete_mag_preset("tidy")
-    assert session.mag_preset_names() == [] and len(presets.calls) == 2
+    session.mag.remove_mag_step("M2", 0)
+    session.mag.apply_mag_preset("tidy", "M2")
+    assert session.mag.mag_steps("M2") == session.mag.mag_steps("M1")
+    session.mag.delete_mag_preset("tidy")
+    assert session.mag.mag_preset_names() == [] and len(presets.calls) == 2
     with pytest.raises(ValueError):
-        session.save_mag_preset("  ", "M1")
+        session.mag.save_mag_preset("  ", "M1")
 
 
 def _rewrite(path, **kwargs):
@@ -315,11 +317,11 @@ def _rewrite(path, **kwargs):
 def test_the_live_stack_follows_the_file_on_disk(mag_site):
     """A `.dat` edited on disk is read afresh by the next `mag_stack_for` (#306 item 1)."""
     session, _root = mag_site
-    mag = session.mag_file_on("M1")
-    first = session.mag_stack_for("M1").result()
+    mag = session.mag.mag_file_on("M1")
+    first = session.mag.mag_stack_for("M1").result()
     assert first.notes == ("moved -6.55 nT",)
     _rewrite(mag.path, value=10.0)
-    again = session.mag_stack_for("M1")
+    again = session.mag.mag_stack_for("M1")
     assert again.result().notes == ("moved -11.55 nT",)
     assert again.source.data[0, 0] == 10.0
-    assert session.mag_stack_for("M1") is again  # unchanged since: the same live stack
+    assert session.mag.mag_stack_for("M1") is again  # unchanged since: the same live stack

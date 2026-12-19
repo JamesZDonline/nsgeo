@@ -217,7 +217,7 @@ def test_a_pick_on_a_gps_line_sits_on_its_track(site):
     session.add_lines([line])
 
     session.open_line("raw/FILE__001.DZT")
-    session.add_pick("raw/FILE__001.DZT", 80, 20.0)
+    session.picks.add_pick("raw/FILE__001.DZT", 80, 20.0)
     f = next(layers.layers["picks"].getFeatures())
     p = f.geometry().asPoint()
     assert (p.x(), p.y()) == pytest.approx(tuple(line.trace_coords({})[80]), abs=1e-6)
@@ -228,7 +228,7 @@ def test_a_pick_on_a_gps_line_is_put_back_on_its_track_by_follow_lines(site):
     line = gps_line(tmp / "raw", "FILE__001.DZT", {25: 4, 175: 4})
     session.add_lines([line])
     session.open_line("raw/FILE__001.DZT")
-    session.add_pick("raw/FILE__001.DZT", 80, 20.0)
+    session.picks.add_pick("raw/FILE__001.DZT", 80, 20.0)
     picks = layers.layers["picks"]
     feature_id = next(picks.getFeatures()).id()
     assert picks.dataProvider().changeGeometryValues(
@@ -398,7 +398,7 @@ def test_a_gps_line_naming_a_grid_in_another_crs_is_drawn_in_its_own_crs(site):
     gap = feature(layers, "rtk_gaps", kind="bridge")
     assert np.allclose(np.array(vertices(gap)), expected[25:126], atol=1e-6)
     session.open_line("raw/FILE__001.DZT")
-    session.add_pick("raw/FILE__001.DZT", 80, 20.0)
+    session.picks.add_pick("raw/FILE__001.DZT", 80, 20.0)
     p = next(layers.layers["picks"].getFeatures()).geometry().asPoint()
     assert (p.x(), p.y()) == pytest.approx(tuple(expected[80]), abs=1e-6)
 
@@ -570,7 +570,7 @@ def test_following_the_picks_of_a_ruled_gps_line_reads_its_ruler_once(site, monk
     key = "raw/FILE__001.DZT"
     session.open_line(key)
     for trace in (40, 80, 120):
-        session.add_pick(key, trace, 20.0)
+        session.picks.add_pick(key, trace, 20.0)
     seen: list[str] = []
     original = Line.ruled
 

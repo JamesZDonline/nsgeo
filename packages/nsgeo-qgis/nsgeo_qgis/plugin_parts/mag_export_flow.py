@@ -114,7 +114,7 @@ class MagExportFlow:
                 own = own if own is not None else dock.own_style()
             spacings = []
             for grid_id in mosaic.grids:
-                mag = self.session.mag_file_on(grid_id)
+                mag = self.session.mag.mag_file_on(grid_id)
                 if mag is None:
                     raise ValueError(f"grid {grid_id} no longer has a magnetometer file")
                 spacings.append(mag.setup.spacing_m)

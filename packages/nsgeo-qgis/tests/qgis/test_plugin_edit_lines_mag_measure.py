@@ -59,7 +59,7 @@ def _open(root, setup=None, path=None):
     session.add_grid(M1)
     if path is None:
         path = staggered_grad601(root / "raw" / "mag", "m1.dat", M1, setup, STAGGER, field)
-    session.set_mag_file(MagFile.open(path, "M1", setup))
+    session.mag.set_mag_file(MagFile.open(path, "M1", setup))
     session.save()
     return session
 
@@ -154,7 +154,7 @@ def test_ok_writes_the_measured_destagger_to_the_file(make):
     _measure_rows(dialog, range(4))
     values = [_shift(dialog, r) for r in range(4)]
     dialog.accept()
-    mag = session.mag_file_on("M1")
+    mag = session.mag.mag_file_on("M1")
     assert list(mag.shifts[:4]) == pytest.approx(values)
     assert all(s == 0.0 for s in mag.shifts[4:])
 
@@ -166,7 +166,7 @@ def test_measure_reads_the_pending_scale_not_the_destagger(make):  # Review Focu
     dialog.table.item(0, COL_DESTAGGER).setText("0.4")
     _measure_rows(dialog, [0])
     (lines,) = canned.seen
-    mag = session.mag_file_on("M1")
+    mag = session.mag.mag_file_on("M1")
     placement = mag.traverses(M1)[0].placement
     expected = replace(placement, scale=1.05, travel_shift=0.0).along(N_READINGS, 8.0)
     assert np.allclose(lines[0].ruled.distance, expected)
@@ -178,11 +178,11 @@ def test_measure_is_given_the_raw_readings_not_the_cleaned_ones(make):  # final 
     steps (Zero the grid, Destripe, Despike) do to the map: not one cleaned reading."""
     canned = Canned()
     session, dialog = make(canned)
-    for i in range(len(session.mag_steps("M1"))):
-        session.set_mag_step_enabled("M1", i, True)
-    mag = session.mag_file_on("M1")
+    for i in range(len(session.mag.mag_steps("M1"))):
+        session.mag.set_mag_step_enabled("M1", i, True)
+    mag = session.mag.mag_file_on("M1")
     raw = mag.readings()
-    cleaned = session.mag_stack_for("M1").result().data
+    cleaned = session.mag.mag_stack_for("M1").result().data
     assert not np.allclose(cleaned, raw, equal_nan=True)  # the steps do change the map
     _measure_rows(dialog, range(4))
     (lines,) = canned.seen
@@ -235,7 +235,7 @@ def test_a_replaced_file_is_not_measured(make, tmp_path):  # Review Focus 3
     canned = Canned()
     session, dialog = make(canned)
     other = staggered_grad601(tmp_path / "other", "m1b.dat", M1, MagSetup(axis="y"), 0.1, field)
-    session.set_mag_file(MagFile.open(other, "M1", MagSetup(axis="y")))
+    session.mag.set_mag_file(MagFile.open(other, "M1", MagSetup(axis="y")))
     dialog.select_keys(dialog.keys()[:4])
     dialog.measure()
     assert not dialog._measurer.busy
@@ -249,7 +249,7 @@ def test_a_setup_changed_while_open_is_not_measured(make):  # Review Focus 3, fi
     new setup's walked order."""
     canned = Canned()
     session, dialog = make(canned)
-    session.change_mag_setup("M1", MagSetup(axis="y", zigzag=False))
+    session.mag.change_mag_setup("M1", MagSetup(axis="y", zigzag=False))
     dialog.select_keys(dialog.keys()[:4])
     dialog.measure()
     assert not dialog._measurer.busy
@@ -260,7 +260,7 @@ def test_a_setup_changed_while_open_is_not_measured(make):  # Review Focus 3, fi
 
 def test_a_missing_file_is_reported_and_changes_nothing(make):  # Review Focus 3
     session, dialog = make()
-    session.mag_file_on("M1").path.unlink()
+    session.mag.mag_file_on("M1").path.unlink()
     _measure_rows(dialog, range(4))
     text = dialog.status.text()
     assert text.startswith("Could not measure:") and text.endswith("Nothing was changed."), text
@@ -281,7 +281,7 @@ def test_measure_on_a_real_mag_grid(qgis_app, tmp_path):
     session = SiteSession()
     session.new_site(tmp_path)
     session.add_grid(Grid("M1", (100.0, 100.0), 0.0, 30.0, 30.0, CRS, 0.5, instrument="mag"))
-    session.set_mag_file(MagFile.open(path, "M1", MagSetup()))
+    session.mag.set_mag_file(MagFile.open(path, "M1", MagSetup()))
     dialog = EditLinesDialog(session, "M1")
     try:
         started = time.monotonic()

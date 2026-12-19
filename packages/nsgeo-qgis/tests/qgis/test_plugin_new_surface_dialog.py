@@ -239,7 +239,7 @@ def test_cut_picks_open_the_dialog_unrefused_but_picks_on_a_removed_line_are_ref
     cut = session.add_cut("Grid A", [(1.0, 1.0), (5.0, 1.0), (5.0, 5.0)])
     session.open_line(cut)
     cut_picks = [
-        session.add_cut_pick(cut, 3 * i + 1, d, 12.5, "{}") for i, d in enumerate((1, 4, 6))
+        session.picks.add_cut_pick(cut, 3 * i + 1, d, 12.5, "{}") for i, d in enumerate((1, 4, 6))
     ]
     assert len(cut_picks) == 3
     # picks on a line that has since left the site stay on the picks layer

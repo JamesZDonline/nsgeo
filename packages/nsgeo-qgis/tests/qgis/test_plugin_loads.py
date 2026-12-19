@@ -174,7 +174,7 @@ def test_disabling_the_pick_action_also_turns_the_crosshair_off(fake_iface, tmp_
 
 def test_a_pick_from_the_profile_reaches_the_picks_table(fake_iface, tmp_path, answer_modal):
     """The whole loop: ProfileView -> ProfileDock.pick_requested ->
-    plugin -> session.add_pick -> SiteLayers -> the picks layer."""
+    plugin -> session.picks.add_pick -> SiteLayers -> the picks layer."""
     # See test_the_pick_action_is_a_checkable_toggle_that_drives_the_view's
     # NOTE: the session is dirty from _plugin_with_one_line and never
     # closed, so unload() below needs an answer for its save prompt.
@@ -195,7 +195,7 @@ def test_a_pick_from_the_profile_reaches_the_picks_table(fake_iface, tmp_path, a
 def test_a_pick_that_cannot_be_written_is_reported_not_swallowed(
     fake_iface, tmp_path, monkeypatch, answer_modal
 ):
-    """session.add_pick raises by design. It is never connected directly
+    """session.picks.add_pick raises by design. It is never connected directly
     to a signal: an exception escaping a slot reaches qFatal() in the CI
     container and aborts the job. The relay catches it and puts the
     reason on the message bar, where someone authoring data will see

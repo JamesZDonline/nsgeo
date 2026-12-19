@@ -50,7 +50,7 @@ def _made(plugin, name="Bowl", build=True, **settings):
 def _surface_with_a_cut_pick(plugin, **settings):
     import json as _json
 
-    from nsgeo_qgis.session import Pick
+    from nsgeo_qgis.session_parts.picks import Pick
 
     cut_key = plugin.session.add_cut("Grid A", [(0.5, 0.5), (0.5, 11.5)])
     plugin.layers.write_pick(
@@ -228,7 +228,7 @@ def test_rebuild_with_surfaces_on_two_grids_builds_each_in_turn(surface_plugin, 
     from nsgeo.geometry.grid import Grid
     from nsgeo.geometry.placement import GridPlacement
     from nsgeo.model.survey import Line
-    from nsgeo_qgis.session import Pick
+    from nsgeo_qgis.session_parts.picks import Pick
     from plugin_testing import synthetic_dzt
 
     plugin = surface_plugin
@@ -585,7 +585,7 @@ def test_an_oserror_on_the_second_grid_still_syncs_and_reports_both(surface_plug
     from nsgeo.geometry.grid import Grid
     from nsgeo.geometry.placement import GridPlacement
     from nsgeo.model.survey import Line
-    from nsgeo_qgis.session import Pick
+    from nsgeo_qgis.session_parts.picks import Pick
     from plugin_testing import synthetic_dzt
 
     plugin = surface_plugin
@@ -679,9 +679,9 @@ def test_the_view_stretch_box_is_off_for_all_grids_and_shows_a_grids_own(surface
     assert dock.stretch_spin.singleStep() == 0.5 and dock.stretch_spin.decimals() == 1
     plugin.session._set_dirty(False)
     dock.stretch_spin.setValue(2.0)
-    assert plugin.session.view_stretch("Grid A") == 2.0 and plugin.session.dirty
+    assert plugin.session.slice_choices.view_stretch("Grid A") == 2.0 and plugin.session.dirty
     _second_grid_surface(plugin, tmp_path)
-    assert plugin.session.slice_source("Grid B") is None  # only Grid A's was set
+    assert plugin.session.slice_choices.slice_source("Grid B") is None  # only Grid A's was set
     dock.grid_combo.setCurrentText("Grid B")
     assert dock.stretch_spin.value() == 3.0
     dock.grid_combo.setCurrentText("Grid A")
@@ -696,14 +696,14 @@ def test_loading_the_view_stretch_never_writes_a_default_or_marks_dirty(surface_
     dock = plugin.surfaces_dock
     _made(plugin)
     session = plugin.session
-    assert "view_stretch" not in (session.slice_source("Grid A") or {})
+    assert "view_stretch" not in (session.slice_choices.slice_source("Grid A") or {})
     session._set_dirty(False)
     dock.grid_combo.setCurrentText("Grid A")
     dock.refresh()
     dock.grid_combo.setCurrentIndex(0)
     dock.grid_combo.setCurrentText("Grid A")
     assert dock.stretch_spin.value() == 3.0
-    assert "view_stretch" not in (session.slice_source("Grid A") or {})
+    assert "view_stretch" not in (session.slice_choices.slice_source("Grid A") or {})
     assert session.dirty is False
 
 
@@ -712,7 +712,7 @@ def test_the_view_stretch_box_rests_at_the_default_when_off(surface_plugin):
     assert dock.stretch_spin.value() == 3.0 and not dock.stretch_spin.isEnabled()
     _made(surface_plugin)
     dock.grid_combo.setCurrentText("Grid A")
-    surface_plugin.session.set_view_stretch("Grid A", 7.0)
+    surface_plugin.session.slice_choices.set_view_stretch("Grid A", 7.0)
     dock.refresh()
     assert dock.stretch_spin.value() == 7.0
     dock.grid_combo.setCurrentIndex(0)
@@ -731,5 +731,5 @@ def test_showing_another_grids_default_never_writes_it(surface_plugin, tmp_path)
     plugin.session._set_dirty(False)
     dock.grid_combo.setCurrentText("Grid B")
     assert dock.stretch_spin.value() == 3.0
-    assert "view_stretch" not in (plugin.session.slice_source("Grid B") or {})
+    assert "view_stretch" not in (plugin.session.slice_choices.slice_source("Grid B") or {})
     assert plugin.session.dirty is False

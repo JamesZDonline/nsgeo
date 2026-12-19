@@ -332,24 +332,24 @@ class MagDock(QWidget):
         """The `(file, grid, steps)` triples to draw, and the status when there are none.
         `steps` is the grid's saved steps as canonical JSON, for the engine's cache."""
         session = self.session
-        grids = {g.id: g for g in session.mag_grids()}
+        grids = {g.id: g for g in session.mag.mag_grids()}
         if self._scope == "grid":
             grid_id = self.grid_combo.currentData()
             if grid_id is None or grid_id not in grids:
                 return [], _IMPORT_FIRST
-            mag = session.mag_file_on(grid_id)
+            mag = session.mag.mag_file_on(grid_id)
             if mag is None:
                 return [], f"Grid {grid_id} has no magnetometer file yet."
             return [(mag, grids[grid_id], self._steps_of(grid_id))], ""
         items = []
-        for grid in session.mag_grids():
-            mag = session.mag_file_on(grid.id)
+        for grid in session.mag.mag_grids():
+            mag = session.mag.mag_file_on(grid.id)
             if mag is not None:
                 items.append((mag, grid, self._steps_of(grid.id)))
         return items, ("" if items else _IMPORT_FIRST)
 
     def _steps_of(self, grid_id: str) -> str:
-        return json.dumps(self.session.mag_steps(grid_id), sort_keys=True)
+        return json.dumps(self.session.mag.mag_steps(grid_id), sort_keys=True)
 
     def _compute(self) -> None:
         if self._difference is not None:
@@ -391,9 +391,9 @@ class MagDock(QWidget):
     def _compute_difference(self, grid_id: str, index: int) -> None:
         """Draw `grid_id` alone, step `index`'s before minus after, whatever the scope."""
         session = self.session
-        grids = {g.id: g for g in session.mag_grids()}
-        mag = session.mag_file_on(grid_id)
-        steps = session.mag_steps(grid_id)
+        grids = {g.id: g for g in session.mag.mag_grids()}
+        mag = session.mag.mag_file_on(grid_id)
+        steps = session.mag.mag_steps(grid_id)
         if grid_id not in grids or mag is None or not 0 <= index < len(steps):
             self._difference = None
             self._compute()
@@ -434,12 +434,12 @@ class MagDock(QWidget):
         return self._difference is not None
 
     def _step_names(self, grid_id: str) -> list[str]:
-        return [str(d["step"]) for d in self.session.mag_steps(grid_id)]
+        return [str(d["step"]) for d in self.session.mag.mag_steps(grid_id)]
 
     def follow_difference(self, index: int) -> None:
         """`MagStepsPage.difference_toggled`: the row on the grid the Processing
         panel shows, or -1 for off. A slot: never raises."""
-        self.set_difference(self.session.current_mag_grid if index >= 0 else None, index)
+        self.set_difference(self.session.mag.current_mag_grid if index >= 0 else None, index)
 
     def _on_target_changed(self) -> None:
         """A line or grid switch ends Difference: the map goes back to the panel's view."""
@@ -457,8 +457,8 @@ class MagDock(QWidget):
             grid_id, _index = self._difference
             items = [item for item in items if item[1].id == grid_id]
             if not items:
-                mag = self.session.mag_file_on(grid_id)
-                grid = next((g for g in self.session.mag_grids() if g.id == grid_id), None)
+                mag = self.session.mag.mag_file_on(grid_id)
+                grid = next((g for g in self.session.mag.mag_grids() if g.id == grid_id), None)
                 if mag is not None and grid is not None:
                     items = [(mag, grid, self._steps_of(grid_id))]
         if len(items) != len(self._drawn):
@@ -488,7 +488,7 @@ class MagDock(QWidget):
 
     # ---- remembering ------------------------------------------------------
     def _has_mag(self) -> bool:
-        return bool(self.session.mag_grids() or self.session.mag_files())
+        return bool(self.session.mag.mag_grids() or self.session.mag.mag_files())
 
     def _remember(self) -> None:
         """Write every choice to the survey, unless the site has never had mag."""
@@ -503,11 +503,11 @@ class MagDock(QWidget):
         grid_id = self.grid_combo.currentData()
         if grid_id is not None:
             fields["grid"] = grid_id
-        self.session.set_mag_view(**fields)
+        self.session.mag.set_mag_view(**fields)
 
     def _restore(self) -> None:
         """Set the widgets from what the survey remembers; announces nothing."""
-        view = self.session.mag_view()
+        view = self.session.mag.mag_view()
         self._seeding = True
         try:
             self._scope = (
@@ -540,7 +540,7 @@ class MagDock(QWidget):
         try:
             self.grid_combo.clear()
             if self.session.is_open:
-                for grid in self.session.mag_grids():
+                for grid in self.session.mag.mag_grids():
                     self.grid_combo.addItem(grid.id, grid.id)
             index = self.grid_combo.findData(keep) if keep is not None else -1
             if index >= 0:
@@ -557,7 +557,7 @@ class MagDock(QWidget):
         mag = None
         grid_id = self.grid_combo.currentData()
         if self.session.is_open and grid_id is not None:
-            mag = self.session.mag_file_on(grid_id)
+            mag = self.session.mag.mag_file_on(grid_id)
         self.setup_button.setEnabled(mag is not None)
         if mag is None:
             self.file_label.setText("none")
@@ -587,12 +587,12 @@ class MagDock(QWidget):
                 return spacings.pop()
         elif chosen is not None:
             return chosen.setup.spacing_m
-        return (self.session.mag_setup() or MagSetup()).spacing_m
+        return (self.session.mag.mag_setup() or MagSetup()).spacing_m
 
     def _on_setup_clicked(self, *_: Any) -> None:
         try:
             grid_id = self.grid_combo.currentData()
-            if grid_id is not None and self.session.mag_file_on(grid_id) is not None:
+            if grid_id is not None and self.session.mag.mag_file_on(grid_id) is not None:
                 self.setup_requested.emit(grid_id)
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             self.error.emit(f"could not change the setup: {exc}")
@@ -731,12 +731,12 @@ class MagDock(QWidget):
         both scopes: it is the same field in nT either way (plan call P9)."""
         if not self.session.is_open:
             return False
-        return bool(self.session.slice_colours("mag").get("own", False))
+        return bool(self.session.slice_choices.slice_colours("mag").get("own", False))
 
     def own_style(self) -> str | None:
         if not self.session.is_open:
             return None
-        style = self.session.slice_colours("mag").get("style")
+        style = self.session.slice_choices.slice_colours("mag").get("style")
         return style if isinstance(style, str) else None
 
     def set_own_style(self, text: str) -> None:
@@ -744,14 +744,14 @@ class MagDock(QWidget):
         style. A slot: never raises."""
         try:
             if self.session.is_open and self.own_colours_on():
-                self.session.set_slice_colours("mag", style=text)
+                self.session.slice_choices.set_slice_colours("mag", style=text)
         except Exception as exc:  # noqa: BLE001 -- a slot must never raise
             _log(f"could not remember the mag colours: {exc}")
 
     def _on_colours_changed(self, index: int) -> None:
         try:
             if self.session.is_open and self._has_mag():
-                self.session.set_slice_colours("mag", own=index == 1)
+                self.session.slice_choices.set_slice_colours("mag", own=index == 1)
             self._sync_colours()
             if self._map is not None:
                 self.map_changed.emit()

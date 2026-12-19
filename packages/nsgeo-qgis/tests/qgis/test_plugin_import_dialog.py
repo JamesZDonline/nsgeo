@@ -951,9 +951,9 @@ def test_the_box_starts_on_the_grid_choice_then_the_sites_and_cancel_remembers_n
     d.add_files(_files(tmp_path, (1,)))
     _choose(d, "One")
     d_dlg.reject()
-    assert session.import_preset("A") is None  # cancel remembered nothing
+    assert session.slice_choices.import_preset("A") is None  # cancel remembered nothing
     d_dlg.accept()
-    assert session.import_preset("A") == "One"
+    assert session.slice_choices.import_preset("A") == "One"
     d2_dlg = grid_dialog(session, grid_id="A")
     d2 = d2_dlg.grid_page
     assert d2.preset_box.chosen() == "One"  # the grid's choice
@@ -983,17 +983,19 @@ def test_the_first_import_into_an_empty_grid_sets_its_slices_preset_and_later_on
     d.add_files(_files(tmp_path, (1,)))
     _choose(d, "One")
     d_dlg.accept()
-    assert session.slice_source("A") == {"preset": "One"}
+    assert session.slice_choices.slice_source("A") == {"preset": "One"}
     d2_dlg = grid_dialog(session, grid_id="A")
     d2 = d2_dlg.grid_page
     d2.add_files(_files(tmp_path, (2,)))
     _choose(d2, "Two")
     d2_dlg.accept()
-    assert session.slice_source("A") == {"preset": "One"}  # later imports never touch it
+    assert session.slice_choices.slice_source("A") == {
+        "preset": "One"
+    }  # later imports never touch it
     # not for None: an entry with other fields but no preset, where the rule would apply
     session.add_grid(GRID_B)
-    session.remember_slice_resolution("B", cell=0.4)
-    assert session.import_sets_slice_preset("B")
+    session.slice_choices.remember_slice_resolution("B", cell=0.4)
+    assert session.slice_choices.import_sets_slice_preset("B")
     changed: list[str] = []
     session.slice_sources_changed.connect(changed.append)
     d3_dlg = grid_dialog(session, grid_id="B")
@@ -1001,23 +1003,23 @@ def test_the_first_import_into_an_empty_grid_sets_its_slices_preset_and_later_on
     d3.add_files(_files(tmp_path, (3,)))
     _choose(d3, None)  # the box started on the site's last; None is chosen by hand
     d3_dlg.accept()
-    assert "preset" not in (session.slice_source("B") or {})
+    assert "preset" not in (session.slice_choices.slice_source("B") or {})
     assert "B" not in changed
     # not when a Slices preset already exists
     session.add_grid(GRID_C)
-    session.set_slice_preset("C", "Two")
+    session.slice_choices.set_slice_preset("C", "Two")
     d4_dlg = grid_dialog(session, grid_id="C")
     d4 = d4_dlg.grid_page
     d4.add_files(_files(tmp_path, (4,)))
     _choose(d4, "One")
     d4_dlg.accept()
-    assert session.slice_source("C") == {"preset": "Two"}
+    assert session.slice_choices.slice_source("C") == {"preset": "Two"}
 
 
 def test_a_refused_import_puts_the_slices_preset_back(session, tmp_path, monkeypatch):
     _with_presets(session, tmp_path, "One")
-    session.remember_slice_resolution("A", cell=0.4)  # an entry with no preset
-    before = session.slice_source("A")
+    session.slice_choices.remember_slice_resolution("A", cell=0.4)  # an entry with no preset
+    before = session.slice_choices.slice_source("A")
     d_dlg = grid_dialog(session, grid_id="A")
     d = d_dlg.grid_page
     d.add_files(_files(tmp_path, (1,)))
@@ -1025,14 +1027,14 @@ def test_a_refused_import_puts_the_slices_preset_back(session, tmp_path, monkeyp
     seen: list[Any] = []
 
     def refusing(lines):
-        seen.append(session.slice_source("A"))
+        seen.append(session.slice_choices.slice_source("A"))
         raise ValueError("refused")
 
     monkeypatch.setattr(session, "add_lines", refusing)
     d_dlg.accept()
     assert seen == [{**before, "preset": "One"}]  # written before add_lines
     assert d.status.text() == "refused"
-    assert session.slice_source("A") == before  # and put back
+    assert session.slice_choices.slice_source("A") == before  # and put back
     assert session.keys_on_grid("A") == []
     assert session.site.import_presets == {}
 
@@ -1051,7 +1053,7 @@ def test_a_key_already_in_the_site_writes_nothing(session, tmp_path):
     _choose(d2, "One")
     d2_dlg.accept()
     assert "already in the site" in d2.status.text()
-    assert session.slice_source("B") is None
+    assert session.slice_choices.slice_source("B") is None
     assert "B" not in session.site.import_presets.get("grids", {})
 
 

@@ -46,7 +46,7 @@ def test_whole_site_rows_are_only_gpr_grids(mag_site):
     assert site_scope.included_grids(session) == ("G1",)
     rows = site_scope.site_rows(session, None, ())
     assert [r.grid_id for r in rows] == ["G1"]
-    session.set_site_view(grids=["G1", "M1"])
+    session.slice_choices.set_site_view(grids=["G1", "M1"])
     assert site_scope.included_grids(session) == ("G1",)
 
 

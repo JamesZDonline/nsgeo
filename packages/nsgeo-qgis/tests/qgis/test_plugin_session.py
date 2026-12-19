@@ -16,7 +16,8 @@ from nsgeo.velocity_fit import StoredFit
 from nsgeo.velocity_source import SourceFit, VelocitySource
 from nsgeo_qgis import session as session_module
 from nsgeo_qgis.line_edit import CHANGED_ELSEWHERE, REMOVED, LineEdit, put_back
-from nsgeo_qgis.session import GPKG_FILE, SURVEY_FILE, SiteSession
+from nsgeo_qgis.session import SURVEY_FILE, SiteSession
+from nsgeo_qgis.session_parts.geopackage_file import GPKG_FILE
 from plugin_testing import REAL_DZT, connect_message_log, needs_real_data, synthetic_dzt
 from qgis.core import Qgis
 
@@ -376,9 +377,9 @@ def test_velocity_resolution_and_override(session, tmp_path):
     assert session.resolved_velocity(key) == VelocityModel.from_dielectric(14.0)
     session.apply_grid_velocity("A", VelocityModel.constant(0.09), None)
     assert session.resolved_velocity(key) == VelocityModel.constant(0.09)
-    session.apply_line_velocity(key, VelocityModel.constant(0.07), None)
+    session.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.07), None)
     assert session.resolved_velocity(key) == VelocityModel.constant(0.07)
-    session.apply_line_velocity(key, None, None)
+    session.line_velocity.apply_line_velocity(key, None, None)
     assert session.resolved_velocity(key) == VelocityModel.constant(0.09)
 
 
@@ -648,7 +649,7 @@ def test_line_index_stays_correct_across_every_list_changing_operation(session, 
     a, b = session.keys()
 
     # apply_line_velocity swaps in a new Line object at the same key.
-    session.apply_line_velocity(a, VelocityModel.constant(0.07), None)
+    session.line_velocity.apply_line_velocity(a, VelocityModel.constant(0.07), None)
     assert session.line_for_key(a).velocity == VelocityModel.constant(0.07)
     assert session.keys() == [a, b]
 
@@ -1175,7 +1176,7 @@ def test_add_pick_writes_the_pick_and_says_so_once(pickable):
     seen = []
     session.picks_changed.connect(lambda: seen.append(1))
 
-    pick = session.add_pick(keys[0], 12, 18.0)
+    pick = session.picks.add_pick(keys[0], 12, 18.0)
 
     assert pick.line_key == keys[0]
     assert pick.trace == 12
@@ -1192,17 +1193,17 @@ def test_derived_pick_fields_are_what_add_pick_records(pickable):
         def write_pick(self, pick):
             written.append(pick)
 
-    session.set_pick_store(_Store())
-    pick = session.add_pick(keys[0], 7, 12.5)
+    session.picks.set_pick_store(_Store())
+    pick = session.picks.add_pick(keys[0], 7, 12.5)
 
     assert written == [pick]
-    assert session.derived_pick_fields(keys[0], 7, pick.time_ns) == (
+    assert session.picks.derived_pick_fields(keys[0], 7, pick.time_ns) == (
         pick.distance_m,
         pick.depth_m,
         pick.velocity_m_ns,
     )
     with pytest.raises(KeyError):
-        session.derived_pick_fields("raw/NOPE.DZT", 7, 12.5)
+        session.picks.derived_pick_fields("raw/NOPE.DZT", 7, 12.5)
 
 
 def test_add_pick_refuses_a_line_that_is_not_the_working_line(pickable):
@@ -1217,7 +1218,7 @@ def test_add_pick_refuses_a_line_that_is_not_the_working_line(pickable):
     session.picks_changed.connect(lambda: seen.append(1))
 
     with pytest.raises(ValueError, match="working line"):
-        session.add_pick(keys[1], 5, 18.0)
+        session.picks.add_pick(keys[1], 5, 18.0)
 
     assert layers.feature_count("picks") == 0
     assert seen == []
@@ -1232,7 +1233,7 @@ def test_add_pick_does_not_dirty_the_session(pickable):
     session.save()
     assert session.dirty is False
 
-    session.add_pick(keys[0], 3, 10.0)
+    session.picks.add_pick(keys[0], 3, 10.0)
 
     assert session.dirty is False
 
@@ -1247,8 +1248,8 @@ def test_add_pick_clamps_the_trace_and_the_time_into_the_record(pickable):
     t0 = line.header.position_ns
     t_end = t0 + (line.header.n_samples - 1) * line.header.dt_ns
 
-    low = session.add_pick(keys[0], -5, t0 - 50.0)
-    high = session.add_pick(keys[0], 9999, t_end + 50.0)
+    low = session.picks.add_pick(keys[0], -5, t0 - 50.0)
+    high = session.picks.add_pick(keys[0], 9999, t_end + 50.0)
 
     assert low.trace == 0
     assert low.time_ns == pytest.approx(t0)
@@ -1259,7 +1260,7 @@ def test_add_pick_clamps_the_trace_and_the_time_into_the_record(pickable):
 def test_add_pick_refuses_a_non_finite_time(pickable):
     session, layers, keys = pickable
     with pytest.raises(ValueError, match="finite"):
-        session.add_pick(keys[0], 3, float("nan"))
+        session.picks.add_pick(keys[0], 3, float("nan"))
     assert layers.feature_count("picks") == 0
 
 
@@ -1271,7 +1272,7 @@ def test_add_pick_derives_distance_depth_velocity_and_the_stack(pickable):
     line = session.line_for_key(keys[0])
     model = session.resolved_velocity(keys[0])
 
-    pick = session.add_pick(keys[0], 30, 20.0)
+    pick = session.picks.add_pick(keys[0], 30, 20.0)
 
     assert pick.distance_m == pytest.approx(float(line.distance_along()[30]))
     assert pick.depth_m == pytest.approx(float(model.depth_at([20.0])[0]))
@@ -1297,7 +1298,7 @@ def test_add_pick_leaves_distance_null_for_a_line_with_no_distance_axis(pickable
     session.add_lines([Line.open(p, GridPlacement("A", "y", 1.5, 0.0, 1, p.stem))])
     session.open_line("raw/FILE__003.DZT")
 
-    pick = session.add_pick("raw/FILE__003.DZT", 3, 15.0)
+    pick = session.picks.add_pick("raw/FILE__003.DZT", 3, 15.0)
 
     assert pick.distance_m is None
     assert pick.depth_m is not None  # time -> depth needs no geometry
@@ -1317,7 +1318,7 @@ def test_add_pick_does_not_announce_a_write_that_failed(pickable, monkeypatch):
 
     monkeypatch.setattr(layers, "write_pick", boom)
     with pytest.raises(RuntimeError, match="disk full"):
-        session.add_pick(keys[0], 3, 10.0)
+        session.picks.add_pick(keys[0], 3, 10.0)
 
     assert seen == []
 
@@ -1339,16 +1340,19 @@ def test_add_pick_without_a_store_says_so_rather_than_silently_dropping_it(qgis_
     session.open_line("raw/FILE__001.DZT")
 
     with pytest.raises(RuntimeError, match="pick store"):
-        session.add_pick("raw/FILE__001.DZT", 3, 10.0)
+        session.picks.add_pick("raw/FILE__001.DZT", 3, 10.0)
 
 
 def test_picks_for_reads_back_through_the_store(pickable):
     session, layers, keys = pickable
-    session.add_pick(keys[0], 40, 30.0)
-    session.add_pick(keys[0], 5, 10.0)
+    session.picks.add_pick(keys[0], 40, 30.0)
+    session.picks.add_pick(keys[0], 5, 10.0)
 
-    assert [(p.trace, p.time_ns) for p in session.picks_for(keys[0])] == [(5, 10.0), (40, 30.0)]
-    assert session.picks_for(keys[1]) == []
+    assert [(p.trace, p.time_ns) for p in session.picks.picks_for(keys[0])] == [
+        (5, 10.0),
+        (40, 30.0),
+    ]
+    assert session.picks.picks_for(keys[1]) == []
 
 
 def test_picks_for_is_empty_with_no_store_rather_than_raising(qgis_app, tmp_path):
@@ -1357,7 +1361,7 @@ def test_picks_for_is_empty_with_no_store_rather_than_raising(qgis_app, tmp_path
     add_pick would raise. A read that raised would abort the CI container
     from inside a render slot."""
     session = SiteSession()
-    assert session.picks_for("raw/FILE__001.DZT") == []
+    assert session.picks.picks_for("raw/FILE__001.DZT") == []
 
 
 @needs_real_data
@@ -1387,8 +1391,8 @@ def test_a_pick_on_a_real_line_lands_in_that_files_own_time_window(qgis_app, tmp
     header = session.line_for_key(key).header
     t_end = header.position_ns + (header.n_samples - 1) * header.dt_ns
 
-    middle = session.add_pick(key, line.n_traces // 2, t_end / 2.0)
-    past_the_end = session.add_pick(key, line.n_traces + 500, t_end * 10.0)
+    middle = session.picks.add_pick(key, line.n_traces // 2, t_end / 2.0)
+    past_the_end = session.picks.add_pick(key, line.n_traces + 500, t_end * 10.0)
 
     assert middle.time_ns == pytest.approx(t_end / 2.0)
     assert middle.depth_m is not None and middle.depth_m > 0.0
@@ -1402,30 +1406,33 @@ def test_a_pick_on_a_real_line_lands_in_that_files_own_time_window(qgis_app, tmp
 def test_remembering_an_unchanged_source_does_not_mark_dirty(session):
     session.add_grid(GRID)
     session.save()
-    session.remember_slice_source("A", preset="p", lines=("k1", "k2"))
+    session.slice_choices.remember_slice_source("A", preset="p", lines=("k1", "k2"))
     assert session.dirty
     session.save()
-    session.remember_slice_source("A", preset="p", lines=("k1", "k2"))
+    session.slice_choices.remember_slice_source("A", preset="p", lines=("k1", "k2"))
     assert not session.dirty
-    session.remember_slice_source("A", preset="p", lines=None)
+    session.slice_choices.remember_slice_source("A", preset="p", lines=None)
     assert session.dirty
 
 
 def test_a_remembered_source_round_trips_keeps_gain_and_is_a_copy(session):
     session.add_grid(GRID)
-    assert session.slice_source("A") is None and session.grid_gain("A") == 1.0
-    session.set_grid_gain("A", 2.0)
-    session.remember_slice_source("A", preset="p", lines=("k1",))
-    assert session.grid_gain("A") == 2.0
-    session.set_grid_gain("A", 3.0)
-    got = session.slice_source("A")
+    assert (
+        session.slice_choices.slice_source("A") is None
+        and session.slice_choices.grid_gain("A") == 1.0
+    )
+    session.slice_choices.set_grid_gain("A", 2.0)
+    session.slice_choices.remember_slice_source("A", preset="p", lines=("k1",))
+    assert session.slice_choices.grid_gain("A") == 2.0
+    session.slice_choices.set_grid_gain("A", 3.0)
+    got = session.slice_choices.slice_source("A")
     assert got == {"gain": 3.0, "preset": "p", "lines": ["k1"]}
     got["lines"].append("zz")
-    assert session.slice_source("A")["lines"] == ["k1"]
-    session.set_site_view(grids=("A",))
-    view = session.site_view()
+    assert session.slice_choices.slice_source("A")["lines"] == ["k1"]
+    session.slice_choices.set_site_view(grids=("A",))
+    view = session.slice_choices.site_view()
     view["grids"].append("zz")
-    assert session.site_view() == {"grids": ["A"]}
+    assert session.slice_choices.site_view() == {"grids": ["A"]}
 
 
 @pytest.mark.parametrize("bad", [0.0, -1.0, float("nan"), float("inf")])
@@ -1433,180 +1440,194 @@ def test_set_grid_gain_refuses_zero_and_negative(session, bad):
     session.add_grid(GRID)
     session.save()
     with pytest.raises(ValueError, match="gain"):
-        session.set_grid_gain("A", bad)
-    assert session.slice_source("A") is None and not session.dirty
+        session.slice_choices.set_grid_gain("A", bad)
+    assert session.slice_choices.slice_source("A") is None and not session.dirty
 
 
 def test_set_site_view_refuses_an_unknown_method(session):
     session.save()
     with pytest.raises(ValueError, match="normalisation"):
-        session.set_site_view(normalisation="sharpen")
-    assert session.site_view() == {} and not session.dirty
+        session.slice_choices.set_site_view(normalisation="sharpen")
+    assert session.slice_choices.site_view() == {} and not session.dirty
 
 
 def test_set_site_view_merges_and_is_quiet_when_unchanged(session):
-    session.set_site_view(grids=("A",), transform="none")
-    session.set_site_view(normalisation="edge")
-    assert session.site_view() == {"grids": ["A"], "transform": "none", "normalisation": "edge"}
+    session.slice_choices.set_site_view(grids=("A",), transform="none")
+    session.slice_choices.set_site_view(normalisation="edge")
+    assert session.slice_choices.site_view() == {
+        "grids": ["A"],
+        "transform": "none",
+        "normalisation": "edge",
+    }
     session.save()
-    session.set_site_view(normalisation="edge")
+    session.slice_choices.set_site_view(normalisation="edge")
     assert not session.dirty
 
 
 def test_removing_a_grid_prunes_its_source_and_its_site_view_entry(session):
     session.add_grid(GRID)
-    session.remember_slice_source("A", preset="p", lines=None)
-    session.set_site_view(grids=("A", "B"))
+    session.slice_choices.remember_slice_source("A", preset="p", lines=None)
+    session.slice_choices.set_site_view(grids=("A", "B"))
     session.remove_grid("A")
-    assert session.slice_source("A") is None
-    assert session.site_view()["grids"] == ["B"]
+    assert session.slice_choices.slice_source("A") is None
+    assert session.slice_choices.site_view()["grids"] == ["B"]
 
 
 def test_removing_a_grid_with_its_lines_prunes_its_source_and_site_view_entry(session, tmp_path):
     # #31's with_lines path must forget the grid's M12 records as well.
     _two_grids(session, tmp_path)
-    session.remember_slice_source("A", preset="p", lines=("raw/FILE__001.DZT",))
-    session.set_site_view(grids=("A", "B"))
+    session.slice_choices.remember_slice_source("A", preset="p", lines=("raw/FILE__001.DZT",))
+    session.slice_choices.set_site_view(grids=("A", "B"))
     session.remove_grid("A", with_lines=True)
-    assert session.slice_source("A") is None
-    assert session.site_view()["grids"] == ["B"]
+    assert session.slice_choices.slice_source("A") is None
+    assert session.slice_choices.site_view()["grids"] == ["B"]
 
 
 def test_remember_slice_resolution_merges_fields_and_keeps_the_source(session):
     # #71: each field is remembered on its own, so a later edit adds to the
     # record rather than replacing it, and the preset and lines stay put.
     session.add_grid(GRID)
-    session.remember_slice_source("A", preset="p", lines=None)
-    session.remember_slice_resolution("A", cell=0.1)
-    session.remember_slice_resolution("A", dz_ns=0.2)
-    assert session.slice_source("A") == {
+    session.slice_choices.remember_slice_source("A", preset="p", lines=None)
+    session.slice_choices.remember_slice_resolution("A", cell=0.1)
+    session.slice_choices.remember_slice_resolution("A", dz_ns=0.2)
+    assert session.slice_choices.slice_source("A") == {
         "preset": "p",
         "lines": None,
         "resolution": {"cell": 0.1, "dz_ns": 0.2},
     }
-    got = session.slice_resolution("A")
+    got = session.slice_choices.slice_resolution("A")
     assert got == {"cell": 0.1, "dz_ns": 0.2}
     got["cell"] = 9.0
-    assert session.slice_resolution("A") == {"cell": 0.1, "dz_ns": 0.2}
-    assert session.slice_resolution("B") == {}
+    assert session.slice_choices.slice_resolution("A") == {"cell": 0.1, "dz_ns": 0.2}
+    assert session.slice_choices.slice_resolution("B") == {}
 
 
 def test_remembering_an_unchanged_resolution_does_not_dirty(session):
     session.add_grid(GRID)
-    session.remember_slice_resolution("A", cell=0.1, t0_ns=2.0)
-    session.remember_site_resolution(max_distance_spacings=1.5)
+    session.slice_choices.remember_slice_resolution("A", cell=0.1, t0_ns=2.0)
+    session.slice_choices.remember_site_resolution(max_distance_spacings=1.5)
     assert session.dirty
     session.save()
-    session.remember_slice_resolution("A", cell=0.1)
-    session.remember_slice_resolution("A", t0_ns=2.0, dz_ns=None)
-    session.remember_slice_resolution("A")
-    session.remember_site_resolution(max_distance_spacings=1.5)
-    session.remember_site_resolution()
+    session.slice_choices.remember_slice_resolution("A", cell=0.1)
+    session.slice_choices.remember_slice_resolution("A", t0_ns=2.0, dz_ns=None)
+    session.slice_choices.remember_slice_resolution("A")
+    session.slice_choices.remember_site_resolution(max_distance_spacings=1.5)
+    session.slice_choices.remember_site_resolution()
     assert not session.dirty
-    assert session.slice_resolution("A") == {"cell": 0.1, "t0_ns": 2.0}
-    session.remember_slice_resolution("A", t1_ns=30.0)
+    assert session.slice_choices.slice_resolution("A") == {"cell": 0.1, "t0_ns": 2.0}
+    session.slice_choices.remember_slice_resolution("A", t1_ns=30.0)
     assert session.dirty
 
 
 def test_site_resolution_is_remembered_apart_from_each_grid(session):
     session.add_grid(GRID)
-    session.set_site_view(grids=("A",), transform="none")
-    assert session.site_resolution() == {}
-    session.remember_site_resolution(cell=0.2, max_distance_spacings=0.75)
-    session.remember_slice_resolution("A", cell=0.1)
-    session.remember_site_resolution(dz_ns=0.3)
-    assert session.site_resolution() == {"cell": 0.2, "dz_ns": 0.3, "max_distance_spacings": 0.75}
-    assert session.slice_resolution("A") == {"cell": 0.1}
+    session.slice_choices.set_site_view(grids=("A",), transform="none")
+    assert session.slice_choices.site_resolution() == {}
+    session.slice_choices.remember_site_resolution(cell=0.2, max_distance_spacings=0.75)
+    session.slice_choices.remember_slice_resolution("A", cell=0.1)
+    session.slice_choices.remember_site_resolution(dz_ns=0.3)
+    assert session.slice_choices.site_resolution() == {
+        "cell": 0.2,
+        "dz_ns": 0.3,
+        "max_distance_spacings": 0.75,
+    }
+    assert session.slice_choices.slice_resolution("A") == {"cell": 0.1}
     # The site view's other choices stay where they were.
-    view = session.site_view()
+    view = session.slice_choices.site_view()
     assert view["grids"] == ["A"] and view["transform"] == "none"
-    got = session.site_resolution()
+    got = session.slice_choices.site_resolution()
     got["cell"] = 9.0
-    assert session.site_resolution()["cell"] == 0.2
+    assert session.slice_choices.site_resolution()["cell"] == 0.2
 
 
 def test_restoring_a_slice_resolution_puts_the_record_back_exactly(session):
     # #193: taking an edit back restores the record, key presence included.
     session.add_grid(GRID)
-    session.remember_slice_source("A", preset="p", lines=None)
-    session.remember_slice_resolution("A", cell=0.1)
-    before = session.slice_resolution("A")
-    session.remember_slice_resolution("A", cell=0.02, max_distance_spacings=1.0)
+    session.slice_choices.remember_slice_source("A", preset="p", lines=None)
+    session.slice_choices.remember_slice_resolution("A", cell=0.1)
+    before = session.slice_choices.slice_resolution("A")
+    session.slice_choices.remember_slice_resolution("A", cell=0.02, max_distance_spacings=1.0)
     session.save()
     seen: list[str] = []
     session.slice_sources_changed.connect(seen.append)
-    session.restore_slice_resolution("A", before)
-    assert session.slice_resolution("A") == {"cell": 0.1}
-    assert "max_distance_spacings" not in session.slice_resolution("A")
+    session.slice_choices.restore_slice_resolution("A", before)
+    assert session.slice_choices.slice_resolution("A") == {"cell": 0.1}
+    assert "max_distance_spacings" not in session.slice_choices.slice_resolution("A")
     assert session.dirty and seen == ["A"]
-    assert session.slice_source("A")["preset"] == "p"
+    assert session.slice_choices.slice_source("A")["preset"] == "p"
     # None removes the record, so "chosen or seeded" returns too.
-    session.restore_slice_resolution("A", None)
-    assert session.slice_resolution("A") == {}
-    assert "resolution" not in session.slice_source("A")
+    session.slice_choices.restore_slice_resolution("A", None)
+    assert session.slice_choices.slice_resolution("A") == {}
+    assert "resolution" not in session.slice_choices.slice_source("A")
 
 
 def test_restoring_to_no_record_leaves_no_entry_behind(session):
     session.add_grid(GRID)
-    assert session.slice_source("A") is None
-    session.remember_slice_resolution("A", cell=0.1)
-    session.restore_slice_resolution("A", None)
-    assert session.slice_source("A") is None
+    assert session.slice_choices.slice_source("A") is None
+    session.slice_choices.remember_slice_resolution("A", cell=0.1)
+    session.slice_choices.restore_slice_resolution("A", None)
+    assert session.slice_choices.slice_source("A") is None
 
 
 def test_restoring_the_site_resolution_puts_the_record_back_exactly(session):
     session.add_grid(GRID)
-    session.set_site_view(grids=("A",), transform="none")
-    session.remember_site_resolution(cell=0.2)
-    before = session.site_resolution()
-    session.remember_site_resolution(cell=0.02, max_distance_spacings=1.0)
+    session.slice_choices.set_site_view(grids=("A",), transform="none")
+    session.slice_choices.remember_site_resolution(cell=0.2)
+    before = session.slice_choices.site_resolution()
+    session.slice_choices.remember_site_resolution(cell=0.02, max_distance_spacings=1.0)
     session.save()
-    session.restore_site_resolution(before)
-    assert session.site_resolution() == {"cell": 0.2}
+    session.slice_choices.restore_site_resolution(before)
+    assert session.slice_choices.site_resolution() == {"cell": 0.2}
     assert session.dirty
-    assert session.site_view()["grids"] == ["A"]
-    session.restore_site_resolution(None)
-    assert session.site_resolution() == {}
-    assert session.site_view()["transform"] == "none"
+    assert session.slice_choices.site_view()["grids"] == ["A"]
+    session.slice_choices.restore_site_resolution(None)
+    assert session.slice_choices.site_resolution() == {}
+    assert session.slice_choices.site_view()["transform"] == "none"
 
 
 def test_removing_a_grid_drops_its_remembered_resolution(session):
     session.add_grid(GRID)
-    session.remember_slice_resolution("A", cell=0.1, max_distance_spacings=1.0)
-    session.remember_site_resolution(cell=0.2)
+    session.slice_choices.remember_slice_resolution("A", cell=0.1, max_distance_spacings=1.0)
+    session.slice_choices.remember_site_resolution(cell=0.2)
     session.remove_grid("A")
-    assert session.slice_resolution("A") == {}
-    assert session.slice_source("A") is None
+    assert session.slice_choices.slice_resolution("A") == {}
+    assert session.slice_choices.slice_source("A") is None
     # The site's own resolution is not the removed grid's to take with it.
-    assert session.site_resolution() == {"cell": 0.2}
+    assert session.slice_choices.site_resolution() == {"cell": 0.2}
 
 
 def test_remembering_a_method_keeps_it_a_string_and_marks_dirty_once(session):
     session.add_grid(GRID)
-    session.remember_site_resolution(method="none", smooth_y_m=0.1)
+    session.slice_choices.remember_site_resolution(method="none", smooth_y_m=0.1)
     session.save()
     flips = Spy(session.dirty_changed)
-    session.remember_slice_resolution("A", method="idw", max_distance_spacings=1.0, smooth_x_m=0.2)
-    session.remember_slice_resolution("A", method="idw")
+    session.slice_choices.remember_slice_resolution(
+        "A", method="idw", max_distance_spacings=1.0, smooth_x_m=0.2
+    )
+    session.slice_choices.remember_slice_resolution("A", method="idw")
     assert flips.calls == [(True,)]
     want = {"method": "idw", "max_distance_spacings": 1.0, "smooth_x_m": 0.2}
-    assert session.slice_resolution("A") == want
+    assert session.slice_choices.slice_resolution("A") == want
     session.save()
     reopened = SiteSession()
     reopened.open_site(session.json_path)
-    assert reopened.slice_resolution("A") == want
-    assert isinstance(reopened.slice_resolution("A")["method"], str)
-    assert reopened.site_resolution() == {"method": "none", "smooth_y_m": 0.1}
-    assert isinstance(reopened.site_resolution()["method"], str)
+    assert reopened.slice_choices.slice_resolution("A") == want
+    assert isinstance(reopened.slice_choices.slice_resolution("A")["method"], str)
+    assert reopened.slice_choices.site_resolution() == {"method": "none", "smooth_y_m": 0.1}
+    assert isinstance(reopened.slice_choices.site_resolution()["method"], str)
 
 
 def test_remembering_the_same_method_again_does_not_mark_dirty(session):
     session.add_grid(GRID)
-    session.remember_slice_resolution("A", method="kriging", max_distance_spacings=0.5)
-    session.remember_site_resolution(method="kriging", smooth_x_m=0.0)
+    session.slice_choices.remember_slice_resolution(
+        "A", method="kriging", max_distance_spacings=0.5
+    )
+    session.slice_choices.remember_site_resolution(method="kriging", smooth_x_m=0.0)
     session.save()
-    session.remember_slice_resolution("A", method="kriging", max_distance_spacings=0.5)
-    session.remember_site_resolution(method="kriging", smooth_x_m=0.0)
+    session.slice_choices.remember_slice_resolution(
+        "A", method="kriging", max_distance_spacings=0.5
+    )
+    session.slice_choices.remember_site_resolution(method="kriging", smooth_x_m=0.0)
     assert not session.dirty
 
 
@@ -1690,8 +1711,8 @@ def test_moving_a_line_keeps_its_inset_and_joins_the_new_grid_at_the_end(session
     a, b = _zigzag(session, tmp_path)
     key = a[1]  # reversed, starts at 11.0 = its far edge
     session.append_step(key, build_step("dewow"))
-    session.apply_line_velocity(key, VelocityModel.constant(0.07), None)
-    fit_id = session.add_velocity_fit(
+    session.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.07), None)
+    fit_id = session.line_velocity.add_velocity_fit(
         key, StoredFit(20.0, 0.09, 0.004, 0.2, 30, ((30, 20.0), (15, 21.0)), "t")
     )
     session.open_line(key)
@@ -1762,9 +1783,9 @@ def test_a_grid_length_change_names_both_kinds_when_an_unfitted_reversed_line_mo
 
 def test_a_moved_line_leaves_the_old_grids_remembered_slice_lines(session, tmp_path):
     a, _ = _zigzag(session, tmp_path)
-    session.remember_slice_source("A", preset="p", lines=(a[0], a[1]))
+    session.slice_choices.remember_slice_source("A", preset="p", lines=(a[0], a[1]))
     session.move_lines([a[1]], "B")
-    assert session.slice_source("A")["lines"] == [a[0]]
+    assert session.slice_choices.slice_source("A")["lines"] == [a[0]]
 
 
 def test_order_reorders_only_the_grids_own_slots(session, tmp_path):
@@ -1933,9 +1954,9 @@ def test_a_pick_made_on_a_relabelled_view_is_stored_from_the_lines_zero(pickable
         def write_pick(self, pick):
             written.append(pick)
 
-    session.set_pick_store(_Store())
-    on_view = session.add_pick(key, 30, 5.0, zero_ns=zero)
-    on_radar = session.add_pick(key, 30, 5.0 + zero)
+    session.picks.set_pick_store(_Store())
+    on_view = session.picks.add_pick(key, 30, 5.0, zero_ns=zero)
+    on_radar = session.picks.add_pick(key, 30, 5.0 + zero)
 
     assert on_view.time_ns == pytest.approx(5.0)
     assert on_view.zero_ns == pytest.approx(zero)
@@ -1945,7 +1966,7 @@ def test_a_pick_made_on_a_relabelled_view_is_stored_from_the_lines_zero(pickable
     assert written == [on_view, on_radar]
     # the depth comes from the stored time, measured from the line's zero
     assert on_view.depth_m == pytest.approx(
-        session.derived_pick_fields(key, 30, on_view.time_ns)[1]
+        session.picks.derived_pick_fields(key, 30, on_view.time_ns)[1]
     )
 
 
@@ -1954,8 +1975,8 @@ def test_a_pick_on_a_line_whose_zero_is_unknown_is_stored_on_the_radar_clock(pic
     key = keys[0]
     session.append_step(key, build_step("time_zero", mode="sample", sample=51))
     assert session.line_zero(key) is None  # a zero is set but nothing is attached
-    session.set_pick_store(type("S", (), {"write_pick": lambda self, p: None})())
-    pick = session.add_pick(key, 30, 5.0, zero_ns=-0.04)
+    session.picks.set_pick_store(type("S", (), {"write_pick": lambda self, p: None})())
+    pick = session.picks.add_pick(key, 30, 5.0, zero_ns=-0.04)
     assert pick.zero_ns is None
     assert pick.time_ns == pytest.approx(5.0 - 0.04)
 
@@ -1976,13 +1997,13 @@ def test_fit_ids_are_never_reused_after_a_delete(session, tmp_path):
     session.add_grid(GRID)
     session.add_lines(_lines(tmp_path, 1))
     key = session.keys()[0]
-    assert session.add_velocity_fit(key, _fit()) == "fit-1"
-    assert session.add_velocity_fit(key, _fit()) == "fit-2"
-    session.remove_velocity_fit(key, "fit-2")
-    assert session.add_velocity_fit(key, _fit()) == "fit-3"
+    assert session.line_velocity.add_velocity_fit(key, _fit()) == "fit-1"
+    assert session.line_velocity.add_velocity_fit(key, _fit()) == "fit-2"
+    session.line_velocity.remove_velocity_fit(key, "fit-2")
+    assert session.line_velocity.add_velocity_fit(key, _fit()) == "fit-3"
     for i in ("fit-1", "fit-3"):
-        session.remove_velocity_fit(key, i)
-    assert session.add_velocity_fit(key, _fit()) == "fit-4"
+        session.line_velocity.remove_velocity_fit(key, i)
+    assert session.line_velocity.add_velocity_fit(key, _fit()) == "fit-4"
     assert session.line_for_key(key).fit_serial == 4
 
 
@@ -1990,30 +2011,30 @@ def test_fit_ids_survive_save_and_load(session, tmp_path):
     session.add_grid(GRID)
     session.add_lines(_lines(tmp_path, 1))
     key = session.keys()[0]
-    session.add_velocity_fit(key, _fit())
-    session.add_velocity_fit(key, _fit())
-    session.remove_velocity_fit(key, "fit-2")
+    session.line_velocity.add_velocity_fit(key, _fit())
+    session.line_velocity.add_velocity_fit(key, _fit())
+    session.line_velocity.remove_velocity_fit(key, "fit-2")
     session.save()
     back = SiteSession()
     back.open_site(tmp_path / SURVEY_FILE)
-    assert back.add_velocity_fit(key, _fit()) == "fit-3"
+    assert back.line_velocity.add_velocity_fit(key, _fit()) == "fit-3"
 
 
 def test_deleting_a_member_keeps_the_record_and_the_velocity(session, tmp_path):
     session.add_grid(GRID)
     session.add_lines(_lines(tmp_path, 1))
     key = session.keys()[0]
-    fit_id = session.add_velocity_fit(key, _fit())
+    fit_id = session.line_velocity.add_velocity_fit(key, _fit())
     m = _member(session, key, fit_id)
     source = VelocitySource.from_fits([m], "2026-11-12T00:00:00Z")
-    session.apply_line_velocity(key, VelocityModel.constant(0.09), source)
-    assert session.member_state(m) == "present"
-    session.remove_velocity_fit(key, fit_id)
+    session.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.09), source)
+    assert session.line_velocity.member_state(m) == "present"
+    session.line_velocity.remove_velocity_fit(key, fit_id)
     line = session.line_for_key(key)
     assert line.velocity == VelocityModel.constant(0.09)
     assert line.velocity_source == source
-    assert session.member_state(m) == "deleted"
-    assert session.member_fit(m) is None
+    assert session.line_velocity.member_state(m) == "deleted"
+    assert session.line_velocity.member_fit(m) is None
 
 
 def test_a_grid_record_survives_its_members_lines_moving_going_and_rezeroing(session, tmp_path):
@@ -2021,7 +2042,7 @@ def test_a_grid_record_survives_its_members_lines_moving_going_and_rezeroing(ses
     a, _ = _zigzag(session, tmp_path)
     members = []
     for key in a[:3]:
-        members.append(_member(session, key, session.add_velocity_fit(key, _fit())))
+        members.append(_member(session, key, session.line_velocity.add_velocity_fit(key, _fit())))
     source = VelocitySource.from_fits(members, "2026-11-12T00:00:00Z")
     velocity = VelocityModel.constant(source.v_m_ns)
     session.apply_grid_velocity("A", velocity, source)
@@ -2032,7 +2053,7 @@ def test_a_grid_record_survives_its_members_lines_moving_going_and_rezeroing(ses
 
     assert session.grid("A").velocity_source == source
     assert session.grid("A").velocity == velocity
-    assert [session.member_state(m, "A") for m in members] == [
+    assert [session.line_velocity.member_state(m, "A") for m in members] == [
         "line moved to grid B",
         "line removed",
         "present",
@@ -2043,12 +2064,12 @@ def test_a_bare_velocity_drops_the_record(session, tmp_path):
     session.add_grid(GRID)
     session.add_lines(_lines(tmp_path, 1))
     key = session.keys()[0]
-    fit_id = session.add_velocity_fit(key, _fit())
+    fit_id = session.line_velocity.add_velocity_fit(key, _fit())
     source = VelocitySource.from_fits([_member(session, key, fit_id)], None)
-    session.apply_line_velocity(key, VelocityModel.constant(0.09), source)
+    session.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.09), source)
     session.apply_grid_velocity("A", VelocityModel.constant(0.09), source)
     assert session.grid("A").velocity_source == source
-    session.apply_line_velocity(key, VelocityModel.constant(0.1), None)
+    session.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.1), None)
     session.apply_grid_velocity("A", VelocityModel.constant(0.1), None)
     assert session.line_for_key(key).velocity_source is None
     assert session.grid("A").velocity_source is None
@@ -2059,10 +2080,10 @@ def test_apply_sets_velocity_and_record_with_one_signal(session, tmp_path):
     session.add_grid(GRID)
     session.add_lines(_lines(tmp_path, 1))
     key = session.keys()[0]
-    fit_id = session.add_velocity_fit(key, _fit())
+    fit_id = session.line_velocity.add_velocity_fit(key, _fit())
     source = VelocitySource.from_fits([_member(session, key, fit_id)], None)
     lines, grids = Spy(session.lines_changed), Spy(session.grids_changed)
-    session.apply_line_velocity(key, VelocityModel.constant(0.09), source)
+    session.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.09), source)
     assert len(lines.calls) == 1 and grids.calls == []
     assert session.line_for_key(key).velocity_source == source
     lines.calls.clear()
@@ -2071,7 +2092,7 @@ def test_apply_sets_velocity_and_record_with_one_signal(session, tmp_path):
     assert len(lines.calls) == 1  # replace_grid always announces lines too, once
     assert session.grid("A").velocity == VelocityModel.constant(0.09)
     assert session.grid("A").velocity_source == source
-    session.apply_line_velocity(key, None, None)
+    session.line_velocity.apply_line_velocity(key, None, None)
     assert session.line_for_key(key).velocity is None
     assert session.line_for_key(key).velocity_source is None
 
@@ -2079,31 +2100,31 @@ def test_apply_sets_velocity_and_record_with_one_signal(session, tmp_path):
 def test_member_state_names_each_way_a_member_goes(session, tmp_path):
     a, b = _zigzag(session, tmp_path)
     key = a[0]
-    fit_id = session.add_velocity_fit(key, _fit("t1"))
+    fit_id = session.line_velocity.add_velocity_fit(key, _fit("t1"))
     m = _member(session, key, fit_id)
-    assert session.member_state(m) == "present"
-    assert session.member_fit(m) == _fit("t1")
-    assert session.member_state(m, "A") == "present"
-    session.remove_velocity_fit(key, fit_id)
-    assert session.member_state(m) == "deleted"
-    fit_id = session.add_velocity_fit(key, _fit("t1"))
+    assert session.line_velocity.member_state(m) == "present"
+    assert session.line_velocity.member_fit(m) == _fit("t1")
+    assert session.line_velocity.member_state(m, "A") == "present"
+    session.line_velocity.remove_velocity_fit(key, fit_id)
+    assert session.line_velocity.member_state(m) == "deleted"
+    fit_id = session.line_velocity.add_velocity_fit(key, _fit("t1"))
     assert fit_id == "fit-2"  # a new id: the old member stays deleted
     session.move_lines([key], "B")
-    assert session.member_state(m, "A") == "deleted"
+    assert session.line_velocity.member_state(m, "A") == "deleted"
     m2 = _member(session, key, fit_id)
-    assert session.member_state(m2) == "present"
-    assert session.member_state(m2, "A") == "line moved to grid B"
-    assert session.member_state(m2, "B") == "present"
+    assert session.line_velocity.member_state(m2) == "present"
+    assert session.line_velocity.member_state(m2, "A") == "line moved to grid B"
+    assert session.line_velocity.member_state(m2, "B") == "present"
     session.remove_line(key)
-    assert session.member_state(m2) == "line removed"
-    assert session.member_fit(m2) is None
+    assert session.line_velocity.member_state(m2) == "line removed"
+    assert session.line_velocity.member_fit(m2) is None
     # imported again, with a new fit-1 stamped differently
     p = tmp_path / "raw" / "FILE__001.DZT"
     session.add_lines([Line.open(p, GridPlacement("A", "y", 0.0, 0.0, 1, p.stem))])
-    again = session.add_velocity_fit(key, _fit("t9"))
+    again = session.line_velocity.add_velocity_fit(key, _fit("t9"))
     assert again == "fit-1"
     m1 = SourceFit(key, "fit-1", "t1", "FILE__001", 20.0, 0.09, 0.004, 0.0)
-    assert session.member_state(m1) == "deleted"
+    assert session.line_velocity.member_state(m1) == "deleted"
 
 
 def test_member_state_of_a_loose_line_asked_about_a_grid(session, tmp_path):
@@ -2112,53 +2133,53 @@ def test_member_state_of_a_loose_line_asked_about_a_grid(session, tmp_path):
     session.add_grid(GRID)
     session.add_lines(_lines(tmp_path, 1))
     key = session.keys()[0]
-    fit_id = session.add_velocity_fit(key, _fit())
+    fit_id = session.line_velocity.add_velocity_fit(key, _fit())
     m = _member(session, key, fit_id)
     line = session.line_for_key(key)
     # No loose placement type exists yet; a stand-in without a grid id is the case.
     session._lines_by_key[key] = dataclasses.replace(line, placement=SimpleNamespace(label=None))
-    assert session.member_state(m, "A") == "line moved off this grid"
-    assert session.member_state(m) == "present"
+    assert session.line_velocity.member_state(m, "A") == "line moved off this grid"
+    assert session.line_velocity.member_state(m) == "present"
 
 
 # ---- #180: each slice scope's colours ---------------------------------------------------
 
 
 def test_slice_colours_default_to_the_plugin_colours(session):
-    assert session.slice_colours("grid") == {}
-    assert session.slice_colours("site") == {}
+    assert session.slice_choices.slice_colours("grid") == {}
+    assert session.slice_choices.slice_colours("site") == {}
 
 
 def test_set_slice_colours_merges_per_scope_and_is_quiet_when_unchanged(session, tmp_path):
     session.save()
-    session.set_slice_colours("grid", own=True)
-    session.set_slice_colours("grid", style="<qgis/>")
-    session.set_slice_colours("site", own=False)
-    assert session.slice_colours("grid") == {"own": True, "style": "<qgis/>"}
-    assert session.slice_colours("site") == {"own": False}
+    session.slice_choices.set_slice_colours("grid", own=True)
+    session.slice_choices.set_slice_colours("grid", style="<qgis/>")
+    session.slice_choices.set_slice_colours("site", own=False)
+    assert session.slice_choices.slice_colours("grid") == {"own": True, "style": "<qgis/>"}
+    assert session.slice_choices.slice_colours("site") == {"own": False}
     assert session.dirty
     session.save()
-    session.set_slice_colours("grid", own=True, style="<qgis/>")
+    session.slice_choices.set_slice_colours("grid", own=True, style="<qgis/>")
     assert not session.dirty
 
 
 def test_slice_colours_are_a_copy(session):
-    session.set_slice_colours("grid", own=True)
-    session.slice_colours("grid")["own"] = False
-    assert session.slice_colours("grid") == {"own": True}
+    session.slice_choices.set_slice_colours("grid", own=True)
+    session.slice_choices.slice_colours("grid")["own"] = False
+    assert session.slice_choices.slice_colours("grid") == {"own": True}
 
 
 def test_set_slice_colours_refuses_an_unknown_scope(session):
     with pytest.raises(ValueError, match="scope"):
-        session.set_slice_colours("profile", own=True)
+        session.slice_choices.set_slice_colours("profile", own=True)
 
 
 def test_slice_colours_survive_save_and_reopen(session):
-    session.set_slice_colours("site", own=True, style="<qgis>s</qgis>")
+    session.slice_choices.set_slice_colours("site", own=True, style="<qgis>s</qgis>")
     session.save()
     reopened = SiteSession()
     reopened.open_site(session.root / SURVEY_FILE)
-    assert reopened.slice_colours("site") == {"own": True, "style": "<qgis>s</qgis>"}
+    assert reopened.slice_choices.slice_colours("site") == {"own": True, "style": "<qgis>s</qgis>"}
 
 
 def test_site_crs_is_the_first_grids_until_the_site_has_its_own(session):
@@ -2337,7 +2358,7 @@ def test_set_travel_shift_is_one_change(qgis_app, tmp_path, monkeypatch):
     original = s._set_dirty
     monkeypatch.setattr(s, "_set_dirty", lambda flag: (marks.append(flag), original(flag))[1])
 
-    s.set_travel_shift(keys, 0.24)
+    s.line_corrections.set_travel_shift(keys, 0.24)
 
     assert [s.line_for_key(k).placement.travel_shift for k in keys] == [0.24, 0.24]
     assert len(changed.calls) == 1
@@ -2351,7 +2372,7 @@ def test_set_travel_shift_to_the_same_value_changes_nothing(qgis_app, tmp_path):
     s, keys = _gps_session(tmp_path, shift=0.24)
     s.save()
     changed = Spy(s.lines_changed)
-    s.set_travel_shift(keys, 0.24)
+    s.line_corrections.set_travel_shift(keys, 0.24)
     assert changed.calls == []
     assert not s.dirty
 
@@ -2364,7 +2385,7 @@ def test_set_travel_shift_refuses_a_tape_line_and_changes_nothing(qgis_app, tmp_
     changed = Spy(s.lines_changed)
 
     with pytest.raises(ValueError, match="FILE__002 is not a GPS line"):
-        s.set_travel_shift([keys[0], "raw/FILE__002.DZT"], 0.5)
+        s.line_corrections.set_travel_shift([keys[0], "raw/FILE__002.DZT"], 0.5)
 
     assert s.line_for_key(keys[0]).placement.travel_shift == 0.0
     assert changed.calls == [] and not s.dirty
@@ -2373,11 +2394,11 @@ def test_set_travel_shift_refuses_a_tape_line_and_changes_nothing(qgis_app, tmp_
 def test_set_travel_shift_refuses_an_unknown_key_and_a_non_finite_value(qgis_app, tmp_path):
     s, keys = _gps_session(tmp_path)
     with pytest.raises(KeyError):
-        s.set_travel_shift([keys[0], "raw/NOPE.DZT"], 0.5)
+        s.line_corrections.set_travel_shift([keys[0], "raw/NOPE.DZT"], 0.5)
     assert s.line_for_key(keys[0]).placement.travel_shift == 0.0
     for bad in (float("nan"), float("inf")):
         with pytest.raises(ValueError, match="finite"):
-            s.set_travel_shift(keys, bad)
+            s.line_corrections.set_travel_shift(keys, bad)
     assert all(s.line_for_key(k).placement.travel_shift == 0.0 for k in keys)
 
 
@@ -2397,10 +2418,10 @@ def test_a_pick_on_a_gps_line_follows_its_destagger(qgis_app, tmp_path):
         s.add_lines([gps_line(tmp_path / "raw", "FILE__001.DZT", {25: 4, 175: 4})])
         keys = s.keys()
         s.open_line(keys[0])
-        s.add_pick(keys[0], 80, 20.0)
+        s.picks.add_pick(keys[0], 80, 20.0)
         before = next(layers.layers["picks"].getFeatures()).geometry().asPoint()
 
-        s.set_travel_shift(keys, 0.5)
+        s.line_corrections.set_travel_shift(keys, 0.5)
 
         line = s.line_for_key(keys[0])
         after = next(layers.layers["picks"].getFeatures()).geometry().asPoint()
@@ -2418,13 +2439,15 @@ def test_a_pick_on_a_gps_line_follows_its_destagger(qgis_app, tmp_path):
 def test_view_stretch_defaults_sets_marks_dirty_and_signals(session):
     session.add_grid(GRID)
     session.save()
-    assert session.view_stretch("A") == 3.0
+    assert session.slice_choices.view_stretch("A") == 3.0
     changed = Spy(session.slice_sources_changed)
-    session.set_view_stretch("A", 2.0)
-    assert session.view_stretch("A") == 2.0 and session.dirty
+    session.slice_choices.set_view_stretch("A", 2.0)
+    assert session.slice_choices.view_stretch("A") == 2.0 and session.dirty
     assert changed.calls == [("A",)]
-    assert session.slice_source("A") == {"view_stretch": 2.0}
-    assert session.volume_record("A") == {}  # the ParaView export's setting is separate
+    assert session.slice_choices.slice_source("A") == {"view_stretch": 2.0}
+    assert (
+        session.slice_choices.volume_record("A") == {}
+    )  # the ParaView export's setting is separate
 
 
 @pytest.mark.parametrize("bad", [0.0, -1.0, float("nan"), float("inf"), "x", True, None])
@@ -2432,28 +2455,28 @@ def test_set_view_stretch_refuses_a_bad_value(session, bad):
     session.add_grid(GRID)
     session.save()
     with pytest.raises(ValueError, match="stretch"):
-        session.set_view_stretch("A", bad)
-    assert session.view_stretch("A") == 3.0 and not session.dirty
+        session.slice_choices.set_view_stretch("A", bad)
+    assert session.slice_choices.view_stretch("A") == 3.0 and not session.dirty
 
 
 def test_view_stretch_is_kept_within_the_boxs_range(session):
     session.add_grid(GRID)
-    session.set_view_stretch("A", 100.0)
-    assert session.view_stretch("A") == 50.0
-    session.set_view_stretch("A", 0.01)
-    assert session.view_stretch("A") == 0.1
+    session.slice_choices.set_view_stretch("A", 100.0)
+    assert session.slice_choices.view_stretch("A") == 50.0
+    session.slice_choices.set_view_stretch("A", 0.01)
+    assert session.slice_choices.view_stretch("A") == 0.1
 
 
 def test_edit_lines_puts_back_a_grids_remembered_slice_lines(session, tmp_path):
     keys, _ = _zigzag(session, tmp_path)
     opened = session.line_for_key(keys[0]).placement
-    session.remember_slice_source("A", preset="raw", lines=tuple(keys))
+    session.slice_choices.remember_slice_source("A", preset="raw", lines=tuple(keys))
     session.move_lines([keys[0]], "B")
-    assert keys[0] not in session.slice_source("A")["lines"]
+    assert keys[0] not in session.slice_choices.slice_source("A")["lines"]
     seen = session.line_for_key(keys[0]).placement
     spy = Spy(session.slice_sources_changed)
     session.edit_lines([put_back(keys[0], seen, opened)], grid_id="A", order=keys, slice_lines=keys)
-    assert session.slice_source("A")["lines"] == keys
+    assert session.slice_choices.slice_source("A")["lines"] == keys
     assert session.line_for_key(keys[0]).placement.grid_id == "A"
     assert spy.calls == [("A",)]
 
@@ -2466,8 +2489,8 @@ def test_slice_lines_need_a_grid(session, tmp_path):
 
 def test_slice_lines_leave_every_line_alone(session, tmp_path):
     keys, _ = _zigzag(session, tmp_path)
-    session.remember_slice_source("A", preset="raw", lines=None)
+    session.slice_choices.remember_slice_source("A", preset="raw", lines=None)
     session.edit_lines([], grid_id="A", slice_lines=keys)
-    assert session.slice_source("A")["lines"] is None
+    assert session.slice_choices.slice_source("A")["lines"] is None
     session.edit_lines([], grid_id="B", slice_lines=keys)
-    assert session.slice_source("B") is None
+    assert session.slice_choices.slice_source("B") is None

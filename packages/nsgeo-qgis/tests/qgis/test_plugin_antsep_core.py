@@ -62,7 +62,7 @@ def _add_two_leg_fit(session, key) -> str:
         points=tuple((tr, float(ti)) for tr, ti in zip(traces, t)),
         fitted_at="2026-12-07T00:00:00+00:00",
     )
-    return session.add_velocity_fit(key, fit)
+    return session.line_velocity.add_velocity_fit(key, fit)
 
 
 def test_without_a_time_zero_the_fits_use_the_separation_and_no_lead(session, tmp_path):

@@ -65,7 +65,7 @@ def _velocity_on(plugin, *, antsep=S, time_zero=False):
     s = plugin.session
     key = s.keys()[0]
     if antsep is not None:
-        s.set_antenna_sep([key], antsep)
+        s.line_velocity.set_antenna_sep([key], antsep)
     if time_zero:
         s.append_step(key, build_step("time_zero", mode="sample", sample=51))
     plugin.act_velocity.setChecked(True)
@@ -187,7 +187,7 @@ def test_saved_fit_curves_follow_the_separation_and_are_measured_again_when_it_c
         return at
 
     first = check(S)
-    s.set_antenna_sep([key], 0.4)
+    s.line_velocity.set_antenna_sep([key], 0.4)
     second = check(0.4)
     assert second.v_m_ns != first.v_m_ns
 

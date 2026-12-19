@@ -83,7 +83,7 @@ def test_this_grid_draws_the_chosen_grid_on_the_mag_layer(world):
 
 def test_whole_site_draws_every_mag_grid_holding_a_file_and_no_gpr_grid(world, mag_site):
     session, root = mag_site
-    session.set_mag_file(
+    session.mag.set_mag_file(
         MagFile.open(synthetic_grad601(root / "raw" / "mag", "m2.dat"), "M2", MagSetup())
     )
     dock = world.dock
@@ -115,15 +115,18 @@ def test_own_colours_are_kept_in_the_mag_scope(world):
     assert not dock.own_colours_on()
     dock.colours_combo.setCurrentIndex(1)
     assert dock.own_colours_on()
-    assert session.slice_colours("mag")["own"] is True
-    assert session.slice_colours("grid") == {} and session.slice_colours("site") == {}
+    assert session.slice_choices.slice_colours("mag")["own"] is True
+    assert (
+        session.slice_choices.slice_colours("grid") == {}
+        and session.slice_choices.slice_colours("site") == {}
+    )
     style = dock.own_style()
     assert isinstance(style, str) and style  # seeded from the palette and reported
     assert dock.symbology_button.isEnabled()
     dock.set_scope("site")
     assert dock.own_colours_on()  # one scope serves both buttons (P9)
     dock.set_own_style("<qgis/>")
-    assert session.slice_colours("mag")["style"] == "<qgis/>"
+    assert session.slice_choices.slice_colours("mag")["style"] == "<qgis/>"
     dock.colours_combo.setCurrentIndex(0)
     assert not dock.own_colours_on()
     assert not dock.symbology_button.isEnabled()
@@ -150,7 +153,7 @@ def test_cell_and_finish_changes_redraw_and_are_remembered(world, mag_site):
     assert dock.palette() == "grey_black_high"
     index = dock.palette_combo.findText("seismic")
     dock.palette_combo.setCurrentIndex(index)
-    view = session.mag_view()
+    view = session.mag.mag_view()
     assert view["cell"] == 0.25 and view["scope"] == "site" and view["palette"] == "seismic"
     assert view["finish"]["method"] == "none" and view["finish"]["smooth_x_m"] == pytest.approx(0.1)
     session.save()
@@ -190,10 +193,10 @@ def test_an_empty_mag_grid_draws_nothing_and_says_why(world, mag_site):
     assert world.drawn() == []
     assert world.errors == []
     # A site with no mag at all.
-    session.remove_mag_file(session.mag_key(session.mag_file_on("M1")))
+    session.mag.remove_mag_file(session.mag.mag_key(session.mag.mag_file_on("M1")))
     dock.refresh()
     assert dock.status() == "Grid M2 has no magnetometer file yet."
-    for grid in session.mag_grids():
+    for grid in session.mag.mag_grids():
         session.remove_grid(grid.id)
     assert dock.status() == "Import a magnetometer file to see it here."
     assert world.drawn() == [] and world.errors == []
@@ -205,7 +208,7 @@ def test_an_empty_mag_grid_draws_nothing_and_says_why(world, mag_site):
 def test_a_grid_in_another_crs_is_left_out_and_named(world, mag_site):
     session, root = mag_site
     session.add_grid(Grid("M3", (200.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32617", 0.5, instrument="mag"))
-    session.set_mag_file(
+    session.mag.set_mag_file(
         MagFile.open(synthetic_grad601(root / "raw" / "mag", "m3.dat"), "M3", MagSetup())
     )
     dock = world.dock
@@ -218,7 +221,7 @@ def test_a_grid_in_another_crs_is_left_out_and_named(world, mag_site):
 def test_a_left_out_grid_does_not_make_a_gpr_change_redraw(world, mag_site):
     session, root = mag_site
     session.add_grid(Grid("M3", (200.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32617", 0.5, instrument="mag"))
-    session.set_mag_file(
+    session.mag.set_mag_file(
         MagFile.open(synthetic_grad601(root / "raw" / "mag", "m3.dat"), "M3", MagSetup())
     )
     dock = world.dock
@@ -319,7 +322,7 @@ def test_a_real_grid_draws(qgis_app, tmp_path):
     session.add_grid(
         Grid("R1", (400000.0, 4500000.0), 0.0, 30.0, 30.0, "EPSG:32616", 0.5, instrument="mag")
     )
-    session.set_mag_file(MagFile.open(REAL_MAG.resolve(), "R1", MagSetup()))
+    session.mag.set_mag_file(MagFile.open(REAL_MAG.resolve(), "R1", MagSetup()))
     QgsProject.instance().clear()
     w = World(session)
     try:
@@ -337,10 +340,10 @@ def test_choosing_a_grid_by_navigation_is_not_remembered(world):
     assert not session.dirty
     dock.show_grid("M2")
     assert dock.grid_combo.currentData() == "M2"
-    assert not session.dirty and session.mag_view() == {}
+    assert not session.dirty and session.mag.mag_view() == {}
     assert dock.status() == "Grid M2 has no magnetometer file yet."
     dock.grid_combo.setCurrentIndex(dock.grid_combo.findData("M1"))  # the author's own choice
-    assert session.mag_view()["grid"] == "M1"
+    assert session.mag.mag_view()["grid"] == "M1"
 
 
 def test_show_grid_guards_itself(world, monkeypatch):
@@ -370,7 +373,7 @@ def test_a_hidden_panel_clears_when_the_drawn_file_is_removed(world):
     dock.show_grid("M1")
     assert world.drawn()
     dock.hide()
-    session.remove_mag_file(session.mag_key(session.mag_file_on("M1")))
+    session.mag.remove_mag_file(session.mag.mag_key(session.mag.mag_file_on("M1")))
     assert world.drawn() == []
     assert world.errors == []
 
@@ -381,7 +384,7 @@ def test_a_hidden_panel_redraws_when_the_drawn_file_is_replaced(world, mag_site)
     dock.show_grid("M1")
     before = dock.current_map()
     dock.hide()
-    session.set_mag_file(
+    session.mag.set_mag_file(
         MagFile.open(
             synthetic_grad601(root / "raw" / "mag", "m1b.dat", value=50.0), "M1", MagSetup()
         )
@@ -401,7 +404,7 @@ def test_a_hidden_panel_ignores_a_gpr_change_and_draws_a_new_file(world):
     assert world.layer._serial == serial  # nothing redrawn for a GPR grid
     dock.show_grid("M2")
     assert world.drawn() == []
-    session.set_mag_file(
+    session.mag.set_mag_file(
         MagFile.open(synthetic_grad601(session.root / "raw" / "mag", "m2.dat"), "M2", MagSetup())
     )
     assert world.drawn()
@@ -414,7 +417,9 @@ def test_a_mag_change_redraws_only_when_something_drawn_changed(world):
     dock.map_changed.connect(lambda: drawn.append(1))
     session.mag_changed.emit()  # nothing drawn has changed: the map is left alone
     assert drawn == []
-    session.change_mag_setup("M1", dataclasses.replace(session.mag_file_on("M1").setup, far_x=True))
+    session.mag.change_mag_setup(
+        "M1", dataclasses.replace(session.mag.mag_file_on("M1").setup, far_x=True)
+    )
     assert drawn == [1]
 
 
@@ -432,7 +437,7 @@ def test_the_cell_cannot_go_below_the_reading_interval(world):
 def test_a_remembered_cell_below_the_floor_is_raised(world, mag_site):
     session, _ = mag_site
     world.dock.show_grid("M1")
-    session.set_mag_view(cell=0.05)
+    session.mag.set_mag_view(cell=0.05)
     world.dock._on_site_opened()  # as a reopened site
     assert world.dock.cell_spin.value() == pytest.approx(0.125)
     assert world.dock.settings().cell == pytest.approx(0.125)
@@ -443,7 +448,7 @@ def test_the_floor_follows_the_finest_file_shown(world, mag_site):
     coarse = MagFile.open(
         synthetic_grad601(root / "raw" / "mag", "m2.dat"), "M2", MagSetup(readings_per_metre=4.0)
     )
-    session.set_mag_file(coarse)
+    session.mag.set_mag_file(coarse)
     dock = world.dock
     dock.show_grid("M2")
     assert dock.cell_spin.minimum() == pytest.approx(0.25)
@@ -485,7 +490,7 @@ def test_whole_site_hides_the_source_box(world):
 
 def test_a_site_reopened_in_whole_site_starts_without_the_source_box(world, mag_site):
     session, _ = mag_site
-    session.set_mag_view(scope="site")
+    session.mag.set_mag_view(scope="site")
     session.site_opened.emit()
     QCoreApplication.processEvents()
     assert world.dock.scope() == "site"
@@ -502,7 +507,7 @@ def test_whole_site_gives_metres_only_for_a_spacing_every_file_shares(world, mag
     wide = MagFile.open(
         synthetic_grad601(root / "raw" / "mag", "m2.dat"), "M2", MagSetup(spacing_m=1.0)
     )
-    session.set_mag_file(wide)
+    session.mag.set_mag_file(wide)
     assert dock.current_map().grids == ("M1", "M2")
     assert label.text() == ""  # 0.5 m and 1.0 m: no one number of metres is true
 
@@ -516,10 +521,10 @@ def test_the_map_follows_the_grids_steps(world):
         return float(np.median(finite[np.isfinite(finite)]))
 
     assert median() == pytest.approx(0.0, abs=0.2)
-    world.session.set_mag_step_enabled("M1", 0, False)
+    world.session.mag.set_mag_step_enabled("M1", 0, False)
     QCoreApplication.processEvents()
     assert median() == pytest.approx(6.5, abs=0.5)
-    world.session.set_mag_step_enabled("M1", 0, True)
+    world.session.mag.set_mag_step_enabled("M1", 0, True)
     assert median() == pytest.approx(0.0, abs=0.2)
 
 
@@ -535,14 +540,14 @@ def test_a_file_edited_on_disk_is_drawn_afresh_and_a_reshaped_one_says_why(world
     """#306 item 1: the next draw reads the `.dat` as it is on disk now."""
     dock = world.dock
     dock.show_grid("M1")
-    world.session.set_mag_step_enabled("M1", 0, False)  # the raw readings, for their level
+    world.session.mag.set_mag_step_enabled("M1", 0, False)  # the raw readings, for their level
 
     def median():
         finite = dock.current_map().array
         return float(np.median(finite[np.isfinite(finite)]))
 
     assert median() == pytest.approx(6.5, abs=0.5)
-    path = world.session.mag_file_on("M1").path
+    path = world.session.mag.mag_file_on("M1").path
     _rewrite(path, value=10.0)
     dock.show_grid("M1")
     assert median() == pytest.approx(11.5, abs=0.5)
@@ -564,8 +569,8 @@ def test_whole_site_leaves_a_refusing_grid_out_and_names_it(world, mag_site, mon
     monkeypatch.setattr(Destripe, "apply", refuse)
     session, root = mag_site
     m2 = synthetic_grad601(root / "raw" / "mag", "m2.dat")
-    session.set_mag_file(MagFile.open(m2, "M2", MagSetup()))
-    session.set_mag_step_enabled("M2", 1, True)
+    session.mag.set_mag_file(MagFile.open(m2, "M2", MagSetup()))
+    session.mag.set_mag_step_enabled("M2", 1, True)
     dock = world.dock
     dock.set_scope("site")
     assert dock.current_map().grids == ("M1",)
@@ -580,10 +585,10 @@ def test_whole_site_leaves_a_refusing_grid_out_and_names_it(world, mag_site, mon
 
 def _third_grid(session, root):
     m2 = synthetic_grad601(root / "raw" / "mag", "m2.dat")
-    session.set_mag_file(MagFile.open(m2, "M2", MagSetup()))
+    session.mag.set_mag_file(MagFile.open(m2, "M2", MagSetup()))
     session.add_grid(Grid("M3", (108.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32616", 0.5, instrument="mag"))
     m3 = synthetic_grad601(root / "raw" / "mag", "m3.dat")
-    session.set_mag_file(MagFile.open(m3, "M3", MagSetup()))
+    session.mag.set_mag_file(MagFile.open(m3, "M3", MagSetup()))
 
 
 def _count(signal):
@@ -599,9 +604,9 @@ def test_apply_to_mag_grids_redraws_once(world, mag_site):
     dock = world.dock
     dock.set_scope("site")
     assert dock.current_map().grids == ("M1", "M2", "M3")
-    session.set_mag_step_enabled("M1", 1, True)
+    session.mag.set_mag_step_enabled("M1", 1, True)
     redraws = _count(dock.map_changed)
-    session.apply_mag_steps_to("M1", ["M2", "M3"])
+    session.mag.apply_mag_steps_to("M1", ["M2", "M3"])
     assert len(redraws) == 1
     drawn_steps = {grid_id: steps for grid_id, _key, _mag, steps in dock._drawn}
     assert drawn_steps["M2"] == drawn_steps["M3"] == drawn_steps["M1"]
@@ -613,9 +618,9 @@ def test_a_step_change_on_a_grid_not_drawn_does_not_redraw(world, mag_site):
     dock = world.dock
     dock.show_grid("M1")
     redraws = _count(dock.map_changed)
-    session.set_mag_step_enabled("M2", 1, True)
+    session.mag.set_mag_step_enabled("M2", 1, True)
     assert redraws == []
-    session.set_mag_step_enabled("M1", 1, True)
+    session.mag.set_mag_step_enabled("M1", 1, True)
     assert len(redraws) == 1
 
 
@@ -633,13 +638,13 @@ def test_a_failed_map_is_not_tried_again_for_a_grid_it_does_not_show(world, mag_
     _third_grid(session, root)
     dock = world.dock
     dock.show_grid("M2")
-    session.set_mag_step_enabled("M2", 1, True)
+    session.mag.set_mag_step_enabled("M2", 1, True)
     assert dock.current_map() is None
     redraws = _count(dock.map_changed)
     errors = _count(dock.error)
-    session.apply_mag_steps_to("M2", ["M1", "M3"])
+    session.mag.apply_mag_steps_to("M2", ["M1", "M3"])
     assert redraws == [] and errors == []
-    session.set_mag_step_enabled("M2", 1, False)
+    session.mag.set_mag_step_enabled("M2", 1, False)
     assert dock.current_map() is not None
     assert len(redraws) == 1
 
@@ -657,9 +662,9 @@ def test_a_step_change_on_a_refusing_grid_redraws(world, mag_site, monkeypatch):
     _third_grid(session, root)
     dock = world.dock
     dock.set_scope("site")
-    session.set_mag_step_enabled("M2", 1, True)
+    session.mag.set_mag_step_enabled("M2", 1, True)
     assert dock.current_map().grids == ("M1", "M3")
-    session.set_mag_step_enabled("M2", 1, False)
+    session.mag.set_mag_step_enabled("M2", 1, False)
     assert dock.current_map().grids == ("M1", "M2", "M3")
     assert dock.status() == ""
 
@@ -670,14 +675,14 @@ def test_a_step_change_on_a_grid_in_another_crs_does_not_redraw(world, mag_site)
     _third_grid(session, root)
     session.add_grid(Grid("M4", (200.0, 100.0), 0.0, 4.0, 4.0, "EPSG:32617", 0.5, instrument="mag"))
     m4 = synthetic_grad601(root / "raw" / "mag", "m4.dat")
-    session.set_mag_file(MagFile.open(m4, "M4", MagSetup()))
+    session.mag.set_mag_file(MagFile.open(m4, "M4", MagSetup()))
     dock = world.dock
     dock.set_scope("site")
     assert dock.current_map().left_out == ("M4",)
     redraws = _count(dock.map_changed)
-    session.set_mag_step_enabled("M4", 1, True)
+    session.mag.set_mag_step_enabled("M4", 1, True)
     assert redraws == []
-    session.apply_mag_steps_to("M4", ["M1", "M2", "M3"])
+    session.mag.apply_mag_steps_to("M4", ["M1", "M2", "M3"])
     assert len(redraws) == 1
 
 
@@ -692,10 +697,10 @@ def test_a_hidden_panel_redraws_when_a_refused_grid_is_fixed(world, mag_site, mo
     _third_grid(session, root)
     dock = world.dock
     dock.set_scope("site")
-    session.set_mag_step_enabled("M2", 1, True)
+    session.mag.set_mag_step_enabled("M2", 1, True)
     assert dock.current_map().grids == ("M1", "M3")
     dock.hide()
-    session.set_mag_step_enabled("M2", 1, False)
+    session.mag.set_mag_step_enabled("M2", 1, False)
     assert dock.current_map().grids == ("M1", "M2", "M3")
 
 

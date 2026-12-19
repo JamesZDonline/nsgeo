@@ -130,11 +130,11 @@ def _save_spread(plugin):
     fits in the order the dialog lists them."""
     s = plugin.session
     k1, k2, k3, k4 = _keys(plugin)
-    deep = s.add_velocity_fit(k1, _stored(30.0, 0.0910, apex=40))
-    shallow = s.add_velocity_fit(k1, _stored(12.0, 0.0900, apex=20))
-    two = s.add_velocity_fit(k2, _stored(9.8, 0.0920))
-    three = s.add_velocity_fit(k3, _stored(22.4, 0.0903, 0.003))
-    s.add_velocity_fit(k4, _stored(15.0, 0.1000))
+    deep = s.line_velocity.add_velocity_fit(k1, _stored(30.0, 0.0910, apex=40))
+    shallow = s.line_velocity.add_velocity_fit(k1, _stored(12.0, 0.0900, apex=20))
+    two = s.line_velocity.add_velocity_fit(k2, _stored(9.8, 0.0920))
+    three = s.line_velocity.add_velocity_fit(k3, _stored(22.4, 0.0903, 0.003))
+    s.line_velocity.add_velocity_fit(k4, _stored(15.0, 0.1000))
     assert deep == two == three == "fit-1"  # the hazard: every line has a fit-1
     return [(k1, shallow), (k1, deep), (k2, two), (k3, three)]
 
@@ -262,7 +262,7 @@ def test_grid_dialog_stars_lines_with_their_own_velocity_and_names_them(plugin, 
     s = plugin.session
     refs = _save_spread(plugin)
     assert _dialog(plugin).starred_note_text() == ""
-    s.apply_line_velocity(refs[2][0], VelocityModel.constant(0.0889), None)
+    s.line_velocity.apply_line_velocity(refs[2][0], VelocityModel.constant(0.0889), None)
 
     dialog = _dialog(plugin)
 
@@ -282,8 +282,8 @@ def test_grid_dialog_names_several_lines_with_their_own_velocities(plugin, messa
     s = plugin.session
     k1, k2, k3, _ = _keys(plugin)
     _save_spread(plugin)
-    s.apply_line_velocity(k3, VelocityModel.constant(0.0912), None)
-    s.apply_line_velocity(k1, VelocityModel.constant(0.0889), None)
+    s.line_velocity.apply_line_velocity(k3, VelocityModel.constant(0.0912), None)
+    s.line_velocity.apply_line_velocity(k1, VelocityModel.constant(0.0889), None)
     assert _dialog(plugin).starred_note_text() == (
         "* FILE__001 (0.089) and FILE__003 (0.091) have their own velocities. "
         "Apply doesn't change them."
@@ -324,7 +324,7 @@ def test_grid_dialog_delete_warns_of_a_member_of_the_grids_or_its_lines_velocity
     k1 = refs[0][0]
     deep = s.line_for_key(k1).velocity_fits["fit-1"]
     line_member = SourceFit.of(k1, refs[1][1], "FILE__001", deep)
-    s.apply_line_velocity(
+    s.line_velocity.apply_line_velocity(
         k1,
         VelocityModel.constant(line_member.v_m_ns),
         VelocitySource.from_fits([line_member], applied_at=None),
@@ -356,11 +356,11 @@ def test_grid_dialog_flags_far_fits_across_lines(plugin, message_log):
     # Five fits on two lines, each line's own fit ids (a flag keyed by bare fit
     # id could not tell line 2's fit-1 from line 1's). 0.17 is far from the
     # other four (0.10 to 0.13) wherever it sits.
-    s.add_velocity_fit(k1, _stored(10.0, 0.10))
-    s.add_velocity_fit(k1, _stored(20.0, 0.11))
-    s.add_velocity_fit(k2, _stored(15.0, 0.12))
-    s.add_velocity_fit(k2, _stored(25.0, 0.13))
-    s.add_velocity_fit(k3, _stored(30.0, 0.17))
+    s.line_velocity.add_velocity_fit(k1, _stored(10.0, 0.10))
+    s.line_velocity.add_velocity_fit(k1, _stored(20.0, 0.11))
+    s.line_velocity.add_velocity_fit(k2, _stored(15.0, 0.12))
+    s.line_velocity.add_velocity_fit(k2, _stored(25.0, 0.13))
+    s.line_velocity.add_velocity_fit(k3, _stored(30.0, 0.17))
 
     dialog = _dialog(plugin)
 
@@ -379,7 +379,7 @@ def test_grid_dialog_apply_of_an_average_sets_grid_velocity_and_record_not_line_
     s = plugin.session
     refs = _save_spread(plugin)
     k1, k2, k3, k4 = _keys(plugin)
-    s.apply_line_velocity(k2, VelocityModel.constant(0.0889), None)
+    s.line_velocity.apply_line_velocity(k2, VelocityModel.constant(0.0889), None)
     drive_dialog(VelocityDialog, "show", lambda d: (d.use_average_button.click(), d.accept()))
 
     plugin.velocity_flow.open_grid_velocity_dialog("A")
@@ -517,7 +517,7 @@ def test_grid_dialog_a_line_imported_again_does_not_pass_its_new_fit_1_for_the_o
     s.remove_line(k3)
     s.add_lines([Line.open(path, GridPlacement("A", "y", 3.0, 0.0))])
     assert s.keys_on_grid("A")[-1] == k3
-    new = s.add_velocity_fit(
+    new = s.line_velocity.add_velocity_fit(
         k3, _stored(22.4, 0.0903, 0.003, fitted_at="2026-11-13T09:00:00+00:00")
     )
     assert new == refs[3][1]  # the same id as the record's member
@@ -585,7 +585,7 @@ def test_grid_dialog_the_note_names_a_member_that_cannot_be_measured(plugin, mes
     bad = dataclasses.replace(
         good, points=tuple((tr, 0.1 + 0.01 * i) for i, (tr, _) in enumerate(good.points))
     )
-    fit_id = s.add_velocity_fit(k1, bad)
+    fit_id = s.line_velocity.add_velocity_fit(k1, bad)
     line = s.line_for_key(k1)
     record = VelocitySource.from_fits(
         [SourceFit.of(k1, fit_id, line.path.stem, bad)], applied_at="2026-11-01T00:00:00Z"
@@ -675,8 +675,8 @@ def test_grid_dialog_an_unusable_fit_on_one_line_leaves_another_lines_fit_1_usab
     bad = dataclasses.replace(
         good, points=tuple((tr, 0.1 + 0.01 * i) for i, (tr, _) in enumerate(good.points))
     )
-    s.add_velocity_fit(k1, bad)
-    s.add_velocity_fit(k2, good)
+    s.line_velocity.add_velocity_fit(k1, bad)
+    s.line_velocity.add_velocity_fit(k2, good)
     s.append_step(k1, build_step("time_zero", mode="sample", sample=51))
 
     dialog = _dialog(plugin)
@@ -744,9 +744,9 @@ def test_grid_dialog_reads_each_fitted_lines_zero_once(plugin, monkeypatch, mess
 
     s = plugin.session
     k1, k2, k3, _ = _keys(plugin)
-    s.add_velocity_fit(k1, _stored(12.0, 0.0900))
-    s.add_velocity_fit(k1, _stored(30.0, 0.0910))
-    s.add_velocity_fit(k2, _stored(9.8, 0.0920))  # line 3 has none
+    s.line_velocity.add_velocity_fit(k1, _stored(12.0, 0.0900))
+    s.line_velocity.add_velocity_fit(k1, _stored(30.0, 0.0910))
+    s.line_velocity.add_velocity_fit(k2, _stored(9.8, 0.0920))  # line 3 has none
     real = velocity_dialog.fits_at_line_zero
     calls = []
 
@@ -856,7 +856,7 @@ def test_a_gps_fit_is_listed_at_its_wheel_velocity(gps_grid, message_log):
     session, (squeezed, _) = gps_grid
     old = fit_saved_on(session.line_for_key(squeezed).distance_along())  # by the GPS
     assert old.v_m_ns == pytest.approx(0.04, rel=0.05)
-    session.add_velocity_fit(squeezed, old)
+    session.line_velocity.add_velocity_fit(squeezed, old)
 
     dialog = _gps_dialog(session)
 
@@ -870,7 +870,7 @@ def test_a_gps_fit_is_listed_at_its_wheel_velocity(gps_grid, message_log):
 def test_an_applied_velocity_whose_fit_changed_is_flagged_not_changed(gps_grid, message_log):
     session, (squeezed, _) = gps_grid
     old = fit_saved_on(session.line_for_key(squeezed).distance_along())
-    fit_id = session.add_velocity_fit(squeezed, old)
+    fit_id = session.line_velocity.add_velocity_fit(squeezed, old)
     record = _gps_record(session, [(squeezed, fit_id)])
     session.apply_grid_velocity("G", VelocityModel.constant(old.v_m_ns), record)
     before = session.grid("G")
@@ -897,11 +897,11 @@ def test_a_fit_across_a_carry_is_listed_and_cannot_be_applied(gps_grid, message_
     # Saved while FILE__002 was Even: on True distance its clicks lie either side
     # of the carry. Listed beside the other line's usable fit, never applied.
     session, (squeezed, carried) = gps_grid
-    session.add_velocity_fit(
+    session.line_velocity.add_velocity_fit(
         squeezed, fit_saved_on(session.line_for_key(squeezed).distance_along())
     )
     old = fit_saved_on(np.arange(WALK_N) / WALK_TPM)
-    session.add_velocity_fit(carried, old)
+    session.line_velocity.add_velocity_fit(carried, old)
     record = _gps_record(session, [(carried, "fit-1")])
     session.apply_grid_velocity("G", VelocityModel.constant(old.v_m_ns), record)
 
@@ -939,7 +939,7 @@ def test_export_offers_the_grids_name_and_writes_unstarred_lines(
 ):
     s = plugin.session
     refs = _save_spread(plugin)
-    s.apply_line_velocity(refs[2][0], VelocityModel.constant(0.0889), None)
+    s.line_velocity.apply_line_velocity(refs[2][0], VelocityModel.constant(0.0889), None)
     target = tmp_path / "grid.csv"
     calls = answer_modal(QFileDialog, "getSaveFileName", (str(target), "CSV (*.csv)"))
     dialog = _dialog(plugin)
@@ -956,10 +956,10 @@ def test_export_offers_the_grids_name_and_writes_unstarred_lines(
 
 def test_export_of_a_fit_across_a_carry_has_blank_numbers(gps_grid, answer_modal, tmp_path):
     session, (squeezed, carried) = gps_grid
-    session.add_velocity_fit(
+    session.line_velocity.add_velocity_fit(
         squeezed, fit_saved_on(session.line_for_key(squeezed).distance_along())
     )
-    session.add_velocity_fit(carried, fit_saved_on(np.arange(WALK_N) / WALK_TPM))
+    session.line_velocity.add_velocity_fit(carried, fit_saved_on(np.arange(WALK_N) / WALK_TPM))
     target = tmp_path / "gps.csv"
     answer_modal(QFileDialog, "getSaveFileName", (str(target), "CSV (*.csv)"))
     dialog = _gps_dialog(session)
@@ -1022,7 +1022,7 @@ def test_real_grid2_lines_list_and_average_their_fits(qgis_app, tmp_path, messag
             tuple((tr, float(ti)) for tr, ti in zip(traces, t, strict=True)),
             "2026-11-12T00:00:00+00:00",
         )
-        s.add_velocity_fit(key, fit)
+        s.line_velocity.add_velocity_fit(key, fit)
         stored[key] = fit
         s.append_step(key, build_step("time_zero"))
         assert s.line_zero(key) is None  # not open: the dialog must read the line
@@ -1070,9 +1070,9 @@ def test_far_pool_leaves_out_fits_across_a_carry(gps_grid, message_log):
     session, (squeezed, carried) = gps_grid
     ruler = session.line_for_key(squeezed).distance_along()
     for _ in range(4):
-        session.add_velocity_fit(squeezed, fit_saved_on(ruler))
+        session.line_velocity.add_velocity_fit(squeezed, fit_saved_on(ruler))
     odd = fit_saved_on(np.arange(WALK_N) / WALK_TPM)
-    session.add_velocity_fit(carried, dataclasses.replace(odd, v_m_ns=0.3))
+    session.line_velocity.add_velocity_fit(carried, dataclasses.replace(odd, v_m_ns=0.3))
 
     dialog = _gps_dialog(session)
 

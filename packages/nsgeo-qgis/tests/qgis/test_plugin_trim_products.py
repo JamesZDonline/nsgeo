@@ -18,7 +18,8 @@ from nsgeo.slices.resample import sample
 from nsgeo.velocity import VelocityModel
 from nsgeo_qgis.destagger_job import JobLine, MeasureJob, tape_ruled
 from nsgeo_qgis.paraview_export import ParaViewExport, place_picks
-from nsgeo_qgis.session import Pick, SiteSession, source_radargram
+from nsgeo_qgis.session import SiteSession, source_radargram
+from nsgeo_qgis.session_parts.picks import Pick
 from nsgeo_qgis.slices_engine import SliceEngine
 from nsgeo_qgis.slices_plan import Resolution, SourceChoice
 from plugin_testing import CRS, Dock
@@ -148,25 +149,25 @@ def _columns(engine):
 def test_a_trim_through_the_session_reprepares_slices_and_undo_brings_them_back(
     two_lines, engine_of
 ):
-    """`SiteSession.trim` is what the strip and a drag call: the engine follows it, with no
+    """`LineCorrections.trim` is what the strip and a drag call: the engine follows it, with no
     `lines_changed`, and the cube loses the trimmed traces. Undo puts them back."""
     _prepare(engine_of, two_lines)
     assert _cube_max(engine_of.cube()) > 1e8
     first, second = two_lines.keys()
 
-    two_lines.trim(first, TRIM)
+    two_lines.line_corrections.trim(first, TRIM)
     assert engine_of.is_running, "a trim did not start a re-preparation"
     assert engine_of.wait_for_preparation(20_000)
     assert _columns(engine_of) == {first: N - TRIM.n, second: N}
     (prepared,) = [p for p in engine_of.prepared_lines() if p.key == first]
     assert not set(range(TRIM.first, TRIM.last + 1)) & set(prepared.trace_index.tolist())
 
-    two_lines.trim(second, TRIM)
+    two_lines.line_corrections.trim(second, TRIM)
     assert engine_of.wait_for_preparation(20_000)
     assert _columns(engine_of) == {first: N - TRIM.n, second: N - TRIM.n}
     assert _cube_max(engine_of.cube()) < 1e8, "the cube still holds a trimmed trace"
 
-    two_lines.undo_trim(first, 0)
+    two_lines.line_corrections.undo_trim(first, 0)
     assert engine_of.wait_for_preparation(20_000)
     assert _columns(engine_of) == {first: N, second: N - TRIM.n}, "Undo left the cube short"
     assert _cube_max(engine_of.cube()) > 1e8  # the first line's traces are back
@@ -176,7 +177,7 @@ def test_a_trim_through_the_session_reprepares_slices_and_undo_brings_them_back(
 def test_a_kept_row_does_not_reprepare_slices(two_lines, engine_of):
     """Only the trims decide the columns: keeping a suggestion re-prepares nothing."""
     _prepare(engine_of, two_lines)
-    two_lines.keep(two_lines.keys()[0], Trim(20, 30, "spin"))
+    two_lines.line_corrections.keep(two_lines.keys()[0], Trim(20, 30, "spin"))
     assert not engine_of.is_running
 
 
@@ -202,13 +203,13 @@ def test_a_paraview_pick_on_a_trimmed_trace_is_left_out_after_a_session_trim(two
         before = placed()
         assert all(p is not None for p in before)
 
-        two_lines.trim(key, TRIM)
+        two_lines.line_corrections.trim(key, TRIM)
         assert dock.engine.wait_for_preparation(20_000)
         after = placed()
         assert after[1] is None, "a pick on a trimmed trace reached the export"
         assert after[0] is not None and after[2] is not None
 
-        two_lines.undo_trim(key, 0)
+        two_lines.line_corrections.undo_trim(key, 0)
         assert dock.engine.wait_for_preparation(20_000)
         assert all(p is not None for p in placed())
     finally:

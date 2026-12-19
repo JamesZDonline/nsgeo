@@ -176,7 +176,7 @@ def test_the_stretch_restretches_picks_and_surfaces(scene):
     s3d, session, surfaces, surface_layers, iface, _ = scene
     s3d.open()
     depths = _depths_of(scene, A)
-    session.set_view_stretch(A, 2.0)
+    session.slice_choices.set_view_stretch(A, 2.0)
     s3d.refresh()
     assert _z(scene) == pytest.approx(sorted(-d * 2.0 for d in depths))
     (record,) = [r for r in surfaces.records() if r.grid_id == A]
@@ -189,7 +189,7 @@ def test_the_exports_stretch_no_longer_moves_the_view(scene):
     s3d, session, surfaces, surface_layers, iface, _ = scene
     s3d.open()
     depths = _depths_of(scene, A)
-    session.remember_volume(A, stretch=7.0)  # the ParaView export's own setting
+    session.slice_choices.remember_volume(A, stretch=7.0)  # the ParaView export's own setting
     s3d.refresh()
     assert _z(scene) == pytest.approx(sorted(-d * 3.0 for d in depths))
     assert iface.dialogs3d[VIEW_NAME].windowTitle() == view_title(A, 3.0, 0)
@@ -416,7 +416,7 @@ def test_a_docked_view_is_retitled_and_a_swapped_holder_still_is(scene):
     assert holder.raised == before + 1
     iface.swap_holder3d(VIEW_NAME)
     assert not isinstance(iface.dialogs3d[VIEW_NAME], QDockWidget)
-    session.set_view_stretch(A, 2.0)
+    session.slice_choices.set_view_stretch(A, 2.0)
     s3d.refresh()
     assert iface.dialogs3d[VIEW_NAME].windowTitle() == view_title(A, 2.0, 0)
 
@@ -453,7 +453,7 @@ def test_picks_update_in_the_open_scene_after_a_new_pick_a_stretch_and_a_grid_sw
     surfaces.layers.write_pick(_pick(session.keys_on_grid(A)[0], 30, 10.2))
     session.picks_changed.emit()
     assert spin_until(lambda: len(seen) == 1)
-    session.set_view_stretch(A, 2.0)
+    session.slice_choices.set_view_stretch(A, 2.0)
     s3d.refresh()
     assert len(seen) == 2
     s3d.dock_state.grid = B

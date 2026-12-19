@@ -164,7 +164,9 @@ def test_a_stale_surface_is_labelled_and_keeps_its_last_build(built_site, shown)
     (layer,) = _by_feature(project, record.feature_id)
     key = layer.customProperty(PROP_BUILD)
     assert layer.name() == "Bowl"
-    session.remember_volume(GRID, period_ns=3.0)  # a volume parameter: the surface is stale
+    session.slice_choices.remember_volume(
+        GRID, period_ns=3.0
+    )  # a volume parameter: the surface is stale
     assert surfaces.state(record.feature_id).stale == ("volume",)
     sl.sync()
     (layer,) = _by_feature(project, record.feature_id)
@@ -303,7 +305,7 @@ def test_deleting_a_cut_relabels_its_surface_stale_on_the_map(built_site, shown)
 
 
 def test_a_trim_relabels_its_surface_stale_on_the_map(built_site, shown):
-    """`SiteSession.trim` emits `trims_changed` and no `lines_changed`: the map still
+    """`LineCorrections.trim` emits `trims_changed` and no `lines_changed`: the map still
     follows, and Undo brings the label back (#241)."""
     from nsgeo.model import Trim
 
@@ -313,11 +315,11 @@ def test_a_trim_relabels_its_surface_stale_on_the_map(built_site, shown):
     (layer,) = _by_feature(project, record.feature_id)
     assert layer.name() == "Bowl"
     key = session.keys()[0]
-    session.trim(key, Trim(2, 4))
+    session.line_corrections.trim(key, Trim(2, 4))
     assert spin_until(
         lambda: _by_feature(project, record.feature_id)[0].name().endswith(STALE_SUFFIX)
     )
-    session.undo_trim(key, 0)
+    session.line_corrections.undo_trim(key, 0)
     assert spin_until(lambda: _by_feature(project, record.feature_id)[0].name() == "Bowl")
 
 

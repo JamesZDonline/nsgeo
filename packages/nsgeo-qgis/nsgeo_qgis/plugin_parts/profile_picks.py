@@ -9,7 +9,8 @@ on a cut takes its distance and provenance from the section on screen
 bar what it did. Whatever stops a pick landing goes on the message bar
 too. The requests come from ui/profile_dock.py (`_pick`,
 `_on_pick_delete_requested`, `_on_undo_key`), and the session's side is
-session.py's `add_pick`, `add_cut_pick`, `delete_pick` and `undo_pick`.
+session_parts/picks.py's `add_pick`, `add_cut_pick`, `delete_pick` and
+`undo_pick`.
 
 Its slots guard their bodies, as plugin.py's module docstring explains;
 "the module docstring" in the comments below means that one.
@@ -51,7 +52,7 @@ class ProfilePicks:
     def on_pick_requested(self, key: str, trace: int, time_ns: float) -> None:
         """Relay a pick from the profile to the session.
 
-        `session.add_pick` is NEVER connected to a signal directly. It
+        `session.picks.add_pick` is NEVER connected to a signal directly. It
         raises by design -- on a non-working line, on a non-finite time,
         on a failed provider write -- and an exception escaping a slot
         prints and passes on this build but reaches `qFatal()` in the
@@ -68,7 +69,7 @@ class ProfilePicks:
             else:
                 dock = self.profile_dock
                 shown = 0.0 if dock is None else dock.shown_zero_ns()
-                self.session.add_pick(key, trace, time_ns, zero_ns=shown)
+                self.session.picks.add_pick(key, trace, time_ns, zero_ns=shown)
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self._reporter.message(f"could not author the pick: {exc}", Qgis.MessageLevel.Critical)
 
@@ -79,7 +80,7 @@ class ProfilePicks:
         try:
             if self.session is None:
                 return
-            text = self.session.delete_pick(key, fid)
+            text = self.session.picks.delete_pick(key, fid)
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self._reporter.message(f"could not delete the pick: {exc}", Qgis.MessageLevel.Warning)
             return
@@ -90,7 +91,7 @@ class ProfilePicks:
         try:
             if self.session is None:
                 return
-            text = self.session.undo_pick()
+            text = self.session.picks.undo_pick()
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             self._reporter.message(f"could not undo: {exc}", Qgis.MessageLevel.Warning)
             return
@@ -112,4 +113,4 @@ class ProfilePicks:
             if sections is None
             else sections.pick_provenance(section, time_ns)
         )
-        self.session.add_cut_pick(key, index, float(distances[index]), time_ns, provenance)
+        self.session.picks.add_cut_pick(key, index, float(distances[index]), time_ns, provenance)

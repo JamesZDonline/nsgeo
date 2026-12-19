@@ -112,7 +112,7 @@ def test_badge_reads_n_trimmed_when_all_decided(rig):
     profile.set_trim_mode(True)
     _settled(profile, keys)
 
-    session.trim(keys[0], Trim(20, 29, "spin", "x"))
+    session.line_corrections.trim(keys[0], Trim(20, 29, "spin", "x"))
     QCoreApplication.processEvents()
 
     item = survey.item_for_key(keys[0])
@@ -129,8 +129,8 @@ def test_badge_reads_n_trimmed_before_the_suggestions_are_measured(rig, monkeypa
     out (or could not be), not nothing."""
     session, survey, profile, layers, link, canvas, keys = rig
     monkeypatch.setattr(profile.suggestion_service, "suggestions", lambda key: None)
-    session.trim(keys[1], Trim(5, 9))
-    session.trim(keys[1], Trim(50, 59))
+    session.line_corrections.trim(keys[1], Trim(5, 9))
+    session.line_corrections.trim(keys[1], Trim(50, 59))
     profile.set_trim_mode(True)
     QCoreApplication.processEvents()
     item = survey.item_for_key(keys[1])
@@ -153,14 +153,14 @@ def test_badge_counts_undecided_carry_rows(rig, monkeypatch, tmp_path):
     assert _badge(survey, gps) == "1"
     assert _badge(survey, keys[0]) == ""  # a tape line: nothing to say
 
-    session.set_real_carry(gps, 39, 40, True)
+    session.line_corrections.set_real_carry(gps, 39, 40, True)
     QCoreApplication.processEvents()
     assert _badge(survey, gps) == ""
-    session.set_real_carry(gps, 39, 40, False)
+    session.line_corrections.set_real_carry(gps, 39, 40, False)
     QCoreApplication.processEvents()
     assert _badge(survey, gps) == "1"
 
-    session.set_not_a_carry(gps, 39, 40, True)
+    session.line_corrections.set_not_a_carry(gps, 39, 40, True)
     QCoreApplication.processEvents()
     assert _badge(survey, gps) == ""
     assert _badge(survey, keys[0]) == ""
@@ -176,7 +176,7 @@ def test_badge_adds_suggestions_and_carry_rows(rig, monkeypatch, tmp_path):
     profile.set_trim_mode(True)
     QCoreApplication.processEvents()
     assert _badge(survey, gps) == "2"
-    session.set_real_carry(gps, 39, 40, True)
+    session.line_corrections.set_real_carry(gps, 39, 40, True)
     QCoreApplication.processEvents()
     assert _badge(survey, gps) == "1"
 
@@ -192,7 +192,7 @@ def test_carry_rows_are_cached_per_line_object_and_a_bad_line_is_skipped(
     (row,) = survey._carries_of(old)
     assert survey._carries_of(old) is survey._carries_of(old)
     assert not row.real
-    session.set_real_carry(gps, 39, 40, True)
+    session.line_corrections.set_real_carry(gps, 39, 40, True)
     new = session.line_for_key(gps)
     assert new is not old
     (row,) = survey._carries_of(new)
@@ -201,7 +201,7 @@ def test_carry_rows_are_cached_per_line_object_and_a_bad_line_is_skipped(
     profile.set_trim_mode(True)
     QCoreApplication.processEvents()
     assert _badge(survey, gps) == ""
-    session.set_real_carry(gps, 39, 40, False)
+    session.line_corrections.set_real_carry(gps, 39, 40, False)
 
     def boom(self):
         raise RuntimeError("bad line")
@@ -229,7 +229,7 @@ def test_badges_fill_in_for_the_grid_in_the_background(rig):
 def test_trimmed_stretch_is_dashed_on_the_map(rig):
     session, survey, profile, layers, link, canvas, keys = rig
     assert _layer(layers, TRIMMED) is None
-    session.trim(keys[0], Trim(355, 421, "spin", "x"))
+    session.line_corrections.trim(keys[0], Trim(355, 421, "spin", "x"))
 
     layer = _layer(layers, TRIMMED)  # on with Trim traces off: trims are data
     assert layer is not None and not profile.trim_mode
@@ -250,7 +250,7 @@ def test_trimmed_stretch_is_dashed_on_the_map(rig):
     line_feature = next(f for f in layers.layers["lines"].getFeatures() if f["line_key"] == keys[0])
     assert line_feature.geometry().constGet().numPoints() == N
 
-    session.undo_trim(keys[0], 0)
+    session.line_corrections.undo_trim(keys[0], 0)
     assert _layer(layers, TRIMMED) is None
 
 
@@ -269,11 +269,11 @@ def test_suggestions_circled_only_while_on(rig):
     assert QgsPointXY(feature.geometry().asPoint()).distance(QgsPointXY(whole.vertexAt(24))) < 1e-6
 
     # Deciding one takes its circle away.
-    session.trim(keys[0], Trim(20, 29, "spin", "x"))
+    session.line_corrections.trim(keys[0], Trim(20, 29, "spin", "x"))
     QCoreApplication.processEvents()
     assert _layer(layers, SUGGESTED) is None
 
-    session.undo_trim(keys[0], 0)
+    session.line_corrections.undo_trim(keys[0], 0)
     QCoreApplication.processEvents()
     assert _layer(layers, SUGGESTED) is not None
 
@@ -293,7 +293,7 @@ def test_suggestion_circles_follow_the_open_line(rig):
 
 def test_overlays_go_with_the_site(rig):
     session, survey, profile, layers, link, canvas, keys = rig
-    session.trim(keys[0], Trim(355, 421, "spin", "x"))
+    session.line_corrections.trim(keys[0], Trim(355, 421, "spin", "x"))
     profile.set_trim_mode(True)
     _settled(profile, keys)
     assert _layer(layers, TRIMMED) is not None and _layer(layers, SUGGESTED) is not None
@@ -306,7 +306,7 @@ def test_overlays_go_with_the_site(rig):
 def test_map_vertex_index_is_still_the_trace_index(rig):
     """Clicking the map at trace 600 sets the cursor to 600, with a stretch trimmed before it."""
     session, survey, profile, layers, link, canvas, keys = rig
-    session.trim(keys[0], Trim(355, 421, "spin", "x"))
+    session.line_corrections.trim(keys[0], Trim(355, 421, "spin", "x"))
     target = QgsPointXY(link._geometries()[keys[0]].vertexAt(600))
 
     canvas.xyCoordinates.emit(target)
@@ -335,7 +335,7 @@ def test_file016_trimmed_stretch_on_the_map(qgis_app, tmp_path):
         session.set_site_crs(CRS)
         session.add_lines([line])
         key = session.keys()[0]
-        session.trim(key, Trim(355, 421, "spin", "x"))
+        session.line_corrections.trim(key, Trim(355, 421, "spin", "x"))
         (feature,) = list(_layer(layers, TRIMMED).getFeatures())
         assert (feature["first_trace"], feature["last_trace"]) == (355, 421)
         assert feature.geometry().constGet().numPoints() == 67

@@ -255,7 +255,7 @@ def test_the_status_counts_the_picks_that_will_move(qgis_app, tmp_path):
         def picks_for(self, key):
             return [object(), object()] if key == keys[0] else []
 
-    session.set_pick_store(Store())
+    session.picks.set_pick_store(Store())
     dialog = EditLinesDialog(session, "Grid5")
     dialog.select_keys([keys[0]])
     dialog.flip()

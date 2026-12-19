@@ -331,7 +331,7 @@ def test_different_spacings_write_a_max_distance_per_grid_in_grid_order(shown, a
     from plugin_testing import synthetic_grad601
 
     plugin, root = shown
-    plugin.session.set_mag_file(
+    plugin.session.mag.set_mag_file(
         MagFile.open(
             synthetic_grad601(root / "raw" / "mag", "m2.dat"),
             "M2",
@@ -357,7 +357,7 @@ def test_an_export_writes_the_cleaned_map(shown, answer_modal):
     plugin.mag_dock.export_requested.emit()
     (band,) = read_bands(target)
     assert float(np.nanmedian(band)) == pytest.approx(0.0, abs=0.2)
-    plugin.session.set_mag_step_enabled("M1", 0, False)
+    plugin.session.mag.set_mag_step_enabled("M1", 0, False)
     raw = root / "mag-raw.tif"
     _save_as(answer_modal, raw)
     plugin.mag_dock.refresh()

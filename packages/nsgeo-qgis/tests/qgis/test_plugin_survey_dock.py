@@ -132,7 +132,9 @@ def test_status_shows_dirty_state(dock):
 
 def test_line_velocity_override_is_marked(dock):
     session, dock = dock
-    session.apply_line_velocity("raw/FILE__001.DZT", VelocityModel.constant(0.095), None)
+    session.line_velocity.apply_line_velocity(
+        "raw/FILE__001.DZT", VelocityModel.constant(0.095), None
+    )
     assert "v 0.095*" in dock.item_for_key("raw/FILE__001.DZT").text(0)
 
 
@@ -150,20 +152,20 @@ def test_line_with_no_fits_shows_no_fit_mark(dock):
 def test_line_fit_count_singular_and_plural_after_the_override_marker(dock):
     session, dock = dock
     key = "raw/FILE__001.DZT"
-    session.apply_line_velocity(key, VelocityModel.constant(0.095), None)
-    session.add_velocity_fit(key, _fit(20.0))
+    session.line_velocity.apply_line_velocity(key, VelocityModel.constant(0.095), None)
+    session.line_velocity.add_velocity_fit(key, _fit(20.0))
     assert dock.item_for_key(key).text(0).endswith(" · v 0.095* · 1 fit")
-    session.add_velocity_fit(key, _fit(25.0))
-    session.add_velocity_fit(key, _fit(30.0))
+    session.line_velocity.add_velocity_fit(key, _fit(25.0))
+    session.line_velocity.add_velocity_fit(key, _fit(30.0))
     assert dock.item_for_key(key).text(0).endswith(" · v 0.095* · 3 fits")
 
 
 def test_line_tooltip_lists_fits_shallowest_first(dock):
     session, dock = dock
     key = "raw/FILE__002.DZT"
-    session.add_velocity_fit(key, _fit(31.0, 0.0825, 0.0022))
-    session.add_velocity_fit(key, _fit(15.64, 0.0898, 0.0033))
-    session.add_velocity_fit(key, _fit(16.1, 0.0905, 0.0036))
+    session.line_velocity.add_velocity_fit(key, _fit(31.0, 0.0825, 0.0022))
+    session.line_velocity.add_velocity_fit(key, _fit(15.64, 0.0898, 0.0033))
+    session.line_velocity.add_velocity_fit(key, _fit(16.1, 0.0905, 0.0036))
     path = str(session.line_for_key(key).path)
     assert dock.item_for_key(key).toolTip(0) == (
         f"{path}\n3 saved fits, as measured when saved:\n"
@@ -176,7 +178,7 @@ def test_line_tooltip_lists_fits_shallowest_first(dock):
 def test_line_tooltip_singular(dock):
     session, dock = dock
     key = "raw/FILE__002.DZT"
-    session.add_velocity_fit(key, _fit(20.0, 0.09, 0.003))
+    session.line_velocity.add_velocity_fit(key, _fit(20.0, 0.09, 0.003))
     tip = dock.item_for_key(key).toolTip(0)
     assert tip.endswith("\n1 saved fit, as measured when saved:\n  apex 20.0 ns · 0.090 m/ns")
 
@@ -184,12 +186,12 @@ def test_line_tooltip_singular(dock):
 def test_grid_row_totals_fits_and_lines_with_singulars(dock):
     session, dock = dock
     assert "fit" not in _grid_item(dock, "A").text(0)
-    session.add_velocity_fit("raw/FILE__001.DZT", _fit(20.0))
+    session.line_velocity.add_velocity_fit("raw/FILE__001.DZT", _fit(20.0))
     assert _grid_item(dock, "A").text(0).endswith(" · 1 fit on 1 line")
-    session.add_velocity_fit("raw/FILE__001.DZT", _fit(25.0))
+    session.line_velocity.add_velocity_fit("raw/FILE__001.DZT", _fit(25.0))
     assert _grid_item(dock, "A").text(0).endswith(" · 2 fits on 1 line")
-    session.add_velocity_fit("raw/FILE__002.DZT", _fit(25.0))
-    session.add_velocity_fit("raw/FILE__003.DZT", _fit(25.0))
+    session.line_velocity.add_velocity_fit("raw/FILE__002.DZT", _fit(25.0))
+    session.line_velocity.add_velocity_fit("raw/FILE__003.DZT", _fit(25.0))
     assert _grid_item(dock, "A").text(0).endswith(" · 4 fits on 3 lines")
 
 
@@ -200,9 +202,9 @@ def test_a_grid_row_counts_only_its_own_lines_fits(dock, tmp_path):
     session.add_grid(Grid("B", (600.0, 700.0), 12.0, 5.0, 11.0, "EPSG:32616", 0.5))
     p = synthetic_dzt(tmp_path / "raw", "FILE__004.DZT")
     session.add_lines([Line.open(p, GridPlacement("B", "y", 0.0, 0.0, 1, p.stem))])
-    session.add_velocity_fit("raw/FILE__001.DZT", _fit(20.0))
-    session.add_velocity_fit("raw/FILE__004.DZT", _fit(20.0))
-    session.add_velocity_fit("raw/FILE__004.DZT", _fit(25.0))
+    session.line_velocity.add_velocity_fit("raw/FILE__001.DZT", _fit(20.0))
+    session.line_velocity.add_velocity_fit("raw/FILE__004.DZT", _fit(20.0))
+    session.line_velocity.add_velocity_fit("raw/FILE__004.DZT", _fit(25.0))
     assert _grid_item(dock, "A").text(0).endswith(" · 1 fit on 1 line")
     assert _grid_item(dock, "B").text(0).endswith(" · 2 fits on 1 line")
 
@@ -215,7 +217,7 @@ def test_grid_row_names_where_its_velocity_came_from(dock):
     for name in ("FILE__001", "FILE__002", "FILE__003"):
         key = f"raw/{name}.DZT"
         for t0 in (20.0, 25.0):
-            fit_id = session.add_velocity_fit(key, _fit(t0, 0.0898))
+            fit_id = session.line_velocity.add_velocity_fit(key, _fit(t0, 0.0898))
             fit = session.line_for_key(key).velocity_fits[fit_id]
             members.append(SourceFit.of(key, fit_id, name, fit))
     average = VelocitySource.from_fits(members, applied_at="2026-11-12T00:00:00Z")
@@ -237,8 +239,8 @@ def test_grid_row_names_where_its_velocity_came_from(dock):
 def test_removing_a_fit_updates_line_and_grid_rows(dock):
     session, dock = dock
     key = "raw/FILE__001.DZT"
-    fid = session.add_velocity_fit(key, _fit(20.0))
-    session.remove_velocity_fit(key, fid)
+    fid = session.line_velocity.add_velocity_fit(key, _fit(20.0))
+    session.line_velocity.remove_velocity_fit(key, fid)
     assert "fit" not in dock.item_for_key(key).text(0)
     assert "fit" not in _grid_item(dock, "A").text(0)
     assert "saved fit" not in dock.item_for_key(key).toolTip(0)
@@ -1551,13 +1553,15 @@ def test_delete_cut_asks_and_says_its_picks_stay(dock, answer_modal, monkeypatch
     assert no[0][0][2] == DELETE_CUT_TEXT.format(name="Cut 1")
     assert session.cut_keys() == [key]
 
-    monkeypatch.setattr(session, "picks_for", lambda k: [object(), object()] if k == key else [])
+    monkeypatch.setattr(
+        session.picks, "picks_for", lambda k: [object(), object()] if k == key else []
+    )
     no.clear()
     _action(_right_click(dock, dock.item_for_key(key)), "Delete cut").trigger()
     assert no[0][0][2] == DELETE_CUT_TEXT.format(name="Cut 1") + CUT_PICKS_TEXT.format(n=2)
     assert session.cut_keys() == [key]
 
-    monkeypatch.setattr(session, "picks_for", lambda k: [object()])
+    monkeypatch.setattr(session.picks, "picks_for", lambda k: [object()])
     no.clear()
     _action(_right_click(dock, dock.item_for_key(key)), "Delete cut").trigger()
     assert no[0][0][2] == DELETE_CUT_TEXT.format(name="Cut 1") + CUT_ONE_PICK_TEXT
@@ -1599,21 +1603,21 @@ def test_removing_a_grid_with_cuts_says_so(dock, answer_modal, monkeypatch):
         "Remove grid A and its 3 lines from the site? Its 2 cuts are deleted too.\n\n"
     )
     # Several picks, several cuts.
-    monkeypatch.setattr(session, "picks_for", lambda k: [object(), object()])
+    monkeypatch.setattr(session.picks, "picks_for", lambda k: [object(), object()])
     text = _remove_grid_prompt(dock, answer_modal)
     assert "from the site? Its 2 cuts are deleted too; their 4 picks stay on the map." in text
     monkeypatch.setattr(
-        session, "picks_for", lambda k: [object()] if k == session.cut_keys()[0] else []
+        session.picks, "picks_for", lambda k: [object()] if k == session.cut_keys()[0] else []
     )
     text = _remove_grid_prompt(dock, answer_modal)
     assert "Its 2 cuts are deleted too; their 1 pick stays on the map." in text
     # One cut: singular throughout.
     one = session.cut_keys()[0]
     session.remove_cut(session.cut_keys()[1])
-    monkeypatch.setattr(session, "picks_for", lambda k: [object(), object(), object()])
+    monkeypatch.setattr(session.picks, "picks_for", lambda k: [object(), object(), object()])
     text = _remove_grid_prompt(dock, answer_modal)
     assert "Its 1 cut is deleted too; its 3 picks stay on the map." in text
-    monkeypatch.setattr(session, "picks_for", lambda k: [object()])
+    monkeypatch.setattr(session.picks, "picks_for", lambda k: [object()])
     text = _remove_grid_prompt(dock, answer_modal)
     assert "Its 1 cut is deleted too; its 1 pick stays on the map." in text
     assert session.cut_keys() == [one]
@@ -1624,7 +1628,7 @@ def test_removing_several_grids_with_cuts_says_their(dock, tmp_path, answer_moda
     _add_grid_b_with_a_line(session, tmp_path)
     session.add_cut("A", _CUT)
     session.add_cut("B", _CUT)
-    monkeypatch.setattr(session, "picks_for", lambda k: [object()])
+    monkeypatch.setattr(session.picks, "picks_for", lambda k: [object()])
     _select(dock, _grid_item(dock, "A"), _grid_item(dock, "B"))
     answer_modal(QMenu, "exec", None)
     no = answer_modal(QMessageBox, "question", QMessageBox.StandardButton.No)
@@ -1790,7 +1794,7 @@ def test_a_mag_grid_shows_its_file_as_one_row(mag_dock):
     assert "magnetometer" not in grids["G1"].text(0)
     # Missing readings are counted in the file row.
     path = synthetic_grad601(session.root / "raw" / "mag", "m2.dat", missing=((0, 4, 8),))
-    session.set_mag_file(MagFile.open(path, "M2", MagSetup()))
+    session.mag.set_mag_file(MagFile.open(path, "M2", MagSetup()))
     grids = _mag_items(dock)
     assert grids["M2"].text(0) == "M2 · 4 × 4 m"
     assert grids["M2"].child(0).text(0) == "m2.dat · 8 traverses × 32 readings · 8 missing"
@@ -1871,8 +1875,8 @@ def test_removing_a_mag_grid_takes_its_file_after_asking(mag_dock, answer_modal)
     calls = answer_modal(QMessageBox, "question", QMessageBox.StandardButton.Yes)
     dock.remove_grid_action("M1")
     assert calls[0][0][2] == "Remove grid M1 and its magnetometer file m1.dat?"
-    assert session.mag_files() == []
-    assert [g.id for g in session.mag_grids()] == ["M2"]
+    assert session.mag.mag_files() == []
+    assert [g.id for g in session.mag.mag_grids()] == ["M2"]
     session.save()
     assert [g.id for g in load_site(session.json_path).grids] == ["G1", "M2"]
 
@@ -1881,7 +1885,7 @@ def test_declining_keeps_the_mag_grid_and_its_file(mag_dock, answer_modal):
     session, dock = mag_dock
     answer_modal(QMessageBox, "question", QMessageBox.StandardButton.No)
     dock.remove_grid_action("M1")
-    assert session.mag_file_on("M1") is not None
+    assert session.mag.mag_file_on("M1") is not None
 
 
 def test_a_file_row_removes_only_the_file(mag_dock, answer_modal):
@@ -1892,8 +1896,8 @@ def test_a_file_row_removes_only_the_file(mag_dock, answer_modal):
     item.setSelected(True)
     dock.remove_selected_action()
     assert "m1.dat" in calls[0][0][2]
-    assert session.mag_files() == []
-    assert "M1" in [g.id for g in session.mag_grids()]
+    assert session.mag.mag_files() == []
+    assert "M1" in [g.id for g in session.mag.mag_grids()]
 
 
 def _add_tape_line(session, tmp_path):
@@ -1913,7 +1917,7 @@ def test_a_gps_line_row_reads_gps_length_and_gaps(gps_dock):
 def test_a_destaggered_gps_line_row_names_it(gps_dock):
     session, dock = gps_dock
     assert dock.item_for_key(KEYS[1]).text(0) == "FILE__002 · GPS · 29.8 m · destagger +0.24 m"
-    session.set_travel_shift([KEYS[0]], -0.1)
+    session.line_corrections.set_travel_shift([KEYS[0]], -0.1)
     assert (
         dock.item_for_key(KEYS[0]).text(0)
         == "FILE__001 · GPS · 29.8 m · 1.8 m without RTK · destagger -0.10 m"
@@ -1922,7 +1926,7 @@ def test_a_destaggered_gps_line_row_names_it(gps_dock):
 
 def test_a_gps_line_row_keeps_the_velocity_and_fit_suffixes_after_destagger(gps_dock):
     session, dock = gps_dock
-    session.apply_line_velocity(KEYS[1], VelocityModel.constant(0.1), None)
+    session.line_velocity.apply_line_velocity(KEYS[1], VelocityModel.constant(0.1), None)
     text = dock.item_for_key(KEYS[1]).text(0)
     assert text == "FILE__002 · GPS · 29.8 m · destagger +0.24 m · v 0.100*"
 
@@ -2161,9 +2165,9 @@ def _presets(session):
 
 
 def _with_fit_record(session, key):
-    fit_id = session.add_velocity_fit(key, _fit(30.0))
+    fit_id = session.line_velocity.add_velocity_fit(key, _fit(30.0))
     member = SourceFit.of(key, fit_id, "FILE", _fit(30.0))
-    session.apply_line_velocity(
+    session.line_velocity.apply_line_velocity(
         key, VelocityModel.constant(0.09), VelocitySource.from_fits([member], None)
     )
 
@@ -2252,7 +2256,7 @@ def test_bulk_items_grey_out_as_the_spec_says(dock, answer_modal):
     assert not _action(menu, "Clear velocity override on 3 lines").isEnabled()
     assert _action(menu, "Set velocity for 3 lines…").isEnabled()
     _presets(session)
-    session.apply_line_velocity(KEYS[1], MODEL, None)
+    session.line_velocity.apply_line_velocity(KEYS[1], MODEL, None)
     session.open_line(KEYS[0])
     menu = _selected_menu(dock, KEYS)
     assert _action(menu, "Apply preset to 3 lines").isEnabled()
@@ -2327,7 +2331,7 @@ def test_apply_steps_action_leaves_the_open_line_out(dock, answer_modal):
 def test_clear_velocity_action_names_how_many_and_the_fits(dock, answer_modal):
     session, dock = dock
     _with_fit_record(session, KEYS[0])
-    session.apply_line_velocity(KEYS[1], MODEL, None)
+    session.line_velocity.apply_line_velocity(KEYS[1], MODEL, None)
     session.save()
     reports, changes = [], []
     dock.report.connect(reports.append)
@@ -2379,9 +2383,9 @@ def test_removal_text_names_what_goes_with_one_line(dock):
     key = KEYS[0]
     assert "Also removed" not in dock._removal_text([], [key])
     session.append_step(key, build_step("dewow"))
-    session.apply_line_velocity(key, MODEL, None)
+    session.line_velocity.apply_line_velocity(key, MODEL, None)
     for t in (30.0, 40.0):
-        session.add_velocity_fit(key, _fit(t))
+        session.line_velocity.add_velocity_fit(key, _fit(t))
     text = dock._removal_text([], [key])
     assert (
         "Also removed: its processing steps, its velocity override and its 2 saved velocity fits."
@@ -2389,7 +2393,7 @@ def test_removal_text_names_what_goes_with_one_line(dock):
     )
     assert text.index("Also removed") < text.index("The radar file on disk")
     session.remove_step(key, 0)  # a stack with no step is nothing to lose
-    session.apply_line_velocity(key, None, None)
+    session.line_velocity.apply_line_velocity(key, None, None)
     assert "Also removed: its 2 saved velocity fits." in dock._removal_text([], [key])
 
 
@@ -2397,10 +2401,10 @@ def test_removal_text_names_what_goes_with_several_lines(dock):
     session, dock = dock
     for k in KEYS[:2]:
         session.append_step(k, build_step("dewow"))
-    session.apply_line_velocity(KEYS[0], MODEL, None)
+    session.line_velocity.apply_line_velocity(KEYS[0], MODEL, None)
     for t in (30.0, 40.0):
-        session.add_velocity_fit(KEYS[0], _fit(t))
-    session.add_velocity_fit(KEYS[1], _fit(30.0))
+        session.line_velocity.add_velocity_fit(KEYS[0], _fit(t))
+    session.line_velocity.add_velocity_fit(KEYS[1], _fit(30.0))
     text = dock._removal_text([], KEYS)
     assert (
         "Also removed: processing steps on 2 of them, velocity override on 1, "
@@ -2435,7 +2439,7 @@ def test_remove_defaults_to_no_only_when_a_fit_would_go(dock, answer_modal):
     dock.remove_grid_action("A")
     dock.remove_selected_action()
     assert [default_of(c) for c in calls[:2]] == [QMessageBox.StandardButton.Yes] * 2
-    session.add_velocity_fit(KEYS[0], _fit(30.0))
+    session.line_velocity.add_velocity_fit(KEYS[0], _fit(30.0))
     dock.remove_line_action(KEYS[0])
     dock.remove_line_action(KEYS[1])
     dock.remove_grid_action("A")
@@ -2600,7 +2604,7 @@ def test_the_line_selection_survives_a_rebuild(dock):
     dock.select_lines(KEYS)
     got = _recorded(dock)
 
-    session.set_lines_velocity(KEYS, VelocityModel.constant(0.1))
+    session.line_velocity.set_lines_velocity(KEYS, VelocityModel.constant(0.1))
 
     assert _selected_keys(dock) == KEYS
     assert dock.tree.currentItem() is dock.item_for_key(KEYS[1])
@@ -2611,7 +2615,7 @@ def test_a_rebuild_with_no_line_selected_follows_the_open_line(dock):
     session, dock = dock
     session.open_line(KEYS[1])
     dock.select_lines([])
-    session.set_lines_velocity([KEYS[0]], VelocityModel.constant(0.1))
+    session.line_velocity.set_lines_velocity([KEYS[0]], VelocityModel.constant(0.1))
     assert _selected_keys(dock) == [KEYS[1]]
 
 
@@ -2645,7 +2649,7 @@ def test_a_rebuild_keeps_a_grid_the_user_folded_and_its_selected_lines(dock):
     assert grid_item.isExpanded()
     grid_item.setExpanded(False)  # folded by hand
 
-    session.set_lines_velocity([KEYS[0], KEYS[1]], VelocityModel.constant(0.1))
+    session.line_velocity.set_lines_velocity([KEYS[0], KEYS[1]], VelocityModel.constant(0.1))
 
     assert not _grid_item(dock, "A").isExpanded()
     assert _selected_keys(dock) == [KEYS[0], KEYS[1]]
@@ -2806,7 +2810,7 @@ def test_a_section_click_names_its_instrument_and_does_nothing_else(
     assert named == ["gpr", "mag"]
     assert picked == [] and heard == [] and opened == []
     assert questions == [] and exec_calls == []
-    assert len(session.mag_grids()) == 2 and session.mag_files() != []
+    assert len(session.mag.mag_grids()) == 2 and session.mag.mag_files() != []
     assert message_log == []
 
 
@@ -2856,7 +2860,7 @@ def test_selection_removal_and_follow_current_work_inside_sections(mag_dock, ans
     item = _mag_items(dock)["M2"]
     _select(dock, item)
     dock.remove_selected_action()
-    assert [g.id for g in session.mag_grids()] == ["M1"]
+    assert [g.id for g in session.mag.mag_grids()] == ["M1"]
 
 
 def test_removing_the_last_mag_grid_drops_the_section_quietly(mag_dock, answer_modal, message_log):

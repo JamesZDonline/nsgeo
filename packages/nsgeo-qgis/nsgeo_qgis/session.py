@@ -3,53 +3,64 @@
 Every widget reads from the session and connects to its signals; no widget
 holds survey state or talks to another widget directly. Every signal fires
 only when a value actually changed, which is the loop guard for the
-map<->profile link. Stack mutation goes through the methods here and nowhere
-else, so the core's no-in-place-mutation rule stays true.
+map<->profile link. Stack mutation goes through the methods here (a mag
+grid's through `session.mag`) and nowhere else, so the core's
+no-in-place-mutation rule stays true.
 
 Main-thread only: every method call and every signal handler is expected to
 run on the Qt main thread. A background loader (a QgsTask worker) must marshal
 its result back to the main thread and call into the session from there --
 none of this is protected by a lock.
+
+A job that needs only the session's public names is one of its parts, in
+session_parts/. `__init__` builds each part and keeps it as an attribute,
+and a caller reaches the part's methods through it:
+
+- `picks` (session_parts/picks.py): adding, deleting and undoing picks, and
+  reading a line's picks from the store;
+- `slice_choices` (slice_choices.py): what the Slices page remembers per
+  grid and for Whole site, each scope's colours, and the preset an import
+  starts on;
+- `line_corrections` (line_corrections.py): a line's trims and kept rows,
+  its GPS carry rows, and a GPS line's destagger;
+- `line_velocity` (line_velocity.py): a line's velocity and where it came
+  from, its stored hyperbola fits and its antenna separation;
+- `mag` (mag_grids.py): everything magnetometer, from mag grids and files
+  to their steps and the Processing panel's mag target.
+
+`_install` asks session_parts/geopackage_file.py which file is the site's
+GeoPackage. What stays here is what many jobs share or most of the plugin
+calls: the signals; opening, saving and closing; the lookups and the
+site's CRS; grids, adding and removing lines, Edit lines… and Move to
+grid; cuts, and which velocity a line or a cut uses; the processing
+stacks, presets and cubes; and the working line, with its loaded samples
+and their memory budget (#32), the trace cursor, the selection and the
+preview.
 """
 
 from __future__ import annotations
 
-import copy
 import dataclasses
-import datetime as _dt
-import json
-import math
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from nsgeo.geometry import Grid, GridPlacement, RuledLine, TrackPlacement
-from nsgeo.mag import MagFile, MagReadings
 from nsgeo.model import (
     Cut,
     Line,
     Profile,
     Site,
-    Trim,
-    add_trim_pieces,
     cut_record,
     is_cut_key,
     line_record,
-    move_trim,
-    remove_trim,
 )
-from nsgeo.processing import (
-    Radargram,
-    StepStack,
-    retime_ns,
-)
+from nsgeo.processing import Radargram, StepStack
 from nsgeo.project import ProjectError, line_key, load_site, save_site
-from nsgeo.slices import NORMALISATION_METHODS
 from nsgeo.velocity import VelocityModel, resolve_velocity
-from nsgeo.velocity_fit import MAX_ANTSEP_M, StoredFit, fit_number
-from nsgeo.velocity_source import SourceFit, VelocitySource
+from nsgeo.velocity_source import VelocitySource
 from qgis.core import Qgis, QgsMessageLog
 from qgis.PyQt.QtCore import QObject, pyqtSignal
 
@@ -70,88 +81,19 @@ from nsgeo_qgis.line_edit import (
     span_m,
     width_across,
 )
-from nsgeo_qgis.scene3d_plan import scene_stretch
-from nsgeo_qgis.session_mag import MagSessionMixin
+from nsgeo_qgis.session_parts.geopackage_file import resolve_package
+from nsgeo_qgis.session_parts.line_corrections import LineCorrections
+from nsgeo_qgis.session_parts.line_velocity import LineVelocity
+from nsgeo_qgis.session_parts.mag_grids import MagGrids
+from nsgeo_qgis.session_parts.picks import Picks
+from nsgeo_qgis.session_parts.slice_choices import SliceChoices
 
 SURVEY_FILE = "survey.nsgeo.json"
-# Fixed, not derived from the folder name. Final review, I5: the survey
-# JSON is deliberately portable -- save_site()'s docstring says the
-# project directory can be moved intact -- and naming the package after
-# the directory broke that for the one table the JSON is not the source
-# of truth for. Renaming Site1/ to Kavusan2026/ once the fieldwork had a
-# name left every authored pick in Site1.nsgeo.gpkg, unreachable and
-# unmentioned. See _resolve_package() for the packages already
-# written under the old rule.
-GPKG_FILE = "site.nsgeo.gpkg"
-_GPKG_SUFFIX = ".nsgeo.gpkg"
-# SQLite finds these by the database's *current* filename, so renaming the
-# database alone orphans them. See _resolve_package(). `-shm` is not even
-# movable in principle -- it is shared memory backing a live `-wal`,
-# meaningless once detached from it.
-_SQLITE_JOURNALS = ("-wal", "-shm", "-journal")
-
-
-@dataclasses.dataclass(frozen=True)
-class Pick:
-    """One authored pick: a trace and a two-way time on one line.
-
-    Time is the truth. `distance_m`, `depth_m` and `velocity_m_ns` are
-    conveniences that can be recomputed from the line's geometry and its
-    resolved velocity model, and are `None` when the line cannot supply
-    them (a time-triggered acquisition has no distance axis).
-
-    `feature_id` and `seq` are written null by M8 and exist now so that a
-    horizon later is an ordered run of existing picks sharing a
-    `feature_id`, needing no migration of an authored table (spec §4.2).
-    `picks` is the one table `survey.nsgeo.json` cannot regenerate, and
-    this project has already had to repair its storage twice; the cheap
-    time to add these columns is before there are horizons to migrate.
-    """
-
-    line_key: str
-    trace: int
-    time_ns: float
-    distance_m: float | None
-    depth_m: float | None
-    velocity_m_ns: float | None
-    stack_json: str
-    note: str
-    created: str
-    feature_id: str | None = None
-    seq: int | None = None
-    # #97: `time_ns` is measured from this radar-clock time. None means the
-    # radar clock itself (a row written before the column existed).
-    zero_ns: float | None = None
-
-    @property
-    def radar_ns(self) -> float:
-        """The pick's time on the radar clock, the one that never moves."""
-        return retime_ns(self.time_ns, self.zero_ns or 0.0, 0.0)
-
-
-@dataclasses.dataclass(frozen=True)
-class _PickAction:
-    """One entry of the profile's pick undo history (#36): a pick made (`added`, its row
-    `fid`, as written) or deleted (`deleted`, with the snapshot `take_pick` returned)."""
-
-    kind: str  # "added" | "deleted"
-    fid: int
-    pick: Pick
-    snapshot: Any = None
-
-
-#: What Ctrl+Z on the profile says when the history is empty (#36).
-NOTHING_TO_UNDO = (
-    "Nothing to undo: no pick has been made or deleted in the profile since the site was opened."
-)
 
 
 def _log(message: str, level: Qgis.MessageLevel = Qgis.MessageLevel.Warning) -> None:
     QgsMessageLog.logMessage(message, "nsgeo", level)
 
-
-#: The slice scopes that each keep their own colours (#180).
-COLOUR_SCOPES = ("grid", "site", "mag")
 
 #: The memory the session may spend on the lines it has shown (#32): their
 #: samples, and what each line's stack keeps (its float copy of them and the
@@ -193,25 +135,7 @@ def source_radargram(line: Line, profile: Profile) -> Radargram:
     return line_record(line, profile)
 
 
-def _check_colour_scope(scope: str) -> None:
-    if scope not in COLOUR_SCOPES:
-        raise ValueError(f"unknown slice scope {scope!r}; expected one of {COLOUR_SCOPES}")
-
-
-def _merge_resolution(
-    old: dict[str, float | str], **fields: float | str | None
-) -> dict[str, float | str] | None:
-    """`old` with the non-None `fields` laid over it, or None when that
-    changes nothing -- the caller's cue not to mark the survey dirty (#71).
-    A string (the interpolation method) stays one; a number becomes a float."""
-    new = {
-        **old,
-        **{k: v if isinstance(v, str) else float(v) for k, v in fields.items() if v is not None},
-    }
-    return None if new == old else new
-
-
-class SiteSession(MagSessionMixin, QObject):
+class SiteSession(QObject):
     site_opened = pyqtSignal()
     site_closed = pyqtSignal()
     dirty_changed = pyqtSignal(bool)
@@ -251,11 +175,6 @@ class SiteSession(MagSessionMixin, QObject):
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._site: Site | None = None
-        # A mag grid's live stack, with the file, its (size, mtime_ns) on disk and the
-        # saved steps it was built for.
-        self._mag_live: dict[
-            str, tuple[StepStack[MagReadings], MagFile | None, tuple[int, int] | None, str]
-        ] = {}
         self._json_path: Path | None = None
         self._root: Path | None = None
         self._gpkg_path: Path | None = None
@@ -272,8 +191,6 @@ class SiteSession(MagSessionMixin, QObject):
         self._profiles: dict[str, list[Profile]] = {}
         self._channel: dict[str, int] = {}
         self._current_key: str | None = None
-        # M19b: the mag grid the Processing panel shows, None while it shows a line.
-        self._current_mag_grid: str | None = None
         # The working line before the current one, kept loaded so two lines
         # can be compared by switching between them (#32).
         self._previous_key: str | None = None
@@ -282,13 +199,32 @@ class SiteSession(MagSessionMixin, QObject):
         self._preview_key: str | None = None
         self._preview_trace = -1
         self._open_serial = 0
-        # Set by SiteLayers' own constructor (see set_pick_store). None
-        # until then, which is the normal state of a session built by a
-        # test that has no layers at all.
-        self._pick_store: Any | None = None
-        # The pick actions made from the profile this site session, oldest first, for
-        # `undo_pick` (#36). Cleared by `close_site`.
-        self._pick_history: list[_PickAction] = []
+        # Its parts, one job each (session_parts/).
+        self.picks = Picks(self)
+        self.slice_choices = SliceChoices(
+            self,
+            require_site=self._require_site,
+            mark_dirty=self._mark_dirty,
+        )
+        self.line_corrections = LineCorrections(
+            self,
+            require_site=self._require_site,
+            mark_dirty=self._mark_dirty,
+            replace_line=self._replace_line,
+            reattach_gps_sources=self._reattach_gps_sources,
+        )
+        self.line_velocity = LineVelocity(
+            self,
+            require_site=self._require_site,
+            mark_dirty=self._mark_dirty,
+            replace_line=self._replace_line,
+            find_line=lambda key: self._lines_by_key.get(key),
+        )
+        self.mag = MagGrids(
+            self,
+            require_site=self._require_site,
+            mark_dirty=self._mark_dirty,
+        )
 
     # ---- state ------------------------------------------------------------
     @property
@@ -322,7 +258,7 @@ class SiteSession(MagSessionMixin, QObject):
         a *display* label (the legend group, the survey tree's root) and
         is meant to follow a rename; this is a file path and must not.
 
-        Resolved rather than recomputed because `_resolve_package()` can
+        Resolved rather than recomputed because `geopackage_file.resolve_package()` can
         legitimately land on a package still carrying its pre-I5 name --
         see there. Recomputing would mean re-running that decision on
         every access, including after `ensure_tables()` has created files
@@ -386,6 +322,11 @@ class SiteSession(MagSessionMixin, QObject):
             self._dirty = flag
             self.dirty_changed.emit(flag)
 
+    def _mark_dirty(self) -> None:
+        """Mark the survey unsaved. Passed to the parts as `mark_dirty`; it looks
+        `_set_dirty` up on each call, so a test that patches that is still heard."""
+        self._set_dirty(True)
+
     # ---- lifecycle --------------------------------------------------------
     def new_site(self, folder: str | Path) -> None:
         folder = Path(folder)
@@ -431,162 +372,8 @@ class SiteSession(MagSessionMixin, QObject):
         self._current_trace = -1
         self._selection = (-1, -1)
         self._allow_absolute = False
-        self._gpkg_path = self._resolve_package(self._root)
+        self._gpkg_path = resolve_package(self._root)
         self._set_dirty(False)
-
-    @staticmethod
-    def _sqlite_journals(package: Path) -> list[Path]:
-        """Journal files SQLite would resolve from `package`'s current name.
-
-        A GeoPackage is a SQLite database, and SQLite derives `-wal`,
-        `-shm` and `-journal` from whatever the database file is called
-        *now*. That is the whole reason the package cannot simply be
-        renamed: the journals do not follow it, and everything committed
-        since the last checkpoint lives in them.
-
-        The check for any code that copies, moves, renames, backs up or
-        syncs the package as a file (#23): call this first and refuse, or
-        move every journal with it. `_resolve_package` is the one such
-        place today. Table operations inside the database
-        (`SiteLayers._rebuild_picks`' renames and drops) are not file
-        operations and need no check: SQLite replays a hot journal on
-        open, as it does for every read.
-        """
-        found = []
-        for suffix in _SQLITE_JOURNALS:
-            journal = package.with_name(package.name + suffix)
-            if journal.exists():
-                found.append(journal)
-        return found
-
-    def _resolve_package(self, root: Path) -> Path:
-        """Which file is this site's GeoPackage, adopting a legacy one when safe.
-
-        Packages already written carry whatever the folder was called when
-        they were created, and once that folder has been renamed no rule
-        can re-derive the name -- which is the I5 defect itself. So this
-        globs for `*.nsgeo.gpkg` rather than guessing, and renames a single
-        find into place. It never copies and never deletes: the worst it
-        does is leave a package where it is and use it there.
-
-        The outcomes, in the order they are decided:
-
-        * No legacy package: `GPKG_FILE`, created on demand by
-          `SiteLayers.ensure_tables()`.
-        * `GPKG_FILE` already exists: use it. Adopting would have to
-          overwrite the site's own package, so nothing is touched -- but
-          the stray is named at Warning, because it may hold picks and
-          nothing else in the UI would ever mention it.
-        * More than one legacy package: do not guess, and say so at
-          Critical. The adopted one is the file the site then writes into,
-          so choosing wrong is worse than choosing none.
-        * Either name has a SQLite journal beside it: **use the legacy
-          package where it is**, under its old name, without renaming
-          anything. See below.
-        * Otherwise: adopt it, by renaming it to `GPKG_FILE`.
-
-        The journal case is the subtle one, and the first version of it was
-        wrong in a way worth recording. It *declined* -- resolved to
-        `GPKG_FILE` and told the user to clear the journal by hand. But
-        `site_opened` reaches `SiteLayers.ensure_tables()` in the same
-        open, which creates an empty `GPKG_FILE`; from then on the
-        "already exists" branch above fires forever and the legacy package
-        could never be adopted, even by a user who did exactly what the
-        message said. The branch written to protect the picks made losing
-        them permanent, and printed advice that could not work.
-
-        Using the package where it is fixes that at the root, because no
-        competing file is ever created. It is also simply more correct:
-        *opening* a database with a hot journal is what SQLite recovery is
-        for, and only *renaming* it was ever unsafe. The user's picks are
-        on screen on the first open, the ordinary clean close checkpoints
-        the journal away, and the next open adopts with nothing asked of
-        anyone. Rejected alongside it: suppressing the on-demand creation
-        for that open (the site comes up with no layers at all, which is a
-        worse answer to "your package is fine, we just cannot rename it");
-        and treating an empty `GPKG_FILE` as adoptable (it needs a second
-        handle on the package to decide what "empty" means, and then a
-        two-step rename that can half-complete).
-
-        Both names are checked, not just the legacy one: renaming *onto* a
-        name that already has a journal beside it hands the rescued
-        package a foreign one, which SQLite then replays over it --
-        observed as an adopted package that logged success and then would
-        not open, showing only the unrelated journal's tables. Nothing in
-        the plugin can create that state on its own, but the bug fixed
-        just above is exactly what pushed users into renaming by hand, and
-        `mv` touches no sidecars.
-
-        The alternative to a fixed basename, considered and rejected, was
-        recording the package filename in the survey JSON. That is
-        `nsgeo.project`'s format -- portable, human-readable, and shared
-        with anything else that ever reads a site -- so it would push a
-        QGIS-plugin-private detail into the core's contract, and leave a
-        recorded name that can itself go stale when the file is renamed by
-        hand. A fixed basename cannot.
-
-        Runs for `new_site()` too. One behaviour rather than two:
-        `new_site()` refuses a folder that already holds a survey file, so
-        a legacy package there belongs to a project whose JSON is gone, and
-        adopting it hands those picks back instead of stranding them beside
-        a fresh empty package.
-        """
-        target = root / GPKG_FILE
-        try:
-            legacy = sorted(
-                p for p in root.glob(f"*{_GPKG_SUFFIX}") if p.name != GPKG_FILE and p.is_file()
-            )
-        except OSError as exc:
-            # Opening a site must not fail because its directory could not
-            # be listed; the package itself is created on demand later.
-            _log(f"could not check {root} for an older site package: {exc}")
-            return target
-        if not legacy:
-            return target
-        names = ", ".join(p.name for p in legacy)
-        if target.exists():
-            _log(
-                f"{root} also holds {names}, which this site does not use; "
-                f"its data is only reachable by renaming it to {GPKG_FILE} by hand"
-            )
-            return target
-        if len(legacy) > 1:
-            _log(
-                f"{root} holds more than one older site package ({names}) and none "
-                f"named {GPKG_FILE}; not guessing which one belongs to this site -- "
-                f"rename the right one to {GPKG_FILE} by hand",
-                Qgis.MessageLevel.Critical,
-            )
-            return target
-        found = legacy[0]
-        journals = self._sqlite_journals(found) + self._sqlite_journals(target)
-        if journals:
-            _log(
-                f"{', '.join(j.name for j in journals)} is present, so a SQLite database "
-                f"here was not closed cleanly; renaming one away from its journal discards "
-                f"everything committed since the last checkpoint. Using {found.name} where "
-                f"it is for now -- your picks are all there. It will be renamed to "
-                f"{GPKG_FILE} automatically the next time this site is opened after a "
-                f"clean close."
-            )
-            return found
-        try:
-            found.rename(target)
-        except OSError as exc:
-            # Still readable where it is, so use it there rather than
-            # resolving to a name that does not exist and coming up empty.
-            _log(
-                f"could not rename {found.name} to {GPKG_FILE}: {exc}; "
-                f"using it where it is instead",
-                Qgis.MessageLevel.Critical,
-            )
-            return found
-        _log(
-            f"adopted {found.name} as {GPKG_FILE}: a site package is no longer "
-            "named after its folder, so a renamed folder no longer orphans its picks",
-            Qgis.MessageLevel.Info,
-        )
-        return target
 
     def save(self, *, allow_absolute: bool | None = None) -> None:
         if allow_absolute is not None:
@@ -602,7 +389,7 @@ class SiteSession(MagSessionMixin, QObject):
             return
         had_current_line = self._current_key is not None
         self._current_key = None
-        self.leave_mag_grid()
+        self.mag.leave_mag_grid()
         self._previous_key = None
         self._current_trace = -1
         self._selection = (-1, -1)
@@ -623,12 +410,12 @@ class SiteSession(MagSessionMixin, QObject):
         self._root = None
         self._gpkg_path = None
         self._lines_by_key = {}
-        self._mag_live.clear()
+        self.mag.clear_live_stacks()
         self._ruled.clear()
         self._profiles.clear()
         self._channel.clear()
         self._allow_absolute = False
-        self._pick_history = []
+        self.picks.clear_history()
         self._set_dirty(False)
         self.site_closed.emit()
 
@@ -818,9 +605,7 @@ class SiteSession(MagSessionMixin, QObject):
         # A mag file is the mag grid's one "line": it goes with the grid.
         site.mag_files = [m for m in site.mag_files if m.grid_id != grid_id]
         site.mag_stacks.pop(grid_id, None)
-        self._mag_live.pop(grid_id, None)
-        if self._current_mag_grid == grid_id:
-            self.leave_mag_grid()
+        self.mag.forget_grid(grid_id)
         if site.mag_view.get("grid") == grid_id:
             site.mag_view = {k: v for k, v in site.mag_view.items() if k != "grid"}
         # M12: the grid's remembered slice source and its place in the
@@ -928,180 +713,6 @@ class SiteSession(MagSessionMixin, QObject):
     def is_gps_line(self, key: str) -> bool:
         """Whether the line under `key` is placed along its GPS track (`KeyError` if unknown)."""
         return isinstance(self.line_for_key(key).placement, TrackPlacement)
-
-    def set_travel_shift(self, keys: Iterable[str], metres: float) -> None:
-        """Set the destagger of every GPS line in `keys` to `metres`, as one change:
-        one dirty mark and one `lines_changed`, and nothing at all when no line
-        would change.
-
-        All or nothing: every key is checked first, so an unknown key raises
-        `KeyError`, a tape line `ValueError("{name} is not a GPS line")`, and a
-        non-finite `metres` `ValueError`, each with the site untouched. A line
-        keeps its key, so its stack, profile and picks stay attached.
-        """
-        self._require_site()
-        unique = list(dict.fromkeys(keys))
-        lines = [self.line_for_key(key) for key in unique]
-        for line in lines:
-            if not isinstance(line.placement, TrackPlacement):
-                raise ValueError(f"{line.path.stem} is not a GPS line")
-        if not math.isfinite(metres):
-            raise ValueError(f"travel_shift must be finite, got {metres!r}")
-        changing = [
-            (key, line)
-            for key, line in zip(unique, lines)
-            if line.placement.travel_shift != metres  # type: ignore[union-attr]
-        ]
-        if not changing:
-            return
-        for key, line in changing:
-            placement = dataclasses.replace(line.placement, travel_shift=metres)  # type: ignore[type-var]
-            self._replace_line(key, dataclasses.replace(line, placement=placement))
-        self._set_dirty(True)
-        # Before the signal, so a view told the line moved never draws the old
-        # record under the new axis; `stack_changed` follows the signal.
-        reattached = self._reattach_gps_sources([key for key, _ in changing])
-        self.lines_changed.emit()
-        for key in reattached:
-            self.stack_changed.emit(key)
-
-    def _carry_row_windows(self, line: Line, first: int, last: int) -> tuple[tuple[int, int], ...]:
-        """The anchor windows of the carry row `(first, last)` of `line`. A tape line raises
-        `ValueError("{stem} is not a GPS line")`, a range that is no row
-        `ValueError("traces {first}\u2013{last} are not a carry of {stem}")`."""
-        if not isinstance(line.placement, TrackPlacement):
-            raise ValueError(f"{line.path.stem} is not a GPS line")
-        for c in line.carries():
-            if (c.first, c.last) == (first, last):
-                return tuple(c.windows)
-        raise ValueError(f"traces {first}\u2013{last} are not a carry of {line.path.stem}")
-
-    def set_not_a_carry(self, key: str, first: int, last: int, rejected: bool) -> None:
-        """Reject (`rejected`) or restore the carry row `first..last` of a GPS line (a row's
-        range, `Line.carries()`): every window of the row is added to, or removed from, the
-        placement's `not_carries`, so the row's traces are placed evenly between its fixes by
-        the GPS and no step in it is a gap. One change, as `set_travel_shift`; then
-        `carries_changed(key)`.
-
-        Everything is checked first: an unknown key raises `KeyError`, a tape line
-        `ValueError("{stem} is not a GPS line")`, and rejecting a range that is no row of
-        the line a `ValueError`, each with the site untouched. Restoring a range with
-        nothing saved changes nothing and emits nothing.
-        """
-        self._require_site()
-        line = self.line_for_key(key)
-        placement = line.placement
-        if not isinstance(placement, TrackPlacement):
-            raise ValueError(f"{line.path.stem} is not a GPS line")
-        first, last = int(first), int(last)
-        saved = placement.not_carries
-        if rejected:
-            windows = self._carry_row_windows(line, first, last)
-            wanted = (*saved, *(w for w in windows if w not in saved))
-        else:
-            # A restored range with no row any more still clears what its pair saved.
-            rows = [c for c in line.carries() if (c.first, c.last) == (first, last)]
-            windows = tuple(rows[0].windows) if rows else ((first, last),)
-            wanted = tuple(p for p in saved if p not in windows)
-        if wanted == saved:
-            return
-        self._replace_line(
-            key,
-            dataclasses.replace(line, placement=dataclasses.replace(placement, not_carries=wanted)),
-        )
-        self._set_dirty(True)
-        # Before the signal, as `set_travel_shift`: the picks follow the new placement.
-        reattached = self._reattach_gps_sources([key])
-        self.lines_changed.emit()
-        for attached in reattached:
-            self.stack_changed.emit(attached)
-        self.carries_changed.emit(key)
-
-    def set_real_carry(self, key: str, first: int, last: int, real: bool) -> None:
-        """Mark (`real`) or unmark the carry row `first..last` as a real carry: its windows
-        go in, or out of, `Line.real_carries` (plain ints, sorted, no repeats). Nothing is
-        placed or drawn differently, so only `carries_changed(key)` follows, and only when
-        something changed.
-
-        The refusals are `set_not_a_carry`'s: a tape line, and marking a range that is no
-        row of the line.
-        """
-        self._require_site()
-        line = self.line_for_key(key)
-        first, last = int(first), int(last)
-        saved = tuple((int(a), int(b)) for a, b in line.real_carries)
-        if real:
-            windows = self._carry_row_windows(line, first, last)
-            wanted = {*saved, *((int(a), int(b)) for a, b in windows)}
-        else:
-            if not isinstance(line.placement, TrackPlacement):
-                raise ValueError(f"{line.path.stem} is not a GPS line")
-            rows = [c for c in line.carries() if (c.first, c.last) == (first, last)]
-            gone = {(int(a), int(b)) for a, b in rows[0].windows} if rows else {(first, last)}
-            wanted = set(saved) - gone
-        result = tuple(sorted(wanted))
-        if result == saved:
-            return
-        self._replace_line(key, dataclasses.replace(line, real_carries=result))
-        self._set_dirty(True)
-        self.carries_changed.emit(key)
-
-    def trim(self, key: str, trim: Trim) -> None:
-        """Trim traces `trim.first..trim.last` of the line. Overlap with an
-        existing trim is clipped off the new row, and every part left is its own
-        row (`add_trim_pieces`): a suggestion over a smaller trim is trimmed on
-        both sides."""
-        self._edit_trims(
-            key, lambda line: dataclasses.replace(line, trims=add_trim_pieces(line.trims, trim))
-        )
-
-    def keep(self, key: str, row: Trim) -> None:
-        """Record that the operator kept `row`'s traces against a suggestion. The
-        trims are not touched."""
-        self._edit_trims(key, lambda line: dataclasses.replace(line, kept=(*line.kept, row)))
-
-    def undo_trim(self, key: str, index: int) -> None:
-        """Remove the line's trim row number `index` (`IndexError` if none)."""
-
-        def edit(line: Line) -> Line:
-            if not 0 <= index < len(line.trims):
-                raise IndexError(f"no trim row {index}")
-            return dataclasses.replace(line, trims=remove_trim(line.trims, index))
-
-        self._edit_trims(key, edit)
-
-    def undo_keep(self, key: str, index: int) -> None:
-        """Remove the line's kept row number `index` (`IndexError` if none)."""
-
-        def edit(line: Line) -> Line:
-            if not 0 <= index < len(line.kept):
-                raise IndexError(f"no kept row {index}")
-            return dataclasses.replace(line, kept=line.kept[:index] + line.kept[index + 1 :])
-
-        self._edit_trims(key, edit)
-
-    def move_trim(self, key: str, index: int, first: int, last: int) -> None:
-        """Move the line's trim row `index` to `first..last`, clamped to its neighbours."""
-        self._edit_trims(
-            key,
-            lambda line: dataclasses.replace(line, trims=move_trim(line.trims, index, first, last)),
-        )
-
-    def _edit_trims(self, key: str, edit: Callable[[Line], Line]) -> None:
-        self._require_site()
-        line = self.line_for_key(key)
-        new = edit(line)
-        # `Line` compares by identity, so the trim and kept rows are what say "no change".
-        if (new.trims, new.kept) == (line.trims, line.kept):
-            return
-        self._replace_line(key, new)
-        self._set_dirty(True)
-        # Before the signal, as `set_travel_shift`: a view told the trims changed
-        # never draws the old record.
-        reattached = self._reattach_gps_sources([key])
-        self.trims_changed.emit(key)
-        for k in reattached:
-            self.stack_changed.emit(k)
 
     def _reattach_gps_sources(self, keys: Iterable[str]) -> list[str]:
         """A GPS line's source carries its walked distance, so a changed
@@ -1307,7 +918,7 @@ class SiteSession(MagSessionMixin, QObject):
         if applied or reordered:
             self._set_dirty(True)
             # Only a changed destagger or Spacing changes what the record is;
-            # re-attach before the signal (see `set_travel_shift`).
+            # re-attach before the signal (see `LineCorrections.set_travel_shift`).
             reattached = self._reattach_gps_sources(
                 [
                     key
@@ -1323,7 +934,7 @@ class SiteSession(MagSessionMixin, QObject):
         if slice_lines is not None and grid_id is not None:
             remembered = site.slice_sources.get(grid_id, {}).get("lines")
             if isinstance(remembered, list) and remembered != list(slice_lines):
-                self._update_source(grid_id, lines=list(slice_lines))
+                self.slice_choices.update_source(grid_id, lines=list(slice_lines))
         return EditOutcome(
             changed=tuple(key for key, _, _ in applied),
             reordered=reordered,
@@ -1351,132 +962,6 @@ class SiteSession(MagSessionMixin, QObject):
                     edits.append(LineEdit(key, seen=line.placement, grid_id=grid_id))
         outcome = self.edit_lines(edits)
         return dataclasses.replace(outcome, skipped=tuple(skipped) + outcome.skipped)
-
-    def set_lines_velocity(self, keys: Iterable[str], model: VelocityModel | None) -> list[str]:
-        """Set (or, with None, clear) the velocity override of every line in
-        `keys` and drop each one's velocity source record, as one change: one
-        dirty mark and one `lines_changed`, and nothing at all when no line
-        would change. Saved fits stay on the lines (#58).
-
-        A line already holding exactly `model` with no record is left alone.
-        All or nothing: an unknown key raises `KeyError` with the site untouched.
-        Returns the keys that changed.
-        """
-        self._require_site()
-        unique = list(dict.fromkeys(keys))
-        lines = [self.line_for_key(key) for key in unique]
-        changing = [
-            (key, line)
-            for key, line in zip(unique, lines)
-            if line.velocity != model or line.velocity_source is not None
-        ]
-        if not changing:
-            return []
-        for key, line in changing:
-            # A bare number has no source: the record goes (grid velocity spec §7.2).
-            self._replace_line(key, dataclasses.replace(line, velocity=model, velocity_source=None))
-        self._set_dirty(True)
-        self.lines_changed.emit()
-        return [key for key, _ in changing]
-
-    def apply_line_velocity(
-        self, key: str, model: VelocityModel | None, source: VelocitySource | None
-    ) -> None:
-        """Set a line's velocity and the record of where it came from, in one
-        `lines_changed`. Nothing changes, signals or marks the survey dirty when
-        the line already holds both (an untouched Apply, spec 7.2 rule 1).
-        A bare number, typed or cleared, has no record: `source` None."""
-        site = self._require_site()
-        line = self.line_for_key(key)
-        if line.velocity == model and line.velocity_source == source:
-            return
-        new_line = dataclasses.replace(line, velocity=model, velocity_source=source)
-        site.lines[site.lines.index(line)] = new_line
-        self._lines_by_key[key] = new_line
-        self._set_dirty(True)
-        self.lines_changed.emit()
-
-    def add_velocity_fit(self, key: str, fit: StoredFit) -> str:
-        """Store a hyperbola fit on the line under a fresh id and return it.
-        Stores only: no velocity changes (`apply_line_velocity` does that)."""
-        site = self._require_site()
-        line = self.line_for_key(key)
-        highest = max((fit_number(i) for i in line.velocity_fits), default=0)
-        n = max(line.fit_serial, highest) + 1
-        fit_id = f"fit-{n}"
-        new_line = dataclasses.replace(
-            line, velocity_fits={**line.velocity_fits, fit_id: fit}, fit_serial=n
-        )
-        site.lines[site.lines.index(line)] = new_line
-        self._lines_by_key[key] = new_line
-        self._set_dirty(True)
-        self.lines_changed.emit()
-        return fit_id
-
-    def set_antenna_sep(self, keys: Iterable[str], value: float | None) -> None:
-        """Set the antenna separation of the lines under `keys` to `value`
-        metres, or unset it with None (#296), as one change: one dirty mark and
-        one `lines_changed`, and none when no line changes. Their fits are then
-        measured with it wherever they are shown; no velocity changes. Raises
-        `ValueError` for a value outside 0 to `MAX_ANTSEP_M` and `KeyError` for a
-        key that names no line, before changing anything."""
-        if value is not None and not (math.isfinite(value) and 0.0 <= value <= MAX_ANTSEP_M):
-            raise ValueError(
-                f"The antenna separation must be from 0 to {MAX_ANTSEP_M:g} m; got {value}."
-            )
-        lines = {key: self.line_for_key(key) for key in keys}
-        changed = False
-        for key, line in lines.items():
-            if line.antenna_sep_m == value:
-                continue
-            self._replace_line(key, dataclasses.replace(line, antenna_sep_m=value))
-            changed = True
-        if changed:
-            self._set_dirty(True)
-            self.lines_changed.emit()
-
-    def remove_velocity_fit(self, key: str, fit_id: str) -> None:
-        """Delete a stored fit. A velocity it set stays, and so does the record
-        of it: the record copies the fit's numbers, so it stays reproducible
-        and shows the member as deleted (grid velocity spec §7.3)."""
-        site = self._require_site()
-        line = self.line_for_key(key)
-        if fit_id not in line.velocity_fits:
-            raise KeyError(f"line {key!r} has no stored fit {fit_id!r}")
-        fits = {i: f for i, f in line.velocity_fits.items() if i != fit_id}
-        new_line = dataclasses.replace(line, velocity_fits=fits)
-        site.lines[site.lines.index(line)] = new_line
-        self._lines_by_key[key] = new_line
-        self._set_dirty(True)
-        self.lines_changed.emit()
-
-    def member_state(self, member: SourceFit, grid_id: str | None = None) -> str:
-        """Where a record's member stands now: `"present"`, `"deleted"`,
-        `"line removed"`, `f"line moved to grid {gid}"` (only when `grid_id` is
-        given and the line is on another grid) or `"line moved off this grid"`
-        (the line is no longer on any grid)."""
-        self._require_site()
-        line = self._lines_by_key.get(member.line_key)
-        if line is None:
-            return "line removed"
-        if not any(member.names(i, f) for i, f in line.velocity_fits.items()):
-            return "deleted"
-        if grid_id is not None:
-            now = getattr(line.placement, "grid_id", None)
-            if now is None:
-                return "line moved off this grid"
-            if now != grid_id:
-                return f"line moved to grid {now}"
-        return "present"
-
-    def member_fit(self, member: SourceFit) -> StoredFit | None:
-        """The stored fit `member` copied, or None unless it is still `"present"`."""
-        self._require_site()
-        line = self._lines_by_key.get(member.line_key)
-        if line is None:
-            return None
-        fit = line.velocity_fits.get(member.fit_id)
-        return fit if fit is not None and member.names(member.fit_id, fit) else None
 
     def resolved_velocity(self, key: str) -> VelocityModel:
         if is_cut_key(key):  # a cut takes its grid's velocity, never a line's (cut spec call 16)
@@ -1798,280 +1283,10 @@ class SiteSession(MagSessionMixin, QObject):
         self._require_site().cubes[cube_id] = dict(record)
         self._set_dirty(True)
 
-    # ---- slice sources and the site view ---------------------------------------
-    def slice_source(self, grid_id: str) -> dict[str, Any] | None:
-        """A copy of the grid's remembered slice source, or None."""
-        entry = self._require_site().slice_sources.get(grid_id)
-        return None if entry is None else copy.deepcopy(entry)
-
-    def _update_source(self, grid_id: str, **changes: Any) -> None:
-        sources = self._require_site().slice_sources
-        old = sources.get(grid_id)
-        new = {**(old or {}), **changes}
-        if new == old:
-            return
-        sources[grid_id] = new
-        self._set_dirty(True)
-        self.slice_sources_changed.emit(grid_id)
-
-    def set_slice_preset(self, grid_id: str, name: str | None) -> None:
-        """Set only the grid's remembered Slices preset; None removes it (and
-        an entry left empty), for undoing an import's first-lines write."""
-        if name is not None:
-            self._update_source(grid_id, preset=name)
-            return
-        sources = self._require_site().slice_sources
-        old = sources.get(grid_id)
-        if old is None or "preset" not in old:
-            return
-        new = {k: v for k, v in old.items() if k != "preset"}
-        if new:
-            sources[grid_id] = new
-        else:
-            del sources[grid_id]
-        self._set_dirty(True)
-        self.slice_sources_changed.emit(grid_id)
-
-    def import_preset(self, grid_id: str | None) -> str | None:
-        """The preset an import starts on: the grid's remembered choice (None
-        stays None), else the site's last, else None. A name that is no longer
-        a preset reads as None."""
-        site = self._require_site()
-        grids = site.import_presets.get("grids", {})
-        name = (
-            grids[grid_id]
-            if grid_id is not None and grid_id in grids
-            else (site.import_presets.get("site"))
-        )
-        return name if name in site.presets else None
-
-    def remember_import_preset(self, grid_id: str | None, name: str | None) -> None:
-        """Remember an import's choice for the site and, with a grid, that grid."""
-        site = self._require_site()
-        before = copy.deepcopy(site.import_presets)
-        site.import_presets["site"] = name
-        if grid_id is not None:
-            site.import_presets.setdefault("grids", {})[grid_id] = name
-        if site.import_presets != before:
-            self._set_dirty(True)
-
-    def import_sets_slice_preset(self, grid_id: str) -> bool:
-        """True when an import into this grid would also set its Slices preset:
-        the grid has no lines and its remembered slice source has no preset."""
-        if self.keys_on_grid(grid_id):
-            return False
-        return "preset" not in (self.slice_source(grid_id) or {})
-
-    def remember_slice_source(
-        self, grid_id: str, *, preset: str, lines: tuple[str, ...] | None
-    ) -> None:
-        """Remember the user's preset and line choice for a grid (`lines=None`
-        is "every line"). Keeps an existing gain."""
-        self._update_source(grid_id, preset=preset, lines=None if lines is None else list(lines))
-
-    def slice_resolution(self, grid_id: str) -> dict[str, float | str]:
-        """A copy of the grid's remembered resolution (#71), or {}."""
-        entry = self._require_site().slice_sources.get(grid_id) or {}
-        return dict(entry.get("resolution", {}))
-
-    def remember_slice_resolution(
-        self,
-        grid_id: str,
-        *,
-        cell: float | None = None,
-        dz_ns: float | None = None,
-        t0_ns: float | None = None,
-        t1_ns: float | None = None,
-        method: str | None = None,
-        max_distance_spacings: float | None = None,
-        smooth_x_m: float | None = None,
-        smooth_y_m: float | None = None,
-    ) -> None:
-        """Merge the given resolution fields into the grid's record (#71);
-        None leaves a field as it is. Keeps the preset, lines and gain."""
-        merged = _merge_resolution(
-            self.slice_resolution(grid_id),
-            cell=cell,
-            dz_ns=dz_ns,
-            t0_ns=t0_ns,
-            t1_ns=t1_ns,
-            method=method,
-            max_distance_spacings=max_distance_spacings,
-            smooth_x_m=smooth_x_m,
-            smooth_y_m=smooth_y_m,
-        )
-        if merged is not None:
-            self._update_source(grid_id, resolution=merged)
-
-    def restore_slice_resolution(self, grid_id: str, record: dict[str, float | str] | None) -> None:
-        """Put the grid's remembered resolution back exactly as `record` (a copy
-        taken from `slice_resolution` earlier); None removes it, so a field that
-        was only ever seeded is seeded again. For taking an edit back (#193), not
-        for choosing. Marks the survey dirty and emits what `remember_slice_resolution`
-        does."""
-        sources = self._require_site().slice_sources
-        entry = dict(sources.get(grid_id) or {})
-        if record is None:
-            if "resolution" not in entry:
-                return
-            del entry["resolution"]
-        else:
-            if entry.get("resolution") == record:
-                return
-            entry["resolution"] = dict(record)
-        if entry:
-            sources[grid_id] = entry
-        else:
-            sources.pop(grid_id, None)
-        self._set_dirty(True)
-        self.slice_sources_changed.emit(grid_id)
-
-    def volume_record(self, grid_id: str) -> dict[str, float | str]:
-        """A copy of the grid's remembered 3-D settings (M16), or {}."""
-        entry = self._require_site().slice_sources.get(grid_id) or {}
-        return dict(entry.get("volume", {}))
-
-    def remember_volume(self, grid_id: str, **fields: float | str) -> None:
-        """Merge the given 3-D fields into the grid's record. Marks the site dirty only
-        when something changed; keeps the preset, lines, gain and resolution."""
-        merged = {**self.volume_record(grid_id), **fields}
-        self._update_source(grid_id, volume=merged)
-
-    def view_stretch(self, grid_id: str) -> float:
-        """The grid's QGIS 3-D view depth stretch: the stored value when it is a finite number
-        above 0, else the default. The ParaView export's stretch is separate (`volume_record`)."""
-        entry = self._require_site().slice_sources.get(grid_id) or {}
-        return scene_stretch(entry.get("view_stretch"))
-
-    def set_view_stretch(self, grid_id: str, value: float) -> None:
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not (math.isfinite(value) and value > 0)
-        ):
-            raise ValueError(f"the depth stretch must be a positive number, got {value!r}")
-        self._update_source(grid_id, view_stretch=float(value))
-
-    def grid_gain(self, grid_id: str) -> float:
-        entry = self._require_site().slice_sources.get(grid_id, {})
-        return float(entry.get("gain", 1.0))
-
-    def set_grid_gain(self, grid_id: str, gain: float) -> None:
-        if not (math.isfinite(gain) and gain > 0):
-            raise ValueError(f"gain must be a positive number, got {gain!r}")
-        self._update_source(grid_id, gain=float(gain))
-
-    def site_view(self) -> dict[str, Any]:
-        """A copy of the remembered site-view choices."""
-        return copy.deepcopy(self._require_site().site_view)
-
-    def set_site_view(
-        self,
-        *,
-        grids: tuple[str, ...] | None = None,
-        transform: str | None = None,
-        normalisation: str | None = None,
-    ) -> None:
-        """Merge the given site-view choices; None leaves a field as it is."""
-        if normalisation is not None and normalisation not in NORMALISATION_METHODS:
-            raise ValueError(
-                f"unknown normalisation {normalisation!r}; expected one of {NORMALISATION_METHODS}"
-            )
-        view = self._require_site().site_view
-        new = dict(view)
-        if grids is not None:
-            new["grids"] = list(grids)
-        if transform is not None:
-            new["transform"] = transform
-        if normalisation is not None:
-            new["normalisation"] = normalisation
-        if new == view:
-            return
-        self._require_site().site_view = new
-        self._set_dirty(True)
-
-    def slice_colours(self, scope: str) -> dict[str, Any]:
-        """A copy of a slice scope's remembered colours (#180), or {}.
-
-        `scope` is `"grid"` (This grid) or `"site"` (Whole site). The record is
-        `{"own": bool, "style": str}`, each key optional: `own` is True when the
-        slice uses the user's own QGIS symbology, `style` that symbology."""
-        _check_colour_scope(scope)
-        return dict(self._require_site().slice_colours.get(scope, {}))
-
-    def set_slice_colours(
-        self, scope: str, *, own: bool | None = None, style: str | None = None
-    ) -> None:
-        """Merge the given colour choices into a scope's record; None leaves a
-        field as it is. Marks the site unsaved only when something changed."""
-        _check_colour_scope(scope)
-        colours = self._require_site().slice_colours
-        old = colours.get(scope, {})
-        new = dict(old)
-        if own is not None:
-            new["own"] = bool(own)
-        if style is not None:
-            new["style"] = style
-        if new == old:
-            return
-        colours[scope] = new
-        self._set_dirty(True)
-
-    def site_resolution(self) -> dict[str, float | str]:
-        """A copy of Whole site's remembered resolution (#71), or {}."""
-        return dict(self._require_site().site_view.get("resolution", {}))
-
-    def remember_site_resolution(
-        self,
-        *,
-        cell: float | None = None,
-        dz_ns: float | None = None,
-        t0_ns: float | None = None,
-        t1_ns: float | None = None,
-        method: str | None = None,
-        max_distance_spacings: float | None = None,
-        smooth_x_m: float | None = None,
-        smooth_y_m: float | None = None,
-    ) -> None:
-        """Merge the given fields into Whole site's remembered resolution
-        (#71), apart from every grid's own; None leaves a field as it is."""
-        merged = _merge_resolution(
-            self.site_resolution(),
-            cell=cell,
-            dz_ns=dz_ns,
-            t0_ns=t0_ns,
-            t1_ns=t1_ns,
-            method=method,
-            max_distance_spacings=max_distance_spacings,
-            smooth_x_m=smooth_x_m,
-            smooth_y_m=smooth_y_m,
-        )
-        if merged is None:
-            return
-        site = self._require_site()
-        site.site_view = {**site.site_view, "resolution": merged}
-        self._set_dirty(True)
-
-    def restore_site_resolution(self, record: dict[str, float | str] | None) -> None:
-        """Put Whole site's remembered resolution back exactly as `record`; None
-        removes it. As `restore_slice_resolution`, for the site (#193)."""
-        site = self._require_site()
-        view = dict(site.site_view)
-        if record is None:
-            if "resolution" not in view:
-                return
-            del view["resolution"]
-        else:
-            if view.get("resolution") == record:
-                return
-            view["resolution"] = dict(record)
-        site.site_view = view
-        self._set_dirty(True)
-
     # ---- current line, samples, cursor ------------------------------------
     def open_line(self, key: str) -> None:
         self._require_key(key)
-        self.leave_mag_grid()
+        self.mag.leave_mag_grid()
         if key == self._current_key:
             # Re-selecting the line already open -- reachable in normal
             # use, not just a defensive corner case: Task 5 promotes a
@@ -2134,6 +1349,50 @@ class SiteSession(MagSessionMixin, QObject):
         self._keep_to_budget()
         self.line_loaded.emit(key)
 
+    def channel(self, key: str) -> int:
+        return self._channel.get(key, 0)
+
+    def set_channel(self, key: str, channel: int) -> None:
+        profiles = self._profiles.get(key)
+        if profiles is None or not 0 <= channel < len(profiles):
+            raise IndexError(f"line {key!r} has no channel {channel}")
+        if channel == self._channel.get(key, 0):
+            return
+        self._channel[key] = channel
+        self._attach_source(key, self.stack_for(key))
+        self.stack_changed.emit(key)
+
+    def set_trace(self, key: str, index: int) -> None:
+        if key != self._current_key:
+            return
+        if is_cut_key(key):
+            # The column count belongs to the section, so only the bottom clamps (plan call 4).
+            index = max(-1, int(index))
+        else:
+            index = max(0, min(int(index), self.line_for_key(key).n_traces - 1))
+        if index != self._current_trace:
+            self._current_trace = index
+            self.trace_changed.emit(key, index)
+
+    def set_selection(self, key: str, start: int, end: int) -> None:
+        if key != self._current_key:
+            return
+        lo, hi = sorted((int(start), int(end)))
+        n = 1 << 62 if is_cut_key(key) else self.line_for_key(key).n_traces
+        # Each end is clamped independently into [0, n - 1]. That means this
+        # can never land on (-1, -1): clearing the selection is exclusively
+        # clear_selection()'s job, and a caller cannot accidentally forge the
+        # "cleared" sentinel by dragging off either edge.
+        sel = (max(0, min(lo, n - 1)), max(0, min(hi, n - 1)))
+        if sel != self._selection:
+            self._selection = sel
+            self.selection_changed.emit(key, sel[0], sel[1])
+
+    def clear_selection(self) -> None:
+        if self._selection != (-1, -1) and self._current_key is not None:
+            self._selection = (-1, -1)
+            self.selection_changed.emit(self._current_key, -1, -1)
+
     # ---- the loaded lines' memory (#32) ------------------------------------
     def loaded_bytes(self) -> int:
         """The memory the loaded lines hold: their samples and what each
@@ -2188,403 +1447,6 @@ class SiteSession(MagSessionMixin, QObject):
             total -= costs[key]
             if total <= budget:
                 return
-
-    def channel(self, key: str) -> int:
-        return self._channel.get(key, 0)
-
-    def set_channel(self, key: str, channel: int) -> None:
-        profiles = self._profiles.get(key)
-        if profiles is None or not 0 <= channel < len(profiles):
-            raise IndexError(f"line {key!r} has no channel {channel}")
-        if channel == self._channel.get(key, 0):
-            return
-        self._channel[key] = channel
-        self._attach_source(key, self.stack_for(key))
-        self.stack_changed.emit(key)
-
-    def set_trace(self, key: str, index: int) -> None:
-        if key != self._current_key:
-            return
-        if is_cut_key(key):
-            # The column count belongs to the section, so only the bottom clamps (plan call 4).
-            index = max(-1, int(index))
-        else:
-            index = max(0, min(int(index), self.line_for_key(key).n_traces - 1))
-        if index != self._current_trace:
-            self._current_trace = index
-            self.trace_changed.emit(key, index)
-
-    def set_selection(self, key: str, start: int, end: int) -> None:
-        if key != self._current_key:
-            return
-        lo, hi = sorted((int(start), int(end)))
-        n = 1 << 62 if is_cut_key(key) else self.line_for_key(key).n_traces
-        # Each end is clamped independently into [0, n - 1]. That means this
-        # can never land on (-1, -1): clearing the selection is exclusively
-        # clear_selection()'s job, and a caller cannot accidentally forge the
-        # "cleared" sentinel by dragging off either edge.
-        sel = (max(0, min(lo, n - 1)), max(0, min(hi, n - 1)))
-        if sel != self._selection:
-            self._selection = sel
-            self.selection_changed.emit(key, sel[0], sel[1])
-
-    def clear_selection(self) -> None:
-        if self._selection != (-1, -1) and self._current_key is not None:
-            self._selection = (-1, -1)
-            self.selection_changed.emit(self._current_key, -1, -1)
-
-    # ---- picks (spec §4) --------------------------------------------------
-    @property
-    def pick_store(self) -> Any | None:
-        # The read half of set_pick_store. Observed by tests, no production
-        # caller: the write path reaches the store through _pick_store
-        # directly. Kept anyway -- it is the symmetric public counterpart
-        # to a public setter, and it is what lets the registration test
-        # assert without reaching into the private attribute.
-        return self._pick_store
-
-    def set_pick_store(self, store: Any) -> None:
-        """Register the object that actually writes picks.
-
-        Spec §4.1 names `session.add_pick`, and the invariant it enforces
-        (a pick targets the WORKING line) belongs here beside
-        `set_trace`'s and `set_selection`'s identical guards. The *write*
-        cannot be here: this object holds no `QgsVectorLayer`, and the
-        parent spec §4.3 rule 2 forbids opening a second OGR handle on a
-        GeoPackage QGIS already has open. `SiteLayers` holds the loaded
-        layer and registers itself from its own constructor.
-
-        This makes the reference cycle session <-> layers explicit.
-        Deliberate: neither class defines `__del__`, so Python's cycle
-        collector handles it, and `plugin.unload()` drops both together.
-        """
-        self._pick_store = store
-
-    def add_pick(self, key: str, trace: int, time_ns: float, *, zero_ns: float = 0.0) -> Pick:
-        """Author one pick on the WORKING line.
-
-        `time_ns` is measured from `zero_ns` (the zero of the view it was
-        clicked on), so its radar time is `time_ns + zero_ns`. That radar time
-        is clamped into the header window, then stored measured from the
-        line's own zero (`line_zero`), with that zero; when the line's zero is
-        unknown it is stored on the radar clock with no zero (#97).
-
-        `key` must be `current_key`. This is the same guard `set_trace`
-        and `set_selection` carry, and it exists here rather than only in
-        the dock for the reason spec §3.3 gives: `current_key` is what
-        every destructive operation resolves through, and a preview must
-        never reach one. M7's reviews found three separate attempts by a
-        preview to reach a write; the structural answer is to refuse in
-        the session, where no caller can forget.
-
-        Unlike `set_trace`, this RAISES rather than returning silently. A
-        trace that does not move is invisible and harmless; a pick that
-        does not appear is authored data lost with no message. The caller
-        is `plugin.py`'s relay, which puts the reason on the message bar.
-
-        `picks_changed` is emitted only after the store's write returns:
-        announcing a pick that is not on disk is the worst report
-        available for the one table `survey.nsgeo.json` cannot
-        regenerate.
-
-        Does NOT dirty the session. A pick goes straight into the
-        GeoPackage; `survey.nsgeo.json` is untouched, so `Save site`
-        would have nothing to write and prompting for it would be a lie.
-        """
-        if key != self._current_key:
-            raise ValueError(
-                f"a pick targets the working line ({self._current_key!r}), not {key!r}; "
-                f"select the line on the map to work on it"
-            )
-        if self._pick_store is None:
-            raise RuntimeError("no pick store is attached to this session; cannot author a pick")
-        if not math.isfinite(time_ns):
-            raise ValueError(f"a pick needs a finite two-way time, not {time_ns!r}")
-        if not math.isfinite(zero_ns):
-            raise ValueError(f"a pick needs a finite time zero, not {zero_ns!r}")
-        line = self.line_for_key(key)
-        index = max(0, min(int(trace), line.n_traces - 1))
-        if index in line.trimmed_traces():
-            raise ValueError(f"trace {index} is trimmed; a pick cannot go on it")
-        # The view emits a pick for any left click in the widget, and
-        # ViewTransform.time_of_y does not clamp -- a click in the top
-        # margin yields a time before the record starts. Clamped into the
-        # line's own recorded window, the same way the trace is.
-        #
-        # Final review, Minor 8: `t_end` here is `t0 + (n_samples - 1) *
-        # dt_ns` -- the time of the LAST sample -- while
-        # `ViewTransform.t_end` is `t0 + n_samples * dt_ns`, one whole
-        # sample interval later. That is deliberate, not a mismatch to
-        # reconcile: a pick names a sample, and `n_samples - 1` is the
-        # last one that actually exists, so this errs inward rather than
-        # clamping to a time no sample was ever recorded at. Do not
-        # "fix" the two to match.
-        t0 = float(line.header.position_ns)
-        t_end = t0 + (line.header.n_samples - 1) * float(line.header.dt_ns)
-        lo, hi = (t0, t_end) if t0 <= t_end else (t_end, t0)
-        radar = max(lo, min(retime_ns(float(time_ns), float(zero_ns), 0.0), hi))
-        zero = self.line_zero(key)
-        time = radar if zero is None else retime_ns(radar, 0.0, zero)
-        distance_m, depth_m, velocity_m_ns = self.derived_pick_fields(key, index, time)
-        pick = Pick(
-            line_key=key,
-            trace=index,
-            time_ns=time,
-            zero_ns=zero,
-            distance_m=distance_m,
-            depth_m=depth_m,
-            velocity_m_ns=velocity_m_ns,
-            # insert=False: reading the stack to record it must not be
-            # what creates one. M7's Finding 4 is the same shape -- a
-            # hovered line persisted an empty StepStack purely because
-            # something asked for it.
-            stack_json=json.dumps(self.stack_for(key, insert=False).to_dicts()),
-            note="",
-            created=_dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
-        )
-        self._pick_history.append(_PickAction("added", self._pick_store.write_pick(pick), pick))
-        self.picks_changed.emit()
-        return pick
-
-    def derived_pick_fields(
-        self, key: str, trace: int, time_ns: float
-    ) -> tuple[float | None, float, float]:
-        """`(distance_m, depth_m, velocity_m_ns)` for a pick at `trace` and
-        `time_ns` on line `key`, from the line's current placement and
-        resolved velocity. `add_pick` records these, and `SiteLayers.
-        follow_lines` re-derives them whenever a line or grid changes, so
-        both read them from one place (line editing spec §4.4).
-
-        `KeyError` for an unknown key. No clamping: `add_pick` clamps the
-        trace and time before calling, and a stored pick is followed with
-        the values it already holds.
-        """
-        line = self.line_for_key(key)
-        model = self.resolved_velocity(key)
-        # A plain list, not a numpy array: `depth_at`/`velocity_at` both
-        # call `np.asarray` on whatever they are handed, so this keeps
-        # numpy out of session.py's imports entirely for one scalar.
-        times = [time_ns]
-        return (
-            self._pick_distance(line, trace),
-            float(model.depth_at(times)[0]),
-            float(model.velocity_at(times)[0]),
-        )
-
-    def add_cut_pick(
-        self, key: str, column: int, distance_m: float, time_ns: float, stack_json: str
-    ) -> Pick:
-        """Author one pick on the WORKING cut (cut spec §4.5, calls 2 and 12).
-
-        A cut pick is a distance along the cut and a time. `column` is the
-        section column it was made on, stored in `trace` for the record
-        only: a column's index changes with the cell size, so nothing ever
-        places the pick by it. The distance is clamped into the cut. The
-        time is on the cube's clock (call 18) and is stored as given,
-        never converted, and never clamped to a line's window since a cut
-        has none. `stack_json` is the section's provenance, in place of a
-        line's stack.
-
-        Refuses like `add_pick`: only the working key, and a raise rather
-        than a silent no-op, since a pick that does not appear is authored
-        data lost. Does not dirty the session, for the reason `add_pick`
-        gives.
-        """
-        if not is_cut_key(key) or key != self._current_key:
-            raise ValueError(
-                f"a cut pick targets the working cut ({self._current_key!r}), not {key!r}; "
-                f"select the cut to work on it"
-            )
-        if self._pick_store is None:
-            raise RuntimeError("no pick store is attached to this session; cannot author a pick")
-        if not math.isfinite(time_ns) or not math.isfinite(distance_m):
-            raise ValueError(
-                f"a pick needs a finite distance and time, not {distance_m!r} and {time_ns!r}"
-            )
-        cut = self.cut_for_key(key)
-        distance = max(0.0, min(float(distance_m), cut.length_m))
-        depth_m, velocity_m_ns = self.derived_cut_pick_fields(key, distance, float(time_ns))
-        pick = Pick(
-            line_key=key,
-            trace=max(0, int(column)),
-            time_ns=float(time_ns),
-            distance_m=distance,
-            depth_m=depth_m,
-            velocity_m_ns=velocity_m_ns,
-            stack_json=stack_json,
-            note="",
-            created=_dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
-        )
-        self._pick_history.append(_PickAction("added", self._pick_store.write_pick(pick), pick))
-        self.picks_changed.emit()
-        return pick
-
-    def derived_cut_pick_fields(
-        self, key: str, distance_m: float, time_ns: float
-    ) -> tuple[float | None, float | None]:
-        """`(depth_m, velocity_m_ns)` for a pick on cut `key` at `time_ns`,
-        from the cut's velocity (cut spec call 16), or `(None, None)` when
-        its grid has neither a velocity nor a line to take one from.
-
-        `distance_m` takes no part in the maths (a cut has one velocity):
-        it is in the signature so a caller hands over a pick's whole
-        position, as `derived_pick_fields` takes its trace. `KeyError` for
-        a key that names no cut.
-        """
-        cut = self.cut_for_key(key)
-        try:
-            model = self.grid_depth_velocity(cut.grid_id)
-        except KeyError:
-            return (None, None)
-        times = [time_ns]
-        return (float(model.depth_at(times)[0]), float(model.velocity_at(times)[0]))
-
-    def _pick_distance(self, line: Line, index: int) -> float | None:
-        """Distance along the line at `index`, or None when the line has
-        no distance axis at all. On a line drawn on its grid's ruler
-        (`ruled_for`, kept, so following many picks places the line once) it
-        is the metre on that ruler, as the profile draws it (M17c Plan B,
-        spec §4.3); off one, the walked distance. `Line.distance_along()` raises
-        `ValueError` for a time-triggered acquisition
-        (`traces_per_metre <= 0`); `ProfileDock._safe_distance` and
-        `SiteLayers._line_points` already treat that as a property of the
-        file rather than an error. Time is the truth here, so a missing
-        distance is a null field, not a refused pick.
-        """
-        if index < 0:
-            # NumPy would wrap a negative index to the far end of the line;
-            # a hand-edited trace below zero has no distance, like one past
-            # the end.
-            return None
-        try:
-            ruled = self.ruled_for(line)
-            distance = line.distance_along() if ruled is None else ruled.distance
-            return float(distance[index])
-        except (ValueError, IndexError):
-            return None
-
-    def picks_for(self, key: str) -> list[Pick]:
-        """Every pick on `key`, ordered by (trace, time).
-
-        Empty rather than raising when no store is attached: this is read
-        from a render slot, and a raise there reaches `qFatal()` in the
-        CI container. Reading is not authoring, so unlike `add_pick`
-        there is no invariant to protect -- a preview may show its own
-        line's picks.
-        """
-        if self._pick_store is None:
-            return []
-        picks: list[Pick] = self._pick_store.picks_for(key)
-        return picks
-
-    def picks_with_ids(self, key: str) -> list[tuple[int, Pick]]:
-        """`picks_for` with each pick's row id in the `picks` table, in the same order, so
-        the profile can name the row a marker stands for (#36). Empty with no store."""
-        if self._pick_store is None:
-            return []
-        rows: list[tuple[int, Pick]] = self._pick_store.pick_ids_for(key)
-        return rows
-
-    def delete_pick(self, key: str, fid: int) -> str:
-        """Delete the pick in row `fid` of line or cut `key`, from the profile (#36), and
-        return what the message bar says. Recorded for `undo_pick`, which puts the row
-        back exactly.
-
-        Refuses like `add_pick`, raising: `key` must be the working line or cut
-        (ValueError), a store must be attached (RuntimeError), and `fid` must be one of
-        `key`'s picks (LookupError). A pick with unsaved edits in the picks layer's edit
-        buffer is refused too (ValueError): its row on disk is not what the user sees, the
-        rule surfaces follow. Other picks can be deleted while the layer is being edited.
-        `picks_changed` follows the delete; nothing is dirtied, as for `add_pick`.
-        """
-        if key != self._current_key:
-            raise ValueError(
-                f"a pick is deleted on the working line ({self._current_key!r}), not {key!r}; "
-                f"select the line on the map to work on it"
-            )
-        store = self._pick_store
-        if store is None:
-            raise RuntimeError("no pick store is attached to this session; cannot delete a pick")
-        if all(row_fid != fid for row_fid, _ in store.pick_ids_for(key)):
-            # LookupError, not KeyError: str() of a KeyError quotes its message.
-            raise LookupError(f"{key} has no pick with id {fid}")
-        if store.unsaved_among([fid]):
-            raise ValueError(
-                "this pick has unsaved edits on the map; "
-                "save or discard the picks layer's edits first"
-            )
-        snapshot = store.take_pick(fid)
-        self._pick_history.append(_PickAction("deleted", fid, snapshot.pick, snapshot))
-        self.picks_changed.emit()
-        place = self._pick_place(snapshot.pick)
-        return f"Deleted the pick {place}. Ctrl+Z in the profile puts it back."
-
-    def undo_pick(self) -> str:
-        """Undo the newest pick action made from the profile this site session and return
-        what the message bar says (#36). A delete is undone by putting the row back with
-        every attribute it had; a pick made is undone by deleting its row, unless the row
-        has since been removed, given a note or a surface, or has unsaved edits on the map
-        -- then it is left alone, since undo could not give it back, and the entry is
-        dropped all the same so the next Ctrl+Z goes on. `NOTHING_TO_UNDO` when the history
-        is empty. Not limited to the working line: the message names the line or cut.
-
-        A failed write raises and keeps a delete's entry, so the row can still come back.
-        """
-        if not self._pick_history:
-            return NOTHING_TO_UNDO
-        store = self._pick_store
-        if store is None:
-            raise RuntimeError("no pick store is attached to this session; cannot undo")
-        action = self._pick_history[-1]
-        place = self._pick_place(action.pick)
-        if action.kind == "deleted":
-            new = store.put_back(action.snapshot)
-            self._pick_history.pop()
-            # An older entry naming the row by its old id (the pick that made it) must
-            # find it under the new one.
-            self._pick_history = [
-                dataclasses.replace(a, fid=new) if a.fid == action.fid else a
-                for a in self._pick_history
-            ]
-            self.picks_changed.emit()
-            return f"Put back the pick {place}."
-        self._pick_history.pop()
-        rows = store.pick_rows([action.fid])
-        made = action.pick
-        # The id must still name the pick that was made: a picks rebuild (a CRS change)
-        # copies rows into a fresh table, so an id alone could name another pick.
-        if not rows or (rows[0].pick.line_key, rows[0].pick.trace, rows[0].pick.created) != (
-            made.line_key,
-            made.trace,
-            made.created,
-        ):
-            return f"The pick {place} was already removed; nothing to undo for it."
-        now = rows[0].pick
-        if (
-            store.unsaved_among([action.fid])
-            or now.note != action.pick.note
-            or now.feature_id != action.pick.feature_id
-        ):
-            return (
-                f"The pick {place} has been changed since it was made, "
-                f"so it was left in place; right-click it to delete it."
-            )
-        store.take_pick(action.fid)
-        self.picks_changed.emit()
-        return f"Removed the pick {place}."
-
-    def _pick_place(self, pick: Pick) -> str:
-        """Where a pick is, for a message: its trace and time on a line, its distance
-        and time on a cut, and the line's key or the cut's name."""
-        key = pick.line_key
-        if not is_cut_key(key):
-            return f"at trace {pick.trace}, {pick.time_ns:.1f} ns on {key}"
-        try:
-            name = f"cut {self.cut_for_key(key).name}"
-        except KeyError:
-            name = key
-        distance = 0.0 if pick.distance_m is None else pick.distance_m
-        return f"at {distance:.2f} m, {pick.time_ns:.1f} ns on {name}"
 
     # ---- preview (spec §3.3) ----------------------------------------------
     def set_preview(self, key: str | None, trace: int = -1) -> None:

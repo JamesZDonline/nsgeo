@@ -364,7 +364,7 @@ def test_hovering_a_cut_while_a_line_works_never_writes_to_the_cut(cutlink):
     c.session.picks_changed.connect(lambda: written.append(1))
 
     with pytest.raises(ValueError, match="working line"):
-        c.session.add_pick(c.key, 3, 10.0)
+        c.session.picks.add_pick(c.key, 3, 10.0)
 
     assert written == []
     assert c.layers.feature_count("picks") == rows  # counted, not only unannounced (#171 §7)

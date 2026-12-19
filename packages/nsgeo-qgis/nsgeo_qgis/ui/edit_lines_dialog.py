@@ -421,9 +421,9 @@ class EditLinesDialog(QDialog):
         try:
             if self._mag:
                 self._grid_ids = [grid_id]
-                mag = session.mag_file_on(grid_id)
+                mag = session.mag.mag_file_on(grid_id)
                 if mag is not None:
-                    mag_key = session.mag_key(mag)
+                    mag_key = session.mag.mag_key(mag)
                     self._mag_seen = (mag_key, mag.setup, mag.n_rows, mag.n_readings)
                     for t in mag.traverses(session.grid(grid_id)):
                         key = traverse_key(mag_key, t.row)
@@ -559,7 +559,7 @@ class EditLinesDialog(QDialog):
             self._edits[key] = LineEdit(key, seen=line.placement)  # type: ignore[arg-type]
         self._traces[key] = line.n_traces
         self._per_metre[key] = line.header.traces_per_metre
-        self._picks[key] = len(session.picks_for(key))
+        self._picks[key] = len(session.picks.picks_for(key))
 
     # ---- layout: the controls, and a page of them per tab ----------------------------
     def _make_controls(self) -> None:
@@ -1298,9 +1298,9 @@ class EditLinesDialog(QDialog):
         """Measure on a magnetometer grid: every traverse of the grid's file as the table
         places it, at destagger 0 (C1). Never another file's readings than the rows were
         listed from, nor this file's under another setup (M19b Plan B)."""
-        mag = self.session.mag_file_on(self.grid_id)
+        mag = self.session.mag.mag_file_on(self.grid_id)
         if mag is None or self._mag_seen != (
-            self.session.mag_key(mag),
+            self.session.mag.mag_key(mag),
             mag.setup,
             mag.n_rows,
             mag.n_readings,
@@ -1838,7 +1838,7 @@ class EditLinesDialog(QDialog):
             frames = self._frames()
             edits: list[Any] = [e for e in self._edits.values() if self._changes(e, frames)]
             if self._mag:
-                outcome = self.session.edit_traverses(self.grid_id, edits)
+                outcome = self.session.mag.edit_traverses(self.grid_id, edits)
             else:
                 outcome = self.session.edit_lines(edits, grid_id=self.grid_id, order=self.keys())
         except (KeyError, ValueError, ProjectError) as exc:
@@ -1892,10 +1892,10 @@ class EditLinesDialog(QDialog):
         selected = self.selected_keys()
         gone: list[str] = []
         if self._mag:
-            mag = self.session.mag_file_on(self.grid_id)
+            mag = self.session.mag.mag_file_on(self.grid_id)
             now = {}
             if mag is not None:
-                mag_key = self.session.mag_key(mag)
+                mag_key = self.session.mag.mag_key(mag)
                 now = {
                     traverse_key(mag_key, t.row): t.placement for t in mag.traverses(self._grid())
                 }
@@ -1964,7 +1964,7 @@ class EditLinesDialog(QDialog):
             keys = [k for k in self._applied if k in self._edits and k in self._opened]
             edits = [put_back(k, self._edits[k].seen, self._opened[k]) for k in keys]
             if self._mag:
-                self.put_back_outcome = self.session.edit_traverses(self.grid_id, edits)
+                self.put_back_outcome = self.session.mag.edit_traverses(self.grid_id, edits)
             else:
                 self.put_back_outcome = self.session.edit_lines(
                     edits,

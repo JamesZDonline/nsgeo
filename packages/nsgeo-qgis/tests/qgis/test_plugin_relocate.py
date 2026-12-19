@@ -24,7 +24,7 @@ def moved_site(fake_iface, tmp_path, answer_modal):
     from nsgeo.geometry.placement import GridPlacement
     from nsgeo.model.survey import Line
     from nsgeo_qgis.plugin import NsgeoPlugin
-    from nsgeo_qgis.session import Pick
+    from nsgeo_qgis.session_parts.picks import Pick
     from plugin_testing import GRID, synthetic_dzt
     from qgis.core import QgsProject
     from qgis.PyQt.QtWidgets import QMessageBox
@@ -140,7 +140,7 @@ def test_unsaved_relocation_leaves_picks_under_the_old_paths(moved_site, tmp_pat
 
 
 def test_a_pick_made_before_the_save_is_filed_with_the_others(moved_site):
-    from nsgeo_qgis.session import Pick
+    from nsgeo_qgis.session_parts.picks import Pick
 
     plugin, json_path, survey = moved_site
     plugin.session.open_site(json_path, relocated=_found(json_path, survey))

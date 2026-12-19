@@ -1596,7 +1596,7 @@ def test_a_shift_click_outside_the_image_rect_is_not_a_pick(view):
     margins, and `ViewTransform.time_of_y` does not clamp -- a shift
     click on the time-axis labels reaches it with a negative local y and
     used to emit a pick at a time before the record starts.
-    `session.add_pick` clamps such a time into the record, which is
+    `session.picks.add_pick` clamps such a time into the record, which is
     exactly what would make the bad pick look plausible once written;
     refusing it here is what keeps it from being authored at all.
 

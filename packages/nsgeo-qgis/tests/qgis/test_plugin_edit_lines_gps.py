@@ -509,7 +509,7 @@ def test_a_destagger_set_elsewhere_skips_that_row_and_applies_the_rest(mixed):
     d.table.item(row, COL_LABEL).setText("renamed")
     _select(d, ["T1"])
     d.set_destagger(0.3)
-    s.set_travel_shift([g1], 0.2)
+    s.line_corrections.set_travel_shift([g1], 0.2)
     d.accept()
     assert d.outcome.changed == (t1,)
     assert [x.key for x in d.outcome.skipped] == [g1]

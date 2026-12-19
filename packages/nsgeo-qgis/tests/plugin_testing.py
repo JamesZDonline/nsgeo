@@ -320,7 +320,7 @@ def apply_fit(session: Any, key: str, fit_id: str, applied_at: str | None = None
 
     fit = session.line_for_key(key).velocity_fits[fit_id]
     record = fit_record(session, [(key, fit_id, fit)], applied_at=applied_at)
-    session.apply_line_velocity(key, VelocityModel.constant(fit.v_m_ns), record)
+    session.line_velocity.apply_line_velocity(key, VelocityModel.constant(fit.v_m_ns), record)
     return record
 
 
@@ -330,7 +330,7 @@ def override_every_line(session: Any, velocity: float = 0.12) -> None:
     override unlike the grid's velocity, which no slice may use."""
     from nsgeo.velocity import VelocityModel
 
-    session.set_lines_velocity(session.keys(), VelocityModel.constant(velocity))
+    session.line_velocity.set_lines_velocity(session.keys(), VelocityModel.constant(velocity))
 
 
 def send_move_while_pressed(widget: Any, local_pos: Any, held_button: Any = None) -> None:

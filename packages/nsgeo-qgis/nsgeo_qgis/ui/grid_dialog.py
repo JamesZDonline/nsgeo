@@ -178,8 +178,8 @@ class GridDialog(QDialog):
         self.existing = grid
         self.canvas = canvas
         # The marks on the map while the dialog is open (spec 4.8); `finished`
-        # takes them back, and plugin.py's clear_if_current is the net for a
-        # dialog destroyed without it.
+        # takes them back, and plugin_parts/grid_dialog_flow.py's
+        # clear_if_current is the net for a dialog destroyed without it.
         self.overlay: GridOverlay | None = None if canvas is None else GridOverlay(canvas)
         # The grid CRS is automatic until the user picks one by hand, and
         # never for an existing grid (C4). Every write the dialog itself

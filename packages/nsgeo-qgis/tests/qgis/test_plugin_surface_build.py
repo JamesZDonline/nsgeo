@@ -20,7 +20,7 @@ from nsgeo.slices import SurfaceSettings
 from nsgeo.velocity import VelocityModel
 from nsgeo_qgis import paraview_export
 from nsgeo_qgis.paraview_export import ParaViewExportCancelled, place_picks
-from nsgeo_qgis.session import Pick
+from nsgeo_qgis.session_parts.picks import Pick
 from nsgeo_qgis.surface_plan import (
     INPUTS,
     STALE_REASONS,
@@ -243,11 +243,11 @@ def _change(name, session, surfaces, layers, record):
         steps[-1]["enabled"] = False
         session.site.presets["p"] = steps
     elif name == "resolution":
-        session.remember_volume(GRID, cell=0.5)
+        session.slice_choices.remember_volume(GRID, cell=0.5)
     elif name == "fill":
-        session.remember_slice_resolution(GRID, method="idw")
+        session.slice_choices.remember_slice_resolution(GRID, method="idw")
     elif name == "volume":
-        session.remember_volume(GRID, period_ns=3.0)
+        session.slice_choices.remember_volume(GRID, period_ns=3.0)
     elif name == "velocity":
         session.apply_grid_velocity(GRID, VelocityModel(layers=((0.0, 0.1),)), None)
     else:  # pragma: no cover
@@ -272,17 +272,17 @@ def test_the_blur_and_the_slices_panel_never_make_a_surface_stale(built_site):
     session, dock, export, _, surfaces = built_site
     record, _ = _surface(built_site)
     surfaces.build([record.feature_id], progress=_noop)
-    session.remember_volume(GRID, blur_m=0.3)
-    session.remember_volume(GRID, stretch=2.0)
-    session.remember_slice_resolution(GRID, cell=0.31, dz_ns=0.77)
+    session.slice_choices.remember_volume(GRID, blur_m=0.3)
+    session.slice_choices.remember_volume(GRID, stretch=2.0)
+    session.slice_choices.remember_slice_resolution(GRID, cell=0.31, dz_ns=0.77)
     dock.transform_combo = types.SimpleNamespace(value=lambda: "amp_abs")
     assert surfaces.state(record.feature_id).stale == ()
     # the panel's z1: not stale, and a rebuild keeps the remembered depth
-    kept = session.volume_record(GRID)["t1_ns"]
-    session.remember_slice_resolution(GRID, t1_ns=kept / 2)
+    kept = session.slice_choices.volume_record(GRID)["t1_ns"]
+    session.slice_choices.remember_slice_resolution(GRID, t1_ns=kept / 2)
     assert surfaces.state(record.feature_id).stale == ()
     (again,) = surfaces.build([record.feature_id], progress=_noop)
-    assert session.volume_record(GRID)["t1_ns"] == kept
+    assert session.slice_choices.volume_record(GRID)["t1_ns"] == kept
     assert surfaces.state(record.feature_id).stale == ()
     assert again.report["inputs"] == surfaces.inputs(record.feature_id)
 
@@ -374,14 +374,14 @@ def test_skipped_picks_are_reported_and_too_many_refuse(built_site):
     keys = session.keys()
     fids = _write(layers, session, PICKS + [(2, 30, 10.0)])
     record = surfaces.create("Bowl", fids, SurfaceSettings(strength=0.0))
-    session.remember_slice_source(GRID, preset="p", lines=tuple(keys[:2]))
+    session.slice_choices.remember_slice_source(GRID, preset="p", lines=tuple(keys[:2]))
     (made,) = surfaces.build([record.feature_id], progress=_noop)
     from nsgeo_qgis.surface_plan import built_message, fit_rows
 
     assert "1 pick could not be placed" in dict(fit_rows(made.report))["Skipped"]
     assert "could not be placed" in built_message("Bowl", made.report)
     # leave the surface three picks of which two cannot be placed
-    session.remember_slice_source(GRID, preset="p", lines=(keys[0],))
+    session.slice_choices.remember_slice_source(GRID, preset="p", lines=(keys[0],))
     with pytest.raises(ValueError, match="could not be placed"):
         surfaces.build([record.feature_id], progress=_noop)
 
@@ -421,10 +421,10 @@ def test_picks_moved_out_leave_too_few_to_rebuild(built_site):
 def test_building_remembers_the_grids_3d_choice(built_site):
     session, _, export, _, surfaces = built_site
     record, _ = _surface(built_site)
-    assert session.volume_record(GRID) == {}
+    assert session.slice_choices.volume_record(GRID) == {}
     choice = export.defaults(GRID)
     surfaces.build([record.feature_id], progress=_noop)
-    record = session.volume_record(GRID)
+    record = session.slice_choices.volume_record(GRID)
     assert isinstance(record.pop("t1_ns"), float)  # the depth the fill used, explicit
     # the depth step as the export dialog shows it (four decimals), so an untouched dialog agrees
     assert record == {**choice.to_record(), "dz_ns": round(choice.dz_ns, 4)}
@@ -447,7 +447,7 @@ def test_a_pick_whose_line_is_not_prepared_is_skipped_not_fatal(built_site):
     specs = PICKS + [(2, 30, 10.0)]
     fids = _write(layers, session, specs)
     record = surfaces.create("Bowl", fids, SurfaceSettings(strength=0.0))
-    session.remember_slice_source(GRID, preset="p", lines=tuple(keys[:2]))
+    session.slice_choices.remember_slice_source(GRID, preset="p", lines=tuple(keys[:2]))
     (made,) = surfaces.build([record.feature_id], progress=_noop)
     assert made.report["fit"]["picks"] == 4
     assert [s["line_key"] for s in made.report["skipped"]] == [keys[2]]
@@ -477,7 +477,7 @@ def test_the_depth_range_down_to_is_honoured_like_the_exports(built_site, monkey
     record, _ = _surface(built_site)
     surfaces.build([record.feature_id], progress=_noop)
     before = surfaces.inputs(record.feature_id)
-    session.remember_volume(GRID, t1_ns=40.0)
+    session.slice_choices.remember_volume(GRID, t1_ns=40.0)
     after = surfaces.inputs(record.feature_id)
     assert [k for k in INPUTS if before[k] != after[k]] == ["resolution"]
     (made,) = surfaces.build([record.feature_id], progress=_noop)
@@ -507,7 +507,7 @@ def test_a_refused_build_remembers_nothing(built_site, monkeypatch):
     monkeypatch.setattr(surfaces_module, "build_surface", refuse)
     with pytest.raises(ValueError, match="no surface here"):
         surfaces.build([record.feature_id], progress=_noop)
-    assert session.volume_record(GRID) == {}
+    assert session.slice_choices.volume_record(GRID) == {}
 
 
 def test_building_then_exporting_at_the_dialogs_defaults_keeps_surfaces_fresh(
@@ -533,7 +533,7 @@ def test_building_then_exporting_at_the_dialogs_defaults_keeps_surfaces_fresh(
         choice = dialog.choice()
     finally:
         dialog.deleteLater()
-    session.remember_volume(GRID, **choice.to_record())  # as `export_paraview` does
+    session.slice_choices.remember_volume(GRID, **choice.to_record())  # as `export_paraview` does
     assert surfaces.state(record.feature_id).stale == ()
     export.run(GRID, choice, progress=_noop)
     assert surfaces.state(record.feature_id).stale == ()
@@ -549,9 +549,9 @@ def test_an_untouched_export_keeps_a_surface_fresh_at_any_cell(built_site, cell,
 
     session, _, export, _, surfaces = built_site
     if where == "panel":
-        session.remember_slice_resolution(GRID, cell=cell)
+        session.slice_choices.remember_slice_resolution(GRID, cell=cell)
     else:
-        session.remember_volume(GRID, cell=cell)
+        session.slice_choices.remember_volume(GRID, cell=cell)
     record, _ = _surface(built_site)
     surfaces.build([record.feature_id], progress=_noop)
     built = surfaces.state(record.feature_id).report["resolution"]["cell"]
@@ -563,8 +563,8 @@ def test_an_untouched_export_keeps_a_surface_fresh_at_any_cell(built_site, cell,
         choice = dialog.choice()
     finally:
         dialog.deleteLater()
-    session.remember_volume(GRID, **choice.to_record())  # as `export_paraview` does
-    assert session.volume_record(GRID)["cell"] == built
+    session.slice_choices.remember_volume(GRID, **choice.to_record())  # as `export_paraview` does
+    assert session.slice_choices.volume_record(GRID)["cell"] == built
     assert surfaces.state(record.feature_id).stale == ()
 
 
@@ -598,18 +598,18 @@ def test_a_surface_follows_the_grid_velocity_not_a_lines_override(built_site):
     session, _, _, layers, surfaces = built_site
     keys = session.keys()
     session.apply_grid_velocity(GRID, VelocityModel(layers=((0.0, 0.05),)), None)
-    session.apply_line_velocity(keys[0], VelocityModel(layers=((0.0, 0.2),)), None)
+    session.line_velocity.apply_line_velocity(keys[0], VelocityModel(layers=((0.0, 0.2),)), None)
     record, _ = _surface(built_site)
     surfaces.build([record.feature_id], progress=_noop)
     slow = _mean_depth(surfaces, record)
     # the same build with no override on any line: the depths are the grid velocity's alone
-    session.apply_line_velocity(keys[0], None, None)
+    session.line_velocity.apply_line_velocity(keys[0], None, None)
     surfaces.build([record.feature_id], progress=_noop)
     assert _mean_depth(surfaces, record) == pytest.approx(slow, rel=1e-6)
-    session.apply_line_velocity(keys[0], VelocityModel(layers=((0.0, 0.2),)), None)
+    session.line_velocity.apply_line_velocity(keys[0], VelocityModel(layers=((0.0, 0.2),)), None)
     assert surfaces.state(record.feature_id).stale == ()
-    session.apply_line_velocity(keys[0], VelocityModel(layers=((0.0, 0.3),)), None)
-    session.apply_line_velocity(keys[1], VelocityModel(layers=((0.0, 0.25),)), None)
+    session.line_velocity.apply_line_velocity(keys[0], VelocityModel(layers=((0.0, 0.3),)), None)
+    session.line_velocity.apply_line_velocity(keys[1], VelocityModel(layers=((0.0, 0.25),)), None)
     assert surfaces.state(record.feature_id).stale == ()
     session.apply_grid_velocity(GRID, VelocityModel(layers=((0.0, 0.1),)), None)
     assert surfaces.state(record.feature_id).stale == ("velocity",)
@@ -663,13 +663,13 @@ def test_reopening_without_save_site_keeps_built_surfaces_fresh(built_site):
     assert round(export.defaults(GRID).dz_ns, 4) != export.defaults(GRID).dz_ns
     _t0, end = export._record_range(export.source_choice(GRID, export.defaults(GRID)))
     # The Slices panel has shown the grid (so it remembers a depth end), and the site is saved.
-    session.remember_slice_resolution(GRID, t1_ns=round(end - 1.0, 1))
+    session.slice_choices.remember_slice_resolution(GRID, t1_ns=round(end - 1.0, 1))
     session.save(allow_absolute=True)  # the fixture's DZT files sit beside the site folder
     surfaces.build([record.feature_id], progress=_noop)
-    assert session.volume_record(GRID).get("t1_ns") == round(end - 1.0, 1)
+    assert session.slice_choices.volume_record(GRID).get("t1_ns") == round(end - 1.0, 1)
     assert surfaces.state(record.feature_id).stale == ()
     with _reopened(session, layers) as (again, _dock2, _export2, reopened):
-        assert again.volume_record(GRID) == {}  # the build's record was never saved
+        assert again.slice_choices.volume_record(GRID) == {}  # the build's record was never saved
         state = reopened.state(record.feature_id)
         assert state.built and state.stale == ()
         # A surface from before #203 has no choice: the Slices panel's values still serve.
@@ -686,7 +686,7 @@ def test_reopening_without_save_site_keeps_built_surfaces_fresh(built_site):
 def test_defaults_rounds_the_remembered_cell_itself(built_site):
     """#204: `defaults()` shows the cell as the dialog does, with no build to round it."""
     session, _, export, _, _ = built_site
-    session.remember_slice_resolution(GRID, cell=0.15 - 0.1)
+    session.slice_choices.remember_slice_resolution(GRID, cell=0.15 - 0.1)
     assert export.defaults(GRID).cell == 0.05
 
 
@@ -702,24 +702,26 @@ def test_a_reopen_without_save_site_keeps_the_built_choice(built_site, what):
     if what == "transform":
         dock.transform_combo = types.SimpleNamespace(value=lambda: "amp_abs")
     elif what == "volume":
-        session.remember_volume(GRID, period_ns=2 * export.defaults(GRID).settings.period_ns)
+        session.slice_choices.remember_volume(
+            GRID, period_ns=2 * export.defaults(GRID).settings.period_ns
+        )
     else:
-        session.remember_slice_resolution(GRID, cell=0.2)
+        session.slice_choices.remember_slice_resolution(GRID, cell=0.2)
     surfaces.build([fid], progress=_noop)
     first = surfaces.state(fid).report["choice"]
     with _reopened(session, layers) as (again, dock2, _export2, reopened):
-        assert again.volume_record(GRID) == {}
+        assert again.slice_choices.volume_record(GRID) == {}
         state = reopened.state(fid)
         assert state.built and state.stale == ()
         if what == "transform":
             dock2.transform_combo = types.SimpleNamespace(value=lambda: "amp_envelope")
         elif what == "cell":
-            again.remember_slice_resolution(GRID, cell=0.3)
+            again.slice_choices.remember_slice_resolution(GRID, cell=0.3)
         state = reopened.state(fid)
         assert state.built and state.stale == ()
         reopened.build([fid], progress=_noop)
         assert reopened.state(fid).report["choice"] == first
-        assert again.volume_record(GRID) == first
+        assert again.slice_choices.volume_record(GRID) == first
 
 
 def test_the_kept_choice_is_dropped_when_a_site_closes_or_opens(built_site):
@@ -749,12 +751,12 @@ def test_the_newest_built_surface_is_the_fallback(built_site, monkeypatch):
     a, _ = _surface(built_site, "A")
     b, _ = _surface(built_site, "B")
     panel_cell = export.defaults(GRID).cell
-    session.remember_volume(GRID, cell=0.2)
+    session.slice_choices.remember_volume(GRID, cell=0.2)
     surfaces.build([a.feature_id], progress=_noop)
-    session.remember_volume(GRID, cell=0.25)
+    session.slice_choices.remember_volume(GRID, cell=0.25)
     surfaces.build([b.feature_id], progress=_noop)
     with _reopened(session, layers) as (again, _dock2, export2, reopened):
-        assert again.volume_record(GRID) == {}
+        assert again.slice_choices.volume_record(GRID) == {}
         assert export2.defaults(GRID).cell == 0.25
         assert reopened.state(a.feature_id).stale == ("resolution",)
         assert reopened.state(b.feature_id).stale == ()
@@ -772,10 +774,10 @@ def test_a_changed_depth_step_marks_the_surface_stale(built_site):
     session, _, _, _, surfaces = built_site
     record, _ = _surface(built_site)
     surfaces.build([record.feature_id], progress=_noop)
-    step = session.volume_record(GRID)["dz_ns"]
-    session.remember_volume(GRID, dz_ns=round(step + 0.05, 4))
+    step = session.slice_choices.volume_record(GRID)["dz_ns"]
+    session.slice_choices.remember_volume(GRID, dz_ns=round(step + 0.05, 4))
     assert surfaces.state(record.feature_id).stale == ("resolution",)
-    session.remember_volume(GRID, dz_ns=step)
+    session.slice_choices.remember_volume(GRID, dz_ns=step)
     assert surfaces.state(record.feature_id).stale == ()
 
 

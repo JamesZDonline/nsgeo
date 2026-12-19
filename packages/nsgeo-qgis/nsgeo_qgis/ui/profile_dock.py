@@ -1819,7 +1819,7 @@ class ProfileDock(QgsDockWidget):
         `self._key`, not `_working_key`: a preview shows the hovered
         line's own picks, because seeing what has been interpreted on a
         line is most of the point of glancing at it. That is not a breach
-        of spec §3.3 -- reading is not authoring, and `session.add_pick`
+        of spec §3.3 -- reading is not authoring, and `session.picks.add_pick`
         refuses a preview independently. `picks_changed` carries no key
         (it is a "something changed" signal), so this recomputes from
         whatever is on screen rather than filtering on one.
@@ -1838,7 +1838,7 @@ class ProfileDock(QgsDockWidget):
                 self._apply_cut_title()
             return
         shown = self.shown_zero_ns()
-        rows = self.session.picks_with_ids(key)
+        rows = self.session.picks.picks_with_ids(key)
         # Each pick is placed by its radar time, whatever zero it was stored
         # against.
         self.view.set_picks([(p.trace, retime_ns(p.radar_ns, 0.0, shown)) for _, p in rows])
@@ -1875,7 +1875,7 @@ class ProfileDock(QgsDockWidget):
         placed: list[tuple[float, float]] = []
         ids: list[int] = []
         other = 0
-        for fid, pick in self.session.picks_with_ids(key):
+        for fid, pick in self.session.picks.picks_with_ids(key):
             if pick.distance_m is None:
                 continue
             if time_base_of_provenance(pick.stack_json) != base:
@@ -2370,7 +2370,7 @@ class ProfileDock(QgsDockWidget):
                 return
             self._trim_selected = (row.first, row.last)
             self._suggestion_edges.pop((key, *entry.origin), None)
-            self.session.trim(key, Trim(row.first, row.last, "spin", row.reason))
+            self.session.line_corrections.trim(key, Trim(row.first, row.last, "spin", row.reason))
 
         self._trim_edit("trim the traces", edit, index)
 
@@ -2384,20 +2384,20 @@ class ProfileDock(QgsDockWidget):
             first, last = entry.origin
             self._trim_selected = (first, last)
             self._suggestion_edges.pop((key, first, last), None)
-            self.session.keep(key, Trim(first, last, "spin", entry.row.reason))
+            self.session.line_corrections.keep(key, Trim(first, last, "spin", entry.row.reason))
 
         self._trim_edit("keep the traces", edit, index)
 
     def _on_undo_requested(self, index: int) -> None:
         def edit(key: str, entry: _TrimEntry) -> None:
             if entry.row.state == "trimmed":
-                self.session.undo_trim(key, entry.index)
+                self.session.line_corrections.undo_trim(key, entry.index)
             elif entry.row.state == "kept":
-                self.session.undo_keep(key, entry.index)
+                self.session.line_corrections.undo_keep(key, entry.index)
             elif entry.row.state == "not_carry" and entry.origin is not None:
-                self.session.set_not_a_carry(key, *entry.origin, False)
+                self.session.line_corrections.set_not_a_carry(key, *entry.origin, False)
             elif entry.row.state == "real_carry" and entry.origin is not None:
-                self.session.set_real_carry(key, *entry.origin, False)
+                self.session.line_corrections.set_real_carry(key, *entry.origin, False)
 
         self._trim_edit("undo it", edit, index)
 
@@ -2406,7 +2406,7 @@ class ProfileDock(QgsDockWidget):
 
         def edit(key: str, entry: _TrimEntry) -> None:
             if entry.row.state == "carry" and entry.origin is not None:
-                self.session.set_not_a_carry(key, *entry.origin, True)
+                self.session.line_corrections.set_not_a_carry(key, *entry.origin, True)
 
         self._trim_edit("reject the carry", edit, index)
 
@@ -2416,7 +2416,7 @@ class ProfileDock(QgsDockWidget):
 
         def edit(key: str, entry: _TrimEntry) -> None:
             if entry.row.state == "carry" and entry.origin is not None:
-                self.session.set_real_carry(key, *entry.origin, True)
+                self.session.line_corrections.set_real_carry(key, *entry.origin, True)
 
         self._trim_edit("mark the carry", edit, index)
 
@@ -2435,7 +2435,7 @@ class ProfileDock(QgsDockWidget):
         if not self._trim_mode or self._preview_key is not None or key is None:
             return
         try:
-            self.session.trim(key, Trim(first, last, "yours"))
+            self.session.line_corrections.trim(key, Trim(first, last, "yours"))
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             _log(f"could not trim the traces: {exc}", Qgis.MessageLevel.Critical)
             self.error.emit(f"could not trim the traces: {exc}")
@@ -2452,7 +2452,7 @@ class ProfileDock(QgsDockWidget):
                 line = self.session.line_for_key(key)
                 moved = move_trim(line.trims, entry.index, first, last)[entry.index]
                 self._trim_selected = (moved.first, moved.last)
-                self.session.move_trim(key, entry.index, first, last)
+                self.session.line_corrections.move_trim(key, entry.index, first, last)
             elif entry.row.state == "suggested" and entry.origin is not None:
                 self._suggestion_edges[(key, *entry.origin)] = (first, last)
                 self._trim_selected = (first, last)
@@ -3220,12 +3220,14 @@ class ProfileDock(QgsDockWidget):
                 # Just saved: the working points are gone, and the stored fit
                 # is the one being applied, with its record.
                 key, v, record = saved
-                self.session.apply_line_velocity(key, VelocityModel.constant(v), record)
+                self.session.line_velocity.apply_line_velocity(
+                    key, VelocityModel.constant(v), record
+                )
                 return
             fit = self._velocity_fit
             working = self._working_key
             if fit is not None and working is not None:
-                self.session.apply_line_velocity(
+                self.session.line_velocity.apply_line_velocity(
                     working,
                     VelocityModel.constant(fit.v_m_ns),
                     self._stored_twin_record(working),
@@ -3272,7 +3274,7 @@ class ProfileDock(QgsDockWidget):
                 antsep_m=fit.antsep_m,
                 lead_ns=fit.lead_ns,
             )
-            fit_id = self.session.add_velocity_fit(key, stored)
+            fit_id = self.session.line_velocity.add_velocity_fit(key, stored)
             # The points are spent: clear them, ready for the next hyperbola.
             # The read-out says where the fit went (`_update_velocity_fit`).
             self._velocity_points = []
@@ -4204,7 +4206,7 @@ class ProfileDock(QgsDockWidget):
     def _on_pick_delete_requested(self, index: int) -> None:
         """Relay a right-click on a pick as its key and row id (#36). Refused on a
         preview, with the same reason `_pick` gives: a preview never edits data, and
-        `session.delete_pick` refuses it independently -- this is the message."""
+        `session.picks.delete_pick` refuses it independently -- this is the message."""
         try:
             if self._preview_key is not None:
                 self.error.emit(
@@ -4238,7 +4240,7 @@ class ProfileDock(QgsDockWidget):
             # pick that worked: the user shift-clicks a previewed line
             # and nothing whatever happens, which is the same complaint
             # issue #33 records about steps that "disappear". The guard
-            # is unchanged; it says why now. `session.add_pick` refuses
+            # is unchanged; it says why now. `session.picks.add_pick` refuses
             # the same write independently -- this is the message, not
             # the protection.
             self.error.emit(
@@ -4250,7 +4252,7 @@ class ProfileDock(QgsDockWidget):
         # this file's own docstring states -- not because there is
         # nothing downstream: `pick_requested` IS connected now, to
         # `plugin_parts/profile_picks.py`'s `on_pick_requested`, which relays into
-        # `session.add_pick` and reports a failure on the message bar,
+        # `session.picks.add_pick` and reports a failure on the message bar,
         # and `set_pick_mode` has a real control wired to it, the Pick
         # toolbar toggle (`plugin.py`'s `_toggle_pick_mode`). Picks are
         # authored by clicking (Pick mode on) or Shift-clicking (off) the
@@ -4262,7 +4264,7 @@ class ProfileDock(QgsDockWidget):
         # subscriber of `pick_requested` is swallowed by PyQt at the
         # point that subscriber is invoked, and never propagates back
         # into this `try` at all -- so this cannot catch that relay's own
-        # bug, or `session.add_pick`'s. What it does guard is this
+        # bug, or `session.picks.add_pick`'s. What it does guard is this
         # method's own body, which is exactly the "every slot guards its
         # body" rule this file's docstring states, and the one place
         # that will matter if this method ever grows logic ahead of the

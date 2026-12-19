@@ -201,8 +201,8 @@ def _pick_colour(dock, trace, time_ns):
 def test_a_pick_on_a_trimmed_trace_is_drawn_grey_and_comes_back_on_undo(bare):
     session, dock, tmp_path = bare
     key = _open(session, _tape(tmp_path))
-    session.add_pick(key, 25, 10.0)
-    session.add_pick(key, 45, 10.0)
+    session.picks.add_pick(key, 25, 10.0)
+    session.picks.add_pick(key, 45, 10.0)
     dock._render()
     grey = (TRIMMED_COLOUR.red(), TRIMMED_COLOUR.green(), TRIMMED_COLOUR.blue())
     red = (PICK_COLOUR.red(), PICK_COLOUR.green(), PICK_COLOUR.blue())
@@ -210,7 +210,7 @@ def test_a_pick_on_a_trimmed_trace_is_drawn_grey_and_comes_back_on_undo(bare):
     _retrim(session, dock, key, Trim(20, 29))
     assert _pick_colour(dock, 25, 10.0) == grey
     assert _pick_colour(dock, 45, 10.0) == red  # a pick off the trim is untouched
-    assert len(session.picks_for(key)) == 2  # kept, not deleted
+    assert len(session.picks.picks_for(key)) == 2  # kept, not deleted
     _retrim(session, dock, key)  # Undo
     assert _pick_colour(dock, 25, 10.0) == red
 
@@ -221,7 +221,7 @@ def test_every_trace_trimmed_shows_the_message(bare):
     dock.gain_strip.show()
     dock._push_headroom()
     assert dock.gain_strip.headroom is not None
-    session.trim(key, Trim(0, N - 1))
+    session.line_corrections.trim(key, Trim(0, N - 1))
     assert dock.view._message == "Every trace on this line is trimmed"
     assert dock.view._image is None
     assert dock.image is None
@@ -232,7 +232,7 @@ def test_every_trace_trimmed_shows_the_message(bare):
     assert dock.view._image is None
     assert dock.view._message == "Every trace on this line is trimmed"
     assert dock.gain_strip.headroom is None
-    session.undo_trim(key, 0)  # Undo: the line comes back
+    session.line_corrections.undo_trim(key, 0)  # Undo: the line comes back
     assert dock.view._image is not None
     assert dock.gain_strip.headroom is not None
 
@@ -262,7 +262,7 @@ def test_a_saved_velocity_fit_point_on_a_trimmed_trace_is_greyed_and_left_out_of
         (tr, float(np.sqrt(t0**2 + (2 * (tr - 30) * 0.1 / v) ** 2))) for tr in (30, 22, 38, 45, 15)
     )
     fit = StoredFit(t0, v, 0.001, 0.1, 30, pts, "2026-10-23T00:00:00+00:00")
-    session.add_velocity_fit(key, fit)
+    session.line_velocity.add_velocity_fit(key, fit)
     dock._render()
     assert _point_colour(dock, 22, pts[1][1] - dock.shown_zero_ns()) != (150, 150, 150)
     saved = dock._saved_velocity_curves()
@@ -297,7 +297,7 @@ def _point_colour(dock, trace, time_ns):
 def test_a_click_on_an_all_trimmed_line_picks_nothing_and_picks_are_grey(bare):
     session, dock, tmp_path = bare
     key = _open(session, _tape(tmp_path))
-    session.add_pick(key, 30, 10.0)
+    session.picks.add_pick(key, 30, 10.0)
     _retrim(session, dock, key, Trim(0, N - 1))
     view = dock.view
     assert view.trimmed_run(30) == (0, N - 1)
@@ -345,8 +345,8 @@ def test_the_session_refuses_a_pick_on_a_trimmed_trace(bare):
     key = _open(session, _tape(tmp_path))
     _retrim(session, dock, key, Trim(20, 29))
     with pytest.raises(ValueError, match="trimmed"):
-        session.add_pick(key, 25, 10.0)
-    session.add_pick(key, 40, 10.0)
+        session.picks.add_pick(key, 25, 10.0)
+    session.picks.add_pick(key, 40, 10.0)
 
 
 def test_a_velocity_click_on_a_trimmed_column_adds_no_point(bare):
@@ -374,7 +374,7 @@ def test_the_dialog_applies_the_fit_the_profile_draws_when_a_point_is_trimmed(ba
         (tr, float(np.sqrt(t0**2 + (2 * (tr - 30) * 0.1 / v) ** 2)) + (5.0 if tr == 22 else 0.0))
         for tr in (30, 22, 38, 45, 15)
     )
-    session.add_velocity_fit(
+    session.line_velocity.add_velocity_fit(
         key, StoredFit(t0, 0.2, 0.001, 0.1, 30, pts, "2026-10-23T00:00:00+00:00")
     )
     _retrim(session, dock, key, Trim(20, 24))
