@@ -83,7 +83,10 @@ class LineCorrections:
         # Before the signal, so a view told the line moved never draws the old
         # record under the new axis; `stack_changed` follows the signal.
         reattached = self._reattach_gps_sources([key for key, _ in changing])
+        notice = self._session.elevation.follow(line.placement.grid_id for _, line in changing)
         self._session.lines_changed.emit()
+        if notice:
+            self._session.elevation_notice.emit(notice)
         for key in reattached:
             self._session.stack_changed.emit(key)
 
@@ -134,7 +137,10 @@ class LineCorrections:
         self._mark_dirty()
         # Before the signal, as `set_travel_shift`: the picks follow the new placement.
         reattached = self._reattach_gps_sources([key])
+        notice = self._session.elevation.follow([placement.grid_id])
         self._session.lines_changed.emit()
+        if notice:
+            self._session.elevation_notice.emit(notice)
         for attached in reattached:
             self._session.stack_changed.emit(attached)
         self._session.carries_changed.emit(key)

@@ -4,7 +4,9 @@ Holds `Elevation`, which `SiteSession.__init__` builds and keeps as
 `session.elevation`. It is what writes a grid's `ElevationSetting` and its
 lines' `Ground` (`apply`, `put_back`), and the only place that says whether a
 line's stored ground still belongs to it (`state`, `ground`, `elevation_at`).
-`read` works a grid's ground out without storing it. A raster is read through
+`read` works a grid's ground out without storing it, and `follow` reads it again
+for the lines a change has moved: the session calls it wherever placements
+change, before it says they did. A raster is read through
 the opener `set_raster_opener` was given (the plugin gives it
 `elevation_rasters.open_raster`), so no raster class is imported here; GPS
 altitude needs none.
@@ -17,16 +19,18 @@ session's `elevation_changed` alone: nothing moved, so no `grids_changed` or
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
-from nsgeo.elevation import RASTER, ElevationSetting, Ground, ground_stamp
+from nsgeo.elevation import GPS, RASTER, ElevationSetting, Ground, ground_stamp
 from nsgeo.geometry import Grid, GridPlacement, TrackPlacement
 from nsgeo.ground import GroundRead, RasterReader, read_grounds
 from nsgeo.model import Line, Site
 
 from nsgeo_qgis.line_edit import CHANGED_ELSEWHERE, REMOVED, Skipped
+from nsgeo_qgis.log import log as _log
 
 if TYPE_CHECKING:
     from nsgeo_qgis.session import SiteSession
@@ -156,7 +160,11 @@ class Elevation:
         standing in for the lines' own; nothing is stored. None when the raster is
         not loaded."""
         self._require_gpr(grid_id)
-        lines = self._lines_on(grid_id, placements or {})
+        return self._read(setting, self._lines_on(grid_id, placements or {}))
+
+    def _read(
+        self, setting: ElevationSetting, lines: Mapping[str, Line]
+    ) -> dict[str, GroundRead] | None:
         reader = None
         if setting.source == RASTER:
             reader = self._opener(setting) if self._opener is not None else None
@@ -187,7 +195,11 @@ class Elevation:
     ) -> dict[str, Ground]:
         """What storing `setting` would give the grid's lines (`keys` of them, or all),
         by key; empty when the raster is not loaded."""
-        reads = self.read(grid_id, setting)
+        lines = self._lines_on(grid_id, {})
+        if keys is not None and setting.source == RASTER:
+            # A raster's ground is each line's own; GPS fills one line from another.
+            lines = {key: lines[key] for key in keys}
+        reads = self._read(setting, lines)
         if reads is None:
             return {}
         frames = self._require_site().frames
@@ -197,6 +209,75 @@ class Elevation:
             stamp = ground_stamp(line, frames, setting)
             out[key] = Ground.build(reads[key].values, reads[key].filled, setting.source, stamp)
         return out
+
+    def _stale(self, keys: Iterable[str], setting: ElevationSetting) -> list[str]:
+        """The `keys` whose stored ground is missing or was read for something else."""
+        frames = self._require_site().frames
+        stale = []
+        for key in keys:
+            line = self._session.line_for_key(key)
+            if line.ground is None or line.ground.stamp != ground_stamp(line, frames, setting):
+                stale.append(key)
+        return stale
+
+    # ---- following a move ---------------------------------------------------
+    def follow(self, grid_ids: Iterable[str | None]) -> str:
+        """Read the ground again after placements on `grid_ids` changed: for each
+        ticked grid, of the lines that no longer match their stamp, or on a GPS grid,
+        where one line fills another, of every line.
+
+        Returns what to tell the user of the lines that could not be read, or "".
+        Emits nothing and never raises: it is called between a change and the signal
+        that announces it, which must follow."""
+        frames = self._require_site().frames
+        said = []
+        for grid_id in dict.fromkeys(grid_ids):
+            # A line may be in no grid, or name one the site does not have.
+            grid = frames.get(grid_id) if grid_id is not None else None
+            if grid is None:
+                continue
+            setting = grid.elevation
+            if grid.instrument != "gpr" or setting is None or not setting.on:
+                continue
+            keys = self._session.keys_on_grid(grid_id)
+            stale = self._stale(keys, setting)
+            if setting.source == GPS:
+                stale = keys
+            if not stale:
+                continue
+            try:
+                grounds = self._grounds(grid_id, setting, stale)
+            except Exception as exc:  # noqa: BLE001 -- see the docstring
+                said.append(
+                    f"Could not read {self._source_name(setting)} ({exc}), so "
+                    f"{self._left_out(stale)} left out of the elevation view."
+                )
+                continue
+            if not grounds:
+                they = "they are" if len(stale) > 1 else "it is"
+                said.append(
+                    f"Load {self._source_name(setting)} to read the ground of "
+                    f"{self._named(stale)}; until then {they} left out of the elevation view."
+                )
+                continue
+            for key, ground in grounds.items():
+                line = self._session.line_for_key(key)
+                if line.ground != ground:
+                    self._replace_line(key, dataclasses.replace(line, ground=ground))
+        return " ".join(said)
+
+    def _source_name(self, setting: ElevationSetting) -> str:
+        return setting.raster_name or Path(setting.raster_path).name or "the raster"
+
+    def _named(self, keys: list[str]) -> str:
+        """ "2 moved lines (L01, L02)". A line never read is not called moved."""
+        lines = [self._session.line_for_key(key) for key in keys]
+        labels = ", ".join(line.placement.label or line.path.stem for line in lines)
+        noun = "moved line" if all(line.ground is not None for line in lines) else "line"
+        return f"{len(keys)} {noun}{'s' if len(keys) > 1 else ''} ({labels})"
+
+    def _left_out(self, keys: list[str]) -> str:
+        return f"{self._named(keys)} {'are' if len(keys) > 1 else 'is'}"
 
     # ---- writing ------------------------------------------------------------
     def apply(
@@ -255,15 +336,19 @@ class Elevation:
                 if key in on_grid
             }
             if setting is not None and setting.on:
+                frames = site.frames
                 stale = [
                     key
                     for key, ground in old.items()
                     if ground is not None
                     and ground.stamp
-                    != ground_stamp(self._session.line_for_key(key), site.frames, setting)
+                    != ground_stamp(self._session.line_for_key(key), frames, setting)
                 ]
                 if stale:
-                    old.update(self._grounds(grid_id, setting, stale))
+                    try:
+                        old.update(self._grounds(grid_id, setting, stale))
+                    except Exception as exc:  # noqa: BLE001 -- putting back must not fail on a raster
+                        _log(f"could not read the ground of grid {grid_id!r} again: {exc}")
             grounds[grid_id] = old
         return self._write(settings, grounds, tuple(skipped))
 
