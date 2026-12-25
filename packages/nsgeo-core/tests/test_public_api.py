@@ -21,6 +21,7 @@ EXPECTED_PUBLIC = {
     "mag",
     "model",
     "geometry",
+    "ground",
     "hyperbola_trace",
     "processing",
     "slices",

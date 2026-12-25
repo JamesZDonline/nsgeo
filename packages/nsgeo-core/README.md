@@ -399,6 +399,17 @@ What a project stores for drawing a grid in elevation: the grid's setting and ea
 | `REBUILD_M` | A stored ground rebuilds to within this (0.001 m). |
 | `ground_stamp` | A hash of what places a line and of what a setting's ground depends on; a `Ground` whose stamp still matches belongs to the line. |
 
+### `nsgeo.ground`
+
+Working out the ground under each trace from plain numbers; it never sees a raster file.
+
+| Name | Purpose |
+|---|---|
+| `bilinear` | A raster's values at points between its cell centers. NaN where the point's own cell has no data or it is outside. |
+| `nearest_within` | For each point, the value of the nearest source within a limit, NaN beyond it. |
+| `smooth_ground` | The ground along a line smoothed by a weighted straight-line fit around each trace; a steady slope stays exact. |
+| `RASTER_REACH_M`, `GPS_REACH_M` | How far either side the fit reaches: 1 m for a raster, 2 m for GPS altitude. |
+
 ### `nsgeo.velocity`
 
 Wave velocity and time-to-depth conversion.
