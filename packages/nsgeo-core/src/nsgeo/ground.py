@@ -15,6 +15,7 @@ import numpy as np
 from nsgeo.elevation import GPS, UNITS, ElevationSetting
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
+from nsgeo.geometry.spacing import MIN_GAP_M, gap_steps
 from nsgeo.geometry.track import TrackFix, TrackPlacement
 from nsgeo.io.dzg import RTK_FIXED
 from nsgeo.model.survey import Line
@@ -348,6 +349,9 @@ def steep_stretches(
     between lines as well as along them; a line with no neighbor gives the slope
     along it. The radius is half `SLOPE_SPAN_M`, or 1.25 line spacings where
     that is more.
+
+    A long empty step in `along_m`, such as a GPS carry, has no slope and always
+    parts two stretches.
     """
     radius = max(SLOPE_SPAN_M / 2.0, 1.25 * spacing_m)
     known = [np.isfinite(ground[key]) for key in xy]
@@ -363,27 +367,44 @@ def steep_stretches(
         along = np.asarray(along_m[key], dtype=float)[order]
         if not along.size:
             continue
-        samples = np.append(np.arange(along[0], along[-1], _SLOPE_STEP_M), along[-1])
-        # The trace at or before each sample stands for it.
-        traces = order[np.clip(np.searchsorted(along, samples, side="right") - 1, 0, None)]
+        empty = gap_steps(along) & (np.diff(along) >= MIN_GAP_M - 1e-9)
         found: list[SteepStretch] = []
-        joining = False  # the sample before this one was steep
-        for metres, i in zip(samples.tolist(), traces.tolist()):
-            slope = 0.0
-            if np.isfinite(ground[key][i]):
-                slope = _slope_at(xy[key][i], points, heights, radius)
-            if slope <= STEEP:
-                joining = False
-                continue
-            if found and (joining or metres - found[-1].last_m < _JOIN_M):
-                last = found[-1]
-                found[-1] = SteepStretch(last.first_m, metres, max(last.steepest, slope))
-            else:
-                found.append(SteepStretch(metres, metres, slope))
-            joining = True
+        for run in np.split(order, np.flatnonzero(empty) + 1):
+            found += _steep_in_run(run, xy[key], ground[key], along_m[key], points, heights, radius)
         if found:
             out[key] = tuple(found)
     return out
+
+
+def _steep_in_run(
+    run: np.ndarray,
+    xy: np.ndarray,
+    ground: np.ndarray,
+    along_m: np.ndarray,
+    points: np.ndarray,
+    heights: np.ndarray,
+    radius: float,
+) -> list[SteepStretch]:
+    """The steep stretches of the traces `run`, in order along the line and with
+    no long empty step between them."""
+    along = np.asarray(along_m, dtype=float)[run]
+    count = np.ceil((along[-1] - along[0]) / _SLOPE_STEP_M)
+    samples = np.append(along[0] + _SLOPE_STEP_M * np.arange(count), along[-1])
+    # The trace at or before each sample stands for it.
+    traces = run[np.searchsorted(along, samples + 1e-9, side="right") - 1]
+    found: list[SteepStretch] = []
+    for metres, i in zip(samples.tolist(), traces.tolist()):
+        if not np.isfinite(ground[i]):
+            continue
+        slope = _slope_at(xy[i], points, heights, radius)
+        if slope <= STEEP:
+            continue
+        if found and metres - found[-1].last_m < _JOIN_M - 1e-9:
+            last = found[-1]
+            found[-1] = SteepStretch(last.first_m, metres, max(last.steepest, slope))
+        else:
+            found.append(SteepStretch(metres, metres, slope))
+    return found
 
 
 def _slope_at(at: np.ndarray, points: np.ndarray, heights: np.ndarray, radius: float) -> float:

@@ -421,6 +421,60 @@ def test_ground_with_gaps_is_measured_where_it_is():
     assert steep_stretches(xy, ground, distance, spacing_m=0.5) == {}
 
 
+def _carried_line(before, after, *, carry, length=5.3):
+    """One line of two parts `length` long, of slopes `before` and `after`, with
+    `carry` meters between them where no trace was recorded."""
+    part = np.linspace(0.0, length, 266)
+    along = np.concatenate([part, length + carry + part])
+    rise = np.concatenate([before * part, before * length + after * part])
+    xy = np.column_stack([500.0 + along, np.full(along.size, 700.0)])
+    return {"L0": xy}, {"L0": 100.0 + rise}, {"L0": along}
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "expected"),
+    [
+        (0.15, 0.0, [(0.0, 5.3)]),
+        (0.0, 0.15, [(25.3, 30.6)]),
+        (0.15, 0.15, [(0.0, 5.3), (25.3, 30.6)]),
+    ],
+)
+def test_no_slope_is_reported_across_a_carry(before, after, expected):
+    lines = _carried_line(before, after, carry=20.0)
+    found = steep_stretches(*lines, spacing_m=0.5)["L0"]
+    assert [(s.first_m, s.last_m) for s in found] == [pytest.approx(e) for e in expected]
+    assert [s.steepest for s in found] == [pytest.approx(0.15, abs=0.001)] * len(expected)
+
+
+def test_a_short_carry_still_parts_two_stretches():
+    lines = _carried_line(0.15, 0.15, carry=0.7)
+    found = steep_stretches(*lines, spacing_m=0.5)["L0"]
+    assert [(s.first_m, s.last_m) for s in found] == [
+        pytest.approx((0.0, 5.3)),
+        pytest.approx((6.0, 11.3)),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("length", "holes", "expected"),
+    [
+        # 1.0 m apart: parted
+        (10.0, [2.0, 4.5, 7.0], [(0.0, 1.5), (2.5, 4.0), (5.0, 6.5), (7.5, 10.0)]),
+        # 0.8 m apart: joined
+        (10.3, [10.0], [(0.0, 10.3)]),
+    ],
+)
+def test_joining_does_not_depend_on_where_the_line_starts(length, holes, expected):
+    xy, ground, distance = _level_lines(lambda east, north: 100.0 + 0.15 * east, n=1, length=length)
+    for hole in holes:
+        ground["L0"][np.abs(distance["L0"] - hole) < 0.1] = np.nan
+    for start in np.arange(100) / 100.0:
+        found = steep_stretches(xy, ground, {"L0": distance["L0"] + start}, spacing_m=0.5)["L0"]
+        assert [(s.first_m - start, s.last_m - start) for s in found] == [
+            pytest.approx(e, abs=1e-6) for e in expected
+        ], start
+
+
 def _read(values, filled=()):
     values = np.asarray(values, dtype=float)
     flags = np.zeros(values.size, dtype=bool)
