@@ -64,8 +64,9 @@ _COMPARE_MIN = 10
 #: The smoothing fit is worked out this often along a line and joined by
 #: straight lines between.
 _STEP_M = 0.1
-#: How many points `nearest_within` searches for at once.
-_CHUNK = 512
+#: How many points `nearest_within` searches for at once. A chunk's points and
+#: the sources near them are all paired up, so a small one keeps that table short.
+_CHUNK = 128
 #: GPS ground that fills other traces is thinned to one source this often.
 _SOURCE_STEP_M = 0.05
 
@@ -141,9 +142,12 @@ def nearest_within(
         near = np.flatnonzero(((sources >= low) & (sources <= high)).all(axis=1))
         if not near.size:
             continue
-        dx = chunk[:, None, 0] - sources[None, near, 0]
-        dy = chunk[:, None, 1] - sources[None, near, 1]
-        distance = dx * dx + dy * dy
+        # Squared in place: the fewer large arrays made, the quicker the search.
+        distance = chunk[:, None, 0] - sources[near, 0]
+        distance *= distance
+        dy = chunk[:, None, 1] - sources[near, 1]
+        dy *= dy
+        distance += dy
         best = np.argmin(distance, axis=1)
         within = distance[np.arange(here.size), best] <= limit * limit
         out[start + here[within]] = values[near[best[within]]]
