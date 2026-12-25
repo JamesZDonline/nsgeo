@@ -401,7 +401,7 @@ What a project stores for drawing a grid in elevation: the grid's setting and ea
 
 ### `nsgeo.ground`
 
-Working out the ground under each trace from plain numbers; it never sees a raster file.
+Working out the ground under each trace from plain numbers, and its slope; it never sees a raster file.
 
 | Name | Purpose |
 |---|---|
@@ -413,6 +413,10 @@ Working out the ground under each trace from plain numbers; it never sees a rast
 | `nearest_within` | For each point, the value of the nearest source within a limit, NaN beyond it. |
 | `smooth_ground` | The ground along a line smoothed by a weighted straight-line fit around each trace; a steady slope stays exact. |
 | `RASTER_REACH_M`, `GPS_REACH_M` | How far either side the fit reaches: 1 m for a raster, 2 m for GPS altitude. |
+| `steep_stretches`, `SteepStretch` | The parts of each line where the ground, measured along and between lines, is steeper than `STEEP`. |
+| `STEEP`, `SLOPE_SPAN_M` | The gradient above which ground is steep (0.10), and about how far the slope is measured over (3 m). |
+| `compare_sources`, `Agreement` | GPS altitude minus a raster over the traces both measured: the median, the spread and the count; `None` with too few. |
+| `DISAGREE_M` | A median difference above this (0.25 m) means the two sources do not agree. |
 
 ### `nsgeo.velocity`
 

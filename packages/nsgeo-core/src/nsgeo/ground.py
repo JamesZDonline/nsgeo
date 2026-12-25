@@ -1,4 +1,4 @@
-"""Working the ground under each trace out: sampling, filling and smoothing.
+"""Working the ground under each trace out: sampling, filling, smoothing and slope.
 
 Numpy only, and it never sees a raster file: whoever reads one hands the core a
 function that returns heights at points (`RasterReader`). What is stored from
@@ -20,21 +20,43 @@ from nsgeo.io.dzg import RTK_FIXED
 from nsgeo.model.survey import Line
 
 __all__ = [
+    "Agreement",
+    "DISAGREE_M",
     "GPS_REACH_M",
     "GroundRead",
     "RASTER_REACH_M",
     "RasterReader",
+    "SLOPE_SPAN_M",
+    "STEEP",
+    "SteepStretch",
     "bilinear",
+    "compare_sources",
     "gps_problem",
     "nearest_within",
     "read_grounds",
     "smooth_ground",
+    "steep_stretches",
 ]
 
 #: How far either side of a trace the smoothing fit reaches, in meters: GPS
 #: altitude is noisier than a raster, so it reaches farther.
 RASTER_REACH_M = 1.0
 GPS_REACH_M = 2.0
+
+#: A gradient above this is steep: hanging traces from it is no longer close.
+STEEP = 0.10
+#: The slope is measured over about this far, so noise is not read as slope.
+SLOPE_SPAN_M = 3.0
+#: Two sources whose median difference is above this do not agree.
+DISAGREE_M = 0.25
+
+#: The slope is worked out this often along a line, from ground thinned to one
+#: source per `_SLOPE_SOURCE_M`; steep parts closer than `_JOIN_M` are one.
+_SLOPE_STEP_M = 0.5
+_SLOPE_SOURCE_M = 0.1
+_JOIN_M = 1.0
+#: The fewest traces two sources are compared over.
+_COMPARE_MIN = 10
 
 #: The smoothing fit is worked out this often along a line and joined by
 #: straight lines between.
@@ -296,3 +318,107 @@ def _gps_grounds(
             filled[traces] = np.isfinite(found)
         out[key] = GroundRead(values, filled)
     return out
+
+
+@dataclass(frozen=True)
+class SteepStretch:
+    """One steep part of a line: where it starts and ends, in the line's own
+    meters, and the steepest gradient found in it."""
+
+    first_m: float
+    last_m: float
+    steepest: float
+
+
+def steep_stretches(
+    xy: Mapping[str, np.ndarray],
+    ground: Mapping[str, np.ndarray],
+    along_m: Mapping[str, np.ndarray],
+    *,
+    spacing_m: float,
+) -> dict[str, tuple[SteepStretch, ...]]:
+    """Where each line of a grid is steeper than `STEEP`, by line key; a line
+    with no steep part is not listed.
+
+    `xy` (n, 2), `ground` and `along_m` are by trace. The slope at a point is
+    that of a plane fitted to all the grid's ground around it, so it counts
+    between lines as well as along them; a line with no neighbor gives the slope
+    along it. The radius is half `SLOPE_SPAN_M`, or 1.25 line spacings where
+    that is more.
+    """
+    radius = max(SLOPE_SPAN_M / 2.0, 1.25 * spacing_m)
+    known = [np.isfinite(ground[key]) for key in xy]
+    points = np.concatenate([xy[key][k] for key, k in zip(xy, known)] or [np.zeros((0, 2))])
+    heights = np.concatenate([ground[key][k] for key, k in zip(xy, known)] or [np.zeros(0)])
+    if not heights.size:
+        return {}
+    kept = np.unique(np.floor(points / _SLOPE_SOURCE_M), axis=0, return_index=True)[1]
+    points, heights = points[kept], heights[kept]
+    out = {}
+    for key in xy:
+        order = np.argsort(along_m[key], kind="stable")
+        along = np.asarray(along_m[key], dtype=float)[order]
+        if not along.size:
+            continue
+        samples = np.append(np.arange(along[0], along[-1], _SLOPE_STEP_M), along[-1])
+        # The trace at or before each sample stands for it.
+        traces = order[np.clip(np.searchsorted(along, samples, side="right") - 1, 0, None)]
+        found: list[SteepStretch] = []
+        joining = False  # the sample before this one was steep
+        for metres, i in zip(samples.tolist(), traces.tolist()):
+            slope = 0.0
+            if np.isfinite(ground[key][i]):
+                slope = _slope_at(xy[key][i], points, heights, radius)
+            if slope <= STEEP:
+                joining = False
+                continue
+            if found and (joining or metres - found[-1].last_m < _JOIN_M):
+                last = found[-1]
+                found[-1] = SteepStretch(last.first_m, metres, max(last.steepest, slope))
+            else:
+                found.append(SteepStretch(metres, metres, slope))
+            joining = True
+        if found:
+            out[key] = tuple(found)
+    return out
+
+
+def _slope_at(at: np.ndarray, points: np.ndarray, heights: np.ndarray, radius: float) -> float:
+    """The gradient of the plane fitted to the ground within `radius` of `at`."""
+    offset = points - at
+    near = np.flatnonzero((offset * offset).sum(axis=1) <= radius * radius)
+    if near.size < 2:
+        return 0.0
+    design = np.column_stack([np.ones(near.size), offset[near]])
+    # `rcond` leaves out a direction the points do not spread in, so a lone line
+    # gives the slope along it rather than noise across it.
+    plane = np.linalg.lstsq(design, heights[near], rcond=1e-6)[0]
+    return float(np.hypot(plane[1], plane[2]))
+
+
+@dataclass(frozen=True)
+class Agreement:
+    """How GPS altitude reads against a raster: the median of GPS minus raster,
+    the median distance from that median, and how many traces were compared."""
+
+    median_m: float
+    spread_m: float
+    n: int
+
+
+def compare_sources(
+    gps: Mapping[str, GroundRead], raster: Mapping[str, GroundRead]
+) -> Agreement | None:
+    """GPS minus raster over the traces where both have a ground of their own,
+    or None with fewer than 10 of them."""
+    differences = [np.zeros(0)]
+    for key in gps.keys() & raster.keys():
+        a, b = gps[key], raster[key]
+        use = np.isfinite(a.values) & np.isfinite(b.values) & ~a.filled & ~b.filled
+        differences.append(a.values[use] - b.values[use])
+    difference = np.concatenate(differences)
+    if difference.size < _COMPARE_MIN:
+        return None
+    median = float(np.median(difference))
+    spread = float(np.median(np.abs(difference - median)))
+    return Agreement(median, spread, int(difference.size))

@@ -13,13 +13,19 @@ from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
 from nsgeo.geometry.track import TrackFix, TrackPlacement
 from nsgeo.ground import (
+    DISAGREE_M,
     GPS_REACH_M,
     RASTER_REACH_M,
+    SLOPE_SPAN_M,
+    STEEP,
+    GroundRead,
     bilinear,
+    compare_sources,
     gps_problem,
     nearest_within,
     read_grounds,
     smooth_ground,
+    steep_stretches,
 )
 from nsgeo.io.dzt import read_header
 from nsgeo.model.survey import Line
@@ -314,3 +320,134 @@ def test_gps_problem_says_why(make):
     poor = make(dataclasses.replace(placement, fixes=one))
     assert gps_problem([tape, poor]) == "no line has two or more RTK-fixed altitudes"
     assert gps_problem([tape, poor, make(placement)]) == ""
+
+
+def test_the_slope_constants():
+    assert (STEEP, SLOPE_SPAN_M, DISAGREE_M) == (0.10, 3.0, 0.25)
+
+
+def _level_lines(height, *, n=5, apart=0.5, length=10.0):
+    """`n` lines running east, `apart` meters apart going north, with the ground
+    `height(east, north)` under them."""
+    along = np.linspace(0.0, length, 501)
+    xy, ground, distance = {}, {}, {}
+    for i in range(n):
+        key = f"L{i}"
+        xy[key] = np.column_stack([500.0 + along, np.full(along.size, 700.0 + i * apart)])
+        ground[key] = height(along, np.full(along.size, i * apart))
+        distance[key] = along
+    return xy, ground, distance
+
+
+def test_a_gentle_plane_has_no_steep_stretch():
+    lines = _level_lines(lambda east, north: 100.0 + 0.09 * east)
+    assert steep_stretches(*lines, spacing_m=0.5) == {}
+
+
+def test_a_slope_between_the_lines_counts():
+    lines = _level_lines(lambda east, north: 100.0 + 0.12 * north)
+    found = steep_stretches(*lines, spacing_m=0.5)
+    assert sorted(found) == ["L0", "L1", "L2", "L3", "L4"]
+    for stretches in found.values():
+        (stretch,) = stretches
+        assert (stretch.first_m, stretch.last_m) == (0.0, 10.0)
+        assert stretch.steepest == pytest.approx(0.12, abs=0.001)
+
+
+def _ramp(east, north):
+    return 100.0 + 0.15 * (np.clip(east, 6.0, 10.0) - 6.0)
+
+
+def test_a_steep_part_is_located():
+    found = steep_stretches(*_level_lines(_ramp, length=16.0), spacing_m=0.5)
+    assert len(found) == 5
+    for stretches in found.values():
+        (stretch,) = stretches
+        assert stretch.first_m == pytest.approx(6.0, abs=0.75)
+        assert stretch.last_m == pytest.approx(10.0, abs=0.75)
+        assert stretch.steepest == pytest.approx(0.15, abs=0.01)
+
+
+def test_a_line_walked_backward_reports_the_same_metres():
+    xy, ground, distance = _level_lines(_ramp, n=1, length=16.0)
+    forward = steep_stretches(xy, ground, distance, spacing_m=0.5)
+    backward = steep_stretches(
+        {"L0": xy["L0"][::-1]},
+        {"L0": ground["L0"][::-1]},
+        {"L0": distance["L0"][::-1]},
+        spacing_m=0.5,
+    )
+    (one,), (two,) = forward["L0"], backward["L0"]
+    assert (two.first_m, two.last_m) == (one.first_m, one.last_m)
+    assert two.steepest == pytest.approx(one.steepest)
+
+
+def test_steep_parts_close_together_are_one_stretch():
+    def two_ramps(east, north):
+        return 100.0 + 0.15 * (np.clip(east, 4.0, 6.0) - 4.0 + np.clip(east, 6.5, 9.0) - 6.5)
+
+    (stretch,) = steep_stretches(*_level_lines(two_ramps, length=16.0), spacing_m=0.5)["L2"]
+    assert stretch.first_m < 5.0 and stretch.last_m > 8.0
+
+
+def test_noise_is_not_slope():
+    rng = np.random.default_rng(1)
+
+    def noisy(east, north):
+        return smooth_ground(east, 100.0 + rng.normal(0.0, 0.01, east.size), GPS_REACH_M)
+
+    assert steep_stretches(*_level_lines(noisy), spacing_m=0.5) == {}
+
+
+def test_one_line_alone_uses_the_slope_along_it():
+    lines = _level_lines(lambda east, north: 100.0 + 0.12 * east, n=1)
+    (stretch,) = steep_stretches(*lines, spacing_m=0.5)["L0"]
+    assert stretch.steepest == pytest.approx(0.12, abs=0.001)
+
+
+def test_lines_farther_apart_than_the_span_still_see_each_other():
+    lines = _level_lines(lambda east, north: 100.0 + 0.12 * north, apart=2.0)
+    found = steep_stretches(*lines, spacing_m=2.0)
+    assert len(found) == 5
+    assert found["L2"][0].steepest == pytest.approx(0.12, abs=0.001)
+
+
+def test_ground_with_gaps_is_measured_where_it_is():
+    xy, ground, distance = _level_lines(lambda east, north: 100.0 + 0.12 * east, n=1)
+    ground["L0"] = np.where(distance["L0"] > 6.0, np.nan, ground["L0"])
+    (stretch,) = steep_stretches(xy, ground, distance, spacing_m=0.5)["L0"]
+    assert stretch.first_m == 0.0 and stretch.last_m == pytest.approx(6.0, abs=0.25)
+    ground["L0"] = np.full(ground["L0"].size, np.nan)
+    assert steep_stretches(xy, ground, distance, spacing_m=0.5) == {}
+
+
+def _read(values, filled=()):
+    values = np.asarray(values, dtype=float)
+    flags = np.zeros(values.size, dtype=bool)
+    flags[list(filled)] = True
+    return GroundRead(values, flags)
+
+
+def test_sources_that_agree_and_that_do_not():
+    base = 100.0 + 0.01 * np.arange(20)
+    agreement = compare_sources({"a": _read(base + 0.03)}, {"a": _read(base)})
+    assert agreement.median_m == pytest.approx(0.03)
+    assert agreement.spread_m == pytest.approx(0.0, abs=1e-9)
+    assert agreement.n == 20
+
+    off = base + 0.03
+    off[0] = 500.0  # a filled trace is not compared
+    agreement = compare_sources({"a": _read(off, filled=[0])}, {"a": _read(base)})
+    assert agreement.n == 19 and agreement.median_m == pytest.approx(0.03)
+    agreement = compare_sources({"a": _read(off)}, {"a": _read(base, filled=[0])})
+    assert agreement.n == 19
+
+    spread = base + np.where(np.arange(20) % 2, 0.5, 0.3)
+    agreement = compare_sources({"a": _read(spread)}, {"a": _read(base)})
+    assert agreement.median_m == pytest.approx(0.4)
+    assert agreement.spread_m == pytest.approx(0.1)
+
+    nine = base.copy()
+    nine[9:] = np.nan
+    assert compare_sources({"a": _read(nine)}, {"a": _read(base)}) is None
+    assert compare_sources({"a": _read(base)}, {"b": _read(base)}) is None
