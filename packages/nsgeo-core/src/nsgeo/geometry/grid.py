@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from nsgeo.elevation import ElevationSetting
 from nsgeo.geometry.affine import local_axes, local_to_world, world_to_local
 from nsgeo.velocity import VelocityModel
 from nsgeo.velocity_source import VelocitySource
@@ -31,6 +32,8 @@ class Grid:
     velocity: VelocityModel | None = None
     velocity_source: VelocitySource | None = None
     instrument: str = "gpr"
+    #: None until the grid is first given one (M20, #216).
+    elevation: ElevationSetting | None = None
 
     def __post_init__(self) -> None:
         if self.instrument not in INSTRUMENTS:

@@ -16,10 +16,12 @@ from tests.public_modules import public_modules
 README = Path(__file__).resolve().parents[1] / "README.md"
 EXPECTED_PUBLIC = {
     "destagger",
+    "elevation",
     "io",
     "mag",
     "model",
     "geometry",
+    "ground",
     "hyperbola_trace",
     "processing",
     "slices",

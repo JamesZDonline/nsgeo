@@ -210,3 +210,19 @@ def test_real_header_suggestion_puts_the_top_of_the_record_below_zero_depth():
     m = VelocityModel.from_dielectric(h.epsr)
     top = float(m.depth_at(np.array([h.position_ns]))[0])
     assert -0.46 < top < -0.43  # -11.09 ns at 0.0801 m/ns
+
+
+def test_time_at_inverts_depth_at_for_a_constant_velocity():
+    m = VelocityModel.constant(0.075)
+    np.testing.assert_allclose(m.time_at(np.array([0.0, 0.75])), [0.0, 20.0])
+
+
+def test_time_at_inverts_depth_at_through_layers():
+    m = VelocityModel(((0.0, 0.1), (10.0, 0.06), (30.0, 0.14)))
+    t = np.sort(np.concatenate([np.linspace(-5, 80, 500), [0.0, 10.0, 30.0]]))
+    np.testing.assert_allclose(m.time_at(m.depth_at(t)), t, rtol=0, atol=1e-9)
+
+
+def test_time_at_keeps_nan():
+    m = VelocityModel(((0.0, 0.1), (10.0, 0.06)))
+    assert np.isnan(m.time_at(np.array([np.nan]))[0])

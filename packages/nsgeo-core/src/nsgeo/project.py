@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from nsgeo.elevation import ElevationSetting, Ground
 from nsgeo.geometry.grid import INSTRUMENTS, Grid
 from nsgeo.geometry.placement import GridPlacement
 from nsgeo.geometry.track import ANCHOR_RTK, TrackFix, TrackPlacement
@@ -84,6 +85,10 @@ MEAN_RECORD_SCHEMA_VERSION = TRACK_ANCHOR_SCHEMA_VERSION + 1
 #: as 1 to 7. The mean-record version (#312) merged first, so this one chains
 #: from it.
 ANTENNA_SEP_SCHEMA_VERSION = MEAN_RECORD_SCHEMA_VERSION + 1
+#: A site with any grid elevation setting saves as 9 (#216): an older build
+#: would drop the setting and the stored ground on its next save. Any other
+#: site still saves as 1 to 8.
+ELEVATION_SCHEMA_VERSION = ANTENNA_SEP_SCHEMA_VERSION + 1
 READABLE_SCHEMA_VERSIONS = (
     SCHEMA_VERSION,
     CUTS_SCHEMA_VERSION,
@@ -93,6 +98,7 @@ READABLE_SCHEMA_VERSIONS = (
     TRACK_ANCHOR_SCHEMA_VERSION,
     MEAN_RECORD_SCHEMA_VERSION,
     ANTENNA_SEP_SCHEMA_VERSION,
+    ELEVATION_SCHEMA_VERSION,
 )
 
 
@@ -146,6 +152,8 @@ def _grid_to_dict(grid: Grid) -> dict[str, Any]:
         doc["instrument"] = grid.instrument
     if grid.velocity_source is not None:
         doc["velocity_source"] = grid.velocity_source.to_dict()
+    if grid.elevation is not None:
+        doc["elevation"] = grid.elevation.to_dict()
     return doc
 
 
@@ -172,6 +180,14 @@ def _grid_from_dict(doc: dict[str, Any]) -> Grid:
             raise ProjectError(
                 f"invalid velocity source for grid {doc.get('id', '<unknown>')!r}: {exc}"
             ) from exc
+    elevation = None
+    if "elevation" in doc:
+        try:
+            elevation = ElevationSetting.from_dict(doc["elevation"])
+        except (KeyError, OverflowError, TypeError, ValueError) as exc:
+            raise ProjectError(
+                f"invalid elevation setting for grid {doc.get('id', '<unknown>')!r}: {exc}"
+            ) from exc
     return Grid(
         id=doc["id"],
         origin=(float(doc["origin"][0]), float(doc["origin"][1])),
@@ -183,6 +199,7 @@ def _grid_from_dict(doc: dict[str, Any]) -> Grid:
         velocity=velocity,
         instrument=instrument,
         velocity_source=source,
+        elevation=elevation,
     )
 
 
@@ -509,6 +526,8 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
             entry["real_carries"] = [list(pair) for pair in line.real_carries]
         if line.antenna_sep_m is not None:
             entry["antenna_sep_m"] = line.antenna_sep_m
+        if line.ground is not None:
+            entry["ground"] = line.ground.to_dict()
         lines_data.append(entry)
 
     orphans = sorted(set(site.stacks) - set(keys_written))
@@ -552,7 +571,9 @@ def save_site(site: Site, path: str | Path, *, allow_absolute: bool = False) -> 
     )
     # The highest feature the site holds names the version, so a build that
     # cannot read that feature refuses the file instead of dropping it.
-    if _has_antenna_sep(site):
+    if any(g.elevation is not None for g in site.grids):
+        version = ELEVATION_SCHEMA_VERSION
+    elif _has_antenna_sep(site):
         version = ANTENNA_SEP_SCHEMA_VERSION
     elif has_mean:
         version = MEAN_RECORD_SCHEMA_VERSION
@@ -1130,6 +1151,24 @@ def _relocate_doc(
     return doc, {old: new for old, new in renamed.items() if old != new}
 
 
+def _load_ground(entry: dict[str, Any], line: Line, notes: list[str]) -> Ground | None:
+    """A line's stored ground, or None when it has none or the file now holds
+    another number of traces than it was read for (noted)."""
+    if "ground" not in entry:
+        return None
+    try:
+        ground = Ground.from_dict(entry["ground"])
+    except (KeyError, OverflowError, TypeError, ValueError) as exc:
+        raise ProjectError(f"invalid stored ground for line {entry['path']!r}: {exc}") from exc
+    if ground.n_traces != line.n_traces:
+        notes.append(
+            f"{line.path.name}: its stored ground was for {ground.n_traces} traces, "
+            f"and the file holds {line.n_traces}, so it was dropped."
+        )
+        return None
+    return ground
+
+
 def load_site(path: str | Path, *, relocated: Mapping[str, str | Path] | None = None) -> Site:
     """Read a site from its survey definition file. Never writes it.
 
@@ -1215,6 +1254,7 @@ def load_site(path: str | Path, *, relocated: Mapping[str, str | Path] | None = 
         trims = _load_trims(entry, "trims", line, load_notes)
         kept = _load_trims(entry, "kept", line, load_notes)
         real_carries = _load_real_carries(entry)
+        ground = _load_ground(entry, line, load_notes)
         lines.append(
             dataclasses.replace(
                 line,
@@ -1225,6 +1265,7 @@ def load_site(path: str | Path, *, relocated: Mapping[str, str | Path] | None = 
                 kept=kept,
                 real_carries=real_carries,
                 antenna_sep_m=antenna_sep,
+                ground=ground,
             )
         )
         if "stack" in entry:

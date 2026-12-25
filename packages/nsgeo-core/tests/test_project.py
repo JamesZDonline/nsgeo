@@ -130,9 +130,9 @@ def test_rejects_future_schema_version(tmp_path, site):
     out = tmp_path / "survey.nsgeo.json"
     save_site(site, out)
     doc = json.loads(out.read_text())
-    doc["schema_version"] = 9
+    doc["schema_version"] = 10
     out.write_text(json.dumps(doc))
-    with pytest.raises(ProjectError, match="schema version 9"):
+    with pytest.raises(ProjectError, match="schema version 10"):
         load_site(out)
 
 
@@ -887,18 +887,18 @@ def test_cuts_round_trip_and_bump_the_schema_only_when_present(tmp_path):
     assert load_site(path).cuts == []
 
 
-def test_loads_schema_1_to_8_and_refuses_9(tmp_path):
-    assert READABLE_SCHEMA_VERSIONS == (1, 2, 3, 4, 5, 6, 7, 8)
+def test_loads_schema_1_to_9_and_refuses_10(tmp_path):
+    assert READABLE_SCHEMA_VERSIONS == (1, 2, 3, 4, 5, 6, 7, 8, 9)
     path = tmp_path / "survey.nsgeo.json"
     save_site(_cut_site(), path)
     doc = json.loads(path.read_text())
-    for version, ok in [*((v, True) for v in range(1, 9)), (9, False)]:
+    for version, ok in [*((v, True) for v in range(1, 10)), (10, False)]:
         doc["schema_version"] = version
         path.write_text(json.dumps(doc))
         if ok:
             load_site(path)
         else:
-            with pytest.raises(ProjectError, match="schema version 9"):
+            with pytest.raises(ProjectError, match="schema version 10"):
                 load_site(path)
 
 
@@ -1069,9 +1069,9 @@ def test_a_site_loads_and_a_newer_schema_version_is_refused(tmp_path, site):
     save_site(site, out)
     load_site(out)
     doc = json.loads(out.read_text())
-    doc["schema_version"] = 9
+    doc["schema_version"] = 10
     out.write_text(json.dumps(doc))
-    with pytest.raises(ProjectError, match="schema version 9"):
+    with pytest.raises(ProjectError, match="schema version 10"):
         load_site(out)
 
 
@@ -1644,16 +1644,16 @@ def test_travel_shift_and_grid_id_are_written_only_when_set(tmp_path):
     assert back.travel_shift == 0.24 and back.grid_id == "G1"
 
 
-def test_schema_4_is_readable_and_9_is_not(tmp_path):
-    assert 4 in READABLE_SCHEMA_VERSIONS and 9 not in READABLE_SCHEMA_VERSIONS
+def test_schema_4_is_readable_and_10_is_not(tmp_path):
+    assert 4 in READABLE_SCHEMA_VERSIONS and 10 not in READABLE_SCHEMA_VERSIONS
     site, _ = _gps_site(tmp_path)
     out = tmp_path / "survey.nsgeo.json"
     save_site(site, out)
     assert load_site(out).lines
     doc = json.loads(out.read_text())
-    doc["schema_version"] = 9
+    doc["schema_version"] = 10
     out.write_text(json.dumps(doc))
-    with pytest.raises(ProjectError, match="schema version 9"):
+    with pytest.raises(ProjectError, match="schema version 10"):
         load_site(out)
 
 

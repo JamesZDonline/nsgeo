@@ -574,3 +574,10 @@ def test_not_carries_are_sorted_and_checked():
             ValueError, match="a rejected carry needs two trace numbers, the first below the second"
         ):
             _carry_track(not_carries=bad)
+
+
+def test_walked_is_the_distance_without_the_destagger(header):
+    plain = _track(L_SHAPE)
+    shifted = _track(L_SHAPE, travel_shift=0.5)
+    np.testing.assert_allclose(shifted.walked(81, header), plain.distance_along(81, header))
+    np.testing.assert_allclose(shifted.distance_along(81, header) - shifted.walked(81, header), 0.5)

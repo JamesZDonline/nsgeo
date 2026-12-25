@@ -124,7 +124,7 @@ Coordinate frames and trace placement.
 |---|---|
 | `ANCHOR_ALL` | `TrackPlacement.anchor_on` for a line without RTK: every fix with a position places traces. |
 | `ANCHOR_RTK` | `TrackPlacement.anchor_on` for a line with RTK: only RTK-fixed fixes place traces (the default). |
-| `Grid` | A survey grid: origin, azimuth, size, CRS, default line spacing and an optional velocity model. |
+| `Grid` | A survey grid: origin, azimuth, size, CRS, default line spacing, and an optional velocity model and elevation setting. |
 | `GridFit` | The result of fitting a grid to corner points. |
 | `GridPlacement` | A line positioned parametrically within a grid frame. |
 | `INSTRUMENTS` | The instrument names a `Grid` accepts, in order: `gpr`, `mag`. |
@@ -385,6 +385,39 @@ Each trace's amplitude spectrum in dB, for the Profile panel's Spectrum view.
 | `TAPER_FRAC` | The fraction of each trace faded at each end (0.1). |
 | `OPEN_FLOOR_DB` | How far below its peak the average spectrum may fall and stay in the opening view (60 dB). |
 
+### `nsgeo.elevation`
+
+What a project stores for drawing a grid in elevation: the grid's setting and each line's ground. Working the ground out is `nsgeo.ground`.
+
+| Name | Purpose |
+|---|---|
+| `ElevationSetting` | A grid's setting, kept on `Grid.elevation`: on or off, the source (a raster or GPS altitude), the raster's name, path, unit and datum, the fill distance and the antenna height. `read_key` is what the ground depends on. |
+| `RASTER`, `GPS` | The two sources: `"raster"` and `"gps"`. |
+| `UNITS` | Meters in one unit of a raster's heights: `"m"`, `"us-ft"`, `"ft"`. |
+| `DEFAULT_FILL_M` | The fill distance a setting starts with (2.0 m). |
+| `Ground` | A line's ground by trace, kept on `Line.ground`: the few traces that rebuild it, which traces were filled, its source and its stamp. `build` makes one from a height per trace; `at_traces` gives the heights back, NaN where there is none. |
+| `REBUILD_M` | A stored ground rebuilds to within this (0.001 m). |
+| `ground_stamp` | A hash of what places a line and of what a setting's ground depends on; a `Ground` whose stamp still matches belongs to the line. |
+
+### `nsgeo.ground`
+
+Working out the ground under each trace from plain numbers, and its slope; it never sees a raster file.
+
+| Name | Purpose |
+|---|---|
+| `read_grounds` | The ground under every trace of one grid's lines, from a raster or from GPS altitude: smoothed, converted to meters, and filled from nearby ground for GPS. |
+| `GroundRead` | One line's ground as read: a height and a filled flag per trace; `covered` when some trace has one. |
+| `RasterReader` | The function a caller gives `read_grounds` to read a raster: points, their CRS and the fill distance to heights and which were filled. |
+| `gps_problem` | Why GPS altitude cannot give a grid's lines a ground, or `""`. |
+| `bilinear` | A raster's values at points between its cell centers. NaN where the point's own cell has no data or it is outside. |
+| `nearest_within` | For each point, the value of the nearest source within a limit, NaN beyond it. |
+| `smooth_ground` | The ground along a line smoothed by a weighted straight-line fit around each trace; a steady slope stays exact. |
+| `RASTER_REACH_M`, `GPS_REACH_M` | How far either side the fit reaches: 1 m for a raster, 2 m for GPS altitude. |
+| `steep_stretches`, `SteepStretch` | The parts of each line where the ground, measured along and between lines, is steeper than `STEEP`. |
+| `STEEP`, `SLOPE_SPAN_M` | The gradient above which ground is steep (0.10), and about how far the slope is measured over (3 m). |
+| `compare_sources`, `Agreement` | GPS altitude minus a raster over the traces both measured: the median, the spread and the count; `None` with too few. |
+| `DISAGREE_M` | A median difference above this (0.25 m) means the two sources do not agree. |
+
 ### `nsgeo.velocity`
 
 Wave velocity and time-to-depth conversion.
@@ -392,7 +425,7 @@ Wave velocity and time-to-depth conversion.
 | Name | Purpose |
 |---|---|
 | `C_M_PER_NS` | The speed of light, in metres per nanosecond. |
-| `VelocityModel` | A layered velocity model; converts time to depth. |
+| `VelocityModel` | A layered velocity model; converts time to depth (`depth_at`) and depth back to time (`time_at`). |
 | `resolve_velocity` | The model for a line: line override, then grid, then header dielectric. |
 
 ### `nsgeo.velocity_display`
