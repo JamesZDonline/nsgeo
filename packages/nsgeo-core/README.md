@@ -405,6 +405,10 @@ Working out the ground under each trace from plain numbers; it never sees a rast
 
 | Name | Purpose |
 |---|---|
+| `read_grounds` | The ground under every trace of one grid's lines, from a raster or from GPS altitude: smoothed, converted to meters, and filled from nearby ground for GPS. |
+| `GroundRead` | One line's ground as read: a height and a filled flag per trace; `covered` when some trace has one. |
+| `RasterReader` | The function a caller gives `read_grounds` to read a raster: points, their CRS and the fill distance to heights and which were filled. |
+| `gps_problem` | Why GPS altitude cannot give a grid's lines a ground, or `""`. |
 | `bilinear` | A raster's values at points between its cell centers. NaN where the point's own cell has no data or it is outside. |
 | `nearest_within` | For each point, the value of the nearest source within a limit, NaN beyond it. |
 | `smooth_ground` | The ground along a line smoothed by a weighted straight-line fit around each trace; a steady slope stays exact. |

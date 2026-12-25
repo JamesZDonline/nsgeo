@@ -3,16 +3,28 @@
 
 from __future__ import annotations
 
+import dataclasses
 import time
 
 import numpy as np
+import pytest
+from nsgeo.elevation import GPS, ElevationSetting
+from nsgeo.geometry.grid import Grid
+from nsgeo.geometry.placement import GridPlacement
+from nsgeo.geometry.track import TrackFix, TrackPlacement
 from nsgeo.ground import (
     GPS_REACH_M,
     RASTER_REACH_M,
     bilinear,
+    gps_problem,
     nearest_within,
+    read_grounds,
     smooth_ground,
 )
+from nsgeo.io.dzt import read_header
+from nsgeo.model.survey import Line
+
+from tests.synthetic import write_dzt
 
 
 def _plane(cols, rows):
@@ -116,3 +128,189 @@ def test_smoothing_steps_over_gaps_and_standing_still():
 
     assert np.isnan(smooth_ground(distance, np.full(501, np.nan), RASTER_REACH_M)).all()
     assert smooth_ground(np.zeros(0), np.zeros(0), RASTER_REACH_M).shape == (0,)
+
+
+GRID = Grid(
+    id="G1",
+    origin=(500.0, 700.0),
+    azimuth=0.0,
+    size_x=10.0,
+    size_y=20.0,
+    crs="EPSG:32616",
+    default_spacing=0.5,
+)
+FRAMES = {"G1": GRID}
+GPS_SETTING = ElevationSetting(on=True, source=GPS)
+N = 161  # 16 m at 10 traces per meter
+
+
+@pytest.fixture
+def make(tmp_path):
+    """A line of `N` traces running north, `x` meters east of the grid's origin."""
+
+    def header(traces_per_metre):
+        path = tmp_path / f"h{traces_per_metre}.DZT"
+        write_dzt(path, np.zeros((64, 4), dtype=np.int32), traces_per_metre=traces_per_metre)
+        return read_header(path)
+
+    def line(placement, traces_per_metre=10.0):
+        h = header(traces_per_metre)
+        return Line(tmp_path / "L.DZT", h, placement, N)
+
+    return line
+
+
+def _tape_placement(x):
+    return GridPlacement("G1", "y", x)
+
+
+def _fix(x, trace, alt, quality=4):
+    m = trace / 10.0
+    return TrackFix(
+        trace=trace,
+        x=500.0 + x,
+        y=700.0 + m,
+        lat=45.0,
+        lon=10.0,
+        alt_m=alt,
+        geoid_m=-30.0,
+        quality=quality,
+    )
+
+
+def _walked_placement(x=0.0, traces=range(0, N, 5), base=200.0, **change):
+    fixes = tuple(_fix(x, t, base + 0.08 * t / 10.0) for t in traces)
+    return TrackPlacement(fixes, "EPSG:32616", "G1", **change)
+
+
+METERS = np.arange(N) / 10.0
+
+
+def test_raster_heights_are_converted_to_meters(make):
+    asked = []
+
+    def raster(points, crs, fill_m):
+        asked.append((points.shape, crs, fill_m))
+        return np.full(len(points), 100.0), np.zeros(len(points), dtype=bool)
+
+    setting = ElevationSetting(on=True, unit="us-ft", fill_m=1.5)
+    for antenna in (0.0, 1.5):
+        reads = read_grounds(
+            {"a": make(_tape_placement(0.0))},
+            FRAMES,
+            dataclasses.replace(setting, antenna_m=antenna),
+            raster,
+        )
+        np.testing.assert_allclose(reads["a"].values, 100.0 * 1200 / 3937)
+        assert reads["a"].covered and not reads["a"].filled.any()
+    assert asked[0] == ((N, 2), "EPSG:32616", 1.5)
+
+
+def test_a_line_partly_off_the_raster(make):
+    def raster(points, crs, fill_m):
+        values = np.full(len(points), 100.0)
+        values[:6] = np.nan
+        filled = np.zeros(len(points), dtype=bool)
+        filled[6:9] = True
+        return values, filled
+
+    setting = ElevationSetting(on=True)
+    read = read_grounds({"a": make(_tape_placement(0.0))}, FRAMES, setting, raster)["a"]
+    assert np.flatnonzero(np.isnan(read.values)).tolist() == [0, 1, 2, 3, 4, 5]
+    assert np.flatnonzero(read.filled).tolist() == [6, 7, 8]
+
+
+def test_a_raster_setting_needs_a_reader(make):
+    with pytest.raises(ValueError, match="raster"):
+        read_grounds({"a": make(_tape_placement(0.0))}, FRAMES, ElevationSetting(on=True))
+
+
+def test_a_line_with_no_distance_axis_gets_no_ground(make):
+    def raster(points, crs, fill_m):
+        return np.full(len(points), 100.0), np.zeros(len(points), dtype=bool)
+
+    line = make(_tape_placement(0.0), traces_per_metre=0.0)
+    for setting, reader in ((ElevationSetting(on=True), raster), (GPS_SETTING, None)):
+        read = read_grounds({"a": line}, FRAMES, setting, reader)["a"]
+        assert np.isnan(read.values).all() and read.values.shape == (N,)
+        assert not read.covered and not read.filled.any()
+
+
+def _gps_read(lines, **change):
+    setting = dataclasses.replace(GPS_SETTING, **change)
+    return read_grounds(lines, FRAMES, setting)
+
+
+def test_gps_ground_is_altitude_minus_the_antenna(make):
+    read = _gps_read({"a": make(_walked_placement())}, antenna_m=1.5)["a"]
+    np.testing.assert_allclose(read.values, 198.5 + 0.08 * METERS, rtol=0, atol=0.001)
+    assert not read.filled.any()
+
+
+def test_gps_ground_belongs_to_the_place(make):
+    line = make(_walked_placement(travel_shift=0.5))
+    read = _gps_read({"a": line})["a"]
+    own = METERS + 0.5 <= 16.0
+    np.testing.assert_allclose(
+        read.values[own], 200.0 + 0.08 * (METERS[own] + 0.5), rtol=0, atol=0.001
+    )
+    # Past the last altitude a trace takes the nearest ground.
+    assert read.filled[~own].all() and not read.filled[own].any()
+
+
+def test_only_rtk_altitudes_are_used(make):
+    placement = _walked_placement()
+    plain = _gps_read({"a": make(placement)})["a"].values
+    odd = (
+        _fix(0.0, 52, 200.0 + 0.08 * 5.2 + 3.0, quality=5),
+        _fix(0.0, 82, None),
+    )
+    fixes = tuple(sorted(placement.fixes + odd, key=lambda f: f.trace))
+    read = _gps_read({"a": make(dataclasses.replace(placement, fixes=fixes))})["a"]
+    np.testing.assert_allclose(read.values, plain, rtol=0, atol=1e-6)
+
+
+DROPOUT = (*range(0, 41, 5), *range(120, N, 5))  # no RTK between 4 m and 12 m
+
+
+def test_a_long_dropout_is_not_bridged(make):
+    read = _gps_read({"a": make(_walked_placement(traces=DROPOUT))})["a"]
+    assert np.flatnonzero(np.isnan(read.values)).tolist() == list(range(61, 100))
+    assert not read.filled.any()
+
+
+def test_a_neighbor_lines_ground_fills_a_dropout(make):
+    lines = {
+        "a": make(_walked_placement(traces=DROPOUT)),
+        "b": make(_walked_placement(x=0.5, base=210.0)),
+    }
+    read = _gps_read(lines)["a"]
+    np.testing.assert_allclose(
+        read.values[61:100], 210.0 + 0.08 * METERS[61:100], rtol=0, atol=0.001
+    )
+    assert np.flatnonzero(read.filled).tolist() == list(range(61, 100))
+
+
+def test_a_tape_line_takes_the_nearest_gps_ground(make):
+    lines = {
+        "gps": make(_walked_placement()),
+        "near": make(_tape_placement(0.5)),
+        "far": make(_tape_placement(3.0)),
+    }
+    reads = _gps_read(lines)
+    np.testing.assert_allclose(reads["near"].values, 200.0 + 0.08 * METERS, rtol=0, atol=0.005)
+    assert reads["near"].filled.all()
+    assert not reads["far"].covered and not reads["far"].filled.any()
+
+
+def test_gps_problem_says_why(make):
+    tape = make(_tape_placement(0.0))
+    assert gps_problem([]) == "no GPS lines on this grid"
+    assert gps_problem([tape]) == "no GPS lines on this grid"
+    placement = _walked_placement()
+    one = (placement.fixes[0],) + tuple(
+        dataclasses.replace(f, alt_m=None) for f in placement.fixes[1:]
+    )
+    poor = make(dataclasses.replace(placement, fixes=one))
+    assert gps_problem([tape, poor]) == "no line has two or more RTK-fixed altitudes"
+    assert gps_problem([tape, poor, make(placement)]) == ""

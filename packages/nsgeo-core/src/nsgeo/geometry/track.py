@@ -368,9 +368,14 @@ class TrackPlacement:
         steps = np.hypot(*np.diff(pos, axis=0).T) if n_traces > 1 else np.zeros(0)
         return pos, np.concatenate([[0.0], np.cumsum(steps)])
 
+    def walked(self, n_traces: int, header: RadarHeader) -> np.ndarray:
+        """(n_traces,) metres along the recorded path, without the destagger: where
+        along the walk each trace was recorded, which is where its fix belongs."""
+        return self._path(n_traces, header)[1]
+
     def distance_along(self, n_traces: int, header: RadarHeader) -> np.ndarray:
         """(n_traces,) metres walked: the cumulative path length plus travel_shift."""
-        return self._path(n_traces, header)[1] + self.travel_shift
+        return self.walked(n_traces, header) + self.travel_shift
 
     def trace_coords(
         self, n_traces: int, header: RadarHeader, frames: Mapping[str, Grid]
