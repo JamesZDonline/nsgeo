@@ -466,17 +466,25 @@ def test_without_gap_flags_a_line_has_no_carries():
 
 
 @pytest.mark.parametrize(
-    ("not_carries", "expected"),
+    ("not_carries", "dropout", "expected"),
     [
-        ((), [(0.0, 5.18), (11.0, 16.0)]),  # nine traces by the wheel, then the carry
-        (((250, 260),), [(0.0, 16.0)]),  # rejected: ten ordinary steps of 0.6 m
+        ((), (), [(0.0, 5.18), (11.0, 16.0)]),  # nine traces by the wheel, then the carry
+        (((250, 260),), (), [(0.0, 16.0)]),  # rejected: ten ordinary steps of 0.6 m
+        ((), (255,), [(0.0, 5.0), (11.0, 16.0)]),  # bridged: ten gap steps of 0.6 m
     ],
 )
-def test_a_gps_lines_own_carries_part_its_stretches(make, not_carries, expected):
+def test_a_gps_lines_own_carries_part_its_stretches(make, not_carries, dropout, expected):
     # 50 traces a meter on a steady slope, and 6 m between the anchors at 250 and 260.
     fixes = tuple(
-        TrackFix(trace=t, x=t / 50.0 + (5.8 if t >= 260 else 0.0), y=0.0, lat=0.0, lon=0.0)
-        for t in range(0, 511, 10)
+        TrackFix(
+            trace=t,
+            x=t / 50.0 + (5.8 if t >= 260 else 0.0),
+            y=0.0,
+            lat=0.0,
+            lon=0.0,
+            quality=5 if t in dropout else 4,
+        )
+        for t in sorted({*range(0, 511, 10), *dropout})
     )
     placement = TrackPlacement(fixes, "EPSG:32616", not_carries=not_carries)
     line = dataclasses.replace(make(placement, traces_per_metre=50.0), n_traces=511)

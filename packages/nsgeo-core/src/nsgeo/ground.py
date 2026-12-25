@@ -351,8 +351,9 @@ def steep_stretches(
     that is more.
 
     `gaps` are each line's gap flags, one per step between traces: a gap has no
-    slope and always parts two stretches. A caller holding `Line` objects passes
-    each line's `gap_flags()`; a line without flags has no gaps.
+    slope, not even at a trace inside it, and always parts two stretches.
+    A caller holding `Line` objects passes each line's `gap_flags()`; a line
+    without flags has no gaps.
     """
     radius = max(SLOPE_SPAN_M / 2.0, 1.25 * spacing_m)
     known = [np.isfinite(ground[key]) for key in xy]
@@ -370,7 +371,10 @@ def steep_stretches(
         flags = (gaps or {}).get(key, np.zeros(order.size - 1, dtype=bool))
         part = np.concatenate([[0], np.cumsum(flags)])[order]
         found: list[SteepStretch] = []
-        for run in np.split(order, np.flatnonzero(np.diff(part)) + 1):
+        runs = np.split(order, np.flatnonzero(np.diff(part)) + 1)
+        for n, run in enumerate(runs):
+            if run.size == 1 and 0 < n < len(runs) - 1:
+                continue
             found += _steep_in_run(run, xy[key], ground[key], along_m[key], points, heights, radius)
         if found:
             out[key] = tuple(found)
