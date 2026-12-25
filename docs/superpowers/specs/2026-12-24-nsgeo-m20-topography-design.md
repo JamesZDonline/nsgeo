@@ -326,7 +326,9 @@ has a third, "GPS lines" (`EditLinesDialog`, `TAB_TITLES`), and Elevation comes 
   (`EditLinesDialog._put_back`). A grid whose elevation was changed elsewhere in the meantime is
   skipped and named.
 - **The slope warning** measures the ground's gradient in both directions, along and between the lines,
-  over about 3 m so that noise is not read as slope *(writer's call for the 3 m)*. The tab says where it
+  over about 3 m so that noise is not read as slope *(writer's call for the 3 m)*. It uses only
+  directions in which the nearby ground's points spread by at least 0.1 m RMS (root mean square), so a
+  line with no neighbor nearby gives the slope along it, not across it. The tab says where it
   passes 10%, each affected line's note gives its stretch, and Apply repeats it once on the message bar.
 - **A magnetometer grid** has no tabs (`self.tabs.hide()` for `_mag`) and gets none.
 
