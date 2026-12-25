@@ -15,7 +15,6 @@ import numpy as np
 from nsgeo.elevation import GPS, UNITS, ElevationSetting
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
-from nsgeo.geometry.spacing import MIN_GAP_M, gap_steps
 from nsgeo.geometry.track import TrackFix, TrackPlacement
 from nsgeo.io.dzg import RTK_FIXED
 from nsgeo.model.survey import Line
@@ -340,6 +339,7 @@ def steep_stretches(
     along_m: Mapping[str, np.ndarray],
     *,
     spacing_m: float,
+    gaps: Mapping[str, np.ndarray] | None = None,
 ) -> dict[str, tuple[SteepStretch, ...]]:
     """Where each line of a grid is steeper than `STEEP`, by line key; a line
     with no steep part is not listed.
@@ -350,8 +350,9 @@ def steep_stretches(
     along it. The radius is half `SLOPE_SPAN_M`, or 1.25 line spacings where
     that is more.
 
-    A long empty step in `along_m`, such as a GPS carry, has no slope and always
-    parts two stretches.
+    `gaps` are each line's gap flags, one per step between traces: a gap has no
+    slope and always parts two stretches. A caller holding `Line` objects passes
+    each line's `gap_flags()`; a line without flags has no gaps.
     """
     radius = max(SLOPE_SPAN_M / 2.0, 1.25 * spacing_m)
     known = [np.isfinite(ground[key]) for key in xy]
@@ -364,12 +365,12 @@ def steep_stretches(
     out = {}
     for key in xy:
         order = np.argsort(along_m[key], kind="stable")
-        along = np.asarray(along_m[key], dtype=float)[order]
-        if not along.size:
+        if not order.size:
             continue
-        empty = gap_steps(along) & (np.diff(along) >= MIN_GAP_M - 1e-9)
+        flags = (gaps or {}).get(key, np.zeros(order.size - 1, dtype=bool))
+        part = np.concatenate([[0], np.cumsum(flags)])[order]
         found: list[SteepStretch] = []
-        for run in np.split(order, np.flatnonzero(empty) + 1):
+        for run in np.split(order, np.flatnonzero(np.diff(part)) + 1):
             found += _steep_in_run(run, xy[key], ground[key], along_m[key], points, heights, radius)
         if found:
             out[key] = tuple(found)
@@ -386,7 +387,7 @@ def _steep_in_run(
     radius: float,
 ) -> list[SteepStretch]:
     """The steep stretches of the traces `run`, in order along the line and with
-    no long empty step between them."""
+    no gap between them."""
     along = np.asarray(along_m, dtype=float)[run]
     count = np.ceil((along[-1] - along[0]) / _SLOPE_STEP_M)
     samples = np.append(along[0] + _SLOPE_STEP_M * np.arange(count), along[-1])

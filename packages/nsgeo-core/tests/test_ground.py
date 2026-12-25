@@ -423,12 +423,14 @@ def test_ground_with_gaps_is_measured_where_it_is():
 
 def _carried_line(before, after, *, carry, length=5.3):
     """One line of two parts `length` long, of slopes `before` and `after`, with
-    `carry` meters between them where no trace was recorded."""
+    `carry` meters between them where no trace was recorded, and its gap flags."""
     part = np.linspace(0.0, length, 266)
     along = np.concatenate([part, length + carry + part])
     rise = np.concatenate([before * part, before * length + after * part])
     xy = np.column_stack([500.0 + along, np.full(along.size, 700.0)])
-    return {"L0": xy}, {"L0": 100.0 + rise}, {"L0": along}
+    gaps = np.zeros(along.size - 1, dtype=bool)
+    gaps[part.size - 1] = True
+    return ({"L0": xy}, {"L0": 100.0 + rise}, {"L0": along}), {"L0": gaps}
 
 
 @pytest.mark.parametrize(
@@ -440,19 +442,53 @@ def _carried_line(before, after, *, carry, length=5.3):
     ],
 )
 def test_no_slope_is_reported_across_a_carry(before, after, expected):
-    lines = _carried_line(before, after, carry=20.0)
-    found = steep_stretches(*lines, spacing_m=0.5)["L0"]
+    lines, gaps = _carried_line(before, after, carry=20.0)
+    found = steep_stretches(*lines, spacing_m=0.5, gaps=gaps)["L0"]
     assert [(s.first_m, s.last_m) for s in found] == [pytest.approx(e) for e in expected]
     assert [s.steepest for s in found] == [pytest.approx(0.15, abs=0.001)] * len(expected)
 
 
-def test_a_short_carry_still_parts_two_stretches():
-    lines = _carried_line(0.15, 0.15, carry=0.7)
-    found = steep_stretches(*lines, spacing_m=0.5)["L0"]
+@pytest.mark.parametrize("step", [1, -1])
+def test_a_short_carry_still_parts_two_stretches(step):
+    lines, gaps = _carried_line(0.15, 0.15, carry=0.7)
+    lines = [{"L0": by_trace["L0"][::step]} for by_trace in lines]
+    found = steep_stretches(*lines, spacing_m=0.5, gaps={"L0": gaps["L0"][::step]})["L0"]
     assert [(s.first_m, s.last_m) for s in found] == [
         pytest.approx((0.0, 5.3)),
         pytest.approx((6.0, 11.3)),
     ]
+
+
+def test_without_gap_flags_a_line_has_no_carries():
+    lines, _ = _carried_line(0.15, 0.15, carry=0.7)
+    (stretch,) = steep_stretches(*lines, spacing_m=0.5)["L0"]
+    assert (stretch.first_m, stretch.last_m) == pytest.approx((0.0, 11.3))
+
+
+@pytest.mark.parametrize(
+    ("not_carries", "expected"),
+    [
+        ((), [(0.0, 5.18), (11.0, 16.0)]),  # nine traces by the wheel, then the carry
+        (((250, 260),), [(0.0, 16.0)]),  # rejected: ten ordinary steps of 0.6 m
+    ],
+)
+def test_a_gps_lines_own_carries_part_its_stretches(make, not_carries, expected):
+    # 50 traces a meter on a steady slope, and 6 m between the anchors at 250 and 260.
+    fixes = tuple(
+        TrackFix(trace=t, x=t / 50.0 + (5.8 if t >= 260 else 0.0), y=0.0, lat=0.0, lon=0.0)
+        for t in range(0, 511, 10)
+    )
+    placement = TrackPlacement(fixes, "EPSG:32616", not_carries=not_carries)
+    line = dataclasses.replace(make(placement, traces_per_metre=50.0), n_traces=511)
+    xy = line.trace_coords({})
+    found = steep_stretches(
+        {"a": xy},
+        {"a": 100.0 + 0.15 * xy[:, 0]},
+        {"a": line.distance_along()},
+        spacing_m=0.5,
+        gaps={"a": line.gap_flags()},
+    )["a"]
+    assert [(s.first_m, s.last_m) for s in found] == [pytest.approx(e) for e in expected]
 
 
 @pytest.mark.parametrize(
