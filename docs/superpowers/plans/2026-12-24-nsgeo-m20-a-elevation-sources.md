@@ -49,7 +49,7 @@ Branch each from the previous one's merge into main. PRs 3 and 4 are walked thro
 
 - **P1: The tab is built before the profiles.** After PR 3 a grid can be ticked and its ground is stored, but profiles change only in PR 4. No release is cut between them.
 - **P2: Whether a line has moved is told from what places it, not from its positions.** Each stored ground carries a stamp: a hash of the numbers that place the line (placement, grid origin and azimuth, wheel scale) and of the source settings. No tolerance is needed, and an undone move makes the ground valid again.
-- **P3: A gap between RTK fixes is not bridged beyond the fill distance.** A trace farther than the fill distance along the walk from every RTK-fixed altitude counts as having none of its own, so a long dropout is not given a straight-line ground. The spec only says "interpolated between fixes".
+- **P3: A gap between RTK fixes is not bridged beyond the fill distance.** A trace farther than the fill distance along the walk from every RTK-fixed altitude counts as having none of its own, so a long dropout is not given a straight-line ground. Such a trace, between its line's first and last RTK-fixed altitudes, is filled only from other lines' ground, never from its own line's. The spec only says "interpolated between fixes".
 - **P4: Where one of the four cells around a trace has no data** but the trace's own cell does, the other cells share its weight.
 - **P5: The straight-line fit is worked out every 0.1 m along the line** and joined by straight lines between. It is about five times faster than at every trace and meets the same limits (checked with synthetic data: break 1.57 cm and 3.16 cm, GPS noise 1.0 cm and 0.6 cm).
 - **P6: The slope is the steepest direction of a plane** fitted to all ground within 1.5 m of a point, on every line. That covers along and between lines at once. Where lines are farther apart than 1.2 m, the radius is 1.25 × the grid's line spacing.
@@ -266,11 +266,13 @@ def read_grounds(
   - `test_gps_ground_belongs_to_the_place`: the same line with a destagger of 0.5 m reads the ground 0.5 m farther along.
   - `test_only_rtk_altitudes_are_used`: a quality-5 fix 3 m too high changes nothing, and neither does a quality-4 fix with no altitude.
   - `test_a_long_dropout_is_not_bridged` (P3): RTK fixes at 0–4 m and 12–16 m, fill 2 m. Traces from 6.1 to 9.9 m have no ground; those within 2 m of a fix do.
+  - `test_a_neighbor_line_fills_a_long_dropout` (P3): the same line, with a second GPS line 0.5 m beside it that has RTK fixes throughout and a ground 1 m higher. Traces from 6.1 to 9.9 m take the second line's ground at the nearest place, and `filled` is true on them. Traces within 2 m of a fix keep their own line's ground.
   - `test_a_tape_line_takes_the_nearest_gps_ground`: a tape line 0.5 m from a GPS line is filled throughout. One 3 m away gets none.
   - `test_gps_problem_says_why`: no GPS line gives "no GPS lines on this grid"; GPS lines with fewer than two RTK altitudes each give "no line has two or more RTK-fixed altitudes"; a usable grid gives "".
 - [ ] **Step 2: Run them.** Expected: FAIL.
 - [ ] **Step 3: Implement.**
   - The order for a raster is: read, convert the unit, smooth. For GPS: interpolate each line's own altitudes at its placed distance (`distance_along`, against `walked` at the fixes), smooth, then fill the rest with `nearest_within` from the lines' own ground, thinned to one source per 0.05 m. Filled values are not smoothed again.
+  - A trace inside its own line's long dropout (between that line's first and last RTK-fixed altitudes, and farther than the fill distance from every one) is filled only from other lines' ground, never from its own line's. Traces past the ends of the fixes, and tape lines, fill from every line's ground, their own included.
   - The distance used to smooth is the running length of `trace_coords`, so it is defined for a line with carries.
 - [ ] **Step 4: Run** both files. Expected: PASS. Then ruff and mypy.
 - [ ] **Step 5: Commit.** `git commit -m "feat(core): read a grid's ground from a raster or from GPS altitude (#216)"`.

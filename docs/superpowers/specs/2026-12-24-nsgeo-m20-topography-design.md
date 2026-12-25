@@ -242,6 +242,9 @@ where; and velocity fits and the hyperbola tracer read the profile before the ha
 - **A trace with no altitude of its own** *(writer's call)*, past the ends of the fixes, on a line that
   lost its RTK, or on a tape line in the same grid, takes the nearest ground among the grid's GPS
   lines within the fill distance: the same rule as for a raster.
+  A gap between RTK fixes is not bridged from its own line: a trace between its line's first and last
+  RTK fixes, but farther than the fill distance from every one, takes ground only from the grid's
+  other GPS lines.
 
 ### 6.4 Smoothing
 
