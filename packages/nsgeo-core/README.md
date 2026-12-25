@@ -124,7 +124,7 @@ Coordinate frames and trace placement.
 |---|---|
 | `ANCHOR_ALL` | `TrackPlacement.anchor_on` for a line without RTK: every fix with a position places traces. |
 | `ANCHOR_RTK` | `TrackPlacement.anchor_on` for a line with RTK: only RTK-fixed fixes place traces (the default). |
-| `Grid` | A survey grid: origin, azimuth, size, CRS, default line spacing and an optional velocity model. |
+| `Grid` | A survey grid: origin, azimuth, size, CRS, default line spacing, and an optional velocity model and elevation setting. |
 | `GridFit` | The result of fitting a grid to corner points. |
 | `GridPlacement` | A line positioned parametrically within a grid frame. |
 | `INSTRUMENTS` | The instrument names a `Grid` accepts, in order: `gpr`, `mag`. |
