@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from nsgeo.elevation import ElevationSetting
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement
 from nsgeo.model.survey import Line
@@ -705,6 +706,63 @@ def test_edit_grid_ok_with_a_changed_velocity_writes_it_and_drops_the_record(
     grid = plugin.session.grid("A")
     assert grid.velocity == VelocityModel.constant(0.085)
     assert grid.velocity_source is None
+    assert message_log == []
+
+
+def _plane_opener(setting):
+    def read(points, crs, fill_m):
+        return 100.0 + points[:, 0] + points[:, 1], np.zeros(len(points), dtype=bool)
+
+    return read
+
+
+def _tick_with_a_line(plugin, tmp_path) -> str:
+    """Put a line on grid A and tick it for elevation; the line's key."""
+    session = plugin.session
+    session.elevation.set_raster_opener(_plane_opener)
+    path = synthetic_dzt(tmp_path / "raw", "FILE__001.DZT")
+    line = Line.open(path, GridPlacement("A", "y", 1.0, 0.0, 1, "L01"))
+    session.add_lines([line])
+    setting = ElevationSetting(on=True, raster_name="DEM", raster_path="/dems/dem.tif")
+    session.elevation.apply({"A": setting}, {"A": None})
+    return session.line_key(line)
+
+
+def test_edit_grid_ok_keeps_the_elevation_setting_and_the_stored_ground(
+    grid_plugin, message_log, tmp_path
+):
+    plugin = grid_plugin(VelocityModel.constant(0.1))
+    key = _tick_with_a_line(plugin, tmp_path)
+    setting = plugin.session.elevation.setting("A")
+    ground = plugin.session.line_for_key(key).ground
+    message_log.clear()
+
+    _open(plugin, "A").accept()
+
+    assert plugin.session.elevation.setting("A") == setting
+    assert plugin.session.line_for_key(key).ground == ground
+    assert plugin.session.elevation.state(key) == "on"
+    assert message_log == []
+
+
+def test_edit_grid_ok_keeps_an_elevation_setting_made_meanwhile_and_follows_the_move(
+    grid_plugin, message_log, tmp_path
+):
+    plugin = grid_plugin(VelocityModel.constant(0.1))
+    dialog = _open(plugin, "A")
+    # Edit grid is modeless: the grid is ticked while it is still open.
+    key = _tick_with_a_line(plugin, tmp_path)
+    setting = plugin.session.elevation.setting("A")
+    before = plugin.session.line_for_key(key).ground
+    message_log.clear()
+    dialog.azimuth.setValue(46.0)
+
+    dialog.accept()
+
+    assert plugin.session.grid("A").azimuth == pytest.approx(46.0)
+    assert plugin.session.elevation.setting("A") == setting
+    assert plugin.session.elevation.state(key) == "on"
+    assert plugin.session.line_for_key(key).ground != before
     assert message_log == []
 
 

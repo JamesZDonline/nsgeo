@@ -222,6 +222,13 @@ class GridDialogFlow:
                                     on_added(new_grid.id)
                             else:
                                 new_grid = self._edited_grid_velocity(dialog, new_grid)
+                                # The dialog has no elevation control, so the
+                                # grid's setting is the one it has NOW; the
+                                # ground stays with its lines.
+                                new_grid = dataclasses.replace(
+                                    new_grid,
+                                    elevation=self.session.grid(new_grid.id).elevation,
+                                )
                                 report = self.session.replace_grid(new_grid)
                                 if report.message():
                                     self._reporter.message(
