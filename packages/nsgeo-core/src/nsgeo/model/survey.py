@@ -17,6 +17,7 @@ from typing import Any
 
 import numpy as np
 
+from nsgeo.elevation import Ground
 from nsgeo.geometry.grid import Grid
 from nsgeo.geometry.placement import GridPlacement, Placement
 from nsgeo.geometry.ruled import RuledLine, grid_run, monotonic_along
@@ -111,6 +112,8 @@ class Line:
     #: a saved line takes only what was saved, so an existing project opens
     #: with every line as it was.
     antenna_sep_m: float | None = None
+    #: The ground under this line's traces, or None when none was read (M20).
+    ground: Ground | None = None
 
     @property
     def fit_antsep_m(self) -> float:

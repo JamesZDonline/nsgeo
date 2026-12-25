@@ -385,6 +385,20 @@ Each trace's amplitude spectrum in dB, for the Profile panel's Spectrum view.
 | `TAPER_FRAC` | The fraction of each trace faded at each end (0.1). |
 | `OPEN_FLOOR_DB` | How far below its peak the average spectrum may fall and stay in the opening view (60 dB). |
 
+### `nsgeo.elevation`
+
+What a project stores for drawing a grid in elevation: the grid's setting and each line's ground. Working the ground out is `nsgeo.ground`.
+
+| Name | Purpose |
+|---|---|
+| `ElevationSetting` | A grid's setting, kept on `Grid.elevation`: on or off, the source (a raster or GPS altitude), the raster's name, path, unit and datum, the fill distance and the antenna height. `read_key` is what the ground depends on. |
+| `RASTER`, `GPS` | The two sources: `"raster"` and `"gps"`. |
+| `UNITS` | Meters in one unit of a raster's heights: `"m"`, `"us-ft"`, `"ft"`. |
+| `DEFAULT_FILL_M` | The fill distance a setting starts with (2.0 m). |
+| `Ground` | A line's ground by trace, kept on `Line.ground`: the few traces that rebuild it, which traces were filled, its source and its stamp. `build` makes one from a height per trace; `at_traces` gives the heights back, NaN where there is none. |
+| `REBUILD_M` | A stored ground rebuilds to within this (0.001 m). |
+| `ground_stamp` | A hash of what places a line and of what a setting's ground depends on; a `Ground` whose stamp still matches belongs to the line. |
+
 ### `nsgeo.velocity`
 
 Wave velocity and time-to-depth conversion.
