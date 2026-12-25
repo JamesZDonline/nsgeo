@@ -25,9 +25,9 @@ while a site is open, and goes out to the panels and the map.
 - **The open site, `session.py` and `session_parts/`.** `SiteSession` is
   the one place survey state lives. Every panel reads from it and follows
   its signals. Panels never talk to each other directly. Picks, trims, a
-  line's velocity, the Slices page's choices and everything magnetometer
-  are the session's parts, in `session_parts/`, reached through it
-  (`session.picks`, `session.mag`).
+  line's velocity, the Slices page's choices, grids' elevation and
+  everything magnetometer are the session's parts, in `session_parts/`,
+  reached through it (`session.picks`, `session.mag`).
 - **The site's GeoPackage, `layers.py`.** `SiteLayers` keeps the map
   layers that are rebuilt from the site file (grids, lines, marks and
   others). It also keeps the picks, which you make by hand and which are
@@ -172,7 +172,7 @@ keeps it as an attribute, and a caller reaches the part through it
 (`session.picks.add_pick(…)`). The signals all stay on the session, and a
 part emits the session's own.
 
-- `session.py`: `SiteSession` and its 22 signals; opening, saving and
+- `session.py`: `SiteSession` and its 24 signals; opening, saving and
   closing a site; looking up keys, lines and grids, and the site's CRS;
   grids, adding and removing lines, Edit lines… and Move to grid; cuts,
   and which velocity a line or a cut uses; processing stacks, presets and
@@ -214,6 +214,15 @@ part emits the session's own.
   gain; Whole site's grids, transform, normalisation and resolution; each
   scope's colours; the preset an import starts on. → `ui/slices_dock.py`
   (This grid) and `ui/site_scope.py` (Whole site).
+
+### Elevation
+
+- `session_parts/elevation.py` (`session.elevation`): each grid's
+  elevation setting and the ground stored under its lines; whether that
+  ground still belongs to a line, and reading it again when lines move.
+  → `elevation_rasters.py` lists and reads the QGIS project's rasters,
+  handed in by `plugin.py`; the ground is worked out in the core's
+  `ground.py`.
 
 ### Magnetometer
 

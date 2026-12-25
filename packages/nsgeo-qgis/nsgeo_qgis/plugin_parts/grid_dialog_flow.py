@@ -5,7 +5,8 @@ toolbar and connects the toolbar's Add grid… and the Survey panel's add
 grid, edit grid and Fit a grid to tracks requests to. It opens the modeless
 `GridDialog` (ui/grid_dialog.py), one at a time, and its OK writes a new
 grid into the session (moving the fitted lines into it), or an edited one
-with its velocity kept right. The dialog's Pick buttons are corner_picks.py's.
+with its velocity and elevation setting kept right. The dialog's Pick buttons
+are corner_picks.py's.
 Add data's New GPR grid… and New mag grid… open the dialog through
 `open_grid_dialog`, and New GPR grid… sets `owner`.
 
