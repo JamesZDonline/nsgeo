@@ -392,7 +392,7 @@ Wave velocity and time-to-depth conversion.
 | Name | Purpose |
 |---|---|
 | `C_M_PER_NS` | The speed of light, in metres per nanosecond. |
-| `VelocityModel` | A layered velocity model; converts time to depth. |
+| `VelocityModel` | A layered velocity model; converts time to depth (`depth_at`) and depth back to time (`time_at`). |
 | `resolve_velocity` | The model for a line: line override, then grid, then header dielectric. |
 
 ### `nsgeo.velocity_display`

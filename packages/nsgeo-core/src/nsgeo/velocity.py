@@ -81,6 +81,9 @@ class VelocityModel:
         # Times below the first top belong to the first layer.
         return np.clip(np.searchsorted(tops, times_ns, side="right") - 1, 0, len(tops) - 1)
 
+    def _depths_at_tops(self, tops: np.ndarray, vs: np.ndarray) -> np.ndarray:
+        return np.concatenate([[0.0], np.cumsum(vs[:-1] / 2.0 * np.diff(tops))])
+
     def velocity_at(self, times_ns: np.ndarray) -> np.ndarray:
         t = np.asarray(times_ns, dtype=float)
         tops, vs = self._arrays()
@@ -95,9 +98,16 @@ class VelocityModel:
         """Depth in metres: cumulative integral of v/2 over two-way time."""
         t = np.asarray(times_ns, dtype=float)
         tops, vs = self._arrays()
-        depth_at_tops = np.concatenate([[0.0], np.cumsum(vs[:-1] / 2.0 * np.diff(tops))])
         idx = self._layer_index(tops, t)
-        return depth_at_tops[idx] + vs[idx] / 2.0 * (t - tops[idx])
+        return self._depths_at_tops(tops, vs)[idx] + vs[idx] / 2.0 * (t - tops[idx])
+
+    def time_at(self, depths_m: np.ndarray) -> np.ndarray:
+        """Two-way time in nanoseconds: the inverse of `depth_at`."""
+        d = np.asarray(depths_m, dtype=float)
+        tops, vs = self._arrays()
+        depth_at_tops = self._depths_at_tops(tops, vs)
+        idx = self._layer_index(depth_at_tops, d)
+        return tops[idx] + (d - depth_at_tops[idx]) / (vs[idx] / 2.0)
 
     def to_dict(self) -> dict[str, Any]:
         return {"layers": [{"top_ns": t, "v_m_ns": v} for t, v in self.layers]}
