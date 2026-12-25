@@ -78,6 +78,7 @@ from qgis.PyQt.QtWidgets import QAction, QMenu, QToolButton
 
 from nsgeo_qgis import build_label, plugin_version
 from nsgeo_qgis.cut_sections import CutSections
+from nsgeo_qgis.elevation_rasters import open_raster
 from nsgeo_qgis.export_task import running_export
 from nsgeo_qgis.instruments import LABELS
 from nsgeo_qgis.layers import SiteLayers
@@ -267,6 +268,14 @@ class NsgeoPlugin:
     # ---- QGIS entry points ------------------------------------------------
     def initGui(self) -> None:  # noqa: N802
         self.session = SiteSession()
+        # M20: the session reads ground from the open QGIS project's rasters, and
+        # says on the message bar what it could not read.
+        self.session.elevation.set_raster_opener(
+            lambda setting: open_raster(QgsProject.instance(), setting)
+        )
+        self.session.elevation_notice.connect(
+            lambda text: self.message(text, Qgis.MessageLevel.Warning, duration=0)
+        )
         self.band_times = BandTimes(self.iface)
         # Every raster layer added to the project, whoever adds it (an export, a restore,
         # a project being opened, Layer > Add Raster Layer), gets its band times from its
