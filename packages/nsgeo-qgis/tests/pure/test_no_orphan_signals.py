@@ -37,6 +37,9 @@ KNOWN_UNCONSUMED = {
     "new_site_requested",
     "open_site_requested",
     "save_requested",
+    # M20 (#216): `SiteSession.elevation_changed`. Nothing shows elevation yet; the
+    # Elevation tab (M20 Plan A, Task 10) is its first consumer.
+    "elevation_changed",
 }
 
 # A signal name declared by more than one class cannot be judged by a

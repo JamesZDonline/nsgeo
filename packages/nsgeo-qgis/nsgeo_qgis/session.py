@@ -26,7 +26,9 @@ and a caller reaches the part's methods through it:
 - `line_velocity` (line_velocity.py): a line's velocity and where it came
   from, its stored hyperbola fits and its antenna separation;
 - `mag` (mag_grids.py): everything magnetometer, from mag grids and files
-  to their steps and the Processing panel's mag target.
+  to their steps and the Processing panel's mag target;
+- `elevation` (elevation.py): each grid's elevation setting and the ground
+  stored under its lines, and whether that ground still belongs to a line.
 
 `_install` asks session_parts/geopackage_file.py which file is the site's
 GeoPackage. What stays here is what many jobs share or most of the plugin
@@ -81,6 +83,7 @@ from nsgeo_qgis.line_edit import (
     span_m,
     width_across,
 )
+from nsgeo_qgis.session_parts.elevation import Elevation
 from nsgeo_qgis.session_parts.geopackage_file import resolve_package
 from nsgeo_qgis.session_parts.line_corrections import LineCorrections
 from nsgeo_qgis.session_parts.line_velocity import LineVelocity
@@ -171,6 +174,10 @@ class SiteSession(QObject):
     trims_changed = pyqtSignal(str)
     #: A GPS carry row was decided (Not a carry or Real carry, or undone); the line's key.
     carries_changed = pyqtSignal(str)
+    #: M20: a grid's elevation setting or its lines' stored ground changed.
+    elevation_changed = pyqtSignal()
+    #: M20: something to tell the user about stored ground, for the message bar.
+    elevation_notice = pyqtSignal(str)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -224,6 +231,12 @@ class SiteSession(QObject):
             self,
             require_site=self._require_site,
             mark_dirty=self._mark_dirty,
+        )
+        self.elevation = Elevation(
+            self,
+            require_site=self._require_site,
+            mark_dirty=self._mark_dirty,
+            replace_line=self._replace_line,
         )
 
     # ---- state ------------------------------------------------------------
@@ -365,6 +378,7 @@ class SiteSession(QObject):
         # every cursor event. line_for_key()/keys() read this map only.
         self._lines_by_key = {self.line_key(ln): ln for ln in site.lines}
         self._ruled.clear()
+        self.elevation.forget()
         self._profiles.clear()
         self._channel.clear()
         self._current_key = None
@@ -412,6 +426,7 @@ class SiteSession(QObject):
         self._lines_by_key = {}
         self.mag.clear_live_stacks()
         self._ruled.clear()
+        self.elevation.forget()
         self._profiles.clear()
         self._channel.clear()
         self._allow_absolute = False
