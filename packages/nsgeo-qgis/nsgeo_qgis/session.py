@@ -736,14 +736,15 @@ class SiteSession(QObject):
         """
         self._require_site()
         unique = list(dict.fromkeys(keys))
-        for key in unique:
-            self.line_for_key(key)
+        grid_ids = [self.line_for_key(key).placement.grid_id for key in unique]
         if not unique:
             return
         dropped = self._drop_lines(unique)
         self._set_dirty(True)
+        notice = self.elevation.follow(grid_ids)
         self._announce_dropped(*dropped)
         self.lines_changed.emit()
+        self._tell_elevation(notice)
 
     def is_gps_line(self, key: str) -> bool:
         """Whether the line under `key` is placed along its GPS track (`KeyError` if unknown)."""

@@ -210,19 +210,30 @@ class Elevation:
             out[key] = Ground.build(reads[key].values, reads[key].filled, setting.source, stamp)
         return out
 
-    def _stale(self, keys: Iterable[str], setting: ElevationSetting) -> list[str]:
-        """The `keys` whose stored ground is missing or was read for something else."""
+    def _stale(
+        self,
+        grid_id: str,
+        setting: ElevationSetting,
+        held: Mapping[str, Ground | None] | None = None,
+    ) -> list[str]:
+        """The lines on `grid_id` to read again for `setting`: those whose ground, in
+        `held` or else stored, is missing or was read for something else; on a GPS
+        grid, where one line fills another, every line."""
+        keys = self._session.keys_on_grid(grid_id)
+        if setting.source == GPS:
+            return keys
         frames = self._require_site().frames
         stale = []
         for key in keys:
             line = self._session.line_for_key(key)
-            if line.ground is None or line.ground.stamp != ground_stamp(line, frames, setting):
+            ground = held[key] if held is not None and key in held else line.ground
+            if ground is None or ground.stamp != ground_stamp(line, frames, setting):
                 stale.append(key)
         return stale
 
     # ---- following a move ---------------------------------------------------
     def follow(self, grid_ids: Iterable[str | None]) -> str:
-        """Read the ground again after placements on `grid_ids` changed: for each
+        """Read the ground again after lines on `grid_ids` moved, joined or left: for each
         ticked grid, of the lines that no longer match their stamp, or on a GPS grid,
         where one line fills another, of every line.
 
@@ -239,10 +250,7 @@ class Elevation:
             setting = grid.elevation
             if grid.instrument != "gpr" or setting is None or not setting.on:
                 continue
-            keys = self._session.keys_on_grid(grid_id)
-            stale = self._stale(keys, setting)
-            if setting.source == GPS:
-                stale = keys
+            stale = self._stale(grid_id, setting)
             if not stale:
                 continue
             try:
@@ -313,9 +321,10 @@ class Elevation:
     def put_back(self, done: ElevationOutcome) -> ElevationOutcome:
         """Undo an `apply`: each grid's setting and stored ground as they were. A grid
         whose setting has changed since is skipped and named. A line that has moved
-        since is read again rather than given a ground that is not its own, or keeps
-        the old record, which its stamp leaves out, when the raster is not loaded."""
-        site = self._require_site()
+        or joined since is read again rather than given a ground that is not its own,
+        or keeps a record its stamp leaves out when the raster is not loaded; on a
+        GPS grid every line is read again, since one line fills another."""
+        self._require_site()
         settings: dict[str, ElevationSetting | None] = {}
         grounds: dict[str, dict[str, Ground | None]] = {}
         skipped = []
@@ -336,14 +345,7 @@ class Elevation:
                 if key in on_grid
             }
             if setting is not None and setting.on:
-                frames = site.frames
-                stale = [
-                    key
-                    for key, ground in old.items()
-                    if ground is not None
-                    and ground.stamp
-                    != ground_stamp(self._session.line_for_key(key), frames, setting)
-                ]
+                stale = self._stale(grid_id, setting, old)
                 if stale:
                     try:
                         old.update(self._grounds(grid_id, setting, stale))

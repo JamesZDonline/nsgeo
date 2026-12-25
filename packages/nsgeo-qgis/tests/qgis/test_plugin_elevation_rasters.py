@@ -14,6 +14,7 @@ from qgis.core import (
     QgsPointXY,
     QgsProject,
     QgsRasterLayer,
+    QgsRasterRange,
 )
 
 GRID_CRS = "EPSG:32616"
@@ -46,12 +47,13 @@ def tilted_dem(
     holes: tuple = (),
     unit: str = "",
     nodata: float = -999999.0,
+    declared: bool = True,
     bands: int = 1,
     tags: dict | None = None,
 ) -> Path:
     """A float32 GeoTIFF in `crs` holding `plane` of each cell center's place in
     the grid CRS. `cell` is in `crs`'s own units; `holes` are (col, row) cells
-    without data."""
+    without data, which the file says only when `declared`."""
     if crs == GRID_CRS:
         xs, ys = (WEST, WEST + SIZE), (700.0, NORTH)
     else:
@@ -84,7 +86,8 @@ def tilted_dem(
         ds.SetProjection(srs.ExportToWkt())
     for i in range(1, bands + 1):
         band = ds.GetRasterBand(i)
-        band.SetNoDataValue(nodata)
+        if declared:
+            band.SetNoDataValue(nodata)
         band.WriteArray(values)
         if unit:
             band.SetUnitType(unit)
@@ -147,6 +150,66 @@ def test_a_hole_takes_the_nearest_good_cell_within_the_distance(project, tmp_pat
     assert heights == pytest.approx(plane(WEST + SIZE - 0.5, 705.5), abs=0.001)
     assert filled.all()
     heights, filled = read(past, GRID_CRS, 1.0)
+    assert np.isnan(heights).all() and not filled.any()
+
+
+def test_a_no_data_value_set_in_qgis_is_a_hole(project, tmp_path):
+    dem = tilted_dem(tmp_path / "dem.tif", holes=HOLE, nodata=-9999.0, declared=False)
+    layer = add(project, dem)
+    layer.dataProvider().setUserNoDataValue(1, [QgsRasterRange(-9999.0, -9999.0)])
+    read = reader(project, dem)
+    at = np.array([[509.5, 710.5], [507.9, 710.5]])  # in the hole, and beside it
+
+    heights, filled = read(at, GRID_CRS, 2.0)
+
+    assert np.abs(heights - plane(at[:, 0], at[:, 1])).max() < 0.2
+    assert filled.tolist() == [True, False]
+    heights, _ = read(at[:1], GRID_CRS, 0.5)
+    assert np.isnan(heights).all()
+
+
+def test_ground_at_zero_is_a_height_where_no_value_is_declared(project, tmp_path):
+    dem = tilted_dem(tmp_path / "dem.tif", holes=HOLE, nodata=0.0, declared=False)
+    add(project, dem)
+
+    heights, filled = reader(project, dem)(np.array([[509.5, 710.5]]), GRID_CRS, 2.0)
+
+    assert heights.tolist() == [0.0] and not filled.any()
+
+
+def test_the_fill_reaches_its_whole_distance_in_a_turned_crs(project, tmp_path):
+    # Polar stereographic, whose axes are turned 45 degrees against the grid's here.
+    crs = (
+        "+proj=stere +lat_0=90 +lat_ts=70 +lon_0=-132 +k=1 +x_0=0 +y_0=0 "
+        "+datum=WGS84 +units=m +no_defs"
+    )
+    to = QgsCoordinateTransform(
+        QgsCoordinateReferenceSystem(GRID_CRS),
+        QgsCoordinateReferenceSystem.fromProj(crs),
+        QgsProject.instance(),
+    )
+    at = np.array([[500000.0, 7800000.0]])
+    here = to.transform(QgsPointXY(*at[0]))
+    east = to.transform(QgsPointXY(at[0, 0] + 1.0, at[0, 1]))
+    assert abs(east.x() - here.x()) == pytest.approx(abs(east.y() - here.y()), rel=0.05)
+    # Data only in one column of 0.5 m cells, 9 m along the raster's own x axis.
+    cells = np.full((81, 81), -9999.0, dtype=np.float32)
+    cells[:, 40 + 18] = 55.0
+    path = tmp_path / "turned.tif"
+    ds = gdal.GetDriverByName("GTiff").Create(str(path), 81, 81, 1, gdal.GDT_Float32)
+    ds.SetGeoTransform((here.x() - 20.25, 0.5, 0.0, here.y() + 20.25, 0.0, -0.5))
+    srs = osr.SpatialReference()
+    srs.SetFromUserInput(crs)
+    ds.SetProjection(srs.ExportToWkt())
+    ds.GetRasterBand(1).SetNoDataValue(-9999.0)
+    ds.GetRasterBand(1).WriteArray(cells)
+    ds = None
+    add(project, path)
+    read = reader(project, path)
+
+    heights, filled = read(at, GRID_CRS, 10.0)
+    assert heights.tolist() == [55.0] and filled.all()
+    heights, filled = read(at, GRID_CRS, 8.0)
     assert np.isnan(heights).all() and not filled.any()
 
 

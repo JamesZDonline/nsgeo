@@ -625,28 +625,96 @@ def _walked_north(raw, name: str, east_m: float, alt_m: float, grid_id: str) -> 
     return open_gps(path, grid_id=grid_id)
 
 
-def test_a_gps_grid_needs_no_raster(qgis_app, tmp_path):
-    raw = tmp_path / "raw"
-    near = _walked_north(raw, "G1.DZT", 0.0, 120.0, "E")
-    far = _walked_north(raw, "G2.DZT", 2.0, 121.0, "E")
-    assert isinstance(near.placement, TrackPlacement)
-    gx, gy = near.trace_coords({})[0]
-    session = SiteSession()
-    opened: list[object] = []
-    session.elevation.set_raster_opener(opened.append)
-    session.new_site(tmp_path)
-    for grid_id, east in (("E", -0.5), ("F", 10.0)):
-        session.add_grid(Grid(grid_id, (gx + east, gy), 0.0, 8.0, 8.0, GPS_CRS, 1.5))
-    path = synthetic_dzt(raw, "T.DZT", n_traces=50, traces_per_metre=10.0)
-    tape = Line.open(path, GridPlacement("E", "y", 1.0, 0.0, 1, "T"))
-    session.add_lines([near, far, tape])
-    apply(session, {"E": ElevationSetting(on=True, source="gps")})
-    notices: list[str] = []
-    session.elevation_notice.connect(notices.append)
-    key = session.line_key(tape)
-    assert session.elevation.ground(key) == pytest.approx(np.full(50, 120.0), abs=0.001)
+class GpsGrid:
+    """Grid E, ticked on GPS altitude, with a tape line 0.5 m from a GPS line at
+    120 m and 1.5 m from one at 121 m; F is an unticked grid beside it."""
 
-    session.move_lines([session.line_key(near)], "F")
+    def __init__(self, tmp_path) -> None:
+        raw = tmp_path / "raw"
+        near = _walked_north(raw, "G1.DZT", 0.0, 120.0, "E")
+        far = _walked_north(raw, "G2.DZT", 2.0, 121.0, "E")
+        assert isinstance(near.placement, TrackPlacement)
+        gx, gy = near.trace_coords({})[0]
+        self.session = session = SiteSession()
+        self.rasters = Rasters()
+        session.elevation.set_raster_opener(self.rasters)
+        session.new_site(tmp_path)
+        for grid_id, east in (("E", -0.5), ("F", 10.0)):
+            session.add_grid(Grid(grid_id, (gx + east, gy), 0.0, 8.0, 8.0, GPS_CRS, 1.5))
+        path = synthetic_dzt(raw, "T.DZT", n_traces=50, traces_per_metre=10.0)
+        tape = Line.open(path, GridPlacement("E", "y", 1.0, 0.0, 1, "T"))
+        session.add_lines([near, far, tape])
+        self.near, self.far, self.tape = (session.line_key(x) for x in (near, far, tape))
+        apply(session, {"E": ElevationSetting(on=True, source="gps")})
+        self.notices: list[str] = []
+        session.elevation_notice.connect(self.notices.append)
+        assert self.tape_ground() == pytest.approx(np.full(50, 120.0), abs=0.001)
 
-    assert session.elevation.ground(key) == pytest.approx(np.full(50, 121.0), abs=0.001)
-    assert opened == [] and notices == []
+    def tape_ground(self) -> np.ndarray | None:
+        return self.session.elevation.ground(self.tape)
+
+
+@pytest.fixture
+def gps_grid(qgis_app, tmp_path):
+    return GpsGrid(tmp_path)
+
+
+def test_a_gps_grid_needs_no_raster(gps_grid):
+    gps_grid.session.move_lines([gps_grid.near], "F")
+
+    assert gps_grid.tape_ground() == pytest.approx(np.full(50, 121.0), abs=0.001)
+    assert gps_grid.rasters.opened == [] and gps_grid.notices == []
+
+
+def test_removing_a_gps_line_reads_the_ones_it_filled_again(gps_grid):
+    session = gps_grid.session
+    seen = []
+    session.lines_changed.connect(lambda: seen.append(gps_grid.tape_ground()))
+
+    session.remove_line(gps_grid.near)
+
+    assert len(seen) == 1
+    assert seen[0] == pytest.approx(np.full(50, 121.0), abs=0.001)
+    session.remove_line(gps_grid.far)
+    assert session.elevation.state(gps_grid.tape) == "none"
+    assert gps_grid.rasters.opened == [] and gps_grid.notices == []
+
+
+@pytest.mark.parametrize("leave", ["moved", "removed"])
+def test_put_back_on_gps_reads_the_lines_a_gone_one_filled_again(gps_grid, leave):
+    session = gps_grid.session
+    done = apply(session, {"E": ON})
+    if leave == "moved":
+        session.move_lines([gps_grid.near], "F")
+    else:
+        session.remove_line(gps_grid.near)
+
+    session.elevation.put_back(done)
+
+    assert session.elevation.setting("E").source == "gps"
+    assert gps_grid.tape_ground() == pytest.approx(np.full(50, 121.0), abs=0.001)
+
+
+def test_put_back_reads_a_line_that_joined_since(moving):
+    session = moving.session
+    done = apply(session, {"A": OTHER})
+    (added,) = _add_lines(moving)
+
+    session.elevation.put_back(done)
+
+    assert session.elevation.state(added) == "on"
+    assert np.abs(session.elevation.ground(added) - moving.wanted(added)).max() < 0.001
+
+
+def test_put_back_reads_a_moved_line_whose_ground_the_apply_left(moving):
+    session = moving.session
+    moving.rasters.loaded = False
+    done = apply(session, {"A": OTHER})
+    moving.rasters.loaded = True
+    moving.edit(moving.forward, offset=1.6)
+
+    session.elevation.put_back(done)
+
+    assert session.elevation.state(moving.forward) == "on"
+    ground = session.elevation.ground(moving.forward)
+    assert np.abs(ground - moving.wanted(moving.forward)).max() < 0.001

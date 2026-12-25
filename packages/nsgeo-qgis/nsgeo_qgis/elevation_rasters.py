@@ -179,11 +179,14 @@ def _read(
     at = _transformed(transform, points)
     # The points moved by the fill distance each way, in the raster's CRS: how far
     # the block reaches beyond them, whatever units the raster's CRS has.
-    moved = [
-        _transformed(transform, points + np.array(step))
-        for step in ((fill_m, 0.0), (-fill_m, 0.0), (0.0, fill_m), (0.0, -fill_m))
-    ]
-    reach = np.max([np.abs(m - at) for m in moved], axis=(0, 1))
+    by_east, by_north = (
+        np.max(
+            [np.abs(_transformed(transform, points + sign * step) - at) for sign in (1, -1)],
+            axis=0,
+        )
+        for step in (np.array([fill_m, 0.0]), np.array([0.0, fill_m]))
+    )
+    reach = np.hypot(by_east, by_north).max(axis=0)
     dx, dy = layer.rasterUnitsPerPixelX(), layer.rasterUnitsPerPixelY()
     extent = layer.extent()
     west, north = extent.xMinimum(), extent.yMaximum()
@@ -210,6 +213,10 @@ def _read(
         n_cols,
         n_rows,
     )
+    if not block.hasNoDataValue():
+        block.convert(Qgis.DataType.Float64)
+        block.setNoDataValue(np.nan)
+        block.applyNoDataValues(layer.dataProvider().userNoDataValues(1))
     cells = np.ma.filled(np.ma.asarray(block.as_numpy(), dtype=float), np.nan)
     cols = (at[:, 0] - block_west) / dx - 0.5
     rows = (block_north - at[:, 1]) / dy - 0.5
