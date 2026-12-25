@@ -177,6 +177,18 @@ def test_ground_at_zero_is_a_height_where_no_value_is_declared(project, tmp_path
     assert heights.tolist() == [0.0] and not filled.any()
 
 
+@pytest.mark.parametrize("declared", [True, False], ids=["no-data value", "none declared"])
+def test_cells_that_cannot_be_read_are_an_error_not_a_ground(project, tmp_path, declared):
+    dem = tilted_dem(tmp_path / "dem.tif", cell=0.1, declared=declared)
+    with dem.open("r+b") as file:
+        file.truncate(dem.stat().st_size // 4)
+    add(project, dem)
+    read = reader(project, dem)
+
+    with pytest.raises(ValueError, match="."):
+        read(np.array([[510.0, 702.0]]), GRID_CRS, 2.0)
+
+
 def test_the_fill_reaches_its_whole_distance_in_a_turned_crs(project, tmp_path):
     # Polar stereographic, whose axes are turned 45 degrees against the grid's here.
     crs = (

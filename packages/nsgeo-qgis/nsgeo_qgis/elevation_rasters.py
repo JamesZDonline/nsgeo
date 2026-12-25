@@ -213,6 +213,8 @@ def _read(
         n_cols,
         n_rows,
     )
+    if not block.isValid():
+        raise ValueError(block.error().summary() or "its cells could not be read")
     if not block.hasNoDataValue():
         block.convert(Qgis.DataType.Float64)
         block.setNoDataValue(np.nan)
