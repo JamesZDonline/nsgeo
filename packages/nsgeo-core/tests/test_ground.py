@@ -451,3 +451,47 @@ def test_sources_that_agree_and_that_do_not():
     nine[9:] = np.nan
     assert compare_sources({"a": _read(nine)}, {"a": _read(base)}) is None
     assert compare_sources({"a": _read(base)}, {"b": _read(base)}) is None
+
+
+def _wandering_lines(noise_m, slope, *, n=1, seed=0, length=30.0):
+    """`n` GPS-like lines running east, 0.5 m apart: fixes every 0.6 m, each off
+    sideways and in height by `noise_m` (standard deviation), and the ground
+    smoothed as GPS ground is."""
+    rng = np.random.default_rng(seed)
+    along = np.linspace(0.0, length, 1700)
+    fixes = np.arange(0.0, length + 0.6, 0.6)
+    xy, ground, distance = {}, {}, {}
+    for i in range(n):
+        key = f"L{i}"
+        north = 0.5 * i + np.interp(along, fixes, rng.normal(0.0, noise_m, fixes.size))
+        height = np.interp(along, fixes, slope * fixes + rng.normal(0.0, noise_m, fixes.size))
+        xy[key] = np.column_stack([500.0 + along, 700.0 + north])
+        ground[key] = smooth_ground(along, height, GPS_REACH_M)
+        distance[key] = along
+    return xy, ground, distance
+
+
+def _steepest(lines) -> float:
+    found = steep_stretches(*lines, spacing_m=0.5)
+    return max((s.steepest for stretches in found.values() for s in stretches), default=0.0)
+
+
+@pytest.mark.parametrize("n", [1, 5])
+@pytest.mark.parametrize(("noise_m", "slope"), [(0.01, 0.0), (0.02, 0.0), (0.01, 0.08)])
+def test_a_wandering_line_is_not_steep_on_gentle_ground(n, noise_m, slope):
+    for seed in range(10):
+        assert _steepest(_wandering_lines(noise_m, slope, n=n, seed=seed)) == 0.0, seed
+
+
+@pytest.mark.parametrize("n", [1, 5])
+def test_noise_on_a_wandering_line_near_the_limit_stays_near_it(n):
+    for seed in range(10):
+        assert _steepest(_wandering_lines(0.02, 0.08, n=n, seed=seed)) < 0.12, seed
+
+
+@pytest.mark.parametrize("n", [1, 5])
+@pytest.mark.parametrize("noise_m", [0.01, 0.02])
+def test_a_wandering_line_on_steep_ground_reads_its_slope(n, noise_m):
+    for seed in range(10):
+        steepest = _steepest(_wandering_lines(noise_m, 0.13, n=n, seed=seed))
+        assert 0.12 < steepest < 0.17, seed

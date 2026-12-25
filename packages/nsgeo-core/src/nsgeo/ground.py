@@ -54,6 +54,9 @@ DISAGREE_M = 0.25
 #: source per `_SLOPE_SOURCE_M`; steep parts closer than `_JOIN_M` are one.
 _SLOPE_STEP_M = 0.5
 _SLOPE_SOURCE_M = 0.1
+#: A direction the ground around a point spreads in by less than this (root
+#: mean square) is not fitted: the slope across it is not measured.
+_SLOPE_SPREAD_M = 0.1
 _JOIN_M = 1.0
 #: The fewest traces two sources are compared over.
 _COMPARE_MIN = 10
@@ -389,11 +392,14 @@ def _slope_at(at: np.ndarray, points: np.ndarray, heights: np.ndarray, radius: f
     near = np.flatnonzero((offset * offset).sum(axis=1) <= radius * radius)
     if near.size < 2:
         return 0.0
-    design = np.column_stack([np.ones(near.size), offset[near]])
-    # `rcond` leaves out a direction the points do not spread in, so a lone line
-    # gives the slope along it rather than noise across it.
-    plane = np.linalg.lstsq(design, heights[near], rcond=1e-6)[0]
-    return float(np.hypot(plane[1], plane[2]))
+    # The plane through centered points, one principal direction at a time. Only
+    # directions the points really spread in are fitted, so a lone line gives the
+    # slope along it: across its few centimeters of GPS wander there is only noise.
+    spread = offset[near] - offset[near].mean(axis=0)
+    u, sizes, _ = np.linalg.svd(spread, full_matrices=False)
+    used = sizes / np.sqrt(near.size) >= _SLOPE_SPREAD_M
+    rise = u[:, used].T @ (heights[near] - heights[near].mean())
+    return float(np.linalg.norm(rise / sizes[used]))
 
 
 @dataclass(frozen=True)
